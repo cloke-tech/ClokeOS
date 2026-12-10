@@ -254,6 +254,20 @@ publish_focus(void *data)
 			pid = (uint64_t)swc_window_get_pid(focused_window->swc);
 		}
 	}
+	/* Farbe der Titelleiste (rechts oben, neben keinem Knopf): die Menüleiste im Fenster übernimmt sie */
+	if (focused_window && !focused_window->hidden && g) {
+		static int color_token = -1;
+		static uint64_t last_color = UINT64_MAX;
+		uint32_t argb = 0;
+		if (color_token < 0 && notify_register_check("com.clokeos.focus.titlecolor", &color_token) != NOTIFY_STATUS_OK)
+			color_token = -1;
+		if (swc_window_sample(focused_window->swc, (int32_t)(g >> 16 & 0xffff) - 12, 14, &argb) && color_token >= 0 &&
+		    argb != last_color) {
+			notify_set_state(color_token, argb);
+			last_color = argb;
+			last_geometry = UINT64_MAX;   // die Menüleiste neu zeichnen lassen
+		}
+	}
 	if ((g != last_geometry || pid != last_pid) && geometry_token >= 0 && pid_token >= 0) {
 		notify_set_state(pid_token, pid);
 		notify_set_state(geometry_token, g);

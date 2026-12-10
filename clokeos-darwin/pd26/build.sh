@@ -44,6 +44,11 @@ lp="$stage/Launchpad.app/Contents"; rm -rf "$stage/Launchpad.app"; mkdir -p "$lp
 cc_mac "$lp/MacOS/Launchpad" "$here/Launchpad/main.m"
 cp "$here/Launchpad/Info.plist" "$lp/"
 
+echo "App Store"
+st="$stage/App Store.app/Contents"; rm -rf "$stage/App Store.app"; mkdir -p "$st/MacOS" "$st/Resources"
+cc_mac "$st/MacOS/App Store" "$here/Store/main.m"
+cp "$here/Store/Info.plist" "$st/"
+
 echo "Compositor"
 # eigener neuswc (PDs neuswc + pdwm mit ClokeOS-Änderungen), gebaut gegen Header und Bibliotheken aus dem Image
 "$here/compositor/build.sh" "$stage/compositor" | tail -1
@@ -73,6 +78,10 @@ for f in "$stage/icons/png"/*.png; do args+=("$f=/System/Library/CoreServices/Do
 cp "$stage/icons/png/launchpad.png" "$lp/Resources/AppIcon.png"
 args+=("$stage/Launchpad.app=/System/Applications/Launchpad.app")
 args+=("$stage/compositor/neuswc=/bin/neuswc")
+cp "$stage/icons/png/appstore.png" "$st/Resources/AppIcon.png"
+args+=("$stage/App Store.app=/System/Applications/App Store.app")
+# Paketmanager cloke (Python 3 aus dem Image), der App Store ruft ihn auf
+args+=("$top/overlay-desktop/usr/bin/cloke=/usr/bin/cloke")
 for f in "$pics"/*.jpg; do args+=("$f=/System/Library/Desktop Pictures/$(basename "$f")"); done
 args+=("$stage/bin/MenuBar=/System/Library/CoreServices/MenuBar.app/Contents/MacOS/MenuBar")
 for f in "$mb"/*.png; do args+=("$f=/System/Library/CoreServices/MenuBar.app/Contents/Resources/$(basename "$f")"); done

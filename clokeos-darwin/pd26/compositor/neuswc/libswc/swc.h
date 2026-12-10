@@ -404,6 +404,10 @@ swc_window_get_geometry(const struct swc_window *window,
 pid_t
 swc_window_get_pid(struct swc_window *window);
 
+/* ClokeOS: ein Pixel des Fensterinhalts (ARGB) */
+bool
+swc_window_sample(struct swc_window *window, int32_t x, int32_t y, uint32_t *argb);
+
 /**
  * Set the window's border color and width.
  *

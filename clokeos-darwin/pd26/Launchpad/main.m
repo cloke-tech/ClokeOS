@@ -588,7 +588,8 @@ static NSArray *recentFiles(NSUInteger max)
         _window = [[NSWindow alloc] initWithContentRect:r styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
         [_window setOpaque:NO];
         [_window setBackgroundColor:[NSColor clearColor]];
-        [_window setLevel:NSPopUpMenuWindowLevel];
+        // nicht NSPopUpMenuWindowLevel: Fenster auf Popup-Ebene bekommen auf PureDarwin keine Tastatur
+        [_window setLevel:NSDockWindowLevel - 1];
         [_window setAcceptsMouseMovedEvents:YES];
         if ([_window respondsToSelector:@selector(_setBackgroundBlurInset:radius:)]) [_window _setBackgroundBlurInset:0 radius:8];
         SMView *v = [[SMView alloc] initWithFrame:NSMakeRect(0, 0, NSWidth(r), NSHeight(r))];

@@ -14,10 +14,28 @@
 | `cloke list` | name, version, OS, backend, scope |
 | `cloke backends` | what this system has, sudo, paths |
 | `cloke bootstrap brew` | runs `clokeos-install-homebrew` (as a normal user) |
+| `cloke catalog` | every program of the ClokeOS app index (the App Store's Discover page) |
+| `cloke meta <name>` | icon (PNG, cached) and one-line summary from Flathub's AppStream data, as GNOME Software and KDE Discover do; nothing when no app has exactly that name |
+| `cloke doctor` | probes what runs on this system and says why something does not (see below) |
 | `cloke cache [clear]` | size of `~/.cache/cloke`; `clear` empties it |
 
 Flags: `-y`, `--from apps|brew|apk|dnf|apt|pacman|flatpak|appimage|winget|choco`, `--os`, `--json`, `--system` / `--user`, `--offline`.
 Environment: `CLOKE_APPS_INDEX` (other index, file or URL), `CLOKE_OFFLINE=1`, `CLOKE_LINUX_LAYER`, `TUX_ROOT`.
+
+## Which version is recommended
+
+1. A version whose needs this system meets (`cloke doctor`) beats one that cannot run here yet.
+2. A fixed best source for some programs (`BEST`): Steam, Epic, GOG Galaxy and Battle.net take the Windows client
+   through Raven. The Mac client needs Cocoa and Metal, the Linux client 32-bit glibc and namespaces for its runtime;
+   the Windows client is how CrossOver, Whisky and the Game Porting Toolkit run Steam on a Mac, and it brings the
+   Windows games along.
+3. Otherwise: a native command-line package, then Linux versions, then a native GUI cask, then Windows.
+
+`cloke doctor` probes `mac-gui` (AppKit), `mac-metal` (Metal.framework), `linux` (the layer runs `/bin/true`),
+`linux-glibc` and `linux-i386` (the glibc loaders run in the Linux root), `linux-userns` (bubblewrap runs) and
+`windows` (`raven --version`). Results are cached for a day and probed again at once when raven, tux, the Linux root or
+Metal.framework change, so the recommendation moves as soon as a layer starts working. `--json` has `runs` and
+`missing` for each version; the App Store shows what is missing.
 
 ## Backends
 

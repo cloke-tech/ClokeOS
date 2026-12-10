@@ -23,17 +23,40 @@ class Cloke(unittest.TestCase):
         self.p = [mock.patch.object(cloke, "HOST", "macos"), mock.patch.object(cloke, "have", lambda b: b == "brew"),
                   mock.patch.object(cloke, "appimage_feed", lambda: []),
                   mock.patch.object(cloke, "layer_available", lambda l: False),
-                  mock.patch.object(cloke, "OS_ORDER", ["macos", "linux", "windows"])]
+                  mock.patch.object(cloke, "OS_ORDER", ["macos", "linux", "windows"]),
+                  # alle Schichten laufen (die Proben von cloke doctor gehören nicht in diese Tests)
+                  mock.patch.object(cloke, "_CAPS", {k: {"ok": True, "why": ""} for k in cloke.CAPS})]
         for x in self.p:
             x.start()
         self.addCleanup(lambda: [x.stop() for x in self.p])
 
-    def test_steam_lists_all_oses_and_recommends_linux_dnf(self):
+    def test_steam_lists_all_oses_and_recommends_windows_client(self):
+        # Steam: der Windows-Client über Raven (wie CrossOver auf dem Mac), siehe BEST in cloke
         with mock.patch.object(cloke, "run", lambda *a, **k: "steam\n" if "--cask" in a[0] else ""):
             picks = cloke.find("steam")
         self.assertEqual([p.label() for p in picks], ["Steam-macOS (brew, cask)", "Steam-Linux (dnf)", "Steam-Linux (flatpak)",
                                                       "Steam-Windows (winget)", "Steam-Windows (choco)"])
-        self.assertEqual(cloke.recommended(picks), 1)
+        self.assertEqual(cloke.recommended(picks), 3)
+
+    def test_steam_falls_back_when_raven_does_not_run(self):
+        caps = {k: {"ok": True, "why": ""} for k in cloke.CAPS}
+        caps["windows"] = {"ok": False, "why": "Raven is not installed"}
+        caps["linux-i386"] = {"ok": False, "why": "no 32-bit loader"}
+        with mock.patch.object(cloke, "_CAPS", caps), mock.patch.object(cloke, "run", lambda *a, **k: "steam\n" if "--cask" in a[0] else ""):
+            picks = cloke.find("steam")
+            rec = picks[cloke.recommended(picks)]
+            self.assertEqual((rec.os, rec.backend), ("macos", "brew"))   # nur der Mac-Client hat alles, was er braucht
+            self.assertIn("Windows programs (Raven)", [p for p in picks if p.backend == "winget"][0].as_dict()["missing"])
+        caps["mac-metal"] = {"ok": False, "why": "no Metal"}
+        with mock.patch.object(cloke, "_CAPS", caps), mock.patch.object(cloke, "run", lambda *a, **k: "steam\n" if "--cask" in a[0] else ""):
+            picks = cloke.find("steam")
+            # nichts läuft: dann die feste beste Wahl (Windows), die Oberfläche zeigt, was fehlt
+            self.assertEqual(picks[cloke.recommended(picks)].backend, "winget")
+
+    def test_vlc_still_prefers_linux(self):
+        with mock.patch.object(cloke, "run", lambda *a, **k: ""):
+            picks = cloke.find("vlc")
+        self.assertEqual(picks[cloke.recommended(picks)].os, "linux")
 
     def test_formula_beats_everything(self):
         with mock.patch.object(cloke, "run", lambda *a, **k: "git\n" if "--formula" in a[0] else ""):

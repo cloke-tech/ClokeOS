@@ -7,6 +7,7 @@
  */
 
 #import "MenuBarView.h"
+#include <notify.h>
 #import "WiFiMenu.h"
 #import "SoundMenu.h"
 #import "PDWiFiUI.h"
@@ -651,8 +652,17 @@ static NSAppearance *backdropAppearance(void)
 {
     NSRect b = [self bounds];
     BOOL dark = darkNow();
-    [(dark ? lookoutRGB(0x2c, 0x2c, 0x2e, 1) : lookoutRGB(0xe2, 0xe2, 0xe2, 1)) setFill];
+    // Farbe der Titelleiste vom Compositor (com.clokeos.focus.titlecolor, ARGB), sonst PDs helles Grau
+    static int colorToken = -1;
+    uint64_t argb = 0;
+    if (colorToken < 0 && notify_register_check("com.clokeos.focus.titlecolor", &colorToken) != NOTIFY_STATUS_OK) colorToken = -1;
+    if (colorToken >= 0) notify_get_state(colorToken, &argb);
+    NSColor *bar = (argb >> 24) == 0xff ? lookoutRGB(argb >> 16 & 255, argb >> 8 & 255, argb & 255, 1)
+                                        : (dark ? lookoutRGB(0x2c, 0x2c, 0x2e, 1) : lookoutRGB(0xe2, 0xe2, 0xe2, 1));
+    CGFloat luma = (argb >> 24) == 0xff ? (0.2126 * (argb >> 16 & 255) + 0.7152 * (argb >> 8 & 255) + 0.0722 * (argb & 255)) / 255 : (dark ? 0.2 : 0.9);
+    [bar setFill];
     NSRectFill(b);
+    NSColor *textColor = luma < 0.5 ? lookoutRGB(0xf6, 0xf3, 0xfa, 1) : lookoutRGB(0x16, 0x13, 0x1e, 1);
     [_titleRects removeAllObjects];
     NSUInteger count = [[self topItems] count];
     CGFloat x = 6;
@@ -668,7 +678,7 @@ static NSAppearance *backdropAppearance(void)
         {
             // auf der Mittellinie der Ampel: Großbuchstabenhöhe mittig in der Leiste (die Leiste deckt die Titelleiste genau ab)
             NSFont *ft = [self fontBold:NO];
-            NSDictionary *at = @{ NSFontAttributeName: ft, NSForegroundColorAttributeName: lightDark(lookoutRGB(0x16, 0x13, 0x1e, 1), lookoutRGB(0xf6, 0xf3, 0xfa, 1)) };
+            NSDictionary *at = @{ NSFontAttributeName: ft, NSForegroundColorAttributeName: textColor };
             CGFloat mid = NSMidY(b);
             CGFloat y = [self isFlipped] ? mid + [ft capHeight] / 2 - [ft ascender] : mid - [ft capHeight] / 2 + [ft descender];
             // gemessen: Ampelmitte 231,5, Schrift (Groß- und Kleinbuchstaben gemittelt) 233,5 → 2 Pixel höher

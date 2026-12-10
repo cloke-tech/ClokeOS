@@ -585,6 +585,7 @@ static void ntStartGlyph(NSRect r)
         @[ NSLocalizedString(@"Calculator", @""), @"calculator", @"/Applications/Calculator.app" ],
         @[ NSLocalizedString(@"Maps", @""), @"maps", @"/Applications/Maps.app" ],
         @[ NSLocalizedString(@"Settings", @""), @"settings", @"/Applications/Settings.app" ],
+        @[ @"App Store", @"appstore", @"/System/Applications/App Store.app" ],
         @[ NSLocalizedString(@"Terminal", @""), @"terminal", @"/Applications/Utilities/Terminal.app" ],
         @[ NSLocalizedString(@"Text Editor", @""), @"texteditor", @"/Applications/Text Editor.app" ],
         @[ NSLocalizedString(@"Activity", @""), @"activity", @"/Applications/Utilities/Activity.app" ],

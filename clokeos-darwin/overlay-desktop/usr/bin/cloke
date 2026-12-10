@@ -109,9 +109,23 @@ CATALOG = {
     "htop": {"brew": "htop", "dnf": "htop", "apt": "htop", "pacman": "htop"},
     "wget": {"brew": "wget", "dnf": "wget", "apt": "wget", "pacman": "wget", "choco": "wget"},
     "neovim": {"brew": "neovim", "dnf": "neovim", "apt": "neovim", "pacman": "neovim", "winget": "Neovim.Neovim", "choco": "neovim"},
+    "epicgames": {"winget": "EpicGames.EpicGamesLauncher", "choco": "epicgameslauncher"},
+    "goggalaxy": {"winget": "GOG.Galaxy", "choco": "goggalaxy"},
+    "battlenet": {"winget": "Blizzard.BattleNet"},
+    "chrome": {"brew": "cask:google-chrome", "flatpak": "com.google.Chrome", "winget": "Google.Chrome", "choco": "googlechrome"},
+    "thunderbird": {"brew": "cask:thunderbird", "dnf": "thunderbird", "flatpak": "org.mozilla.Thunderbird", "winget": "Mozilla.Thunderbird", "choco": "thunderbird"},
+    "inkscape": {"brew": "cask:inkscape", "dnf": "inkscape", "flatpak": "org.inkscape.Inkscape", "winget": "Inkscape.Inkscape", "choco": "inkscape"},
+    "audacity": {"brew": "cask:audacity", "dnf": "audacity", "flatpak": "org.audacityteam.Audacity", "winget": "Audacity.Audacity", "choco": "audacity"},
+    "krita": {"brew": "cask:krita", "dnf": "krita", "flatpak": "org.kde.krita", "winget": "KDE.Krita", "choco": "krita"},
     "ripgrep": {"brew": "ripgrep", "dnf": "ripgrep", "apt": "ripgrep", "pacman": "ripgrep", "winget": "BurntSushi.ripgrep.MSVC", "choco": "ripgrep"},
 }
-ALIASES = {"node": "nodejs", "code": "vscode", "visual-studio-code": "vscode", "libre-office": "libreoffice",
+# Die beste Quelle für bekannte Programme, wo die allgemeine Regel in recommended() danebenliegt.
+# Steam und die anderen Spiele-Launcher: der Windows-Client über Raven. Der Mac-Client braucht Cocoa und Metal,
+# der Linux-Client 32-Bit-glibc und Namespaces für seine Laufzeit; der Windows-Client ist der Weg, den CrossOver,
+# Whisky und das Game Porting Toolkit auf dem Mac gehen, und bringt zugleich die Windows-Spiele mit.
+BEST = {"steam": "winget", "epicgames": "winget", "goggalaxy": "winget", "battlenet": "winget"}
+ALIASES = {"epic": "epicgames", "epicgameslauncher": "epicgames", "gog": "goggalaxy", "battle.net": "battlenet",
+           "googlechrome": "chrome", "google-chrome": "chrome", "node": "nodejs", "code": "vscode", "visual-studio-code": "vscode", "libre-office": "libreoffice",
            "p7zip": "7zip", "sevenzip": "7zip", "nvim": "neovim", "rg": "ripgrep", "obs-studio": "obs"}
 
 
@@ -127,8 +141,10 @@ class Pkg:
         return f"{shown}-{OS_LABEL[self.os]} ({self.backend}{', ' + self.kind if self.kind else ''})"
 
     def as_dict(self):
+        m = missing(self)
         return {"backend": self.backend, "id": self.id, "name": self.name, "os": self.os, "version": self.version,
-                "description": self.desc, "kind": self.kind, "layer": self.layer(), "recommended": False}
+                "description": self.desc, "kind": self.kind, "layer": self.layer(), "recommended": False,
+                "runs": not m, "missing": [missing_label(k) for k in m]}
 
     def layer(self):
         """Compatibility layer this package needs on this system, or '' when it runs natively."""
@@ -375,6 +391,14 @@ def recommended(picks):
     versions (a Linux layer is the better bet than Raven; one that is set up wins), then a native GUI
     cask (often built for the wrong CPU), then Windows versions (Raven first when installed)."""
     def rank(p):
+        # erst was hier wirklich läuft (cloke doctor), dann die feste beste Wahl, dann die Grundregel
+        runs = 0 if not missing(p) else 1
+        best = BEST.get(ALIASES.get(norm(p.name), norm(p.name)))
+        if best == p.backend:
+            return (runs, -1)
+        return (runs,) + _rank(p)
+
+    def _rank(p):
         ok = (not p.layer() or layer_available(p.layer())) and not p.nobottle
         if p.os == HOST and p.kind != "cask":
             cls = 0
@@ -403,6 +427,143 @@ def layer_command(layer):
 
 def layer_available(layer):
     return layer_command(layer) is not None
+
+
+# ---------------------------------------------------------------- was läuft auf diesem System
+# Jede Fähigkeit hat eine kleine Probe. Ergebnisse (mit Grund, warum etwas nicht geht) bleiben einen Tag im Cache
+# und werden sofort neu geprüft, wenn sich eine Schicht ändert (Zeitstempel von raven, tux und der Linux-Wurzel).
+# So fällt die Empfehlung neu aus, sobald z. B. Raven oder der Linux-Layer Steam tragen kann.
+CAPS = {
+    "mac-gui": "Mac apps with AppKit",
+    "mac-metal": "Mac apps that need Metal (games, Steam)",
+    "linux": "Linux programs (tux or CLOKE_LINUX_LAYER)",
+    "linux-glibc": "Linux programs built for glibc (most binaries outside Alpine)",
+    "linux-i386": "32-bit Linux programs (Steam client)",
+    "linux-userns": "Linux sandboxes (Flatpak, Steam runtime: bubblewrap / user namespaces)",
+    "windows": "Windows programs (Raven)",
+}
+
+# was ein Programm aus einer Quelle braucht, über die Grundregel der Schicht hinaus
+NEEDS = {
+    ("steam", "macos"): ["mac-gui", "mac-metal"],
+    ("steam", "linux"): ["linux", "linux-glibc", "linux-i386", "linux-userns"],
+}
+
+
+def _probe(cmd, timeout=20):
+    try:
+        r = subprocess.run(cmd, capture_output=True, timeout=timeout)
+        out = (r.stdout.strip() or r.stderr.strip()).decode(errors="replace").splitlines()
+        return r.returncode == 0, (out[-1] if out else f"exit {r.returncode}")[:160]
+    except FileNotFoundError:
+        return False, f"{cmd[0]} not found"
+    except subprocess.TimeoutExpired:
+        return False, "timed out"
+    except OSError as e:
+        return False, str(e)
+
+
+def probe_caps():
+    res = {}
+    fw = "/System/Library/Frameworks"
+    res["mac-gui"] = (os.path.isdir(fw + "/AppKit.framework"), "AppKit present" if os.path.isdir(fw + "/AppKit.framework") else "no AppKit.framework")
+    # Metal: nicht nur die Datei, sondern ob es ein Gerät gibt (PureDarwin bringt Metal.framework ohne GPU-Treiber mit)
+    if not os.path.isdir(fw + "/Metal.framework"):
+        res["mac-metal"] = (False, "no Metal.framework (no GPU API for Mac apps)")
+    else:
+        code = ("import ctypes,sys;m=ctypes.CDLL('/System/Library/Frameworks/Metal.framework/Metal');"
+                "f=m.MTLCreateSystemDefaultDevice;f.restype=ctypes.c_void_p;d=f();"
+                "print('Metal device found' if d else 'Metal.framework has no device (no GPU driver)');sys.exit(0 if d else 1)")
+        res["mac-metal"] = _probe([sys.executable, "-c", code])
+    lc = layer_command("linux")
+    if not lc:
+        why = "no Linux layer: neither tux with an Alpine root (/TUX) nor CLOKE_LINUX_LAYER"
+        for k in ("linux", "linux-glibc", "linux-i386", "linux-userns"):
+            res[k] = (False, why)
+    else:
+        res["linux"] = _probe(lc + ["/bin/true"])
+        root = tux_root() or ""
+        if not res["linux"][0]:
+            for k in ("linux-glibc", "linux-i386", "linux-userns"):
+                res[k] = (False, "Linux layer does not run: " + res["linux"][1])
+        else:
+            ld64 = next((x for x in ("/lib64/ld-linux-x86-64.so.2", "/lib/ld-linux-x86-64.so.2", "/lib/ld-linux-aarch64.so.1") if os.path.exists(root + x)), None)
+            res["linux-glibc"] = _probe(lc + [ld64, "--version"]) if ld64 else (False, "no glibc loader in the Linux root (Alpine is musl; add glibc or gcompat)")
+            ld32 = "/lib/ld-linux.so.2"
+            res["linux-i386"] = _probe(lc + [ld32, "--version"]) if os.path.exists(root + ld32) else (False, "no 32-bit glibc loader (/lib/ld-linux.so.2) in the Linux root")
+            res["linux-userns"] = _probe(lc + ["bwrap", "--ro-bind", "/", "/", "/bin/true"]) if os.path.exists(root + "/usr/bin/bwrap") \
+                else (False, "no bubblewrap in the Linux root (apk add bubblewrap), user namespaces untested")
+    rc = layer_command("raven")
+    res["windows"] = _probe(rc + ["--version"]) if rc else (False, "Raven is not installed")
+    return {k: {"ok": bool(v[0]), "why": v[1]} for k, v in res.items()}
+
+
+def _layer_stamp():
+    parts = []
+    for path in (shutil.which("raven"), shutil.which("tux"), (tux_root() or "") + "/sbin/apk", os.environ.get("CLOKE_LINUX_LAYER", ""),
+                 "/System/Library/Frameworks/Metal.framework"):
+        try:
+            parts.append(f"{path}:{os.stat(path).st_mtime_ns}" if path else "-")
+        except OSError:
+            parts.append(f"{path}:none")
+    return "|".join(parts)
+
+
+_CAPS = None
+
+
+def caps(force=False):
+    global _CAPS
+    if _CAPS is not None and not force:
+        return _CAPS
+    stamp = _layer_stamp()
+    data, ts = cache_read("caps")
+    if not force and data and data.get("stamp") == stamp and time.time() - ts < 86400:
+        _CAPS = data["caps"]
+        return _CAPS
+    _CAPS = probe_caps()
+    cache_write("caps", {"stamp": stamp, "caps": _CAPS})
+    return _CAPS
+
+
+def needs(p):
+    """Fähigkeiten, die dieses Paket auf diesem System braucht."""
+    key = ALIASES.get(norm(p.name), norm(p.name))
+    if (key, p.os) in NEEDS:
+        return NEEDS[(key, p.os)]
+    if p.os == HOST:
+        return ["mac-gui"] if p.kind == "cask" else []
+    if p.os == "linux":
+        return ["linux"] + (["linux-userns"] if p.backend == "flatpak" else [])
+    return ["windows"]
+
+
+# Paketmanager einer Quelle, der hier fehlt (dann ist die Quelle nicht installierbar, egal was sonst läuft)
+TOOLS = {"brew": "Homebrew (cloke bootstrap brew)", "apk": "Alpine under tux"}
+
+
+def missing(p):
+    """Was diesem Paket hier fehlt, als Kurzname: Fähigkeiten aus cloke doctor, dann der Paketmanager."""
+    c = caps()
+    out = [k for k in needs(p) if not c.get(k, {}).get("ok")]
+    if p.backend in TOOLS and not have(p.backend):
+        out.append("tool:" + p.backend)
+    return out
+
+
+def missing_label(k):
+    return TOOLS[k[5:]] if k.startswith("tool:") else CAPS.get(k, k)
+
+
+def cmd_doctor(a):
+    c = caps(force=True)
+    if getattr(a, "json", False):
+        print(json.dumps(c, indent=1))
+        return 0
+    for k, desc in CAPS.items():
+        v = c.get(k, {})
+        print(f"{'yes' if v.get('ok') else 'no ':3s}  {desc}\n      {v.get('why', '')}")
+    return 0
 
 
 def tux_root():
@@ -1124,11 +1285,92 @@ def cmd_remove(a):
 
 def cmd_list(a):
     rows = all_state()
+    if getattr(a, "json", False):
+        print(json.dumps(rows, indent=1))
+        return 0
     for r in rows:
         print(f"{r['name']:24s} {r.get('version') or '-':14s} {OS_LABEL.get(r['os'], r['os']):8s} {r['backend']:9s} {r.get('scope', 'user')}")
     if not rows:
         print("nothing installed through cloke yet")
     return 0
+
+
+def cmd_catalog(a):
+    """Alle Programme des ClokeOS-App-Index (für den App Store), --json maschinenlesbar."""
+    idx = load_index() or {}
+    rows = [{"backend": "apps", "id": x["id"], "name": x.get("name", x["id"]), "os": HOST, "version": x.get("version", ""),
+             "description": x.get("category", ""), "kind": "app", "layer": "", "recommended": False,
+             "size": (x.get("package") or {}).get("size", 0)} for x in idx.get("apps", [])]
+    if a.json:
+        print(json.dumps(rows, indent=1))
+    else:
+        for r in rows:
+            print(f"{r['name']:28s} {r['version']:10s} {r['description']}")
+    return 0
+
+
+# ---------------------------------------------------------------- Symbole und Kurzbeschreibung
+# wie GNOME Software und KDE Discover: aus den AppStream-Daten von Flathub (Symbol 128 x 128, Zusammenfassung)
+FLATHUB_SEARCH = "https://flathub.org/api/v2/search"
+
+
+def post_json(url, body, timeout=20):
+    data = json.dumps(body).encode()
+    if use_curl(url):
+        r = subprocess.run(["curl", "-fsSL", "--max-time", str(timeout), "-A", "cloke/" + VERSION, "-H", "Content-Type: application/json",
+                            "--data-binary", "@-", url], input=data, capture_output=True, timeout=timeout + 10)
+        if r.returncode != 0:
+            raise OSError(f"curl exit {r.returncode}")
+        return json.loads(r.stdout)
+    req = urllib.request.Request(url, data=data, headers={"User-Agent": "cloke/" + VERSION, "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read())
+
+
+def app_meta(name):
+    """{name, summary, icon (Pfad einer PNG-Datei oder ''), appstream_id} für ein bekanntes Programm, sonst leer.
+    Ergebnisse (auch Fehlschläge) bleiben eine Woche im Cache."""
+    key = norm(name)
+    if not key:
+        return {}
+    def fetch():
+        hits = post_json(FLATHUB_SEARCH, {"query": name}).get("hits", [])
+        # genau dieser Name (oder der letzte Teil der AppStream-ID), sonst nichts: lieber kein Symbol als ein falsches
+        best = next((h for h in hits if norm(h.get("name", "")) == key), None) or \
+            next((h for h in hits if norm((h.get("app_id") or "").split(".")[-1]) == key), None)
+        if not best:
+            return {}
+        return {"name": best.get("name", ""), "summary": best.get("summary", ""), "icon_url": best.get("icon") or "",
+                "appstream_id": best.get("app_id", "")}
+    try:
+        m = cached_json("meta-" + key, 7 * 86400, fetch, "app details")
+    except Exception:  # noqa: BLE001
+        return {}
+    m = dict(m or {})
+    url = m.pop("icon_url", "")
+    m["icon"] = ""
+    if url:
+        path = os.path.join(CACHE, "icons", key + ".png")
+        if not os.path.exists(path) and not OFFLINE:
+            try:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path + ".part", "wb") as f:
+                    f.write(fetch_url(url))
+                os.replace(path + ".part", path)
+            except Exception:  # noqa: BLE001
+                pass
+        if os.path.exists(path):
+            m["icon"] = path
+    return m
+
+
+def cmd_meta(a):
+    m = app_meta(a.name)
+    if a.json:
+        print(json.dumps(m))
+    elif m:
+        print(f"{m.get('name')}: {m.get('summary')}\n{m.get('icon') or '(no icon)'}")
+    return 0 if m else 1
 
 
 def cmd_info(a):
@@ -1264,7 +1506,7 @@ def main(argv=None):
     g.add_argument("--user", action="store_true", help="install for the current user (default unless root)")
     ap = argparse.ArgumentParser(prog="cloke", description="one package manager for macOS, Linux and Windows software", parents=[common])
     sub = ap.add_subparsers(dest="cmd")
-    for name in ("install", "search", "remove", "info"):
+    for name in ("install", "search", "remove", "info", "meta"):
         sp = sub.add_parser(name, parents=[common])
         sp.add_argument("name")
         sp.add_argument("-y", "--yes", action="store_true")
@@ -1274,8 +1516,10 @@ def main(argv=None):
     for name in ("bootstrap", "cache"):
         sp = sub.add_parser(name, parents=[common])
         sp.add_argument("name", nargs="?", default="" if name == "cache" else None)
-    for name in ("list", "update", "backends"):
-        sub.add_parser(name, parents=[common])
+    for name in ("list", "update", "backends", "catalog", "doctor"):
+        sp = sub.add_parser(name, parents=[common])
+        if name in ("list", "catalog", "doctor"):
+            sp.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
     for x in ("system", "user", "offline"):
         if not hasattr(a, x):
@@ -1287,7 +1531,7 @@ def main(argv=None):
     OFFLINE = OFFLINE or a.offline
     SCOPE = "system" if (a.system or (os.geteuid() == 0 and not a.user)) else "user"
     fn = {"install": cmd_install, "search": cmd_search, "remove": cmd_remove, "list": cmd_list, "info": cmd_info,
-          "update": cmd_update, "backends": cmd_backends, "bootstrap": cmd_bootstrap, "cache": cmd_cache}.get(a.cmd)
+          "update": cmd_update, "backends": cmd_backends, "catalog": cmd_catalog, "meta": cmd_meta, "doctor": cmd_doctor, "bootstrap": cmd_bootstrap, "cache": cmd_cache}.get(a.cmd)
     if not fn:
         print(__doc__)
         return 2

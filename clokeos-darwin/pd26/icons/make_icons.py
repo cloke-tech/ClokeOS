@@ -258,10 +258,26 @@ def icon_launchpad():
     return svg(d, b)
 
 
+def icon_appstore():
+    # Einkaufstasche aus Glas mit Henkel und einem Stern: Programme holen
+    d, b = base('#5ec8ff', '#3a5cff')
+    handle = 'M392 380V330A120 120 0 0 1 632 330V380'
+    b += '<path d="%s" fill="none" stroke="#ffffff" stroke-opacity=".85" stroke-width="40" stroke-linecap="round"/>' % handle
+    bag = 'M290 380H734L760 742A50 50 0 0 1 710 796H314A50 50 0 0 1 264 742Z'
+    b += shadow('<path d="%s" fill="FILL"/>' % bag, 16, 5, .06)
+    b += glass(bag, 'glass')
+    star = ' '.join('%s%g %g' % ('M' if i == 0 else 'L', 512 + (92 if i % 2 == 0 else 38) * __import__('math').sin(i * 3.14159265 / 4),
+                                    590 - (92 if i % 2 == 0 else 38) * __import__('math').cos(i * 3.14159265 / 4)) for i in range(8)) + 'Z'
+    d += grad('star', [(0, '#5ec8ff', 1), (1, '#3a5cff', 1)])
+    b += '<path d="%s" fill="url(#star)"/>' % star
+    return svg(d, b)
+
+
 ICONS = {
     'files': icon_files, 'web': icon_web, 'calculator': icon_calculator, 'maps': icon_maps, 'settings': icon_settings,
     'terminal': icon_terminal, 'texteditor': icon_texteditor, 'activity': icon_activity, 'logs': icon_logs,
     'imageviewer': icon_imageviewer, 'screenshot': icon_screenshot, 'disks': icon_disks, 'launchpad': icon_launchpad,
+    'appstore': icon_appstore,
 }
 
 if __name__ == '__main__':

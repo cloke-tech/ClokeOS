@@ -34,6 +34,7 @@
 #include "util.h"
 #include "view.h"
 
+#include <wld/wld.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
@@ -387,6 +388,23 @@ swc_window_get_geometry(const struct swc_window *base,
 	}
 
 	*geometry = window->view->base.geometry;
+	return true;
+}
+
+/* ClokeOS: ein Pixel des Fensterinhalts (ARGB, Koordinaten im Fenster oben links), z. B. die Farbe der
+ * Titelleiste für die Menüleiste im NT-Modus */
+EXPORT bool
+swc_window_sample(struct swc_window *base, int32_t x, int32_t y, uint32_t *argb)
+{
+	struct window *window = INTERNAL(base);
+	struct wld_buffer *buffer;
+
+	if (!window || !window->view || !argb)
+		return false;
+	buffer = window->view->buffer;
+	if (!buffer || x < 0 || y < 0 || (uint32_t)x >= buffer->width || (uint32_t)y >= buffer->height || !wld_map(buffer))
+		return false;
+	memcpy(argb, (const uint8_t *)buffer->map + (size_t)y * buffer->pitch + (size_t)x * 4, 4);
 	return true;
 }
 
