@@ -665,7 +665,16 @@ static NSAppearance *backdropAppearance(void)
             [(dark ? lookoutRGB(255, 255, 255, .08) : lookoutRGB(0, 0, 0, .06)) setFill];
             [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(rect, 1, 3) xRadius:4 yRadius:4] fill];
         }
-        [self drawText:title bold:NO atX:x + ItemPad];
+        {
+            // auf der Mittellinie der Ampel: Großbuchstabenhöhe mittig in der Leiste (die Leiste deckt die Titelleiste genau ab)
+            NSFont *ft = [self fontBold:NO];
+            NSDictionary *at = @{ NSFontAttributeName: ft, NSForegroundColorAttributeName: lightDark(lookoutRGB(0x16, 0x13, 0x1e, 1), lookoutRGB(0xf6, 0xf3, 0xfa, 1)) };
+            CGFloat mid = NSMidY(b);
+            CGFloat y = [self isFlipped] ? mid + [ft capHeight] / 2 - [ft ascender] : mid - [ft capHeight] / 2 + [ft descender];
+            // gemessen: Ampelmitte 231,5, Schrift (Groß- und Kleinbuchstaben gemittelt) 233,5 → 2 Pixel höher
+            y += [self isFlipped] ? -2 : 2;
+            [title drawAtPoint:NSMakePoint(x + ItemPad, round(y)) withAttributes:at];
+        }
         [_titleRects addObject:[NSValue valueWithRect:rect]];
         x += w;
     }

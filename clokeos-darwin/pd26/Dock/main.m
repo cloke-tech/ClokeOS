@@ -130,6 +130,10 @@ static BOOL ntMode;
 #define NT_ICON 34
 #define NT_GAP 4
 
+// das Suchfeld neben dem Startknopf (wie Windows 11); ein Klick öffnet das Startmenü mit der Suche
+static NSRect ntSearch;
+#define NT_SEARCH_W 196
+
 static BOOL ntModeWanted(void)
 {
     if (getenv("CLOKEOS_NT")) return YES;
@@ -240,11 +244,15 @@ static void ckDrawGlass(NSRect bar, CGFloat r, BOOL dark, NSColor *tint)
     if (ntMode) {
         NSUInteger n = 0;
         for (DockItem *item in _items) if (!item->separator) n++;
-        x = floor((size.width - (n * NT_CELL + (n ? n - 1 : 0) * NT_GAP)) / 2);
+        x = floor((size.width - (n * NT_CELL + (n ? n - 1 : 0) * NT_GAP + NT_SEARCH_W + NT_GAP)) / 2);
         for (DockItem *item in _items) {
             if (item->separator) { item->frame = NSZeroRect; continue; }
             item->frame = NSMakeRect(x, (NT_H - NT_CELL) / 2, NT_CELL, NT_CELL);
             x += NT_CELL + NT_GAP;
+            if (item->start) {
+                ntSearch = NSMakeRect(x, floor((NT_H - 34) / 2), NT_SEARCH_W, 34);
+                x += NT_SEARCH_W + NT_GAP;
+            }
         }
         return self;
     }
@@ -313,6 +321,24 @@ static void ntStartGlyph(NSRect r)
             [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(floor(NSMidX(cell) - w / 2), NSMinY(cell) + 1, w, 3) xRadius:1.5 yRadius:1.5] fill];
         }
     }
+
+    // Suchfeld: Pille mit Lupe und „Suchen“
+    NSBezierPath *pill = [NSBezierPath bezierPathWithRoundedRect:ntSearch xRadius:17 yRadius:17];
+    [(dark ? [NSColor colorWithCalibratedWhite:1 alpha:.1] : [NSColor colorWithCalibratedWhite:1 alpha:.75]) setFill];
+    [pill fill];
+    [(dark ? [NSColor colorWithCalibratedWhite:1 alpha:.12] : [NSColor colorWithCalibratedWhite:0 alpha:.08]) setStroke];
+    [pill setLineWidth:.5];
+    [pill stroke];
+    NSBezierPath *lens = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(NSMinX(ntSearch) + 14, NSMidY(ntSearch) - 3, 10, 10)];
+    [lens moveToPoint:NSMakePoint(NSMinX(ntSearch) + 15.5, NSMidY(ntSearch) - 1.5)];
+    [lens lineToPoint:NSMakePoint(NSMinX(ntSearch) + 11, NSMidY(ntSearch) - 6)];
+    [lens setLineWidth:1.6];
+    [ckFg(dark) setStroke];
+    [lens stroke];
+    NSFont *sf = [NSFont fontWithName:@"Inter-Regular" size:12.5] ?: [NSFont systemFontOfSize:12.5];
+    NSDictionary *sat = @{ NSFontAttributeName: sf, NSForegroundColorAttributeName: [ckFg(dark) colorWithAlphaComponent:.7] };
+    NSString *st = NSLocalizedString(@"Search", @"");
+    [st drawAtPoint:NSMakePoint(NSMinX(ntSearch) + 34, NSMidY(ntSearch) - [st sizeWithAttributes:sat].height / 2) withAttributes:sat];
 
     // rechts: Uhrzeit und Datum, zweizeilig rechtsbündig
     NSDate *now = [NSDate date];
@@ -426,7 +452,18 @@ static void ntStartGlyph(NSRect r)
 
 - (void)mouseDown:(NSEvent *)event
 {
-    DockItem *item = [self itemAtPoint:[self convertPoint:[event locationInWindow] fromView:nil]];
+    NSPoint at = [self convertPoint:[event locationInWindow] fromView:nil];
+    // NT-Modus: WLAN, Ton und Uhr rechts öffnen das Kontrollzentrum (Schnelleinstellungen wie Windows 11)
+    if (ntMode && at.x > NSMaxX([self bounds]) - 150) {
+        [[NSDistributedNotificationCenter defaultCenter] postNotificationName:@"com.clokeos.ControlCenter.toggle" object:nil
+                                                                     userInfo:nil deliverImmediately:YES];
+        return;
+    }
+    if (ntMode && NSPointInRect(at, ntSearch)) {
+        for (DockItem *it in _items)
+            if (it->start) { [_delegate dockBar:self clickedItem:it]; return; }
+    }
+    DockItem *item = [self itemAtPoint:at];
 
     if (item != nil)
         [_delegate dockBar:self clickedItem:item];

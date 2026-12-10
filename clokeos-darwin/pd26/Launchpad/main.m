@@ -22,7 +22,7 @@
 // ClokeOS NT-Modus: mit --start ist Launchpad das Startmenü wie in Windows 11 (über der Taskleiste, mittig)
 static BOOL startMode;
 #define SM_W 640
-#define SM_H 660
+#define SM_H 700
 #define SM_COLS 6
 #define SM_TASKBAR 52
 
@@ -367,12 +367,12 @@ static NSArray *recentFiles(NSUInteger max)
     CGFloat w = NSWidth([self bounds]);
     if ([self listMode]) {
         for (NSUInteger i = 0; i < [items count]; i++)
-            ((LPApp *)items[i]).frame = NSMakeRect(32, 116 + i * 40 - _scroll, w - 64, 38);
+            ((LPApp *)items[i]).frame = NSMakeRect(32, 116 + i * 48 - _scroll, w - 64, 46);
         return;
     }
     CGFloat cw = (w - 64) / SM_COLS;
     for (NSUInteger i = 0; i < [items count]; i++)
-        ((LPApp *)items[i]).frame = NSMakeRect(32 + (i % SM_COLS) * cw, 112 + (i / SM_COLS) * 84, cw, 80);
+        ((LPApp *)items[i]).frame = NSMakeRect(32 + (i % SM_COLS) * cw, 112 + (i / SM_COLS) * 100, cw, 96);
 }
 
 - (void)drawRect:(NSRect)dirty
@@ -429,7 +429,7 @@ static NSArray *recentFiles(NSUInteger max)
 
     [self layoutItems];
     NSArray *items = [self listed];
-    CGFloat listBottom = list ? NSMinY([self footer]) - 8 : 112 + [self pinnedRows] * 84;
+    CGFloat listBottom = list ? NSMinY([self footer]) - 8 : 112 + [self pinnedRows] * 100;
     [NSGraphicsContext saveGraphicsState];
     NSRectClip(NSMakeRect(0, 108, NSWidth(b), listBottom - 108));
     for (NSUInteger i = 0; i < [items count]; i++) {
@@ -442,13 +442,13 @@ static NSArray *recentFiles(NSUInteger max)
         @try {
             if (!a.icon) a.icon = appIcon(a.path);
             if (list) {
-                [a.icon drawInRect:NSMakeRect(NSMinX(a.frame) + 14, NSMidY(a.frame) - 12, 24, 24) fromRect:NSZeroRect
+                [a.icon drawInRect:NSMakeRect(NSMinX(a.frame) + 12, NSMidY(a.frame) - 16, 32, 32) fromRect:NSZeroRect
                          operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
-                [a.name drawInRect:NSMakeRect(NSMinX(a.frame) + 50, NSMidY(a.frame) - 8, NSWidth(a.frame) - 60, 18) withAttributes:row];
+                [a.name drawInRect:NSMakeRect(NSMinX(a.frame) + 56, NSMidY(a.frame) - 8, NSWidth(a.frame) - 60, 18) withAttributes:row];
             } else {
-                [a.icon drawInRect:NSMakeRect(NSMidX(a.frame) - 18, NSMinY(a.frame) + 10, 36, 36) fromRect:NSZeroRect
+                [a.icon drawInRect:NSMakeRect(NSMidX(a.frame) - 24, NSMinY(a.frame) + 10, 48, 48) fromRect:NSZeroRect
                          operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
-                [a.name drawInRect:NSMakeRect(NSMinX(a.frame) + 4, NSMinY(a.frame) + 54, NSWidth(a.frame) - 8, 16) withAttributes:name];
+                [a.name drawInRect:NSMakeRect(NSMinX(a.frame) + 4, NSMinY(a.frame) + 66, NSWidth(a.frame) - 8, 16) withAttributes:name];
             }
         } @catch (NSException *ex) {
             NSLog(@"Startmenü: %@: %@", a.path, ex);
@@ -461,7 +461,7 @@ static NSArray *recentFiles(NSUInteger max)
 
     // Empfohlen: zuletzt geänderte Dateien in zwei Spalten
     if (!list) {
-        CGFloat y = 112 + [self pinnedRows] * 84 + 14;
+        CGFloat y = 112 + [self pinnedRows] * 100 + 14;
         [NSLocalizedString(@"Recommended", @"") drawAtPoint:NSMakePoint(48, y) withAttributes:head];
         y += 30;
         CGFloat cw = (NSWidth(b) - 64) / 2;
@@ -475,7 +475,7 @@ static NSArray *recentFiles(NSUInteger max)
                 [[NSBezierPath bezierPathWithRoundedRect:cell xRadius:5 yRadius:5] fill];
             }
             NSImage *ic = [[NSImage alloc] initWithContentsOfFile:@"/System/Library/CoreServices/Dock.app/Contents/Resources/texteditor.png"];
-            [ic drawInRect:NSMakeRect(NSMinX(cell) + 12, NSMinY(cell) + 9, 28, 28) fromRect:NSZeroRect
+            [ic drawInRect:NSMakeRect(NSMinX(cell) + 10, NSMinY(cell) + 6, 34, 34) fromRect:NSZeroRect
                  operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
             [[r[@"path"] lastPathComponent] drawInRect:NSMakeRect(NSMinX(cell) + 50, NSMinY(cell) + 7, NSWidth(cell) - 58, 17) withAttributes:row];
             NSDateFormatter *df = [[NSDateFormatter alloc] init];
@@ -531,12 +531,12 @@ static NSArray *recentFiles(NSUInteger max)
 {
     if (NSPointInRect(p, [self powerRect])) return 2000;
     NSArray *items = [self listed];
-    CGFloat listBottom = [self listMode] ? NSMinY([self footer]) - 8 : 112 + [self pinnedRows] * 84;
+    CGFloat listBottom = [self listMode] ? NSMinY([self footer]) - 8 : 112 + [self pinnedRows] * 100;
     if (p.y >= 108 && p.y < listBottom)
         for (NSUInteger i = 0; i < [items count]; i++)
             if (NSPointInRect(p, ((LPApp *)items[i]).frame)) return (NSInteger)i;
     if (![self listMode]) {
-        CGFloat y = 112 + [self pinnedRows] * 84 + 44, cw = (NSWidth([self bounds]) - 64) / 2;
+        CGFloat y = 112 + [self pinnedRows] * 100 + 44, cw = (NSWidth([self bounds]) - 64) / 2;
         for (NSUInteger i = 0; i < [_recent count]; i++)
             if (NSPointInRect(p, NSMakeRect(32 + (i % 2) * cw, y + (i / 2) * 50, cw - 8, 46))) return 1000 + (NSInteger)i;
     }
@@ -552,7 +552,7 @@ static NSArray *recentFiles(NSUInteger max)
 - (void)scrollWheel:(NSEvent *)e
 {
     if (![self listMode]) return;
-    CGFloat max = MAX(0, [[self listed] count] * 40.0 - (NSMinY([self footer]) - 8 - 116));
+    CGFloat max = MAX(0, [[self listed] count] * 48.0 - (NSMinY([self footer]) - 8 - 116));
     _scroll = MIN(max, MAX(0, _scroll - [e scrollingDeltaY] * ([e hasPreciseScrollingDeltas] ? 1 : 12)));
     [self setNeedsDisplay:YES];
 }

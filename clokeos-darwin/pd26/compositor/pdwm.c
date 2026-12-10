@@ -239,6 +239,13 @@ publish_focus(void *data)
 		geometry_token = -1;
 	if (pid_token < 0 && notify_register_check("com.clokeos.focus.pid", &pid_token) != NOTIFY_STATUS_OK)
 		pid_token = -1;
+	/* Panels, Startmenü, Suche (ohne Titel) und die eigenen Leisten zählen nicht: die Menüs bleiben am letzten
+	 * richtigen Fenster */
+	if (focused_window && !focused_window->hidden &&
+	    (!focused_window->swc->title || !focused_window->swc->title[0] || no_focus(focused_window))) {
+		wl_event_source_timer_update(focus_timer, 100);
+		return 0;
+	}
 	if (focused_window && !focused_window->hidden) {
 		struct swc_rectangle r;
 		if (swc_window_get_geometry(focused_window->swc, &r)) {

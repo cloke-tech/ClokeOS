@@ -266,6 +266,14 @@ static BOOL ntFrameSource(void)
     // PDs libwayland liefert keine Client-Credentials (pid 0): dann gilt das Programm, dem die Leiste gehört
     if (client == 0 || (pid != 0 && (pid_t)pid != client)) return NSZeroRect;
     CGFloat x = (int16_t)(g >> 48), y = (int16_t)(g >> 32), w = (uint16_t)(g >> 16), h = (uint16_t)g;
+    // ein eigenes Fenster (Kontrollzentrum, Suche, Über-Fenster) hat den Fokus: Stelle halten
+    NSRect screenFrame = [[NSScreen mainScreen] frame];
+    for (NSWindow *win in [NSApp windows]) {
+        NSRect wf = [win frame];
+        if ([win isVisible] && win != _ntWindow && (int)NSMinX(wf) == (int)x && (int)(NSMaxY(screenFrame) - NSMaxY(wf)) == (int)y &&
+            (int)NSWidth(wf) == (int)w)
+            return _lastFrame;
+    }
     // hat doch die eigene Leiste den Fokus (ohne pid nicht zu unterscheiden), wäre das ihre eigene Lage: Stelle halten
     if ([_ntWindow isVisible] && h == NSHeight([_ntWindow frame]) && w == NSWidth([_ntWindow frame]) && x == NSMinX([_ntWindow frame]))
         return _lastFrame;
