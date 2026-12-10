@@ -54,6 +54,10 @@ uint32_t notify_cancel(int token);
     NSWindow *_window;
     MenuBarView *_view;
     NSTimer *_clock;
+    // ClokeOS NT-Modus: Menüleiste am aktiven Fenster statt oben
+    NSWindow *_ntWindow;
+    MenuBarView *_ntView;
+    BOOL _nt;
 }
 @end
 
@@ -70,7 +74,7 @@ uint32_t notify_cancel(int token);
     }
     NSLog(@"MenuBar: screen %@", NSStringFromRect(screen));
     [_window setFrame:NSMakeRect(NSMinX(screen), NSMaxY(screen) - MenuBarHeight, NSWidth(screen), MenuBarHeight) display:YES];
-    [_window orderFront:nil];
+    if (!_nt) [_window orderFront:nil];
     // ClokeOS: keine Unschärfe unter der Leiste, nur der Schleier (wie CloakServer)
 }
 
@@ -133,6 +137,11 @@ static void pushWindowStyle(void)
     // CLOKEOS_CC_OPEN=1 öffnet es gleich nach dem Start (Test in der VM ohne genaue Maus)
     [[NSDistributedNotificationCenter defaultCenter] addObserver:self selector:@selector(toggleControlCenter:)
                                                             name:@"com.clokeos.ControlCenter.toggle" object:nil];
+    [[NSDistributedNotificationCenter defaultCenter] addObserver:self selector:@selector(modeChanged:)
+                                                            name:@"com.clokeos.InterfaceModeChanged" object:nil];
+    [NSTimer scheduledTimerWithTimeInterval:0.2 target:self selector:@selector(followWindow:) userInfo:nil repeats:YES];
+    if (ntModeWanted())
+        [self modeChanged:nil];
     if (getenv("CLOKEOS_CC_OPEN"))
         [self performSelector:@selector(toggleControlCenter:) withObject:nil afterDelay:2];
 }
@@ -165,6 +174,74 @@ static void pushWindowStyle(void)
 - (void)showActive
 {
     [_view setMenuData:_active ? [_menus objectForKey:_active] : nil];
+    [_ntView setMenuData:_active ? [_menus objectForKey:_active] : nil];
+    [self followWindow:nil];
+}
+
+// NT-Modus aus den globalen Einstellungen: ClokeInterfaceMode = "NT"
+static BOOL ntModeWanted(void)
+{
+    CFPreferencesAppSynchronize(kCFPreferencesAnyApplication);
+    CFPropertyListRef v = CFPreferencesCopyAppValue(CFSTR("ClokeInterfaceMode"), kCFPreferencesAnyApplication);
+    BOOL nt = v && CFGetTypeID(v) == CFStringGetTypeID() && CFStringCompare(v, CFSTR("NT"), kCFCompareCaseInsensitive) == kCFCompareEqualTo;
+    if (v) CFRelease(v);
+    return nt || getenv("CLOKEOS_NT") != NULL;
+}
+
+- (void)modeChanged:(id)unused
+{
+    _nt = ntModeWanted() && ntFrameSource();
+    if (ntModeWanted() && !ntFrameSource())
+        NSLog(@"MenuBar: NT-Modus gewünscht, aber der Compositor meldet keine Fensterpositionen: Leiste bleibt oben");
+    NSLog(@"MenuBar: %@", _nt ? @"NT-Modus, Menüs am Fenster" : @"Leiste oben");
+    if (_nt) {
+        [_window orderOut:nil];
+        if (!_ntWindow) {
+            _ntWindow = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 28) styleMask:NSBorderlessWindowMask
+                                                      backing:NSBackingStoreBuffered defer:NO];
+            [_ntWindow setLevel:NSFloatingWindowLevel];
+            [_ntWindow setOpaque:NO];
+            [_ntWindow setBackgroundColor:[NSColor clearColor]];
+            _ntView = [[MenuBarView alloc] initWithFrame:NSMakeRect(0, 0, 400, 28)];
+            [_ntView setNTStrip:YES];
+            [_ntView setDelegate:self];
+            [_ntView setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
+            [_ntWindow setContentView:_ntView];
+        }
+        [_ntView setMenuData:_active ? [_menus objectForKey:_active] : nil];
+        [self followWindow:nil];
+    } else {
+        [_ntWindow orderOut:nil];
+        [self placeBar:nil];
+    }
+}
+
+// der Rahmen des aktiven Fensters. Nicht beim Programm über Distributed Objects erfragen: -windowWithWindowNumber:
+// und -frame über DO warfen im Programm eine nicht abgefangene NSException (Fundus und Terminal stürzten ab).
+// Die Position kennt nur der Compositor (neuswc); bis er sie meldet, gibt es keine Quelle und der NT-Modus behält
+// die Leiste oben.
+- (NSRect)activeWindowFrame
+{
+    return NSZeroRect;
+}
+
+static BOOL ntFrameSource(void)
+{
+    return NO;
+}
+
+// die Leiste sitzt direkt über dem Fenster und folgt ihm (alle 0,2 s), ohne Programmmenüs bleibt sie weg
+- (void)followWindow:(NSTimer *)t
+{
+    if (!_nt) return;
+    NSRect f = [self activeWindowFrame];
+    NSUInteger items = [[[_menus objectForKey:_active] objectForKey:@"items"] count];
+    if (NSIsEmptyRect(f) || items < 2) { [_ntWindow orderOut:nil]; return; }
+    NSRect want = NSMakeRect(NSMinX(f), NSMaxY(f), NSWidth(f), 28);
+    if (!NSEqualRects([_ntWindow frame], want) || ![_ntWindow isVisible]) {
+        [_ntWindow setFrame:want display:YES];
+        [_ntWindow orderFront:nil];
+    }
 }
 
 // distributed objects calls arrive on the connection's queue, the bar draws on the main thread,
@@ -203,7 +280,12 @@ static void pushWindowStyle(void)
     }
     // a click in another app's window ends any open menu, as on macOS
     [NSMenu _pdCancelTracking];
-    if (clientName == nil || [_active isEqualToString:clientName])
+    if (clientName != nil && [_active isEqualToString:clientName]) {
+        _activeWindow = windowId;   // ClokeOS: anderes Fenster desselben Programms (NT-Modus folgt ihm)
+        [self followWindow:nil];
+        return;
+    }
+    if (clientName == nil)
         return;
     _active = [clientName copy];
     _activeWindow = windowId;

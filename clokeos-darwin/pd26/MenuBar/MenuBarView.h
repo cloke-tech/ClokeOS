@@ -27,10 +27,12 @@
     NSTextField *_lookoutField;
     NSMutableArray *_lookoutResults;
     NSInteger _lookoutSelection;
+    BOOL _ntStrip;   // ClokeOS NT-Modus: nur die Menüs des Programms, als Leiste am Fenster wie unter Windows 11
 }
 
 - (void)setDelegate:(id<MenuBarViewDelegate>)delegate;
 - (void)setMenuData:(NSDictionary *)menuData;
 - (void)tick:(NSTimer *)timer;
+- (void)setNTStrip:(BOOL)on;
 
 @end

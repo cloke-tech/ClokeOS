@@ -633,9 +633,56 @@ static NSAppearance *backdropAppearance(void)
 
 - (void)drawRect:(NSRect)dirty
 {
+    if (_ntStrip) { [self drawNTStrip]; return; }
     NSAppearance *a = backdropAppearance();
     if (a) [a performAsCurrentDrawingAppearance:^{ [self drawBar:dirty]; }];
     else [self drawBar:dirty];
+}
+
+- (void)setNTStrip:(BOOL)on
+{
+    _ntStrip = on;
+    [self setNeedsDisplay:YES];
+}
+
+// NT-Modus: Fensterfarbe wie Windows 11 (Mica hell f3f3f3, dunkel 202020), oben runde Ecken, unten eine feine Linie;
+// das Programmmenü (Index 0) entfällt wie unter Windows, die übrigen Menüs stehen normal gesetzt ab dem linken Rand
+- (void)drawNTStrip
+{
+    NSRect b = [self bounds];
+    BOOL dark = darkNow();
+    [[NSColor clearColor] setFill];
+    NSRectFill(b);
+    NSBezierPath *p = [NSBezierPath bezierPath];
+    CGFloat r = 8;
+    [p moveToPoint:NSMakePoint(NSMinX(b), NSMinY(b))];
+    [p lineToPoint:NSMakePoint(NSMaxX(b), NSMinY(b))];
+    [p lineToPoint:NSMakePoint(NSMaxX(b), NSMaxY(b) - r)];
+    [p appendBezierPathWithArcWithCenter:NSMakePoint(NSMaxX(b) - r, NSMaxY(b) - r) radius:r startAngle:0 endAngle:90];
+    [p lineToPoint:NSMakePoint(NSMinX(b) + r, NSMaxY(b))];
+    [p appendBezierPathWithArcWithCenter:NSMakePoint(NSMinX(b) + r, NSMaxY(b) - r) radius:r startAngle:90 endAngle:180];
+    [p closePath];
+    [(dark ? lookoutRGB(0x20, 0x20, 0x20, 1) : lookoutRGB(0xf3, 0xf3, 0xf3, 1)) setFill];
+    [p fill];
+    [(dark ? lookoutRGB(255, 255, 255, .08) : lookoutRGB(0, 0, 0, .08)) setFill];
+    NSRectFillUsingOperation(NSMakeRect(0, 0, NSWidth(b), 1), NSCompositeSourceOver);
+
+    [_titleRects removeAllObjects];
+    NSUInteger count = [[self topItems] count];
+    CGFloat x = 6;
+    for (NSUInteger i = 0; i < count; i++) {
+        if (i == 0) { [_titleRects addObject:[NSValue valueWithRect:NSZeroRect]]; continue; }
+        NSString *title = [self titleAtIndex:i];
+        CGFloat w = [self widthOfText:title bold:NO] + 2 * ItemPad;
+        NSRect rect = NSMakeRect(x, 0, w, NSHeight(b));
+        if (_open == (NSInteger)i) {
+            [(dark ? lookoutRGB(255, 255, 255, .08) : lookoutRGB(0, 0, 0, .06)) setFill];
+            [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(rect, 1, 3) xRadius:4 yRadius:4] fill];
+        }
+        [self drawText:title bold:NO atX:x + ItemPad];
+        [_titleRects addObject:[NSValue valueWithRect:rect]];
+        x += w;
+    }
 }
 
 - (void)backdropChanged:(NSNotification *)n
@@ -1097,6 +1144,7 @@ static NSAppearance *backdropAppearance(void)
     NSMenu *menu;
     CGFloat left;
 
+    if (_ntStrip) goto titles;   // NT-Modus: nur Menütitel
     // ClokeOS: links neben der Uhr das Kontrollzentrum, daneben die Suche
     CGFloat slot = IconSize + 2 * ItemPad;
     CGFloat ccX = NSWidth([self bounds]) - ItemPad - [self widthOfText:[self clockText] bold:NO] - slot;
@@ -1122,7 +1170,8 @@ static NSAppearance *backdropAppearance(void)
         return;
     }
 
-    if (p.x < IconSize + 2 * 6 + 4) {
+titles:
+    if (!_ntStrip && p.x < IconSize + 2 * 6 + 4) {
         open = BeakIndex;
     } else {
         for (NSUInteger i = 0; i < [_titleRects count]; i++) {
