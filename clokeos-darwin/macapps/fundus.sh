@@ -11,7 +11,9 @@ need clang swift python3
 stage="$1"
 F="$HERE/macapps/fundus"
 tmp="$WORK/tmp/fundus"; rm -rf "$tmp"; mkdir -p "$tmp"
-CC=(clang -arch x86_64 -arch arm64 -mmacosx-version-min=11.0 -O2 -Wall -Wno-deprecated-declarations
+# x86_64 mit Mindestsystem 10.15: ab 11 setzt clang für leere @{} / @[] Verweise auf ___NSDictionary0__struct und
+# ___NSArray0__struct, die PureDarwins CoreFoundation (26.5) nicht hat. arm64 gibt es erst ab 11.
+CC=(clang -arch x86_64 -arch arm64 -Xarch_x86_64 -mmacosx-version-min=10.15 -Xarch_arm64 -mmacosx-version-min=11.0 -O2 -Wall -Wno-deprecated-declarations
     -ffile-prefix-map="$HERE/"=)
 
 # FundusKit.framework
