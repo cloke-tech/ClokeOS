@@ -246,10 +246,22 @@ def icon_disks():
     return svg(d, b)
 
 
+def icon_launchpad():
+    d, b = base('#5b5866', '#2b2833', dark=True)
+    cols = ('#ff6b8b', '#ffb340', '#ffd84d', '#4cd18b', '#4cc3ff', '#2a6bff', '#7c5cff', '#c06bff', '#ff8fd0')
+    for i, c in enumerate(cols):
+        x, y = 250 + (i % 3) * 186, 250 + (i // 3) * 186
+        gid = 'tile%d' % i
+        d += grad(gid, [(0, c, 1), (1, c, .78)])
+        tile = rr_d(x, y, 152, 152, 40)
+        b += glass(tile, gid)
+    return svg(d, b)
+
+
 ICONS = {
     'files': icon_files, 'web': icon_web, 'calculator': icon_calculator, 'maps': icon_maps, 'settings': icon_settings,
     'terminal': icon_terminal, 'texteditor': icon_texteditor, 'activity': icon_activity, 'logs': icon_logs,
-    'imageviewer': icon_imageviewer, 'screenshot': icon_screenshot, 'disks': icon_disks,
+    'imageviewer': icon_imageviewer, 'screenshot': icon_screenshot, 'disks': icon_disks, 'launchpad': icon_launchpad,
 }
 
 if __name__ == '__main__':

@@ -236,6 +236,13 @@ void FKHideTitlebar(NSWindow *w) {
 	[w setStyleMask:[w styleMask] | NSWindowStyleMaskFullSizeContentView];
 	if ([w respondsToSelector:@selector(setTitlebarAppearsTransparent:)]) [w setTitlebarAppearsTransparent:YES];
 	if ([w respondsToSelector:@selector(setTitleVisibility:)]) [w setTitleVisibility:NSWindowTitleHidden];
+	// PureDarwins AppKit (26.5) legt die Ebene mit den Ampelknöpfen über den Inhalt nur an, wenn eine Ansicht in den Fensterrahmen
+	// kommt, nicht beim Umschalten auf FullSizeContentView: den Inhalt einmal austauschen. Anderswo ohne Wirkung.
+	NSView *content = [w contentView];
+	if (content) {
+		[w setContentView:[[NSView alloc] initWithFrame:[content frame]]];
+		[w setContentView:content];
+	}
 }
 
 // ------------------------------------------------------------------------------------------------ Eintrag

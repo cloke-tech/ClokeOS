@@ -16,7 +16,7 @@
 - (void)menuBarView:(MenuBarView *)view pickedPath:(NSArray *)path;
 @end
 
-@interface MenuBarView : NSView {
+@interface MenuBarView : NSView <NSTextFieldDelegate> {
     id<MenuBarViewDelegate> _delegate;
     NSDictionary *_menuData;
     NSMutableArray *_titleRects;

@@ -386,6 +386,7 @@ static void ckDrawGlass(NSRect bar, CGFloat r, BOOL dark, NSColor *tint)
     NSArray *spec = @[
         // ClokeOS: Fundus statt PureDarwins Finder.app
         @[ @"Fundus", @"files", @"/System/Library/CoreServices/Fundus.app" ],
+        @[ @"Launchpad", @"launchpad", @"/System/Applications/Launchpad.app" ],
         @[ NSLocalizedString(@"Web", @""), @"web", @"/Applications/Web.app" ],
         @[ NSLocalizedString(@"Calculator", @""), @"calculator", @"/Applications/Calculator.app" ],
         @[ NSLocalizedString(@"Maps", @""), @"maps", @"/Applications/Maps.app" ],

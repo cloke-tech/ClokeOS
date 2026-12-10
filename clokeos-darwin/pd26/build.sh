@@ -39,6 +39,11 @@ r() { swift "$here/MenuBar/art/render.swift" "$here/MenuBar/art/$1.svg" "$mb/$2"
 r logo beak.png 16; r logo beak@2x.png 32; r spot search.png 16; r spot search@2x.png 32; r cc cc.png 16; r cc cc@2x.png 32
 r logo-gradient beak-large.png 192; r spot search-large.png 44
 
+echo "Launchpad"
+lp="$stage/Launchpad.app/Contents"; rm -rf "$stage/Launchpad.app"; mkdir -p "$lp/MacOS" "$lp/Resources"
+cc_mac "$lp/MacOS/Launchpad" "$here/Launchpad/main.m"
+cp "$here/Launchpad/Info.plist" "$lp/"
+
 echo "Symbole"
 rm -rf "$stage/icons"
 python3 "$here/icons/make_icons.py" "$stage/icons/svg" >/dev/null
@@ -61,6 +66,8 @@ echo "Image"
 cp -c "$base" "$out" 2>/dev/null || cp "$base" "$out"
 args=("$stage/bin/Dock=/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock")
 for f in "$stage/icons/png"/*.png; do args+=("$f=/System/Library/CoreServices/Dock.app/Contents/Resources/$(basename "$f")"); done
+cp "$stage/icons/png/launchpad.png" "$lp/Resources/AppIcon.png"
+args+=("$stage/Launchpad.app=/System/Applications/Launchpad.app")
 for f in "$pics"/*.jpg; do args+=("$f=/System/Library/Desktop Pictures/$(basename "$f")"); done
 args+=("$stage/bin/MenuBar=/System/Library/CoreServices/MenuBar.app/Contents/MacOS/MenuBar")
 for f in "$mb"/*.png; do args+=("$f=/System/Library/CoreServices/MenuBar.app/Contents/Resources/$(basename "$f")"); done

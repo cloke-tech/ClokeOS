@@ -44,7 +44,7 @@ uint32_t notify_cancel(int token);
 @end
 
 // the server keeps each client's published menu and shows the one whose window has focus
-@interface MenuBarServer : NSObject <PDMenuServer, MenuBarViewDelegate> {
+@interface MenuBarServer : NSObject <PDMenuServer, MenuBarViewDelegate, NSApplicationDelegate> {
     NSConnection *_connection;
     NSMutableDictionary *_menus;
     NSMutableDictionary *_windows;
