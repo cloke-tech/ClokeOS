@@ -1,0 +1,702 @@
+/*
+ * main.m - Dock: the desktop picture and the dock bar.
+ *
+ * Copyright (c) 2026 The PureDarwin Project
+ * ClokeOS changes (c) 2026 cloke-tech: ClokeOS look (glass, rim, sizes and colours of CloakServer's dock), ARC
+ *
+ * SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+ */
+
+#import <AppKit/AppKit.h>
+#import "PDMenuServer.h"
+#include <sys/sysctl.h>
+#include <dlfcn.h>
+#include <execinfo.h>
+#include <signal.h>
+#include <sys/ucontext.h>
+#include <unistd.h>
+#if __has_include(<notify.h>)
+#include <notify.h>
+#else
+// libSystem exports notify(3) but this sdk does not ship its header
+#define NOTIFY_STATUS_OK 0
+uint32_t notify_post(const char *name);
+uint32_t notify_register_check(const char *name, int *out_token);
+uint32_t notify_set_state(int token, uint64_t state64);
+uint32_t notify_cancel(int token);
+#endif
+
+@interface NSWindow (PDBlur)
+- (void)_setBackgroundBlurInset:(CGFloat)inset radius:(CGFloat)radius;
+@end
+
+static NSString * const DesktopPictures = @"/System/Library/Desktop Pictures";
+
+// fills the screen with the picture, cropped to keep its aspect like macOS's fill mode
+@interface DesktopView : NSView {
+    NSImage *_picture;
+}
+- (void)setPicture:(NSImage *)picture;
+@end
+
+@implementation DesktopView
+
+- (void)setPicture:(NSImage *)picture
+{
+    _picture = picture;
+    [self setNeedsDisplay:YES];
+}
+
+- (void)drawRect:(NSRect)dirty
+{
+    NSRect bounds = [self bounds];
+    NSSize size = [_picture size];
+    CGFloat scale;
+    NSRect from;
+
+    [[NSColor colorWithCalibratedRed:0.85 green:0.47 blue:0.35 alpha:1] setFill];
+    NSRectFill(bounds);
+    if (_picture == nil || size.width <= 0 || size.height <= 0)
+        return;
+
+    scale = MAX(NSWidth(bounds) / size.width, NSHeight(bounds) / size.height);
+    from.size = NSMakeSize(NSWidth(bounds) / scale, NSHeight(bounds) / scale);
+    from.origin = NSMakePoint((size.width - from.size.width) / 2, (size.height - from.size.height) / 2);
+    [_picture drawInRect:bounds fromRect:from operation:NSCompositeCopy fraction:1];
+}
+
+@end
+
+// sizes from the demo's dock: 48px tiles, 6px gaps, 8px side padding, 16px corners
+// the tile size and magnify switch come from Settings and can change while running
+static CGFloat TILE = 50;   // ClokeOS: 50 wie CloakServers Dock
+static BOOL magnify = YES;
+#define GAP 5
+#define PAD_X 8
+#define PAD_TOP 6
+#define PAD_BOTTOM 6
+// ClokeOS: Eckenradius wächst mit den Symbolen wie in CloakServer (ds * .42 + 6)
+#define BAR_R (TILE * 0.42 + 6)
+#define SEP_W 5
+// room around the bar for its shadow, the magnified tile and the blur inset
+#define MARGIN 16
+#define SCREEN_GAP 6
+
+@interface DockItem : NSObject {
+@public
+    NSString *label;
+    NSString *path;
+    NSString *executable;
+    NSImage *icon;
+    BOOL separator;
+    BOOL running;
+    pid_t pid;
+    NSRect frame;
+}
+@end
+
+@implementation DockItem
+@end
+
+// ClokeOS-Thema (Werte aus CloakServer, cloakserver.c LIGHT/DARK): Glas, Lichtkante, Rand, Linien
+static NSColor *ck(CGFloat r, CGFloat g, CGFloat b, CGFloat a) { return [NSColor colorWithCalibratedRed:r / 255 green:g / 255 blue:b / 255 alpha:a]; }
+static NSColor *ckGlass(BOOL dark) { return dark ? ck(78, 74, 96, .46) : ck(248, 247, 252, .45); }
+static NSColor *ckRim(BOOL dark) { return [NSColor colorWithCalibratedWhite:1 alpha:dark ? .34 : .9]; }
+static NSColor *ckRimLow(BOOL dark) { return [NSColor colorWithCalibratedWhite:1 alpha:dark ? .1 : .35]; }
+static NSColor *ckEdge(BOOL dark) { return dark ? ck(0, 0, 0, .5) : ck(30, 20, 60, .14); }
+static NSColor *ckLineStrong(BOOL dark) { return dark ? [NSColor colorWithCalibratedWhite:1 alpha:.2] : ck(40, 25, 70, .22); }
+static NSColor *ckFg(BOOL dark) { return dark ? ck(0xf1, 0xee, 0xf6, 1) : ck(0x1e, 0x1a, 0x27, 1); }
+
+// Glas mit Lichtkante wie CloakServers paint_dock(): Tönung, oben innen eine helle Linie, unten eine schwache, außen ein
+// Verlauf von hell (oben links) über klar zu schwach (unten rechts) und eine feine dunkle Kante. Die Unschärfe dahinter
+// macht der Compositor (_setBackgroundBlurInset:radius:).
+static void ckDrawGlass(NSRect bar, CGFloat r, BOOL dark, NSColor *tint)
+{
+    NSBezierPath *shape = [NSBezierPath bezierPathWithRoundedRect:bar xRadius:r yRadius:r];
+    [tint setFill];
+    [shape fill];
+    [NSGraphicsContext saveGraphicsState];
+    [shape addClip];
+    [ckRim(dark) setFill];
+    NSRectFill(NSMakeRect(NSMinX(bar) + r * .6, NSMaxY(bar) - 1, NSWidth(bar) - 1.2 * r, 1));
+    [ckRimLow(dark) setFill];
+    NSRectFill(NSMakeRect(NSMinX(bar) + r * .6, NSMinY(bar), NSWidth(bar) - 1.2 * r, 1));
+    [NSGraphicsContext restoreGraphicsState];
+    NSGradient *g = [[NSGradient alloc] initWithColorsAndLocations:ckRim(dark), 0.0, [NSColor colorWithCalibratedWhite:1 alpha:0], 0.32,
+                                                                   [NSColor colorWithCalibratedWhite:1 alpha:0], 0.68, ckRimLow(dark), 1.0, nil];
+    NSBezierPath *rimPath = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(bar, .5, .5) xRadius:r - .5 yRadius:r - .5];
+    [rimPath setLineWidth:1];
+    // Verlauf auf die Linie: als Füllung der Kontur innerhalb einer Clip-Fläche
+    [NSGraphicsContext saveGraphicsState];
+    NSBezierPath *ring = [NSBezierPath bezierPathWithRoundedRect:bar xRadius:r yRadius:r];
+    [ring appendBezierPath:[[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(bar, 1, 1) xRadius:r - 1 yRadius:r - 1] bezierPathByReversingPath]];
+    [ring addClip];
+    [g drawInRect:bar angle:-50];
+    [NSGraphicsContext restoreGraphicsState];
+    NSBezierPath *edge = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(bar, .25, .25) xRadius:r yRadius:r];
+    [edge setLineWidth:.5];
+    [ckEdge(dark) setStroke];
+    [edge stroke];
+}
+
+@class DockBarView;
+
+@protocol DockBarDelegate
+- (void)dockBar:(DockBarView *)bar clickedItem:(DockItem *)item;
+- (void)dockBar:(DockBarView *)bar hoverItem:(DockItem *)item;
+@end
+
+@interface DockBarView : NSView {
+    NSArray *_items;
+    DockItem *_hover;
+    __unsafe_unretained id<DockBarDelegate> _delegate;   // der Controller besitzt die Leiste, nicht umgekehrt
+}
+- (instancetype)initWithItems:(NSArray *)items delegate:(id<DockBarDelegate>)delegate;
+- (NSRect)barRect;
+- (void)setHover:(DockItem *)item;
+@end
+
+@implementation DockBarView
+
++ (NSSize)sizeForItems:(NSArray *)items
+{
+    CGFloat w = 2 * PAD_X + 2 + GAP * ((CGFloat)[items count] - 1);
+
+    for (DockItem *item in items)
+        w += item->separator ? SEP_W : TILE;
+    return NSMakeSize(w + 2 * MARGIN, PAD_TOP + TILE + PAD_BOTTOM + 2 + 2 * MARGIN);
+}
+
+- (instancetype)initWithItems:(NSArray *)items delegate:(id<DockBarDelegate>)delegate
+{
+    NSSize size = [DockBarView sizeForItems:items];
+    CGFloat x;
+
+    if ((self = [super initWithFrame:NSMakeRect(0, 0, size.width, size.height)]) == nil)
+        return nil;
+    _items = items;
+    _delegate = delegate;
+    x = MARGIN + 1 + PAD_X;
+    for (DockItem *item in _items) {
+        CGFloat w = item->separator ? SEP_W : TILE;
+
+        item->frame = NSMakeRect(x, MARGIN + 1 + PAD_BOTTOM, w, TILE);
+        x += w + GAP;
+    }
+    return self;
+}
+
+
+- (NSRect)barRect
+{
+    return NSInsetRect([self bounds], MARGIN, MARGIN);
+}
+
+- (BOOL)acceptsFirstMouse:(NSEvent *)event
+{
+    return YES;
+}
+
+- (void)drawRect:(NSRect)dirty
+{
+    NSRect bar = [self barRect];
+    int i;
+
+    // the window is clear outside the bar, NSRectFill copies so this resets every pixel
+    [[NSColor clearColor] setFill];
+    NSRectFill([self bounds]);
+
+    // weicher Schatten unter dem Glas
+    for (i = 0; i < 8; i++) {
+        NSRect r = NSOffsetRect(NSInsetRect(bar, -i - 1, -i - 1), 0, -4);
+
+        [[NSColor colorWithCalibratedWhite:0 alpha:0.014] setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:r xRadius:BAR_R + i yRadius:BAR_R + i] fill];
+    }
+
+    BOOL dark = [[NSAppearance currentDrawingAppearance] _isDark];
+    ckDrawGlass(bar, BAR_R, dark, ckGlass(dark));
+
+    for (DockItem *item in _items) {
+        NSRect r = item->frame;
+
+        if (item->separator) {
+            [ckLineStrong(dark) setFill];
+            NSRectFill(NSMakeRect(floor(NSMidX(r)), NSMinY(item->frame) + 2, 1, TILE - 4));
+            continue;
+        }
+        // ClokeOS: das Symbol unter dem Zeiger hebt sich um 2 Punkte; mit Vergrößerung (Einstellung) wächst es dazu
+        if (item == _hover) {
+            if (magnify) r = NSInsetRect(r, -TILE * 0.06, -TILE * 0.06);
+            r.origin.y += magnify ? 6 : 2;
+        }
+        [item->icon drawInRect:r fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1];
+        if (item->running) {
+            [[ckFg(dark) colorWithAlphaComponent:dark ? .8 : .7] setFill];
+            [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(NSMidX(item->frame) - 2, NSMinY(item->frame) - 5, 4, 4)] fill];
+        }
+    }
+}
+
+- (DockItem *)itemAtPoint:(NSPoint)p
+{
+    for (DockItem *item in _items) {
+        if (!item->separator && p.x >= NSMinX(item->frame) - GAP / 2 && p.x < NSMaxX(item->frame) + GAP / 2 &&
+            NSPointInRect(p, [self barRect]))
+            return item;
+    }
+    return nil;
+}
+
+- (void)setHover:(DockItem *)item
+{
+    if (item == _hover)
+        return;
+    _hover = item;
+    [self setNeedsDisplay:YES];
+    [_delegate dockBar:self hoverItem:item];
+}
+
+- (void)mouseMoved:(NSEvent *)event
+{
+    [self setHover:[self itemAtPoint:[self convertPoint:[event locationInWindow] fromView:nil]]];
+}
+
+- (void)mouseExited:(NSEvent *)event
+{
+    [self setHover:nil];
+}
+
+- (void)mouseDown:(NSEvent *)event
+{
+    DockItem *item = [self itemAtPoint:[self convertPoint:[event locationInWindow] fromView:nil]];
+
+    if (item != nil)
+        [_delegate dockBar:self clickedItem:item];
+}
+
+@end
+
+// the label above a hovered tile, its own small window so the bar stays compact
+@interface DockTipView : NSView {
+    NSString *_text;
+}
+- (void)setText:(NSString *)text;
++ (NSDictionary *)attributes;
+@end
+
+@implementation DockTipView
+
++ (NSDictionary *)attributes
+{
+    NSFont *font = [NSFont fontWithName:@"ClokeSans-Regular" size:12] ?: [NSFont fontWithName:@"Inter-Regular" size:12];
+
+    if (font == nil)
+        font = [NSFont systemFontOfSize:12];
+    return @{ NSFontAttributeName: font, NSForegroundColorAttributeName: [NSColor colorWithName:nil dynamicProvider:^NSColor *(NSAppearance *a) {
+        return ckFg([a _isDark]);
+    }] };
+}
+
+- (void)setText:(NSString *)text
+{
+    _text = [text copy];
+    [self setNeedsDisplay:YES];
+}
+
+- (void)drawRect:(NSRect)dirty
+{
+    NSRect b = NSInsetRect([self bounds], 4, 4);
+    NSSize size = [_text sizeWithAttributes:[DockTipView attributes]];
+
+    [[NSColor clearColor] setFill];
+    NSRectFill([self bounds]);
+    // ClokeOS: Namensschild als Glaskapsel (CloakServers paint_tip), etwas deckender, weil es keine Unschärfe dahinter hat
+    BOOL dark = [[NSAppearance currentDrawingAppearance] _isDark];
+    ckDrawGlass(b, NSHeight(b) / 2, dark, [ckGlass(dark) colorWithAlphaComponent:dark ? .86 : .8]);
+    [_text drawAtPoint:NSMakePoint(floor(NSMidX(b) - size.width / 2), floor(NSMidY(b) - size.height / 2))
+        withAttributes:[DockTipView attributes]];
+}
+
+@end
+
+@interface DockController : NSObject <DockBarDelegate, NSApplicationDelegate> {
+    NSWindow *_desktop;
+    DesktopView *_view;
+    NSWindow *_dock;
+    DockBarView *_bar;
+    NSWindow *_tip;
+    DockTipView *_tipView;
+    NSArray *_items;
+    NSString *_picture;
+    BOOL _pictureDark;   // beim Bild "ClokeOS": für welches Erscheinungsbild es geladen ist
+}
+- (void)reopenProcess:(pid_t)pid;
+@end
+
+@implementation DockController
+
+// read fresh each time, Settings writes these from its own process
+- (id)pref:(NSString *)key
+{
+    CFPreferencesAppSynchronize(CFSTR("org.puredarwin.Dock"));
+    return CFBridgingRelease(CFPreferencesCopyAppValue((__bridge CFStringRef)key, CFSTR("org.puredarwin.Dock")));
+}
+
+// DesktopPicture is a name in Desktop Pictures or a full path, Sunset when unset
+- (NSImage *)chosenPicture
+{
+    NSString *name = [self pref:@"DesktopPicture"];
+    NSString *path;
+    NSImage *image;
+
+    // ClokeOS: Standard ist "ClokeOS", das helle oder dunkle ClokeOS-Bild je nach Erscheinungsbild (wie CloakServer)
+    if ([name length] == 0)
+        name = @"ClokeOS";
+    if ([name isEqualToString:@"ClokeOS"]) {
+        _pictureDark = [[NSApp effectiveAppearance] _isDark];
+        name = _pictureDark ? @"ClokeOS Dark" : @"ClokeOS Light";
+    }
+    path = [name isAbsolutePath] ? name : [[DesktopPictures stringByAppendingPathComponent:name] stringByAppendingPathExtension:@"jpg"];
+    image = [[NSImage alloc] initWithContentsOfFile:path];
+    if (image == nil)
+        NSLog(@"Dock: no desktop picture at %@", path);
+    return image;
+}
+
+// covers the screen, retried until the compositor has reported its size
+- (void)placeDesktop:(NSTimer *)timer
+{
+    NSRect screen = [[NSScreen mainScreen] frame];
+
+    if (NSWidth(screen) < 100) {
+        [NSTimer scheduledTimerWithTimeInterval:0.25 target:self selector:@selector(placeDesktop:) userInfo:nil repeats:NO];
+        return;
+    }
+    // a tip left from before a resolution change would float at its old place
+    [_tip orderOut:nil];
+    [_desktop setFrame:screen display:YES];
+    [_desktop orderFront:nil];
+    [self placeDock];
+}
+
+// label, icon and bundle of each tile, nil marks the separator before the trash
+- (NSArray *)makeItems
+{
+    NSArray *spec = @[
+        @[ NSLocalizedString(@"Files", @""), @"files", @"/System/Library/CoreServices/Finder.app" ],
+        @[ NSLocalizedString(@"Web", @""), @"web", @"/Applications/Web.app" ],
+        @[ NSLocalizedString(@"Calculator", @""), @"calculator", @"/Applications/Calculator.app" ],
+        @[ NSLocalizedString(@"Maps", @""), @"maps", @"/Applications/Maps.app" ],
+        @[ NSLocalizedString(@"Settings", @""), @"settings", @"/Applications/Settings.app" ],
+        @[ NSLocalizedString(@"Terminal", @""), @"terminal", @"/Applications/Utilities/Terminal.app" ],
+        @[ NSLocalizedString(@"Text Editor", @""), @"texteditor", @"/Applications/Text Editor.app" ],
+        @[ NSLocalizedString(@"Activity", @""), @"activity", @"/Applications/Utilities/Activity.app" ],
+        @[ NSLocalizedString(@"Logs", @""), @"logs", @"/Applications/Utilities/Logs.app" ],
+        @[ NSLocalizedString(@"Image Viewer", @""), @"imageviewer", @"/Applications/Image Viewer.app" ],
+        @[ NSLocalizedString(@"Screenshot", @""), @"screenshot", @"/Applications/Utilities/Screenshot.app" ],
+        @[ NSLocalizedString(@"Disks", @""), @"disks", @"/Applications/Utilities/Disks.app" ],
+        [NSNull null],
+        @[ NSLocalizedString(@"Trash", @""), @"trash", @"" ],
+    ];
+    NSMutableArray *items = [NSMutableArray array];
+
+    for (id entry in spec) {
+        DockItem *item = [[DockItem alloc] init];
+
+        if (entry == [NSNull null]) {
+            item->separator = YES;
+        } else {
+            NSString *png = [[NSBundle mainBundle] pathForResource:entry[1] ofType:@"png"];
+
+            item->label = entry[0];
+            item->path = entry[2];
+            item->icon = [[NSImage alloc] initWithContentsOfFile:png];
+            if ([item->path length] > 0)
+                item->executable = [[[NSBundle bundleWithPath:item->path] executablePath] lastPathComponent];
+        }
+        [items addObject:item];
+    }
+    return items;
+}
+
+// centred 6px above the bottom edge, the margin hangs below the screen
+- (void)placeDock
+{
+    NSRect screen = [[NSScreen mainScreen] frame];
+    NSRect frame = [_dock frame];
+
+    frame.origin.x = floor(NSMidX(screen) - NSWidth(frame) / 2);
+    frame.origin.y = NSMinY(screen) + SCREEN_GAP - MARGIN;
+    [_dock setFrame:frame display:YES];
+    [_dock orderFront:nil];
+}
+
+// the bar window is rebuilt whole when its tile size changes
+- (void)makeBar
+{
+    NSSize size;
+
+    if (_dock != nil) {
+        [_dock orderOut:nil];
+    }
+    _items = [self makeItems];
+    _bar = [[DockBarView alloc] initWithItems:_items delegate:self];
+    size = [_bar frame].size;
+    _dock = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, size.width, size.height)
+                                        styleMask:NSBorderlessWindowMask
+                                          backing:NSBackingStoreBuffered
+                                            defer:NO];
+    [_dock setLevel:NSDockWindowLevel];
+    [_dock setOpaque:NO];
+    [_dock setBackgroundColor:[NSColor clearColor]];
+    [_dock setAcceptsMouseMovedEvents:YES];
+    [_dock setContentView:_bar];
+    [_dock _setBackgroundBlurInset:MARGIN radius:BAR_R];
+    [_bar addTrackingRect:[_bar bounds] owner:_bar userData:NULL assumeInside:NO];
+}
+
+- (void)checkPrefs
+{
+    NSString *picture = [self pref:@"DesktopPicture"] ?: @"ClokeOS";
+    id size = [self pref:@"TileSize"], mag = [self pref:@"Magnify"];
+    CGFloat tile = size != nil ? MIN(MAX([size doubleValue], 32), 72) : 50;
+    BOOL themed = [picture isEqualToString:@"ClokeOS"];
+
+    // ClokeOS: ohne Vergrößerung wie CloakServer (das Symbol hebt sich nur), einschaltbar in den Einstellungen
+    magnify = mag != nil ? [mag boolValue] : NO;
+    if (![picture isEqualToString:_picture] || (themed && _pictureDark != [[NSApp effectiveAppearance] _isDark])) {
+        _picture = [picture copy];
+        [_view setPicture:[self chosenPicture]];
+    }
+    if (tile != TILE) {
+        TILE = tile;
+        [_tip orderOut:nil];
+        [self makeBar];
+        [self updateRunning:nil];
+        [self placeDock];
+    }
+}
+
+- (void)makeDock
+{
+    TILE = [self pref:@"TileSize"] != nil ? MIN(MAX([[self pref:@"TileSize"] doubleValue], 32), 72) : 50;
+    [self makeBar];
+
+    _tipView = [[DockTipView alloc] initWithFrame:NSMakeRect(0, 0, 100, 30)];
+    _tip = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 100, 30)
+                                       styleMask:NSBorderlessWindowMask
+                                         backing:NSBackingStoreBuffered
+                                           defer:NO];
+    [_tip setLevel:NSPopUpMenuWindowLevel];
+    [_tip setOpaque:NO];
+    [_tip setBackgroundColor:[NSColor clearColor]];
+    [_tip setIgnoresMouseEvents:YES];
+    [_tip setContentView:_tipView];
+
+    [self updateRunning:nil];
+    [NSTimer scheduledTimerWithTimeInterval:1 target:self selector:@selector(updateRunning:) userInfo:nil repeats:YES];
+}
+
+// a tile shows its dot while a process with the bundle's executable name is alive
+- (void)updateRunning:(NSTimer *)timer
+{
+    int mib[3] = { CTL_KERN, KERN_PROC, KERN_PROC_ALL };
+    struct kinfo_proc *procs = NULL;
+
+    if (timer != nil)
+        [self checkPrefs];
+    size_t len = 0;
+    NSMutableDictionary *names = [NSMutableDictionary dictionary];
+    BOOL changed = NO;
+
+    if (sysctl(mib, 3, NULL, &len, NULL, 0) == 0 && (procs = malloc(len + 16 * sizeof(*procs))) != NULL) {
+        len += 16 * sizeof(*procs);
+        if (sysctl(mib, 3, procs, &len, NULL, 0) == 0) {
+            for (size_t i = 0; i < len / sizeof(*procs); i++) {
+                // an exited app that nobody has reaped yet is not running
+                if (procs[i].kp_proc.p_stat == SZOMB)
+                    continue;
+                [names setObject:[NSNumber numberWithInt:procs[i].kp_proc.p_pid] forKey:[NSString stringWithUTF8String:procs[i].kp_proc.p_comm]];
+            }
+        }
+        free(procs);
+    }
+    for (DockItem *item in _items) {
+        // p_comm keeps only the first MAXCOMLEN characters
+        NSString *comm = [item->executable length] > MAXCOMLEN ? [item->executable substringToIndex:MAXCOMLEN] : item->executable;
+        NSNumber *pid = comm != nil ? [names objectForKey:comm] : nil;
+        BOOL running = pid != nil;
+
+        item->pid = [pid intValue];
+        if (running != item->running) {
+            item->running = running;
+            changed = YES;
+        }
+    }
+    if (changed)
+        [_bar setNeedsDisplay:YES];
+}
+
+- (void)dockBar:(DockBarView *)bar clickedItem:(DockItem *)item
+{
+    if ([item->path length] == 0 || item->executable == nil) {
+        NSLog(@"Dock: %@ is not installed", item->label);
+        return;
+    }
+    // a running app is asked to reopen, like macOS's reopen event, it activates and opens a window if it has none
+    if (item->running) {
+        if (item->pid > 0)
+            [self reopenProcess:item->pid];
+        return;
+    }
+    if (![[NSWorkspace sharedWorkspace] launchApplication:item->path]) {
+        NSLog(@"Dock: could not launch %@ at %@", item->label, item->path);
+        return;
+    }
+    item->running = YES;
+    [_bar setNeedsDisplay:YES];
+}
+
+- (void)reopenProcess:(pid_t)pid
+{
+    int token;
+
+    if (notify_register_check("org.puredarwin.appkit.reopen", &token) != NOTIFY_STATUS_OK)
+        return;
+    notify_set_state(token, (uint64_t)pid);
+    notify_post("org.puredarwin.appkit.reopen");
+    notify_cancel(token);
+}
+
+- (void)dockBar:(DockBarView *)bar hoverItem:(DockItem *)item
+{
+    NSSize size;
+    NSRect frame;
+    NSPoint tile;
+
+    if (item == nil) {
+        [_tip orderOut:nil];
+        return;
+    }
+    size = [item->label sizeWithAttributes:[DockTipView attributes]];
+    tile = [_dock convertBaseToScreen:NSMakePoint(NSMidX(item->frame), NSMinY(item->frame))];
+    // the demo's tip sits 62px above the tile's bottom, 9px side and 3px vertical padding
+    frame.size = NSMakeSize(ceil(size.width) + 18 + 8, ceil(size.height) + 6 + 8);
+    frame.origin = NSMakePoint(floor(tile.x - frame.size.width / 2), tile.y + 62 - 4);
+    [_tipView setText:item->label];
+    [_tip setFrame:frame display:YES];
+    [_tipView setFrame:NSMakeRect(0, 0, frame.size.width, frame.size.height)];
+    [_tip orderFront:nil];
+    [_tip display];
+}
+
+- (void)applicationDidFinishLaunching:(NSNotification *)note
+{
+    NSRect frame = NSMakeRect(0, 0, 1024, 768);
+
+    // a display mode change moves the screen edges
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(placeDesktop:)
+                                                 name:NSApplicationDidChangeScreenParametersNotification object:nil];
+
+    _desktop = [[NSWindow alloc] initWithContentRect:frame
+                                           styleMask:NSBorderlessWindowMask
+                                             backing:NSBackingStoreBuffered
+                                               defer:NO];
+    [_desktop setLevel:NSDesktopWindowLevel];
+    _view = [[DesktopView alloc] initWithFrame:frame];
+    [_view setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
+    [_view setPicture:[self chosenPicture]];
+    [_desktop setContentView:_view];
+    [self makeDock];
+    [self placeDesktop:nil];
+}
+
+@end
+
+// a crash prints where it happened, the kernel alone only reports the signal
+static void crashed(int sig, siginfo_t *info, void *context)
+{
+    void *frames[48];
+    int count = backtrace(frames, 48);
+
+    ucontext_t *uc = context;
+    // glibc keeps the registers in an array, Darwin in the thread state
+#if defined(__linux__)
+    void *pc = (void *)uc->uc_mcontext.gregs[REG_RIP];
+#elif defined(__x86_64__)
+    void *pc = (void *)uc->uc_mcontext->__ss.__rip;
+#else
+    // arm64 names them pc and fp
+    void *pc = (void *)uc->uc_mcontext->__ss.__pc;
+#endif
+    Dl_info at;
+
+    fprintf(stderr, "Dock: signal %d at %p\n", sig, info->si_addr);
+    // the faulting instruction first, the backtrace below may not survive a corrupted stack
+    if (dladdr(pc, &at) && at.dli_sname != NULL)
+        fprintf(stderr, "  pc %s + %ld (%s)\n", at.dli_sname, (long)((char *)pc - (char *)at.dli_saddr), at.dli_fname);
+    else
+        fprintf(stderr, "  pc %p\n", pc);
+    // callers from the saved frame pointers
+#if defined(__linux__)
+    void **fp = (void **)uc->uc_mcontext.gregs[REG_RBP];
+#elif defined(__x86_64__)
+    void **fp = (void **)uc->uc_mcontext->__ss.__rbp;
+#else
+    void **fp = (void **)uc->uc_mcontext->__ss.__fp;
+#endif
+
+    for (int i = 0; i < 16 && fp != NULL && ((uintptr_t)fp & 7) == 0; i++) {
+        void *ret = fp[1];
+
+        if (dladdr(ret, &at) && at.dli_sname != NULL)
+            fprintf(stderr, "  fp%-2d %s + %ld\n", i, at.dli_sname, (long)((char *)ret - (char *)at.dli_saddr));
+        else
+            fprintf(stderr, "  fp%-2d %p\n", i, ret);
+        if ((void **)fp[0] <= fp)
+            break;
+        fp = (void **)fp[0];
+    }
+    fflush(stderr);
+    for (int i = 0; i < count; i++) {
+        Dl_info where;
+
+        if (dladdr(frames[i], &where) && where.dli_sname != NULL)
+            fprintf(stderr, "  %2d %s + %ld (%s)\n", i, where.dli_sname, (long)((char *)frames[i] - (char *)where.dli_saddr),
+                    where.dli_fname ? where.dli_fname : "?");
+        else
+            fprintf(stderr, "  %2d %p\n", i, frames[i]);
+    }
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+int main(int argc, const char *argv[])
+{
+    struct sigaction action = { 0 };
+    // its own stack, so a stack overflow can still be reported
+    stack_t altstack = { .ss_sp = malloc(1 << 16), .ss_size = 1 << 16 };
+
+    sigaltstack(&altstack, NULL);
+    action.sa_sigaction = crashed;
+    action.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    sigaction(SIGSEGV, &action, NULL);
+    sigaction(SIGBUS, &action, NULL);
+    sigaction(SIGABRT, &action, NULL);
+    // CF's HALT and __builtin_trap raise SIGILL, they were the crashes that went unreported
+    sigaction(SIGILL, &action, NULL);
+    sigaction(SIGTRAP, &action, NULL);
+    sigaction(SIGFPE, &action, NULL);
+    // the apps the Dock launches are its children, ignoring SIGCHLD lets the kernel reap them as they quit
+    signal(SIGCHLD, SIG_IGN);
+
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+        // NSApp hält seinen Delegaten nur schwach: der Controller lebt so lange wie main
+        DockController *controller = [[DockController alloc] init];
+        [NSApp setDelegate:controller];
+        [NSApp run];
+    }
+    return 0;
+}
