@@ -123,6 +123,23 @@ static BOOL magnify = YES;
 #define MARGIN 16
 #define SCREEN_GAP 6
 
+// ClokeOS NT-Modus: Taskleiste wie Windows 11 (volle Breite, 48 hoch, Symbole mittig, rechts Uhr)
+static BOOL ntMode;
+#define NT_H 48
+#define NT_CELL 40
+#define NT_ICON 26
+#define NT_GAP 4
+
+static BOOL ntModeWanted(void)
+{
+    if (getenv("CLOKEOS_NT")) return YES;
+    CFPreferencesAppSynchronize(kCFPreferencesAnyApplication);
+    CFPropertyListRef v = CFPreferencesCopyAppValue(CFSTR("ClokeInterfaceMode"), kCFPreferencesAnyApplication);
+    BOOL nt = v && CFGetTypeID(v) == CFStringGetTypeID() && CFStringCompare((CFStringRef)v, CFSTR("NT"), 0) == kCFCompareEqualTo;
+    if (v) CFRelease(v);
+    return nt;
+}
+
 @interface DockItem : NSObject {
 @public
     NSString *label;
@@ -131,6 +148,8 @@ static BOOL magnify = YES;
     NSImage *icon;
     BOOL separator;
     BOOL running;
+    BOOL start;     // NT-Modus: Startknopf
+    BOOL active;    // NT-Modus: Programm im Vordergrund
     pid_t pid;
     NSRect frame;
 }
@@ -201,6 +220,7 @@ static void ckDrawGlass(NSRect bar, CGFloat r, BOOL dark, NSColor *tint)
 
 + (NSSize)sizeForItems:(NSArray *)items
 {
+    if (ntMode) return NSMakeSize(NSWidth([[NSScreen mainScreen] frame]), NT_H);
     CGFloat w = 2 * PAD_X + 2 + GAP * ((CGFloat)[items count] - 1);
 
     for (DockItem *item in items)
@@ -217,6 +237,17 @@ static void ckDrawGlass(NSRect bar, CGFloat r, BOOL dark, NSColor *tint)
         return nil;
     _items = items;
     _delegate = delegate;
+    if (ntMode) {
+        NSUInteger n = 0;
+        for (DockItem *item in _items) if (!item->separator) n++;
+        x = floor((size.width - (n * NT_CELL + (n ? n - 1 : 0) * NT_GAP)) / 2);
+        for (DockItem *item in _items) {
+            if (item->separator) { item->frame = NSZeroRect; continue; }
+            item->frame = NSMakeRect(x, (NT_H - NT_CELL) / 2, NT_CELL, NT_CELL);
+            x += NT_CELL + NT_GAP;
+        }
+        return self;
+    }
     x = MARGIN + 1 + PAD_X;
     for (DockItem *item in _items) {
         CGFloat w = item->separator ? SEP_W : TILE;
@@ -230,6 +261,7 @@ static void ckDrawGlass(NSRect bar, CGFloat r, BOOL dark, NSColor *tint)
 
 - (NSRect)barRect
 {
+    if (ntMode) return [self bounds];
     return NSInsetRect([self bounds], MARGIN, MARGIN);
 }
 
@@ -238,10 +270,87 @@ static void ckDrawGlass(NSRect bar, CGFloat r, BOOL dark, NSColor *tint)
     return YES;
 }
 
+// Windows-11-Startsymbol: vier Glasfelder im ClokeOS-Akzent
+static void ntStartGlyph(NSRect r)
+{
+    CGFloat s = floor(NSWidth(r) * 0.36), g = 2;
+    NSPoint o = NSMakePoint(floor(NSMidX(r) - s - g / 2), floor(NSMidY(r) - s - g / 2));
+    NSGradient *gr = [[NSGradient alloc] initWithStartingColor:ck(0x9a, 0x7c, 0xff, 1) endingColor:ck(0x5b, 0x3c, 0xe6, 1)];
+    for (int i = 0; i < 4; i++) {
+        NSRect q = NSMakeRect(o.x + (i % 2) * (s + g), o.y + (i / 2) * (s + g), s, s);
+        [gr drawInBezierPath:[NSBezierPath bezierPathWithRoundedRect:q xRadius:2 yRadius:2] angle:-45];
+    }
+}
+
+- (void)drawNT
+{
+    NSRect b = [self bounds];
+    BOOL dark = [[NSAppearance currentDrawingAppearance] _isDark];
+
+    [[NSColor clearColor] setFill];
+    NSRectFill(b);
+    // Glas über die ganze Breite, oben eine Haarlinie wie bei Windows 11
+    [ckGlass(dark) setFill];
+    NSRectFillUsingOperation(b, NSCompositeSourceOver);
+    [(dark ? [NSColor colorWithCalibratedWhite:1 alpha:.12] : [NSColor colorWithCalibratedWhite:0 alpha:.10]) setFill];
+    NSRectFillUsingOperation(NSMakeRect(0, NSMaxY(b) - 1, NSWidth(b), 1), NSCompositeSourceOver);
+
+    for (DockItem *item in _items) {
+        if (item->separator) continue;
+        NSRect cell = item->frame;
+        if (item == _hover || (item->running && (item->active || item->start))) {
+            [(dark ? [NSColor colorWithCalibratedWhite:1 alpha:item == _hover ? .12 : .08]
+                   : [NSColor colorWithCalibratedWhite:1 alpha:item == _hover ? .6 : .45]) setFill];
+            [[NSBezierPath bezierPathWithRoundedRect:cell xRadius:5 yRadius:5] fill];
+        }
+        NSRect r = NSInsetRect(cell, (NT_CELL - NT_ICON) / 2, (NT_CELL - NT_ICON) / 2);
+        if (item->start) ntStartGlyph(r);
+        else [item->icon drawInRect:r fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1];
+        if (item->running && !item->start) {
+            // laufend: kurzer Strich, im Vordergrund lang und im Akzent
+            CGFloat w = item->active ? 16 : 6;
+            [(item->active ? ck(0x7c, 0x5c, 0xff, 1) : [ckFg(dark) colorWithAlphaComponent:.55]) setFill];
+            [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(floor(NSMidX(cell) - w / 2), NSMinY(cell) + 1, w, 3) xRadius:1.5 yRadius:1.5] fill];
+        }
+    }
+
+    // rechts: Uhrzeit und Datum, zweizeilig rechtsbündig
+    NSDate *now = [NSDate date];
+    NSDateFormatter *tf = [[NSDateFormatter alloc] init], *df = [[NSDateFormatter alloc] init];
+    [tf setDateFormat:@"HH:mm"];
+    [df setDateFormat:@"dd.MM.yyyy"];
+    NSFont *f = [NSFont fontWithName:@"Inter-Regular" size:11.5] ?: [NSFont systemFontOfSize:11.5];
+    NSDictionary *at = @{ NSFontAttributeName: f, NSForegroundColorAttributeName: ckFg(dark) };
+    NSString *t = [tf stringFromDate:now], *d = [df stringFromDate:now];
+    NSSize ts = [t sizeWithAttributes:at], ds = [d sizeWithAttributes:at];
+    CGFloat right = NSMaxX(b) - 14;
+    [t drawAtPoint:NSMakePoint(right - ts.width, NSMidY(b) + 1) withAttributes:at];
+    [d drawAtPoint:NSMakePoint(right - ds.width, NSMidY(b) - ds.height - 1) withAttributes:at];
+    // Infobereich: Lautsprecher und Netz als schlichte Zeichen links der Uhr
+    CGFloat tx = right - MAX(ts.width, ds.width) - 22;
+    NSBezierPath *spk = [NSBezierPath bezierPath];
+    [spk moveToPoint:NSMakePoint(tx - 10, NSMidY(b) - 3)]; [spk lineToPoint:NSMakePoint(tx - 7, NSMidY(b) - 3)];
+    [spk lineToPoint:NSMakePoint(tx - 3, NSMidY(b) - 7)]; [spk lineToPoint:NSMakePoint(tx - 3, NSMidY(b) + 7)];
+    [spk lineToPoint:NSMakePoint(tx - 7, NSMidY(b) + 3)]; [spk lineToPoint:NSMakePoint(tx - 10, NSMidY(b) + 3)]; [spk closePath];
+    [ckFg(dark) setFill]; [spk fill];
+    NSBezierPath *wave = [NSBezierPath bezierPath];
+    [wave appendBezierPathWithArcWithCenter:NSMakePoint(tx - 3, NSMidY(b)) radius:5 startAngle:-40 endAngle:40];
+    [wave setLineWidth:1.3]; [ckFg(dark) setStroke]; [wave stroke];
+    // Netz: drei Bögen
+    CGFloat nx = tx - 30;
+    for (int i = 1; i <= 3; i++) {
+        NSBezierPath *a = [NSBezierPath bezierPath];
+        [a appendBezierPathWithArcWithCenter:NSMakePoint(nx, NSMidY(b) - 6) radius:i * 4 startAngle:50 endAngle:130];
+        [a setLineWidth:1.4]; [a stroke];
+    }
+}
+
 - (void)drawRect:(NSRect)dirty
 {
     NSRect bar = [self barRect];
     int i;
+
+    if (ntMode) { [self drawNT]; return; }
 
     // the window is clear outside the bar, NSRectFill copies so this resets every pixel
     [[NSColor clearColor] setFill];
@@ -282,7 +391,8 @@ static void ckDrawGlass(NSRect bar, CGFloat r, BOOL dark, NSColor *tint)
 - (DockItem *)itemAtPoint:(NSPoint)p
 {
     for (DockItem *item in _items) {
-        if (!item->separator && p.x >= NSMinX(item->frame) - GAP / 2 && p.x < NSMaxX(item->frame) + GAP / 2 &&
+        if (ntMode && !item->separator && NSPointInRect(p, item->frame)) return item;
+        if (!ntMode && !item->separator && p.x >= NSMinX(item->frame) - GAP / 2 && p.x < NSMaxX(item->frame) + GAP / 2 &&
             NSPointInRect(p, [self barRect]))
             return item;
     }
@@ -444,7 +554,17 @@ static void ckDrawGlass(NSRect bar, CGFloat r, BOOL dark, NSColor *tint)
     ];
     NSMutableArray *items = [NSMutableArray array];
 
+    if (ntMode) {
+        DockItem *start = [[DockItem alloc] init];
+        start->start = YES;
+        start->label = NSLocalizedString(@"Start", @"");
+        start->path = @"/System/Applications/Launchpad.app";
+        start->executable = @"Launchpad";
+        [items addObject:start];
+    }
     for (id entry in spec) {
+        // Windows 11 hat kein Launchpad (der Startknopf ersetzt es) und keinen Papierkorb in der Leiste
+        if (ntMode && (entry == [NSNull null] || [entry[1] isEqual:@"launchpad"] || [entry[1] isEqual:@"trash"])) continue;
         DockItem *item = [[DockItem alloc] init];
 
         if (entry == [NSNull null]) {
@@ -473,6 +593,7 @@ static void ckDrawGlass(NSRect bar, CGFloat r, BOOL dark, NSColor *tint)
 
     frame.origin.x = floor(NSMidX(screen) - NSWidth(frame) / 2);
     frame.origin.y = NSMinY(screen) + SCREEN_GAP - MARGIN;
+    if (ntMode) frame.origin = NSMakePoint(NSMinX(screen), NSMinY(screen));
     [_dock setFrame:frame display:YES];
     [_dock orderFront:nil];
 }
@@ -493,11 +614,13 @@ static void ckDrawGlass(NSRect bar, CGFloat r, BOOL dark, NSColor *tint)
                                           backing:NSBackingStoreBuffered
                                             defer:NO];
     [_dock setLevel:NSDockWindowLevel];
+    // der Compositor (pdwm) gibt Fenstern mit diesem Titel keinen Fokus: Dock und Taskleiste nehmen ihn nie
+    [_dock setTitle:@"com.clokeos.nofocus.dock"];
     [_dock setOpaque:NO];
     [_dock setBackgroundColor:[NSColor clearColor]];
     [_dock setAcceptsMouseMovedEvents:YES];
     [_dock setContentView:_bar];
-    [_dock _setBackgroundBlurInset:MARGIN radius:BAR_R];
+    [_dock _setBackgroundBlurInset:ntMode ? 0 : MARGIN radius:ntMode ? 0 : BAR_R];
     [_bar addTrackingRect:[_bar bounds] owner:_bar userData:NULL assumeInside:NO];
 }
 
@@ -514,6 +637,14 @@ static void ckDrawGlass(NSRect bar, CGFloat r, BOOL dark, NSColor *tint)
         _picture = [picture copy];
         [_view setPicture:[self chosenPicture]];
     }
+    if (ntModeWanted() != ntMode) {
+        ntMode = !ntMode;
+        [_tip orderOut:nil];
+        [self makeBar];
+        [self updateRunning:nil];
+        [self placeDock];
+    }
+    if (ntMode) [_bar setNeedsDisplay:YES];   // Uhr
     if (tile != TILE) {
         TILE = tile;
         [_tip orderOut:nil];
@@ -526,6 +657,7 @@ static void ckDrawGlass(NSRect bar, CGFloat r, BOOL dark, NSColor *tint)
 - (void)makeDock
 {
     TILE = [self pref:@"TileSize"] != nil ? MIN(MAX([[self pref:@"TileSize"] doubleValue], 32), 72) : 50;
+    ntMode = ntModeWanted();
     [self makeBar];
 
     _tipView = [[DockTipView alloc] initWithFrame:NSMakeRect(0, 0, 100, 30)];
@@ -534,6 +666,7 @@ static void ckDrawGlass(NSRect bar, CGFloat r, BOOL dark, NSColor *tint)
                                          backing:NSBackingStoreBuffered
                                            defer:NO];
     [_tip setLevel:NSPopUpMenuWindowLevel];
+    [_tip setTitle:@"com.clokeos.nofocus.tip"];
     [_tip setOpaque:NO];
     [_tip setBackgroundColor:[NSColor clearColor]];
     [_tip setIgnoresMouseEvents:YES];
@@ -585,6 +718,14 @@ static void ckDrawGlass(NSRect bar, CGFloat r, BOOL dark, NSColor *tint)
 
 - (void)dockBar:(DockBarView *)bar clickedItem:(DockItem *)item
 {
+    if (item->start) {
+        // Startmenü: Launchpad im Windows-11-Stil (--start); läuft es schon, schließt ein Klick es
+        if (item->running && item->pid > 0) { kill(item->pid, SIGTERM); return; }
+        NSString *exe = @"/System/Applications/Launchpad.app/Contents/MacOS/Launchpad";
+        @try { [NSTask launchedTaskWithLaunchPath:exe arguments:@[ @"--start" ]]; }
+        @catch (NSException *e) { NSLog(@"Dock: Startmenü: %@", e); }
+        return;
+    }
     if ([item->path length] == 0 || item->executable == nil) {
         NSLog(@"Dock: %@ is not installed", item->label);
         return;

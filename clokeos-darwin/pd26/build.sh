@@ -78,4 +78,15 @@ args+=("$stage/bin/MenuBar=/System/Library/CoreServices/MenuBar.app/Contents/Mac
 for f in "$mb"/*.png; do args+=("$f=/System/Library/CoreServices/MenuBar.app/Contents/Resources/$(basename "$f")"); done
 args+=("$stage/fundus/System/Library/CoreServices/Fundus.app=/System/Library/CoreServices/Fundus.app"
        "$stage/fundus/Library/ClokeOS/MacFrameworks/FundusKit.framework/Versions/A=/Library/ClokeOS/MacFrameworks/FundusKit.framework/Versions/A")
+# ClokeOS-Release: Name, Version und Codename an einer Stelle (About-Fenster, Startmenü, Skripte lesen das)
+cat > "$stage/ClokeOSVersion.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+	<key>ProductName</key><string>ClokeOS</string>
+	<key>ProductVersion</key><string>4.0</string>
+	<key>ProductCodename</key><string>Venus</string>
+</dict></plist>
+PLIST
+args+=("$stage/ClokeOSVersion.plist=/System/Library/CoreServices/ClokeOSVersion.plist")
 "$here/inject.sh" "$out" "${args[@]}"

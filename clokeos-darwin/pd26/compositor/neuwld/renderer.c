@@ -325,10 +325,16 @@ lg_apply(uint32_t *block, int w, int h, int x0, int y0, pixman_region32_t *regio
 				if (d < edge && d >= 0) {
 					/* gewölbte Oberfläche (Viertelkreis): Versatz = Rand · (1 − √(1 − k²)), am Rand voll, innen flach */
 					float k = 1 - d / edge, off = edge * (1 - sqrtf(1 - k * k)) * 1.1f;
-					int sx = x - x0 + (int)(nx * off), sy = y - y0 + (int)(ny * off);
-					sx = sx < 0 ? 0 : sx >= w ? w - 1 : sx;
-					sy = sy < 0 ? 0 : sy >= h ? h - 1 : sy;
-					p = src[(size_t)sy * w + sx];
+					/* Dispersion wie bei echtem Glas: Rot weniger, Blau stärker gebrochen (je Kanal eigener Versatz) */
+					static const float disp[3] = {0.92f, 1.0f, 1.08f};
+					uint32_t ch[3];
+					for (int c = 0; c < 3; c++) {
+						int sx = x - x0 + (int)(nx * off * disp[c]), sy = y - y0 + (int)(ny * off * disp[c]);
+						sx = sx < 0 ? 0 : sx >= w ? w - 1 : sx;
+						sy = sy < 0 ? 0 : sy >= h ? h - 1 : sy;
+						ch[c] = src[(size_t)sy * w + sx];
+					}
+					p = (ch[1] & 0xff00ff00u) | (ch[0] & 0x00ff0000u) | (ch[2] & 0x000000ffu);
 				} else {
 					p = src[(size_t)(y - y0) * w + (x - x0)];
 				}

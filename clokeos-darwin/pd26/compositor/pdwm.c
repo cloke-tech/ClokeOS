@@ -76,7 +76,7 @@ static bool
 no_focus(struct window *window)
 {
 	const char *t = window ? window->swc->title : NULL;
-	return t && strcmp(t, "com.clokeos.ntstrip") == 0;
+	return t && (strcmp(t, "com.clokeos.ntstrip") == 0 || strncmp(t, "com.clokeos.nofocus", 19) == 0);
 }
 
 // the most recently focused shown window other than this one, the list keeps focus order

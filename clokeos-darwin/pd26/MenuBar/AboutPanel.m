@@ -203,9 +203,12 @@ static NSString *startupDisk(void)
         return nil;
     // the product the plist names, PureDarwin on PD and Argon on Linux
     // ClokeOS: eigener Name und eigene Version; SystemVersion.plist bleibt PureDarwins (Mac-Programme lesen die Version daraus)
-    _product = @"ClokeOS";
-    _version = [[NSString alloc] initWithFormat:NSLocalizedString(@"Version %1$@ · %2$@ %3$@", @""), @"4.0", sv[@"ProductName"] ?: @"PureDarwin",
-                                                sv[@"ProductVersion"] ?: @"?"];
+    // Release aus ClokeOSVersion.plist (build.sh): ClokeOS 4.0 „Venus“
+    NSDictionary *cv = [NSDictionary dictionaryWithContentsOfFile:@"/System/Library/CoreServices/ClokeOSVersion.plist"];
+    NSString *codename = cv[@"ProductCodename"] ?: @"Venus";
+    _product = [NSString stringWithFormat:@"%@ %@", cv[@"ProductName"] ?: @"ClokeOS", codename];
+    _version = [[NSString alloc] initWithFormat:NSLocalizedString(@"Version %1$@ · %2$@ %3$@", @""), cv[@"ProductVersion"] ?: @"4.0",
+                                                sv[@"ProductName"] ?: @"PureDarwin", sv[@"ProductVersion"] ?: @"?"];
     NSMutableArray *rows = [NSMutableArray arrayWithObject:@[ NSLocalizedString(@"Kernel", @""), kernelVersion() ]];
     const char *desktop = getenv("XDG_CURRENT_DESKTOP");
 
