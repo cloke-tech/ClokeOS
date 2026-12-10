@@ -22,6 +22,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/ucontext.h>
 #include <notify.h>
 #include <unistd.h>
@@ -70,6 +71,14 @@ static const struct swc_screen_handler screen_handler = {
     .usable_geometry_changed = &screen_usable_geometry_changed,
 };
 
+/* ClokeOS: die Menüleiste am Fenster (NT-Modus) nimmt nie den Fokus, sonst verlöre das Programm die Tastatur */
+static bool
+no_focus(struct window *window)
+{
+	const char *t = window ? window->swc->title : NULL;
+	return t && strcmp(t, "com.clokeos.ntstrip") == 0;
+}
+
 // the most recently focused shown window other than this one, the list keeps focus order
 static struct window *
 next_focus(struct window *window)
@@ -79,7 +88,7 @@ next_focus(struct window *window)
 	if (!window->screen)
 		return NULL;
 	wl_list_for_each(other, &window->screen->windows, link) {
-		if (other != window && !other->hidden)
+		if (other != window && !other->hidden && !no_focus(other))
 			return other;
 	}
 	return NULL;
@@ -88,6 +97,10 @@ next_focus(struct window *window)
 static void
 focus_front(struct window *window)
 {
+	if (no_focus(window)) {
+		swc_window_raise(window->swc);
+		return;
+	}
 	// the list runs from the most recently focused, so the next window to hand focus to is found first
 	if (window->screen) {
 		wl_list_remove(&window->link);
@@ -202,7 +215,8 @@ new_window(struct swc_window *swc)
 	}
 
 	swc_window_show(swc);
-	focus(window);
+	if (!no_focus(window))
+		focus(window);
 }
 
 static const struct swc_manager manager = {&new_screen, &new_window};

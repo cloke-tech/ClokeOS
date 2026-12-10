@@ -34,7 +34,8 @@
 #include "pd_decoration.h"
 
 // how far the background blur reaches, as the demo blur(30px)
-#define BLUR_RADIUS 30
+/* ClokeOS: Liquid Glass ist klar, nur leicht weichgezeichnet (PD: 30 = Milchglas) */
+#define BLUR_RADIUS 6
 #include "backend.h"
 #include "data_device_manager.h"
 #include "decor.h"

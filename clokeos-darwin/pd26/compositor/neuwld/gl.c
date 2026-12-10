@@ -55,6 +55,9 @@ struct gl_renderer {
 	// blur: a gaussian program and two half-size ping-pong textures
 	GLuint blur_program, blur_tex[2], blur_fbo[2];
 	GLint blur_dir;
+	// ClokeOS: Liquid-Glass-Programm, 0 wenn es nicht übersetzt werden konnte
+	GLuint glass_program;
+	GLint g_rect, g_map, g_target, g_radius, g_edge, g_sat;
 	int blur_w, blur_h;
 	struct gl_target targets[4];
 	struct gl_target *target;
@@ -94,6 +97,35 @@ static const char blur_source[] =
     " c+=(texture(image,uv+dir*1.3846153846)+texture(image,uv-dir*1.3846153846))*0.3162162162;\n"
     " c+=(texture(image,uv+dir*3.2307692308)+texture(image,uv-dir*3.2307692308))*0.0702702703;\n"
     " pixel=c; }\n";
+
+// ClokeOS Liquid Glass: ersetzt das Hochskalieren der Unschärfe. Abstand zum Rand des Rechtecks mit runden
+// Ecken (rect = x0 y0 x1 y1 oben links, radius), im Randstreifen (edge) wird von weiter innen gelesen, nach außen
+// quadratisch stärker, danach Sättigung (sat) wie Apples Material. map bildet Zielpixel auf die Textur ab.
+static const char glass_source[] =
+    "#version 150\n"
+    "in vec2 uv; out vec4 pixel; uniform sampler2D image; uniform vec4 rect; uniform vec4 map;"
+    " uniform vec2 target; uniform float radius; uniform float edge; uniform float sat;\n"
+    "void main(){ vec2 p=vec2(gl_FragCoord.x,target.y-gl_FragCoord.y);"
+    " vec2 c=clamp(p,rect.xy+vec2(radius),rect.zw-vec2(radius)); vec2 dv=c-p; float dc=length(dv); float d; vec2 n;"
+    " if(dc>0.0 && dv.x!=0.0 && dv.y!=0.0){ d=radius-dc; n=dv/dc; } else {"
+    " float l=p.x-rect.x; float r=rect.z-p.x; float t=p.y-rect.y; float b=rect.w-p.y; d=min(min(l,r),min(t,b));"
+    " n= d==l ? vec2(1.0,0.0) : d==r ? vec2(-1.0,0.0) : d==t ? vec2(0.0,1.0) : vec2(0.0,-1.0); }"
+    " vec2 q=p; if(d<edge && d>=0.0){ float k=1.0-d/edge; q+=n*edge*(1.0-sqrt(1.0-k*k))*1.1; }"
+    " vec4 col=texture(image,vec2((q.x-map.x)*map.z,1.0-(q.y-map.y)*map.w));"
+    " float y=dot(col.rgb,vec3(0.2126,0.7152,0.0722)); col.rgb=clamp(vec3(y)+(col.rgb-vec3(y))*sat,0.0,1.0);"
+    " float dt=-dot(n,vec2(-0.6,-0.8)); float a=(0.12+0.55*(dt>0.0?dt:-0.45*dt))*clamp(1.0-d/2.5,0.0,1.0);"
+    " col.rgb=mix(col.rgb,vec3(1.0),a); pixel=col; }\n";
+
+// CLOKE_GLASS=0: nur die Unschärfe („Transparenz reduzieren“)
+static int glass_enabled(void)
+{
+	static int on = -1;
+	if (on < 0) {
+		const char *e = getenv("CLOKE_GLASS");
+		on = !(e && e[0] == '0');
+	}
+	return on;
+}
 
 // ARGON_GFX_TRACE: each renderer call, to find one that stalls
 static int gl_trace(void)
@@ -342,6 +374,36 @@ static bool initialize(struct gl_renderer *r, const char *gpu)
 	r->blur_dir = glGetUniformLocation(r->blur_program, "dir");
 	glUseProgram(r->blur_program);
 	glUniform1i(glGetUniformLocation(r->blur_program, "image"), 0);
+	// ClokeOS: das Glas ist eine Zugabe, ohne läuft die Unschärfe wie bisher
+	r->glass_program = 0;
+	vs = compile(GL_VERTEX_SHADER, vertex_source);
+	fs = compile(GL_FRAGMENT_SHADER, glass_source);
+	if (vs && fs) {
+		GLuint g = glCreateProgram();
+		glAttachShader(g, vs);
+		glAttachShader(g, fs);
+		glBindAttribLocation(g, 0, "position");
+		glBindAttribLocation(g, 1, "texcoord");
+		glLinkProgram(g);
+		glGetProgramiv(g, GL_LINK_STATUS, &linked);
+		if (linked) {
+			r->glass_program = g;
+			r->g_rect = glGetUniformLocation(g, "rect");
+			r->g_map = glGetUniformLocation(g, "map");
+			r->g_target = glGetUniformLocation(g, "target");
+			r->g_radius = glGetUniformLocation(g, "radius");
+			r->g_edge = glGetUniformLocation(g, "edge");
+			r->g_sat = glGetUniformLocation(g, "sat");
+			glUseProgram(g);
+			glUniform1i(glGetUniformLocation(g, "image"), 0);
+		} else {
+			glDeleteProgram(g);
+			fprintf(stderr, "neuwld: Liquid-Glass-Shader lässt sich nicht binden, nur Unschärfe\n");
+		}
+	}
+	if (vs) glDeleteShader(vs);
+	if (fs) glDeleteShader(fs);
+	glUseProgram(r->blur_program);
 	r->use_texture = glGetUniformLocation(r->program, "textured");
 	r->opaque = glGetUniformLocation(r->program, "force_opaque");
 	r->color = glGetUniformLocation(r->program, "tint");
@@ -662,6 +724,22 @@ static void blur_region(struct wld_renderer *base, pixman_region32_t *region, ui
 	glUniform2f(r->blur_dir, 0, 0);
 	glEnable(GL_SCISSOR_TEST);
 	boxes = pixman_region32_rectangles(region, &count);
+	if (r->glass_program && glass_enabled()) {
+		float rad = 0;
+		for (int i = 0; i < count; i++)
+			if (boxes[i].x1 == e->x1) { rad = (float)(boxes[i].y1 - e->y1); break; }
+		float ew = (float)(e->x2 - e->x1), eh = (float)(e->y2 - e->y1);
+		if (rad > ew / 2) rad = ew / 2;
+		if (rad > eh / 2) rad = eh / 2;
+		glUseProgram(r->glass_program);
+		glUniform4f(r->g_rect, (float)e->x1, (float)e->y1, (float)e->x2, (float)e->y2);
+		glUniform4f(r->g_map, (float)x0, (float)y0, ((float)sw / r->blur_w) / w, ((float)sh / r->blur_h) / h);
+		glUniform2f(r->g_target, (float)tw, (float)th);
+		glUniform1f(r->g_radius, rad);
+		float edge = (ew < eh ? ew : eh) / 6;
+		glUniform1f(r->g_edge, edge < 10 ? 10 : edge > 36 ? 36 : edge);
+		glUniform1f(r->g_sat, 1.35f);
+	}
 	for (int i = 0; i < count; i++) {
 		glScissor(boxes[i].x1, th - boxes[i].y2, boxes[i].x2 - boxes[i].x1, boxes[i].y2 - boxes[i].y1);
 		quad(r, r->target->fbo, tw, th, x0, y0, w, h,
@@ -813,6 +891,7 @@ static void destroy(struct wld_renderer *base)
 			if(r->blur_tex[i]) glDeleteTextures(1,&r->blur_tex[i]);
 		}
 		if(r->blur_program) glDeleteProgram(r->blur_program);
+		if(r->glass_program) glDeleteProgram(r->glass_program);
 		glDeleteBuffers(1,&r->vbo);
 		glDeleteVertexArrays(1,&r->vao); glDeleteProgram(r->program);
 		eglMakeCurrent(r->display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);

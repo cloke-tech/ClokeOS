@@ -141,7 +141,7 @@ static BOOL magnify = YES;
 
 // ClokeOS-Thema (Werte aus CloakServer, cloakserver.c LIGHT/DARK): Glas, Lichtkante, Rand, Linien
 static NSColor *ck(CGFloat r, CGFloat g, CGFloat b, CGFloat a) { return [NSColor colorWithCalibratedRed:r / 255 green:g / 255 blue:b / 255 alpha:a]; }
-static NSColor *ckGlass(BOOL dark) { return dark ? ck(78, 74, 96, .46) : ck(248, 247, 252, .45); }
+static NSColor *ckGlass(BOOL dark) { return dark ? ck(78, 74, 96, .26) : ck(248, 247, 252, .20); }
 static NSColor *ckRim(BOOL dark) { return [NSColor colorWithCalibratedWhite:1 alpha:dark ? .34 : .9]; }
 static NSColor *ckRimLow(BOOL dark) { return [NSColor colorWithCalibratedWhite:1 alpha:dark ? .1 : .35]; }
 static NSColor *ckEdge(BOOL dark) { return dark ? ck(0, 0, 0, .5) : ck(30, 20, 60, .14); }

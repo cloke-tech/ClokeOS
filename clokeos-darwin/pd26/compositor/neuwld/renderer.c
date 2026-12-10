@@ -249,7 +249,7 @@ box_pass_v(uint32_t *px, uint32_t *tmp, uint32_t *col, int w, int h, int stride,
  * wird der Hintergrund von weiter innen gelesen, nach außen immer stärker (quadratisch), das wirkt wie eine
  * gewölbte Glaskante. Die Kante kommt aus der Hülle der Fläche mit runden Ecken (Radius aus der ersten Zeile).
  * CLOKE_GLASS=0 in der Umgebung des Compositors schaltet beides ab (nur Unschärfe, „Transparenz reduzieren“). */
-#define LG_EDGE 14
+#define LG_EDGE 24 /* nur noch Obergrenze-Vorgabe, der Streifen wächst mit der Fläche */
 #define LG_SAT 1.35f
 
 static int lg_enabled = -1;
@@ -306,6 +306,9 @@ lg_apply(uint32_t *block, int w, int h, int x0, int y0, pixman_region32_t *regio
 	if (rad < 0) rad = 0;
 	if (rad > (ex1 - ex0) / 2) rad = (ex1 - ex0) / 2;
 	if (rad > (ey1 - ey0) / 2) rad = (ey1 - ey0) / 2;
+	/* Linsenstreifen wie bei Apple: etwa ein Sechstel der kürzeren Seite, 10 bis 36 Pixel */
+	float edge = ((ex1 - ex0) < (ey1 - ey0) ? (ex1 - ex0) : (ey1 - ey0)) / 6;
+	edge = edge < 10 ? 10 : edge > 36 ? 36 : edge;
 	uint32_t *src = malloc((size_t)w * h * 4);
 	if (!src)
 		return;
@@ -319,8 +322,9 @@ lg_apply(uint32_t *block, int w, int h, int x0, int y0, pixman_region32_t *regio
 					continue;
 				float nx, ny, d = lg_edge(x + .5f, y + .5f, ex0, ey0, ex1, ey1, rad, &nx, &ny);
 				uint32_t p;
-				if (d < LG_EDGE && d >= 0) {
-					float k = 1 - d / LG_EDGE, off = k * k * LG_EDGE * 1.6f;
+				if (d < edge && d >= 0) {
+					/* gewölbte Oberfläche (Viertelkreis): Versatz = Rand · (1 − √(1 − k²)), am Rand voll, innen flach */
+					float k = 1 - d / edge, off = edge * (1 - sqrtf(1 - k * k)) * 1.1f;
 					int sx = x - x0 + (int)(nx * off), sy = y - y0 + (int)(ny * off);
 					sx = sx < 0 ? 0 : sx >= w ? w - 1 : sx;
 					sy = sy < 0 ? 0 : sy >= h ? h - 1 : sy;
@@ -328,7 +332,15 @@ lg_apply(uint32_t *block, int w, int h, int x0, int y0, pixman_region32_t *regio
 				} else {
 					p = src[(size_t)(y - y0) * w + (x - x0)];
 				}
-				block[(size_t)(y - y0) * w + (x - x0)] = lg_saturate(p);
+				p = lg_saturate(p);
+				/* Glanzkante: Licht von oben links, am gegenüberliegenden Rand schwächer zurückgeworfen */
+				if (d >= 0 && d < 2.5f) {
+					float dot = -(nx * -0.6f + ny * -0.8f), a = (0.12f + 0.55f * (dot > 0 ? dot : -0.45f * dot)) * (1 - d / 2.5f);
+					uint32_t cr = p >> 16 & 255, cg = p >> 8 & 255, cb = p & 255;
+					cr += (uint32_t)((255 - cr) * a), cg += (uint32_t)((255 - cg) * a), cb += (uint32_t)((255 - cb) * a);
+					p = (p & 0xff000000u) | cr << 16 | cg << 8 | cb;
+				}
+				block[(size_t)(y - y0) * w + (x - x0)] = p;
 			}
 		}
 	}

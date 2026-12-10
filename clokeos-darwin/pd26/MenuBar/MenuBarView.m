@@ -191,15 +191,15 @@ static void lookoutCentred(NSString *text, NSDictionary *attrs, CGFloat midX, CG
     NSBezierPath *panel = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(b, 0.25, 0.25) xRadius:LookoutRadius yRadius:LookoutRadius];
     NSDictionary *row = @{ NSFontAttributeName: lookoutFont(@"Inter-Regular", 13), NSForegroundColorAttributeName: ink() };
     NSDictionary *rowOn = @{ NSFontAttributeName: lookoutFont(@"Inter-Regular", 13), NSForegroundColorAttributeName: [NSColor whiteColor] };
-    NSDictionary *head = @{ NSFontAttributeName: lookoutFont(@"Inter-SemiBold", 11), NSForegroundColorAttributeName: lightDark(lookoutRGB(0x7a, 0x7a, 0x7a, 1), lookoutRGB(0x9a, 0x9a, 0x9a, 1)) };
-    NSDictionary *grey = @{ NSFontAttributeName: lookoutFont(@"Inter-Regular", 12), NSForegroundColorAttributeName: lightDark(lookoutRGB(0x7a, 0x7a, 0x7a, 1), lookoutRGB(0x9a, 0x9a, 0x9a, 1)) };
+    NSDictionary *head = @{ NSFontAttributeName: lookoutFont(@"Inter-SemiBold", 11), NSForegroundColorAttributeName: lightDark(lookoutRGB(0x1e, 0x1a, 0x27, 0.72), lookoutRGB(0xf6, 0xf3, 0xfa, 0.78)) };
+    NSDictionary *grey = @{ NSFontAttributeName: lookoutFont(@"Inter-Regular", 12), NSForegroundColorAttributeName: lightDark(lookoutRGB(0x1e, 0x1a, 0x27, 0.72), lookoutRGB(0xf6, 0xf3, 0xfa, 0.78)) };   // Text auf Glas: primäre Farbe, abgestuft über Gewicht
     NSDictionary *selected = selection < (NSInteger)[hits count] ? hits[selection] : nil;
     NSString *group = nil;
 
     [[NSColor clearColor] set];
     NSRectFill(b);
     // ClokeOS: Glas mit Tönung aus dem Thema (Tint 0xfaf8fd / 0x1c1824) und Lichtkante, oben heller als unten
-    [(darkNow() ? lookoutRGB(0x1c, 0x18, 0x24, 0.80) : lookoutRGB(0xfa, 0xf8, 0xfd, 0.76)) setFill];
+    [(darkNow() ? lookoutRGB(0x1c, 0x18, 0x24, 0.58) : lookoutRGB(0xfa, 0xf8, 0xfd, 0.55)) setFill];   // Liquid Glass: klarer als Milchglas
     [panel fill];
     NSBezierPath *ring = [NSBezierPath bezierPathWithRoundedRect:b xRadius:LookoutRadius yRadius:LookoutRadius];
     [ring appendBezierPath:[[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(b, 1, 1) xRadius:LookoutRadius - 1 yRadius:LookoutRadius - 1] bezierPathByReversingPath]];

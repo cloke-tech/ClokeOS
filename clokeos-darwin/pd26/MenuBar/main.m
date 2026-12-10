@@ -208,6 +208,8 @@ static BOOL ntModeWanted(void)
             _ntWindow = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 28) styleMask:NSBorderlessWindowMask
                                                       backing:NSBackingStoreBuffered defer:NO];
             [_ntWindow setLevel:NSFloatingWindowLevel];
+            // der Compositor erkennt die Leiste am Titel und gibt ihr keinen Fokus (pdwm no_focus)
+            [_ntWindow setTitle:@"com.clokeos.ntstrip"];
             [_ntWindow setOpaque:NO];
             [_ntWindow setBackgroundColor:[NSColor clearColor]];
             _ntView = [[MenuBarView alloc] initWithFrame:NSMakeRect(0, 0, 400, 28)];
@@ -254,9 +256,19 @@ static BOOL ntFrameSource(void)
     // nur wenn das fokussierte Fenster dem Programm gehört, dessen Menüs die Leiste hat (Name endet auf die PID)
     NSString *prefix = [PDMenuClientNameFormat stringByReplacingOccurrencesOfString:@"%d" withString:@""];
     pid_t client = [_active hasPrefix:prefix] ? (pid_t)[[_active substringFromIndex:[prefix length]] intValue] : 0;
+    static uint64_t loggedG, loggedPid;
+    if ((g != loggedG || pid != loggedPid) && getenv("CLOKEOS_NT_DEBUG")) {
+        loggedG = g, loggedPid = pid;
+        NSLog(@"MenuBar: NT Fokus pid %llu (Leiste: %@), Fenster %d,%d %ux%u", pid, _active, (int16_t)(g >> 48), (int16_t)(g >> 32),
+              (unsigned)(uint16_t)(g >> 16), (unsigned)(uint16_t)g);
+    }
     if ((pid_t)pid == getpid()) return _lastFrame;   // die eigene Leiste hat den Fokus: Stelle halten
-    if (client == 0 || (pid_t)pid != client) return NSZeroRect;
+    // PDs libwayland liefert keine Client-Credentials (pid 0): dann gilt das Programm, dem die Leiste gehört
+    if (client == 0 || (pid != 0 && (pid_t)pid != client)) return NSZeroRect;
     CGFloat x = (int16_t)(g >> 48), y = (int16_t)(g >> 32), w = (uint16_t)(g >> 16), h = (uint16_t)g;
+    // hat doch die eigene Leiste den Fokus (ohne pid nicht zu unterscheiden), wäre das ihre eigene Lage: Stelle halten
+    if ([_ntWindow isVisible] && h == NSHeight([_ntWindow frame]) && w == NSWidth([_ntWindow frame]) && x == NSMinX([_ntWindow frame]))
+        return _lastFrame;
     NSRect screen = [[NSScreen mainScreen] frame];
     _lastFrame = NSMakeRect(x, NSMaxY(screen) - y - h, w, h);
     return _lastFrame;

@@ -135,7 +135,7 @@ static NSDictionary *font(CGFloat size, BOOL bold, NSColor *c)
 static void tile(NSRect r, BOOL dark)
 {
     NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:r xRadius:R - PAD + 4 yRadius:R - PAD + 4];
-    [(dark ? [NSColor colorWithCalibratedWhite:1 alpha:.10] : [NSColor colorWithCalibratedWhite:1 alpha:.55]) setFill];
+    [(dark ? [NSColor colorWithCalibratedWhite:1 alpha:.10] : [NSColor colorWithCalibratedWhite:1 alpha:.38]) setFill];
     [p fill];
     [(dark ? [NSColor colorWithCalibratedWhite:1 alpha:.12] : [NSColor colorWithCalibratedWhite:1 alpha:.7]) setStroke];
     [p setLineWidth:.5];
@@ -168,15 +168,14 @@ static void bluetoothGlyph(NSPoint c, NSColor *ink)
 
 static void moonGlyph(NSPoint c, NSColor *ink)
 {
-    // Sichel: Kreis, abgeschnitten durch einen versetzten Kreis (Clip mit gerade/ungerade)
-    [NSGraphicsContext saveGraphicsState];
-    NSBezierPath *clip = [NSBezierPath bezierPathWithRect:NSMakeRect(c.x - 20, c.y - 20, 40, 40)];
-    [clip appendBezierPathWithOvalInRect:NSMakeRect(c.x - 2.5, c.y - 10, 13, 13)];
-    [clip setWindingRule:NSWindingRuleEvenOdd];
-    [clip addClip];
+    // Sichel als ein Pfad aus zwei Bögen (PDs AppKit beachtet die Füllregel beim Clippen nicht):
+    // außen Radius 7 um c von 50° über links bis 310°, innen Radius 5,5 um c + (4, 0) von 275° zurück bis 85°
+    NSBezierPath *p = [NSBezierPath bezierPath];
+    [p appendBezierPathWithArcWithCenter:c radius:7 startAngle:50 endAngle:310 clockwise:NO];
+    [p appendBezierPathWithArcWithCenter:NSMakePoint(c.x + 4, c.y) radius:5.5 startAngle:275 endAngle:85 clockwise:YES];
+    [p closePath];
     [ink setFill];
-    [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(c.x - 7, c.y - 7, 14, 14)] fill];
-    [NSGraphicsContext restoreGraphicsState];
+    [p fill];
 }
 
 static void cameraGlyph(NSPoint c, NSColor *ink)
@@ -219,7 +218,7 @@ static void speakerGlyph(NSPoint c, NSColor *ink)
     [[NSColor clearColor] setFill];
     NSRectFill([self bounds]);
     NSBezierPath *bg = [NSBezierPath bezierPathWithRoundedRect:[self bounds] xRadius:R yRadius:R];
-    [(dark ? rgba(0x1c, 0x18, 0x24, .55) : rgba(0xfa, 0xf8, 0xfd, .50)) setFill];
+    [(dark ? rgba(0x1c, 0x18, 0x24, .30) : rgba(0xfa, 0xf8, 0xfd, .18)) setFill];   // Liquid Glass: klar, kaum getönt
     [bg fill];
     NSBezierPath *rim = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect([self bounds], .5, .5) xRadius:R - .5 yRadius:R - .5];
     [rim setLineWidth:1];
