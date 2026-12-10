@@ -58,6 +58,7 @@ uint32_t notify_cancel(int token);
     NSWindow *_ntWindow;
     MenuBarView *_ntView;
     BOOL _nt;
+    NSRect _lastFrame;
 }
 @end
 
@@ -139,7 +140,12 @@ static void pushWindowStyle(void)
                                                             name:@"com.clokeos.ControlCenter.toggle" object:nil];
     [[NSDistributedNotificationCenter defaultCenter] addObserver:self selector:@selector(modeChanged:)
                                                             name:@"com.clokeos.InterfaceModeChanged" object:nil];
-    [NSTimer scheduledTimerWithTimeInterval:0.2 target:self selector:@selector(followWindow:) userInfo:nil repeats:YES];
+    // der Compositor postet bei jeder Bewegung des fokussierten Fensters; der Takt fängt verpasste Meldungen
+    int geometryNotify;
+    notify_register_dispatch("com.clokeos.focus.geometry", &geometryNotify, dispatch_get_main_queue(), ^(int t) {
+        [self followWindow:nil];
+    });
+    [NSTimer scheduledTimerWithTimeInterval:0.5 target:self selector:@selector(followWindow:) userInfo:nil repeats:YES];
     if (ntModeWanted())
         [self modeChanged:nil];
     if (getenv("CLOKEOS_CC_OPEN"))
@@ -177,6 +183,8 @@ static void pushWindowStyle(void)
     [_ntView setMenuData:_active ? [_menus objectForKey:_active] : nil];
     [self followWindow:nil];
 }
+
+static BOOL ntFrameSource(void);
 
 // NT-Modus aus den globalen Einstellungen: ClokeInterfaceMode = "NT"
 static BOOL ntModeWanted(void)
@@ -216,18 +224,42 @@ static BOOL ntModeWanted(void)
     }
 }
 
-// der Rahmen des aktiven Fensters. Nicht beim Programm über Distributed Objects erfragen: -windowWithWindowNumber:
-// und -frame über DO warfen im Programm eine nicht abgefangene NSException (Fundus und Terminal stürzten ab).
-// Die Position kennt nur der Compositor (neuswc); bis er sie meldet, gibt es keine Quelle und der NT-Modus behält
-// die Leiste oben.
-- (NSRect)activeWindowFrame
-{
-    return NSZeroRect;
-}
+// der Rahmen des aktiven Fensters, vom Compositor gemeldet (ClokeOS' pdwm, notify(3)):
+// com.clokeos.focus.geometry = x, y, Breite, Höhe zu je 16 Bit (oben links), com.clokeos.focus.pid = Prozess.
+// Nicht beim Programm über Distributed Objects erfragen: -windowWithWindowNumber: und -frame über DO warfen
+// im Programm eine nicht abgefangene NSException (Fundus und Terminal stürzten ab).
+static int focusGeometryToken = -1, focusPidToken = -1;
 
 static BOOL ntFrameSource(void)
 {
-    return NO;
+    if (focusGeometryToken < 0 && notify_register_check("com.clokeos.focus.geometry", &focusGeometryToken) != NOTIFY_STATUS_OK)
+        focusGeometryToken = -1;
+    if (focusPidToken < 0 && notify_register_check("com.clokeos.focus.pid", &focusPidToken) != NOTIFY_STATUS_OK)
+        focusPidToken = -1;
+    // nur ClokeOS' Compositor setzt com.clokeos.compositor; PDs eigener meldet nichts, dann bleibt die Leiste oben
+    static int compositorToken = -1;
+    uint64_t ours = 0;
+    if (compositorToken < 0 && notify_register_check("com.clokeos.compositor", &compositorToken) != NOTIFY_STATUS_OK)
+        compositorToken = -1;
+    if (compositorToken >= 0) notify_get_state(compositorToken, &ours);
+    return focusGeometryToken >= 0 && focusPidToken >= 0 && ours != 0;
+}
+
+- (NSRect)activeWindowFrame
+{
+    uint64_t g = 0, pid = 0;
+    if (!ntFrameSource() || _active == nil) return NSZeroRect;
+    notify_get_state(focusGeometryToken, &g);
+    notify_get_state(focusPidToken, &pid);
+    // nur wenn das fokussierte Fenster dem Programm gehört, dessen Menüs die Leiste hat (Name endet auf die PID)
+    NSString *prefix = [PDMenuClientNameFormat stringByReplacingOccurrencesOfString:@"%d" withString:@""];
+    pid_t client = [_active hasPrefix:prefix] ? (pid_t)[[_active substringFromIndex:[prefix length]] intValue] : 0;
+    if ((pid_t)pid == getpid()) return _lastFrame;   // die eigene Leiste hat den Fokus: Stelle halten
+    if (client == 0 || (pid_t)pid != client) return NSZeroRect;
+    CGFloat x = (int16_t)(g >> 48), y = (int16_t)(g >> 32), w = (uint16_t)(g >> 16), h = (uint16_t)g;
+    NSRect screen = [[NSScreen mainScreen] frame];
+    _lastFrame = NSMakeRect(x, NSMaxY(screen) - y - h, w, h);
+    return _lastFrame;
 }
 
 // die Leiste sitzt direkt über dem Fenster und folgt ihm (alle 0,2 s), ohne Programmmenüs bleibt sie weg

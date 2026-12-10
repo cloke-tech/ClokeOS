@@ -1,0 +1,71 @@
+#ifndef SWC_FB_H
+#define SWC_FB_H
+
+#include "backend.h"
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+struct wl_list;
+struct wld_buffer;
+struct pixman_region32;
+
+struct swc_fb {
+	struct swc_backend backend;
+	uint32_t width;
+	uint32_t height;
+	uint32_t *pixels;
+	size_t pitch;
+	// rows the last fb_present changed, every row when damage_y1 >= damage_y2
+	uint32_t damage_y1, damage_y2;
+};
+
+extern struct swc_fb swc_fb;
+
+bool fb_initialize(void);
+void fb_finalize(void);
+bool fb_create_screens(struct wl_list *screens);
+bool fb_present(struct wld_buffer *buffer, int32_t x, int32_t y);
+bool fb_set_mode(uint32_t mode_id);
+#ifdef PD_VIRTIO_CURSOR
+bool fb_hardware_cursor_active(void);
+bool fb_set_hardware_cursor(struct wld_buffer *buffer, int32_t hotspot_x,
+                            int32_t hotspot_y);
+void fb_move_hardware_cursor(int32_t x, int32_t y, int32_t hotspot_x,
+                             int32_t hotspot_y);
+#endif
+// what changed on screen in the frame about to be presented, NULL for everything
+void fb_set_damage(const struct pixman_region32 *damage);
+// marks where a frame's work starts, for ARGON_GFX_STATS
+void fb_frame_begin(void);
+
+// a framebuffer mode: its id for the driver and its size
+struct fb_mode {
+	uint32_t id;
+	uint32_t width, height;
+	bool current;
+};
+
+bool framebuffer_initialize(struct swc_fb *fb);
+void framebuffer_finalize(struct swc_fb *fb);
+bool framebuffer_present(struct swc_fb *fb);
+const char *framebuffer_name(void);
+// direct scanout of a GPU resource, only where the framebuffer driver offers it
+bool framebuffer_gpu_scanout_available(void);
+bool framebuffer_gpu_pci_id(char *out, size_t size);
+bool framebuffer_set_scanout_resource(uint32_t resource, uint32_t width, uint32_t height);
+bool framebuffer_present_rect(uint32_t x, uint32_t y, uint32_t width, uint32_t height);
+// a flip pair the GPU can render into: dma-buf fds of both buffers, then flips by index
+int framebuffer_scanout_dmabufs(int *fds, uint32_t *width, uint32_t *height, uint32_t *pitch);
+int framebuffer_back_index(void);
+bool framebuffer_flip(int index);
+bool framebuffer_reattach(struct swc_fb *fb);
+// the displays past the first, each its own framebuffer, frames copied in on the cpu
+int framebuffer_extra_count(void);
+bool framebuffer_extra_size(int i, uint32_t *width, uint32_t *height);
+bool framebuffer_extra_present(int i, const uint32_t *pixels, size_t pitch, uint32_t width, uint32_t height);
+int framebuffer_modes(struct fb_mode *modes, int max);
+bool framebuffer_set_mode(struct swc_fb *fb, uint32_t mode_id);
+
+#endif

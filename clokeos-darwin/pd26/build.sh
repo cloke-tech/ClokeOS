@@ -44,6 +44,10 @@ lp="$stage/Launchpad.app/Contents"; rm -rf "$stage/Launchpad.app"; mkdir -p "$lp
 cc_mac "$lp/MacOS/Launchpad" "$here/Launchpad/main.m"
 cp "$here/Launchpad/Info.plist" "$lp/"
 
+echo "Compositor"
+# eigener neuswc (PDs neuswc + pdwm mit ClokeOS-Änderungen), gebaut gegen Header und Bibliotheken aus dem Image
+"$here/compositor/build.sh" "$stage/compositor" | tail -1
+
 echo "Symbole"
 rm -rf "$stage/icons"
 python3 "$here/icons/make_icons.py" "$stage/icons/svg" >/dev/null
@@ -68,6 +72,7 @@ args=("$stage/bin/Dock=/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock
 for f in "$stage/icons/png"/*.png; do args+=("$f=/System/Library/CoreServices/Dock.app/Contents/Resources/$(basename "$f")"); done
 cp "$stage/icons/png/launchpad.png" "$lp/Resources/AppIcon.png"
 args+=("$stage/Launchpad.app=/System/Applications/Launchpad.app")
+args+=("$stage/compositor/neuswc=/bin/neuswc")
 for f in "$pics"/*.jpg; do args+=("$f=/System/Library/Desktop Pictures/$(basename "$f")"); done
 args+=("$stage/bin/MenuBar=/System/Library/CoreServices/MenuBar.app/Contents/MacOS/MenuBar")
 for f in "$mb"/*.png; do args+=("$f=/System/Library/CoreServices/MenuBar.app/Contents/Resources/$(basename "$f")"); done
