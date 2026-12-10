@@ -37,6 +37,7 @@ static NSString * const DesktopPictures = @"/System/Library/Desktop Pictures";
     NSImage *_picture;
 }
 - (void)setPicture:(NSImage *)picture;
+- (void)measureMenuBarBackdrop;
 @end
 
 @implementation DesktopView
@@ -45,6 +46,46 @@ static NSString * const DesktopPictures = @"/System/Library/Desktop Pictures";
 {
     _picture = picture;
     [self setNeedsDisplay:YES];
+    [self measureMenuBarBackdrop];
+}
+
+// ClokeOS: wie unter macOS richtet sich die Schrift der Leiste nach dem Bild darunter, nicht nach Hell/Dunkel.
+// Den oberen Streifen (so wie er nach dem Zuschnitt erscheint) klein rendern, die mittlere Helligkeit messen,
+// das Ergebnis in den Einstellungen des Docks ablegen und der Leiste Bescheid sagen.
+- (void)measureMenuBarBackdrop
+{
+    NSRect bounds = [[NSScreen mainScreen] frame];
+    NSSize size = [_picture size];
+    if (_picture == nil || size.width <= 0 || size.height <= 0 || NSWidth(bounds) <= 0) return;
+
+    CGFloat scale = MAX(NSWidth(bounds) / size.width, NSHeight(bounds) / size.height);
+    NSRect from;
+    from.size = NSMakeSize(NSWidth(bounds) / scale, 30 / scale);   // 30 Punkte: Leiste plus etwas Rand
+    from.origin = NSMakePoint((size.width - NSWidth(bounds) / scale) / 2, (size.height + NSHeight(bounds) / scale) / 2 - from.size.height);
+
+    const int bw = 64, bh = 4;
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:bw pixelsHigh:bh bitsPerSample:8
+                                                               samplesPerPixel:4 hasAlpha:YES isPlanar:NO
+                                                                colorSpaceName:NSCalibratedRGBColorSpace bytesPerRow:bw * 4 bitsPerPixel:32];
+    if (!rep) return;
+    [NSGraphicsContext saveGraphicsState];
+    [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithBitmapImageRep:rep]];
+    [_picture drawInRect:NSMakeRect(0, 0, bw, bh) fromRect:from operation:NSCompositeCopy fraction:1];
+    [NSGraphicsContext restoreGraphicsState];
+
+    double sum = 0;
+    unsigned char *px = [rep bitmapData];
+    for (int i = 0; i < bw * bh; i++) {
+        unsigned char *q = px + i * 4;
+        sum += (0.2126 * q[0] + 0.7152 * q[1] + 0.0722 * q[2]) / 255.0;   // Rec. 709
+    }
+    double luma = sum / (bw * bh);
+    BOOL darkBackdrop = luma < 0.55;
+    NSLog(@"Dock: Helligkeit unter der Leiste %.2f -> %@ Schrift", luma, darkBackdrop ? @"helle" : @"dunkle");
+    CFPreferencesSetAppValue(CFSTR("ClokeMenuBarDarkBackdrop"), darkBackdrop ? kCFBooleanTrue : kCFBooleanFalse, CFSTR("org.puredarwin.Dock"));
+    CFPreferencesAppSynchronize(CFSTR("org.puredarwin.Dock"));
+    [[NSDistributedNotificationCenter defaultCenter] postNotificationName:@"com.clokeos.MenuBarBackdropChanged" object:nil
+                                                                 userInfo:nil deliverImmediately:YES];
 }
 
 - (void)drawRect:(NSRect)dirty

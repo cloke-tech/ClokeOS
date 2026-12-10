@@ -11,6 +11,7 @@
 #import "SoundMenu.h"
 #import "PDWiFiUI.h"
 #import "AboutPanel.h"
+#import "ControlCenter.h"
 #include <math.h>
 #include <pwd.h>
 #include <signal.h>
@@ -426,6 +427,8 @@ static NSImage *loadImage(NSString *name)
     }
     _status = status;
     _open = NoMenu;
+    [[NSDistributedNotificationCenter defaultCenter] addObserver:self selector:@selector(backdropChanged:)
+                                                            name:@"com.clokeos.MenuBarBackdropChanged" object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(wifiChanged:) name:PDWiFiChangedNotification object:nil];
     [PDWiFi shared];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(wifiChanged:) name:SoundChangedNotification object:nil];
@@ -568,7 +571,31 @@ static NSImage *loadImage(NSString *name)
     return [NSString stringWithFormat:[iso boolValue] ? @"%@ %@" : @"%@  %@", [dayFormat stringFromDate:[NSDate date]], now];
 }
 
+// ClokeOS: die Leiste zeichnet sich im Erscheinungsbild, das zum Hintergrundbild unter ihr passt (vom Dock gemessen),
+// nicht nach dem Systemmodus; ohne Messung gilt der Systemmodus. Menüs und Panels folgen weiter dem System.
+static NSAppearance *backdropAppearance(void)
+{
+    CFPreferencesAppSynchronize(CFSTR("org.puredarwin.Dock"));
+    CFPropertyListRef v = CFPreferencesCopyAppValue(CFSTR("ClokeMenuBarDarkBackdrop"), CFSTR("org.puredarwin.Dock"));
+    if (!v) return nil;
+    BOOL dark = CFGetTypeID(v) == CFBooleanGetTypeID() && CFBooleanGetValue(v);
+    CFRelease(v);
+    return [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+}
+
 - (void)drawRect:(NSRect)dirty
+{
+    NSAppearance *a = backdropAppearance();
+    if (a) [a performAsCurrentDrawingAppearance:^{ [self drawBar:dirty]; }];
+    else [self drawBar:dirty];
+}
+
+- (void)backdropChanged:(NSNotification *)n
+{
+    [self setNeedsDisplay:YES];
+}
+
+- (void)drawBar:(NSRect)dirty
 {
     NSRect bounds = [self bounds], beakRect, rect;
     NSString *clock = [self clockText];
@@ -1012,11 +1039,11 @@ static NSImage *loadImage(NSString *name)
     NSMenu *menu;
     CGFloat left;
 
-    // ClokeOS: links neben der Uhr das Kontrollzentrum (vorerst die Einstellungen), daneben die Suche
+    // ClokeOS: links neben der Uhr das Kontrollzentrum, daneben die Suche
     CGFloat slot = IconSize + 2 * ItemPad;
     CGFloat ccX = NSWidth([self bounds]) - ItemPad - [self widthOfText:[self clockText] bold:NO] - slot;
     if (p.x >= ccX && p.x < ccX + slot) {
-        [[NSWorkspace sharedWorkspace] launchApplication:@"/Applications/Settings.app"];
+        [[ControlCenter shared] toggle];
         return;
     }
     CGFloat searchX = ccX - slot;

@@ -11,6 +11,7 @@
 #import <AppKit/AppKit.h>
 #import "PDMenuServer.h"
 #import "MenuBarView.h"
+#import "ControlCenter.h"
 #include <dlfcn.h>
 #include <errno.h>
 #include <dispatch/dispatch.h>
@@ -127,6 +128,18 @@ static void pushWindowStyle(void)
     _clock = [NSTimer scheduledTimerWithTimeInterval:10 target:_view selector:@selector(tick:)
                                              userInfo:nil repeats:YES];
     [NSTimer scheduledTimerWithTimeInterval:1 target:self selector:@selector(dropExitedClients:) userInfo:nil repeats:YES];
+
+    // ClokeOS: andere Programme (Tastenkürzel, Dock) öffnen das Kontrollzentrum über eine verteilte Mitteilung;
+    // CLOKEOS_CC_OPEN=1 öffnet es gleich nach dem Start (Test in der VM ohne genaue Maus)
+    [[NSDistributedNotificationCenter defaultCenter] addObserver:self selector:@selector(toggleControlCenter:)
+                                                            name:@"com.clokeos.ControlCenter.toggle" object:nil];
+    if (getenv("CLOKEOS_CC_OPEN"))
+        [self performSelector:@selector(toggleControlCenter:) withObject:nil afterDelay:2];
+}
+
+- (void)toggleControlCenter:(id)unused
+{
+    [[ControlCenter shared] toggle];
 }
 
 // an app that exits without a word, killed or crashed, takes its menus with it

@@ -1,0 +1,10 @@
+// ControlCenter.h - Kontrollzentrum von ClokeOS: WLAN, Bluetooth, Dunkelmodus, Bildschirmfoto, Lautstärke
+// Copyright (c) 2026 cloke-tech, MIT
+
+#import <AppKit/AppKit.h>
+
+@interface ControlCenter : NSObject
++ (ControlCenter *)shared;
+- (void)toggle;
+- (BOOL)isOpen;
+@end
