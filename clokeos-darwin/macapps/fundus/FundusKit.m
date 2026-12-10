@@ -246,6 +246,84 @@ void FKHideTitlebar(NSWindow *w) {
 }
 
 // ------------------------------------------------------------------------------------------------ Eintrag
+// Overlay-Rollbalken auch auf PureDarwins AppKit: dort gibt es kein -setScrollerStyle:, die Rollansicht zieht die
+// Balkenbreite immer vom Inhalt ab. FKScrollView legt den Inhalt über die volle Breite und den Balken schmal darüber;
+// FKOverlayScroller zeichnet nur die Kapsel und blendet sie eine Sekunde nach dem Scrollen aus. Wo das AppKit
+// Overlay-Balken selbst kann (macOS, ClokeOS' Darling-AppKit), bleibt alles nativ.
+static BOOL fkNativeOverlay(void)
+{
+	return [NSScrollView instancesRespondToSelector:@selector(setScrollerStyle:)];
+}
+
+@interface FKOverlayScroller : NSScroller
+@property CGFloat fade;
+@property (strong) NSTimer *fadeTimer;
+- (void)wake;
+@end
+
+@implementation FKOverlayScroller
+- (BOOL)isOpaque { return NO; }
+- (void)wake
+{
+	self.fade = 1;
+	[self setNeedsDisplay:YES];
+	[self.fadeTimer invalidate];
+	self.fadeTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 target:self selector:@selector(dim:) userInfo:nil repeats:NO];
+}
+- (void)dim:(NSTimer *)t
+{
+	self.fade = 0;
+	[self setNeedsDisplay:YES];
+}
+- (void)setDoubleValue:(double)v { [super setDoubleValue:v]; [self wake]; }
+- (void)setKnobProportion:(CGFloat)p { [super setKnobProportion:p]; [self setNeedsDisplay:YES]; }
+- (void)mouseDown:(NSEvent *)e { [self wake]; [super mouseDown:e]; }
+- (void)drawRect:(NSRect)dirty
+{
+	if (self.fade <= 0 || [self knobProportion] >= 1 || ![self isEnabled]) return;
+	NSRect k = [self rectForPart:NSScrollerKnob];
+	if (NSIsEmptyRect(k)) return;
+	BOOL vertical = NSHeight([self bounds]) > NSWidth([self bounds]);
+	k = vertical ? NSMakeRect(NSMaxX([self bounds]) - 9, NSMinY(k) + 2, 6, NSHeight(k) - 4)
+	             : NSMakeRect(NSMinX(k) + 2, NSMaxY([self bounds]) - 9, NSWidth(k) - 4, 6);
+	NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:k xRadius:3 yRadius:3];
+	[[NSColor colorWithCalibratedWhite:0 alpha:.38 * self.fade] setFill];
+	[p fill];
+	[[NSColor colorWithCalibratedWhite:1 alpha:.35 * self.fade] setStroke];
+	[p setLineWidth:.5];
+	[p stroke];
+}
+@end
+
+@interface FKScrollView : NSScrollView
+@end
+
+@implementation FKScrollView
+- (instancetype)initWithFrame:(NSRect)f
+{
+	if ((self = [super initWithFrame:f]) && !fkNativeOverlay()) {
+		FKOverlayScroller *v = [[FKOverlayScroller alloc] initWithFrame:NSMakeRect(0, 0, 11, 100)];
+		[self setVerticalScroller:v];
+	}
+	if (fkNativeOverlay()) [(id)self setScrollerStyle:1 /* NSScrollerStyleOverlay */];
+	return self;
+}
+- (void)tile
+{
+	[super tile];
+	if (fkNativeOverlay()) return;
+	NSRect b = [self bounds];
+	[[self contentView] setFrame:b];
+	if ([self hasVerticalScroller]) [[self verticalScroller] setFrame:NSMakeRect(NSMaxX(b) - 11, NSMinY(b), 11, NSHeight(b))];
+}
+- (void)reflectScrolledClipView:(NSClipView *)cv
+{
+	[super reflectScrolledClipView:cv];
+	if (!fkNativeOverlay() && [[self verticalScroller] isKindOfClass:[FKOverlayScroller class]])
+		[(FKOverlayScroller *)[self verticalScroller] wake];
+}
+@end
+
 @interface FKItem : NSObject
 @property (copy) NSString *name, *path;
 @property fc_kind kind;
@@ -1061,7 +1139,7 @@ static BOOL gClipboardCut;
 	NSString *txt = !self.image && hasTextPreview(it) ? textSnippet(it, 256 * 1024) : nil;
 	if (txt) {
 		NSRect b = NSMakeRect(0, 44, NSWidth([self bounds]), NSHeight([self bounds]) - 44);
-		NSScrollView *sv = [[NSScrollView alloc] initWithFrame:b];
+		NSScrollView *sv = [[FKScrollView alloc] initWithFrame:b];
 		[sv setHasVerticalScroller:YES];
 		[sv setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
 		NSTextView *tv = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, NSWidth(b), NSHeight(b))];
@@ -1167,7 +1245,7 @@ static BOOL gClipboardCut;
 	_sidebar = [[FKSidebarView alloc] initWithFrame:NSZeroRect];
 	_sidebar.browser = self;
 	[self addSubview:_sidebar];
-	_scroll = [[NSScrollView alloc] initWithFrame:NSZeroRect];
+	_scroll = [[FKScrollView alloc] initWithFrame:NSZeroRect];
 	[_scroll setHasVerticalScroller:YES];
 	[_scroll setBorderType:NSNoBorder];
 	[_scroll setDrawsBackground:YES];

@@ -202,8 +202,10 @@ static NSString *startupDisk(void)
     if ((self = [super initWithFrame:frame]) == nil)
         return nil;
     // the product the plist names, PureDarwin on PD and Argon on Linux
-    _product = [sv[@"ProductName"] ?: @"PureDarwin" copy];
-    _version = [[NSString alloc] initWithFormat:NSLocalizedString(@"Version %1$@ (%2$@)", @""), sv[@"ProductVersion"] ?: @"?", sv[@"ProductBuildVersion"] ?: @"?"];
+    // ClokeOS: eigener Name und eigene Version; SystemVersion.plist bleibt PureDarwins (Mac-Programme lesen die Version daraus)
+    _product = @"ClokeOS";
+    _version = [[NSString alloc] initWithFormat:NSLocalizedString(@"Version %1$@ · %2$@ %3$@", @""), @"4.0", sv[@"ProductName"] ?: @"PureDarwin",
+                                                sv[@"ProductVersion"] ?: @"?"];
     NSMutableArray *rows = [NSMutableArray arrayWithObject:@[ NSLocalizedString(@"Kernel", @""), kernelVersion() ]];
     const char *desktop = getenv("XDG_CURRENT_DESKTOP");
 
@@ -275,7 +277,7 @@ static NSString *startupDisk(void)
     [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(_button, 1, 1) xRadius:5 yRadius:5] fill];
     [NSLocalizedString(@"More Info…", @"") drawAtPoint:NSMakePoint(NSMinX(_button) + 14, NSMinY(_button) + floor((22 - size.height) / 2)) withAttributes:label];
 
-    [self drawCentered:NSLocalizedString(@"© The PureDarwin Project", @"") at:NSMaxY(_button) + 14 attributes:fine];
+    [self drawCentered:NSLocalizedString(@"© cloke-tech · built on PureDarwin", @"") at:NSMaxY(_button) + 14 attributes:fine];
     [self drawCentered:@"Icons: Trenta, CC-BY-SA-4.0" at:NSMaxY(_button) + 28 attributes:fine];
 }
 
@@ -329,7 +331,7 @@ static NSString *startupDisk(void)
                                               styleMask:NSTitledWindowMask | NSClosableWindowMask | NSFullSizeContentViewWindowMask
                                                 backing:NSBackingStoreBuffered
                                                   defer:NO];
-        [_window setTitle:NSLocalizedString(@"About PureDarwin", @"")];
+        [_window setTitle:NSLocalizedString(@"About ClokeOS", @"")];
         [_window setTitlebarAppearsTransparent:YES];
         [_window setTitleVisibility:NSWindowTitleHidden];
         [_window setReleasedWhenClosed:NO];

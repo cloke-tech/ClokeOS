@@ -49,7 +49,7 @@ enum { BeakIndex = -1, NoMenu = -2 };
 #define LookoutListW 313
 #define LookoutRowH 28
 #define LookoutHeadH 24
-#define LookoutRadius 14
+#define LookoutRadius 26   // ClokeOS: wie CloakServers Suche (SP_W 620, Ecke 26)
 
 static NSColor *lookoutRGB(int r, int g, int b, CGFloat a)
 {
@@ -198,9 +198,19 @@ static void lookoutCentred(NSString *text, NSDictionary *attrs, CGFloat midX, CG
 
     [[NSColor clearColor] set];
     NSRectFill(b);
-    [(darkNow() ? lookoutRGB(44, 42, 44, 0.82) : lookoutRGB(240, 238, 236, 0.82)) setFill];
+    // ClokeOS: Glas mit Tönung aus dem Thema (Tint 0xfaf8fd / 0x1c1824) und Lichtkante, oben heller als unten
+    [(darkNow() ? lookoutRGB(0x1c, 0x18, 0x24, 0.80) : lookoutRGB(0xfa, 0xf8, 0xfd, 0.76)) setFill];
     [panel fill];
-    [(darkNow() ? lookoutRGB(255, 255, 255, 0.12) : lookoutRGB(0, 0, 0, 0.25)) setStroke];
+    NSBezierPath *ring = [NSBezierPath bezierPathWithRoundedRect:b xRadius:LookoutRadius yRadius:LookoutRadius];
+    [ring appendBezierPath:[[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(b, 1, 1) xRadius:LookoutRadius - 1 yRadius:LookoutRadius - 1] bezierPathByReversingPath]];
+    NSGradient *rim = [[NSGradient alloc] initWithColorsAndLocations:[NSColor colorWithCalibratedWhite:1 alpha:darkNow() ? .30 : .95], 0.0,
+                                                                     [NSColor colorWithCalibratedWhite:1 alpha:darkNow() ? .06 : .35], 0.5,
+                                                                     [NSColor colorWithCalibratedWhite:1 alpha:darkNow() ? .14 : .6], 1.0, nil];
+    [NSGraphicsContext saveGraphicsState];
+    [ring addClip];
+    [rim drawInRect:b angle:90];
+    [NSGraphicsContext restoreGraphicsState];
+    [(darkNow() ? lookoutRGB(0, 0, 0, 0.35) : lookoutRGB(0, 0, 0, 0.12)) setStroke];
     [panel setLineWidth:0.5];
     [panel stroke];
 
@@ -230,8 +240,9 @@ static void lookoutCentred(NSString *text, NSDictionary *attrs, CGFloat midX, CG
             [group drawAtPoint:NSMakePoint(14, NSMinY(r) - LookoutHeadH + 8) withAttributes:head];
         }
         if (on) {
-            [[NSColor controlAccentColor] setFill];
-            [[NSBezierPath bezierPathWithRoundedRect:r xRadius:6 yRadius:6] fill];
+            // ClokeOS-Akzent (lila), Ecke konzentrisch zum Panel
+            [lookoutRGB(0x7c, 0x5c, 0xff, 1) setFill];
+            [[NSBezierPath bezierPathWithRoundedRect:r xRadius:8 yRadius:8] fill];
         }
         [(NSImage *)hit[@"icon"] drawInRect:NSMakeRect(NSMinX(r) + 8, NSMidY(r) - 10, 20, 20) fromRect:NSZeroRect
                        operation:NSCompositeSourceOver fraction:1 respectFlipped:YES hints:nil];
@@ -374,6 +385,37 @@ static NSString *lookoutAnswer(NSString *text)
     return [NSString stringWithFormat:@"%.12g", v];
 }
 
+// ClokeOS: Programmsymbole wie im Dock und im Launchpad: erst die Liquid-Glass-Symbole des Docks, dann das Symbol im Bundle,
+// sonst ein Ersatz. -[NSWorkspace iconForFile:] hängt auf PureDarwin 26.5 bei Bundles ohne Symbol.
+static NSImage *ckAppIcon(NSString *path)
+{
+    NSString *key = [[[[path lastPathComponent] stringByDeletingPathExtension] lowercaseString] stringByReplacingOccurrencesOfString:@" " withString:@""];
+    if ([key isEqualToString:@"fundus"]) key = @"files";
+    NSImage *img = [[NSImage alloc] initWithContentsOfFile:[NSString stringWithFormat:@"/System/Library/CoreServices/Dock.app/Contents/Resources/%@.png", key]];
+    if (img) return img;
+    NSBundle *b = [NSBundle bundleWithPath:path];
+    NSString *res = [b resourcePath], *file = [b objectForInfoDictionaryKey:@"CFBundleIconFile"];
+    NSMutableArray *c = [NSMutableArray array];
+    if ([file length]) {
+        [c addObject:[res stringByAppendingPathComponent:file]];
+        [c addObject:[[res stringByAppendingPathComponent:file] stringByAppendingPathExtension:@"png"]];
+        [c addObject:[[res stringByAppendingPathComponent:file] stringByAppendingPathExtension:@"icns"]];
+    }
+    [c addObject:[res stringByAppendingPathComponent:@"AppIcon.png"]];
+    for (NSString *f in c)
+        if ((img = [[NSImage alloc] initWithContentsOfFile:f])) return img;
+    NSString *letter = [[[path lastPathComponent] substringToIndex:1] uppercaseString];
+    return [NSImage imageWithSize:NSMakeSize(64, 64) flipped:NO drawingHandler:^BOOL(NSRect r) {
+        NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r, 6, 6) xRadius:12 yRadius:12];
+        [[[NSGradient alloc] initWithStartingColor:[NSColor colorWithCalibratedRed:.62 green:.60 blue:.70 alpha:1]
+                                       endingColor:[NSColor colorWithCalibratedRed:.33 green:.31 blue:.40 alpha:1]] drawInBezierPath:p angle:-90];
+        NSDictionary *at = @{ NSFontAttributeName: [NSFont boldSystemFontOfSize:28], NSForegroundColorAttributeName: [NSColor whiteColor] };
+        NSSize sz = [letter sizeWithAttributes:at];
+        [letter drawAtPoint:NSMakePoint(NSMidX(r) - sz.width / 2, NSMidY(r) - sz.height / 2) withAttributes:at];
+        return YES;
+    }];
+}
+
 // a home folder's icon, Finder's own artwork when it has one for that folder
 static NSImage *lookoutFolderIcon(NSString *path)
 {
@@ -429,6 +471,12 @@ static NSImage *loadImage(NSString *name)
     _open = NoMenu;
     [[NSDistributedNotificationCenter defaultCenter] addObserver:self selector:@selector(backdropChanged:)
                                                             name:@"com.clokeos.MenuBarBackdropChanged" object:nil];
+    // ClokeOS: die Suche öffnet sich auch über eine verteilte Mitteilung (Tastenkürzel, andere Programme);
+    // CLOKEOS_LOOKOUT_QUERY=<text> öffnet sie nach dem Start mit diesem Text (Test in der VM)
+    [[NSDistributedNotificationCenter defaultCenter] addObserver:self selector:@selector(openLookout:)
+                                                            name:@"com.clokeos.Spotlight.open" object:nil];
+    if (getenv("CLOKEOS_LOOKOUT_QUERY"))
+        [self performSelector:@selector(testLookout) withObject:nil afterDelay:3];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(wifiChanged:) name:PDWiFiChangedNotification object:nil];
     [PDWiFi shared];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(wifiChanged:) name:SoundChangedNotification object:nil];
@@ -670,6 +718,13 @@ static NSAppearance *backdropAppearance(void)
     [_lookoutWindow displayIfNeeded];
 }
 
+- (void)testLookout
+{
+    [self openLookout:nil];
+    [_lookoutField setStringValue:[NSString stringWithUTF8String:getenv("CLOKEOS_LOOKOUT_QUERY")]];
+    [self searchLookout:nil];
+}
+
 - (void)openLookout:(id)sender
 {
     if (_lookoutWindow == nil) {
@@ -737,7 +792,8 @@ static NSAppearance *backdropAppearance(void)
             NSString *name = [[relative lastPathComponent] stringByDeletingPathExtension];
 
             // the rest of CoreServices is the desktop itself, not something to open
-            if ([root hasSuffix:@"CoreServices"] && ![name isEqualToString:@"Finder"])
+            // ClokeOS: Fundus ist der Finder, Launchpad gehört dazu
+            if ([root hasSuffix:@"CoreServices"] && ![name isEqualToString:@"Fundus"])
                 continue;
             [apps addObject:@{ @"name": name, @"path": [root stringByAppendingPathComponent:relative] }];
         }
@@ -767,13 +823,13 @@ static NSAppearance *backdropAppearance(void)
     if (answer != nil)
         [_lookoutResults addObject:@{ @"group": NSLocalizedString(@"Calculator", @""), @"name": [NSString stringWithFormat:@"%@ = %@", query, answer],
                                         @"kind": NSLocalizedString(@"Calculator", @""), @"answer": answer, @"action": @"copy",
-                                        @"icon": [ws iconForFile:@"/Applications/Calculator.app"] ?: [NSNull null] }];
+                                        @"icon": ckAppIcon(@"/Applications/Calculator.app") }];
 
     for (NSDictionary *app in [self lookoutApplications]) {
         // Finder.app is shown as Files, its bundle keeps the Finder name for compatibility
-        BOOL isFinder = [app[@"name"] isEqualToString:@"Finder"];
-        NSString *shown = isFinder ? NSLocalizedString(@"Files", @"") : app[@"name"];
-        NSInteger score = MAX(lookoutScore(shown, query), isFinder ? lookoutScore(@"Files", query) : 0);
+        BOOL isFinder = [app[@"name"] isEqualToString:@"Fundus"];
+        NSString *shown = app[@"name"];
+        NSInteger score = MAX(lookoutScore(shown, query), isFinder ? MAX(lookoutScore(@"Files", query), lookoutScore(@"Finder", query)) : 0);
 
         if ([app[@"name"] isEqualToString:@"Terminal"])
             terminal = app[@"path"];
@@ -781,16 +837,18 @@ static NSAppearance *backdropAppearance(void)
             finder = app[@"path"];
         if (score > 0)
             [apps addObject:@{ @"name": shown, @"path": app[@"path"], @"kind": NSLocalizedString(@"Application", @""), @"action": @"open",
-                               @"score": @(score), @"icon": [ws iconForFile:app[@"path"]] }];
+                               @"score": @(score), @"icon": ckAppIcon(app[@"path"]) }];
     }
-    for (NSArray *verb in @[ @[ NSLocalizedString(@"About PureDarwin", @""), @"about", NSLocalizedString(@"System", @"") ], @[ NSLocalizedString(@"New Terminal Window", @""), @"open", NSLocalizedString(@"Action", @""), terminal ?: @"" ],
-                             @[ NSLocalizedString(@"New Finder Window", @""), @"open", NSLocalizedString(@"Action", @""), finder ?: @"" ] ]) {
+    for (NSArray *verb in @[ @[ NSLocalizedString(@"About ClokeOS", @""), @"about", NSLocalizedString(@"System", @"") ], @[ NSLocalizedString(@"New Terminal Window", @""), @"open", NSLocalizedString(@"Action", @""), terminal ?: @"" ],
+                             @[ NSLocalizedString(@"New Fundus Window", @""), @"open", NSLocalizedString(@"Action", @""), finder ?: @"" ] ]) {
         NSInteger score = lookoutScore(verb[0], query);
         NSString *target = [verb count] > 3 ? verb[3] : nil;
 
         if (score > 0 && (target == nil || [target length] > 0))
             [actions addObject:@{ @"name": verb[0], @"action": verb[1], @"kind": verb[2], @"score": @(score), @"target": target ?: @"",
-                                  @"icon": [ws iconForFile:[target length] ? target : @"/System/Library/CoreServices/Finder.app"] }];
+                                  @"icon": [target length] ? ckAppIcon(target)
+                                                    : ([[NSImage alloc] initWithContentsOfFile:[[NSBundle mainBundle] pathForResource:@"beak-large" ofType:@"png"]]
+                                                       ?: ckAppIcon(@"/System/Library/CoreServices/Fundus.app")) }];
     }
     // the folders a person keeps things in, one level under home
     for (NSString *name in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:NSHomeDirectory() error:NULL]) {
@@ -944,7 +1002,7 @@ static NSAppearance *backdropAppearance(void)
     NSMenuItem *item;
 
     [menu setAutoenablesItems:NO];
-    item = [menu addItemWithTitle:NSLocalizedString(@"About PureDarwin", @"") action:@selector(openAbout:) keyEquivalent:@""];
+    item = [menu addItemWithTitle:NSLocalizedString(@"About ClokeOS", @"") action:@selector(openAbout:) keyEquivalent:@""];
     [item setTarget:self];
     [menu addItem:[NSMenuItem separatorItem]];
     item = [menu addItemWithTitle:NSLocalizedString(@"Settings\u2026", @"") action:@selector(openSettings:) keyEquivalent:@""];
