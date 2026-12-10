@@ -1,12 +1,24 @@
 #!/bin/bash
 # Schreibt Dateien in die ext4-Wurzel eines PureDarwin-26.5-Images (VM aus). Fehlende Ordner werden angelegt.
 #   pd26/inject.sh <image> <quelle>=<ziel im image> [...]
+# Ist die Quelle ein Ordner, kommt er ganz hinein (Dateien und Unterordner, symbolische Links als Kopie ihres Ziels).
 set -euo pipefail
 source "$(dirname "$0")/../config.sh" >/dev/null
 img="$1"; shift
 # Wurzelpartition "Darwin ext4 Root" (Linux-Dateisystem-GUID) suchen
 read -r s _ < <(gpt_part "$img" "$GUID_LINUX_FS")
 cmds=$(mktemp)
+# Ordner in einzelne Dateien auflösen
+pairs=()
+for pair in "$@"; do
+  src="${pair%%=*}" dst="${pair#*=}"
+  if [ -d "$src" ]; then
+    while IFS= read -r f; do pairs+=("$src/$f=$dst/$f"); done < <(cd "$src" && find -L . -type f ! -name '._*' ! -name .DS_Store | sed 's|^\./||')
+  else
+    pairs+=("$pair")
+  fi
+done
+set -- "${pairs[@]}"
 for pair in "$@"; do
   src="${pair%%=*}" dst="${pair#*=}"
   [ -f "$src" ] || { echo "fehlt: $src" >&2; exit 1; }

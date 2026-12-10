@@ -9,6 +9,8 @@
 #   Dock (pd26/Dock, ClokeOS-Fassung von PureDarwins Dock, ARC)   -> /System/Library/CoreServices/Dock.app
 #   Dock-Symbole im Liquid-Glass-Stil (pd26/icons)                  -> Dock.app/Contents/Resources/<name>.png
 #   ClokeOS-Hintergründe (overlay-desktop/Library/ClokeOS/Wallpapers) -> /System/Library/Desktop Pictures/ClokeOS *.jpg
+#   Fundus + FundusKit (macapps/fundus.sh) statt PureDarwins "Files" (Finder.app)
+#   MenuBar (pd26/MenuBar, ClokeOS-Systemleiste auf PureDarwins MenuBar.app, ARC) + ClokeOS-Logo, Lupe, Kontrollzentrum
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 top="$(dirname "$here")"
@@ -16,14 +18,26 @@ base="$1" out="$2"
 stage="${CLOKEOS_PD26_STAGE:-$HOME/ClokeOS-work/pd26/stage}"
 mkdir -p "$stage/bin"
 
-cc_mac() {   # <ausgabe> <quellen...>: Objective-C mit ARC für x86_64, Mindestsystem 11 wie die übrigen macapps
+cc_mac() {   # <ausgabe> <quellen...>: Objective-C mit ARC für x86_64; Mindestsystem 10.15, sonst Verweise auf CF-Symbole, die PD 26.5 nicht hat
   local o="$1"; shift
-  xcrun clang -arch x86_64 -mmacosx-version-min=11.0 -fobjc-arc -Wno-deprecated-declarations \
-    -I"$here/include" -include "$here/include/pdprivate.h" "$@" -framework AppKit -framework Foundation -o "$o"
+  xcrun clang -arch x86_64 -mmacosx-version-min=10.15 -fobjc-arc -Wno-deprecated-declarations \
+    -Wno-unguarded-availability-new -I"$here/include" -include "$here/include/pdprivate.h" "$@" -framework AppKit -framework Foundation -o "$o"
 }
 
 echo "Dock"
 cc_mac "$stage/bin/Dock" "$here/Dock/main.m"
+
+echo "MenuBar"
+# PureDarwins WLAN-Teile (wifiutil: PDWiFiUI.m, pdwifi.c) unverändert, wie bei PureDarwin in die Leiste gebaut; ohne ARC
+w="$here/MenuBar/wifi"
+xcrun clang -arch x86_64 -mmacosx-version-min=10.15 -fno-objc-arc -Wno-deprecated-declarations -Wno-unguarded-availability-new \
+  -I"$here/include" -I"$w" -include "$here/include/pdprivate.h" -c "$w/PDWiFiUI.m" -o "$stage/PDWiFiUI.o"
+xcrun clang -arch x86_64 -mmacosx-version-min=10.15 -I"$w" -c "$w/pdwifi.c" -o "$stage/pdwifi.o"
+cc_mac "$stage/bin/MenuBar" "$here"/MenuBar/*.m "$stage/PDWiFiUI.o" "$stage/pdwifi.o" -I"$w" -framework IOKit -framework CoreAudio
+mb="$stage/menubar"; rm -rf "$mb"; mkdir -p "$mb"
+r() { swift "$here/MenuBar/art/render.swift" "$here/MenuBar/art/$1.svg" "$mb/$2" "$3"; }
+r logo beak.png 16; r logo beak@2x.png 32; r spot search.png 16; r spot search@2x.png 32; r cc cc.png 16; r cc cc@2x.png 32
+r logo-gradient beak-large.png 192; r spot search-large.png 44
 
 echo "Symbole"
 rm -rf "$stage/icons"
@@ -39,9 +53,17 @@ conv "$W/light.png" "$pics/ClokeOS Light.jpg"
 conv "$W/dark.png" "$pics/ClokeOS Dark.jpg"
 for f in "$W"/art[0-9][0-9].png; do n=$(basename "$f" .png); conv "$f" "$pics/ClokeOS Art ${n#art}.jpg"; done
 
+echo "Fundus"
+rm -rf "$stage/fundus" && mkdir -p "$stage/fundus"
+env -u CLOKEOS_ARCH CLOKEOS_WORK="${CLOKEOS_WORK:-$HOME/ClokeOS-work/wd}" "$top/macapps/fundus.sh" "$stage/fundus" >/dev/null
+
 echo "Image"
 cp -c "$base" "$out" 2>/dev/null || cp "$base" "$out"
 args=("$stage/bin/Dock=/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock")
 for f in "$stage/icons/png"/*.png; do args+=("$f=/System/Library/CoreServices/Dock.app/Contents/Resources/$(basename "$f")"); done
 for f in "$pics"/*.jpg; do args+=("$f=/System/Library/Desktop Pictures/$(basename "$f")"); done
+args+=("$stage/bin/MenuBar=/System/Library/CoreServices/MenuBar.app/Contents/MacOS/MenuBar")
+for f in "$mb"/*.png; do args+=("$f=/System/Library/CoreServices/MenuBar.app/Contents/Resources/$(basename "$f")"); done
+args+=("$stage/fundus/System/Library/CoreServices/Fundus.app=/System/Library/CoreServices/Fundus.app"
+       "$stage/fundus/Library/ClokeOS/MacFrameworks/FundusKit.framework/Versions/A=/Library/ClokeOS/MacFrameworks/FundusKit.framework/Versions/A")
 "$here/inject.sh" "$out" "${args[@]}"
