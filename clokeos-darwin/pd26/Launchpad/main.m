@@ -8,6 +8,7 @@
  * Copyright (c) 2026 cloke-tech, MIT
  */
 #import <AppKit/AppKit.h>
+#include <unistd.h>
 
 @interface NSWindow (PDBlur)
 - (void)_setBackgroundBlurInset:(CGFloat)inset radius:(CGFloat)radius;
@@ -24,6 +25,15 @@ static NSSet *hiddenApps(void)
     return [NSSet setWithObjects:@"Launchpad", @"Dock", @"MenuBar", @"loginwindow", @"pddecor", @"Finder", nil];
 }
 
+// -terminate: beendet auf PureDarwin 26.5 nicht zuverlässig (das Raster blieb nach dem Start stehen): direkt aussteigen
+// exit() blieb in Aufräumfunktionen hängen: Fenster weg, dann _exit (gestartete Programme laufen weiter)
+static void lpQuit(void)
+{
+    for (NSWindow *w in [NSApp windows]) [w orderOut:nil];
+    [[NSApp windows].firstObject displayIfNeeded];
+    _exit(0);
+}
+
 @interface LPApp : NSObject
 @property (copy) NSString *name, *path;
 @property (strong) NSImage *icon;
@@ -32,8 +42,35 @@ static NSSet *hiddenApps(void)
 @implementation LPApp
 @end
 
+// Squircle mit Verlauf, Glanzkante und Anfangsbuchstaben, wie die übrigen Liquid-Glass-Symbole
+static NSImage *placeholderIcon(NSString *name)
+{
+    return [NSImage imageWithSize:NSMakeSize(256, 256) flipped:NO drawingHandler:^BOOL(NSRect r) {
+        NSRect sq = NSInsetRect(r, 26, 26);
+        NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:sq xRadius:46 yRadius:46];
+        NSGradient *g = [[NSGradient alloc] initWithStartingColor:[NSColor colorWithCalibratedRed:.62 green:.60 blue:.70 alpha:1]
+                                                      endingColor:[NSColor colorWithCalibratedRed:.33 green:.31 blue:.40 alpha:1]];
+        [g drawInBezierPath:p angle:-90];
+        [[NSColor colorWithCalibratedWhite:1 alpha:.45] setStroke];
+        [p setLineWidth:2];
+        [p stroke];
+        NSString *c = [name length] ? [[name substringToIndex:1] uppercaseString] : @"?";
+        NSDictionary *at = @{ NSFontAttributeName: [NSFont boldSystemFontOfSize:110], NSForegroundColorAttributeName: [NSColor whiteColor] };
+        NSSize sz = [c sizeWithAttributes:at];
+        [c drawAtPoint:NSMakePoint(NSMidX(r) - sz.width / 2, NSMidY(r) - sz.height / 2) withAttributes:at];
+        return YES;
+    }];
+}
+
 static NSImage *appIcon(NSString *path)
 {
+    // zuerst die Liquid-Glass-Symbole des Docks (Fundus = files, Text Editor = texteditor, ...)
+    NSString *key = [[[[path lastPathComponent] stringByDeletingPathExtension] lowercaseString] stringByReplacingOccurrencesOfString:@" " withString:@""];
+    if ([key isEqualToString:@"fundus"]) key = @"files";
+    NSString *dockPNG = [NSString stringWithFormat:@"/System/Library/CoreServices/Dock.app/Contents/Resources/%@.png", key];
+    NSImage *dock = [[NSImage alloc] initWithContentsOfFile:dockPNG];
+    if (dock) return dock;
+
     NSBundle *b = [NSBundle bundleWithPath:path];
     NSString *file = [b objectForInfoDictionaryKey:@"CFBundleIconFile"];
     NSString *res = [b resourcePath];
@@ -53,7 +90,8 @@ static NSImage *appIcon(NSString *path)
         NSImage *img = [[NSImage alloc] initWithContentsOfFile:c];
         if (img) return img;
     }
-    return [[NSWorkspace sharedWorkspace] iconForFile:path];
+    // ohne eigenes Symbol: Ersatzsymbol (iconForFile hängt auf PureDarwin 26.5)
+    return placeholderIcon([[path lastPathComponent] stringByDeletingPathExtension]);
 }
 
 static NSArray *allApps(void)
@@ -128,7 +166,7 @@ static NSArray *allApps(void)
     }
     if (sel == @selector(cancelOperation:)) {
         if ([[_search stringValue] length]) { [_search setStringValue:@""]; [self controlTextDidChange:[NSNotification notificationWithName:NSControlTextDidChangeNotification object:_search]]; }
-        else [NSApp terminate:nil];
+        else lpQuit();
         return YES;
     }
     return NO;
@@ -137,7 +175,7 @@ static NSArray *allApps(void)
 - (void)launch:(LPApp *)a
 {
     [[NSWorkspace sharedWorkspace] launchApplication:a.path];
-    [NSApp terminate:nil];
+    lpQuit();
 }
 
 - (void)drawRect:(NSRect)dirty
@@ -177,10 +215,19 @@ static NSArray *allApps(void)
         LPApp *a = _shown[j];
         CGFloat cx = x0 + (j % cols) * (cell + GAP) + cell / 2, y = y0 + (j / cols) * (ICON + 8 + 16 + 28);
         a.frame = NSMakeRect(cx - cell / 2, y - 4, cell, ICON + 34);
-        if (!a.icon) a.icon = appIcon(a.path);
-        [a.icon drawInRect:NSMakeRect(cx - ICON / 2, y, ICON, ICON) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver
-                  fraction:1 respectFlipped:YES hints:nil];
-        [a.name drawInRect:NSMakeRect(cx - (cell + 16) / 2, y + ICON + 8, cell + 16, 18) withAttributes:label];
+        // ein kaputtes Symbol darf nicht das ganze Raster abbrechen
+        @try {
+            if (!a.icon) a.icon = appIcon(a.path);
+            [a.icon drawInRect:NSMakeRect(cx - ICON / 2, y, ICON, ICON) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver
+                      fraction:1 respectFlipped:YES hints:nil];
+        } @catch (NSException *ex) {
+            NSLog(@"Launchpad: Symbol von %@: %@", a.path, ex);
+        }
+        @try {
+            [a.name drawInRect:NSMakeRect(cx - (cell + 16) / 2, y + ICON + 8, cell + 16, 18) withAttributes:label];
+        } @catch (NSException *ex) {
+            NSLog(@"Launchpad: Name von %@: %@", a.path, ex);
+        }
     }
     if (![_shown count])
         [NSLocalizedString(@"No Results", @"") drawInRect:NSMakeRect(0, y0 + 30, NSWidth(b), 20)
@@ -194,7 +241,7 @@ static NSArray *allApps(void)
     for (LPApp *a in _shown)
         if (NSPointInRect(p, a.frame)) { [self launch:a]; return; }
     if (NSPointInRect(p, NSMakeRect((NSWidth([self bounds]) - 240) / 2, 48, 240, 28))) return;
-    [NSApp terminate:nil];
+    lpQuit();
 }
 
 @end

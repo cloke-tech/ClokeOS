@@ -409,6 +409,8 @@ static void ckDrawGlass(NSRect bar, CGFloat r, BOOL dark, NSColor *tint)
         if (entry == [NSNull null]) {
             item->separator = YES;
         } else {
+            // ClokeOS: nicht installierte Programme (das Image hat z. B. kein Web und keine Karten) nicht zeigen
+            if ([entry[2] length] && ![[NSFileManager defaultManager] fileExistsAtPath:entry[2]]) continue;
             NSString *png = [[NSBundle mainBundle] pathForResource:entry[1] ofType:@"png"];
 
             item->label = entry[0];
