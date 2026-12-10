@@ -281,7 +281,9 @@ static BOOL ntFrameSource(void)
     NSRect f = [self activeWindowFrame];
     NSUInteger items = [[[_menus objectForKey:_active] objectForKey:@"items"] count];
     if (NSIsEmptyRect(f) || items < 2) { [_ntWindow orderOut:nil]; return; }
-    NSRect want = NSMakeRect(NSMinX(f), NSMaxY(f), NSWidth(f), 28);
+    // in der Titelleiste (32 hoch): ab 76 Punkten (hinter der Ampel), rechts 10 frei für die runde Ecke, unten die Trennlinie frei
+    if (NSWidth(f) < 200 || NSHeight(f) < 40) { [_ntWindow orderOut:nil]; return; }
+    NSRect want = NSMakeRect(NSMinX(f) + 76, NSMaxY(f) - 31, NSWidth(f) - 86, 30);
     if (!NSEqualRects([_ntWindow frame], want) || ![_ntWindow isVisible]) {
         [_ntWindow setFrame:want display:YES];
         [_ntWindow orderFront:nil];

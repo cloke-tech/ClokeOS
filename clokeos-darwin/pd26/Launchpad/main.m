@@ -24,7 +24,7 @@ static BOOL startMode;
 #define SM_W 640
 #define SM_H 660
 #define SM_COLS 6
-#define SM_TASKBAR 48
+#define SM_TASKBAR 52
 
 // Programme, die nicht in Launchpad gehören: der Desktop selbst und was ClokeOS ersetzt
 static NSSet *hiddenApps(void)

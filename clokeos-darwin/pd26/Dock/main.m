@@ -125,9 +125,9 @@ static BOOL magnify = YES;
 
 // ClokeOS NT-Modus: Taskleiste wie Windows 11 (volle Breite, 48 hoch, Symbole mittig, rechts Uhr)
 static BOOL ntMode;
-#define NT_H 48
-#define NT_CELL 40
-#define NT_ICON 26
+#define NT_H 52
+#define NT_CELL 46
+#define NT_ICON 34
 #define NT_GAP 4
 
 static BOOL ntModeWanted(void)
@@ -340,9 +340,15 @@ static void ntStartGlyph(NSRect r)
     CGFloat nx = tx - 30;
     for (int i = 1; i <= 3; i++) {
         NSBezierPath *a = [NSBezierPath bezierPath];
-        [a appendBezierPathWithArcWithCenter:NSMakePoint(nx, NSMidY(b) - 6) radius:i * 4 startAngle:50 endAngle:130];
+        [a appendBezierPathWithArcWithCenter:NSMakePoint(nx, NSMidY(b) - 6) radius:2.6 + i * 3.6 startAngle:50 endAngle:130];
         [a setLineWidth:1.4]; [a stroke];
     }
+    // unten der volle Keil wie beim WLAN-Zeichen von Windows 11 und macOS
+    NSBezierPath *wedge = [NSBezierPath bezierPath];
+    [wedge moveToPoint:NSMakePoint(nx, NSMidY(b) - 6)];
+    [wedge appendBezierPathWithArcWithCenter:NSMakePoint(nx, NSMidY(b) - 6) radius:2.6 startAngle:50 endAngle:130];
+    [wedge closePath];
+    [ckFg(dark) setFill]; [wedge fill];
 }
 
 - (void)drawRect:(NSRect)dirty
@@ -790,6 +796,7 @@ static void ntStartGlyph(NSRect r)
                                              backing:NSBackingStoreBuffered
                                                defer:NO];
     [_desktop setLevel:NSDesktopWindowLevel];
+    [_desktop setTitle:@"com.clokeos.nofocus.desktop"];   // der Schreibtisch nimmt Programmen nie den Fokus
     _view = [[DesktopView alloc] initWithFrame:frame];
     [_view setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
     [_view setPicture:[self chosenPicture]];

@@ -645,28 +645,14 @@ static NSAppearance *backdropAppearance(void)
     [self setNeedsDisplay:YES];
 }
 
-// NT-Modus: Fensterfarbe wie Windows 11 (Mica hell f3f3f3, dunkel 202020), oben runde Ecken, unten eine feine Linie;
-// das Programmmenü (Index 0) entfällt wie unter Windows, die übrigen Menüs stehen normal gesetzt ab dem linken Rand
+// NT-Modus: die Menüs stehen in der Titelleiste des Fensters rechts neben der Ampel (die Leiste deckt den Titel ab).
+// Farbe wie PD-AppKits Titelleiste (hell e2e2e2, gemessen); das Programmmenü (Index 0) entfällt wie unter Windows
 - (void)drawNTStrip
 {
     NSRect b = [self bounds];
     BOOL dark = darkNow();
-    [[NSColor clearColor] setFill];
+    [(dark ? lookoutRGB(0x2c, 0x2c, 0x2e, 1) : lookoutRGB(0xe2, 0xe2, 0xe2, 1)) setFill];
     NSRectFill(b);
-    NSBezierPath *p = [NSBezierPath bezierPath];
-    CGFloat r = 8;
-    [p moveToPoint:NSMakePoint(NSMinX(b), NSMinY(b))];
-    [p lineToPoint:NSMakePoint(NSMaxX(b), NSMinY(b))];
-    [p lineToPoint:NSMakePoint(NSMaxX(b), NSMaxY(b) - r)];
-    [p appendBezierPathWithArcWithCenter:NSMakePoint(NSMaxX(b) - r, NSMaxY(b) - r) radius:r startAngle:0 endAngle:90];
-    [p lineToPoint:NSMakePoint(NSMinX(b) + r, NSMaxY(b))];
-    [p appendBezierPathWithArcWithCenter:NSMakePoint(NSMinX(b) + r, NSMaxY(b) - r) radius:r startAngle:90 endAngle:180];
-    [p closePath];
-    [(dark ? lookoutRGB(0x20, 0x20, 0x20, 1) : lookoutRGB(0xf3, 0xf3, 0xf3, 1)) setFill];
-    [p fill];
-    [(dark ? lookoutRGB(255, 255, 255, .08) : lookoutRGB(0, 0, 0, .08)) setFill];
-    NSRectFillUsingOperation(NSMakeRect(0, 0, NSWidth(b), 1), NSCompositeSourceOver);
-
     [_titleRects removeAllObjects];
     NSUInteger count = [[self topItems] count];
     CGFloat x = 6;
