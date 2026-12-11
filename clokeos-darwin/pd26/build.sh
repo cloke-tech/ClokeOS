@@ -78,6 +78,11 @@ if [ -z "${CLOKEOS_NO_RAVEN:-}" ]; then
   env -u CLOKEOS_ARCH RAVEN_BASE_IMG="$base" "$top/raven/build.sh" "$stage/raven" | tail -1
 fi
 
+echo "Linux (tux)"
+# Linux-Programme (docs/pd26.md): tux gegen die libSystem des Basis-Images, Alpine-Wurzel /TUX mit gcompat und bubblewrap;
+# CLOKEOS_NO_TUX=1 lässt es weg
+[ -n "${CLOKEOS_NO_TUX:-}" ] || "$here/tux.sh" "$base" "$stage/tux" | tail -1
+
 echo "Image"
 cp -c "$base" "$out" 2>/dev/null || cp "$base" "$out"
 args=("$stage/bin/Dock=/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock")
@@ -108,6 +113,7 @@ cat > "$stage/ClokeOSVersion.plist" <<'PLIST'
 </dict></plist>
 PLIST
 args+=("$stage/ClokeOSVersion.plist=/System/Library/CoreServices/ClokeOSVersion.plist")
+[ -n "${CLOKEOS_NO_TUX:-}" ] || while IFS= read -r a; do args+=("$a"); done < "$stage/tux/inject.args"
 "$here/inject.sh" "$out" "${args[@]}"
 # Mac-Programme (Homebrew, Bottles): Compat-libSystem, git über https, macOS-Pfade, flock, codesign (pd26/macsys.sh)
 "$here/macsys.sh" "$base" "$out"

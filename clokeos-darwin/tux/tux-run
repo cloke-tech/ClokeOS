@@ -2,5 +2,8 @@
 # tux-run [Programm [Argumente...]]: Linux-Programm in /TUX starten, ohne Argumente eine Linux-Shell
 case "$HOME" in /Users/*|/tmp*) ;; *) HOME=/root ;; esac
 export HOME TERM="${TERM:-xterm}"
+# Die Mac-Shell (/bin/zsh) gibt es im Linux-Baum nicht: Terminals wie foot starten sonst nichts
+root="${TUX_ROOT:-/TUX}"
+[ -x "$root${SHELL:-/nonexistent}" ] || export SHELL=/bin/sh
 [ $# -eq 0 ] && exec tux /bin/sh -l
 exec tux "$@"

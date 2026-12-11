@@ -22,6 +22,12 @@ printf 'nameserver 10.0.2.3\nnameserver 1.1.1.1\n' > "$st/root/etc/resolv.conf"
 # Paketquellen: main und community (community hat foot, htop, firefox ...)
 v="v${ALPINE_VERSION%.*}"
 printf 'https://dl-cdn.alpinelinux.org/alpine/%s/main\nhttps://dl-cdn.alpinelinux.org/alpine/%s/community\n' "$v" "$v" > "$st/root/etc/apk/repositories"
+# Ab Werk: gcompat (glibc-Programme) und bubblewrap, auf dem Mac in die Wurzel installiert (apk im Gast kennt sie),
+# dazu die glibc-Probe für cloke doctor
+apkarch=x86_64; [ "$CLOKE_ARCH" = arm64 ] && apkarch=aarch64
+python3 "$top/tux/apkroot.py" "$st/root" "$apkarch" "$WORK/download/apk-cache" gcompat bubblewrap
+mkdir -p "$st/root/usr/lib/clokeos"
+"$top/tux/probe/build.sh" "$CLOKE_ARCH" "$st/root/usr/lib/clokeos/glibc-probe"
 cat > "$st/inject.args" <<A
 $st/bin/tux=/usr/bin/tux
 $st/bin/tux-run=/usr/bin/tux-run
