@@ -1201,6 +1201,32 @@ static long syscall_inner(tux_regs *r)
 		char **argv = (char **)a1, **envp = (char **)a2;
 		return do_execve((const char *)a0, argv, envp);
 	}
+	case N_waitid: {
+		// Linux: idtype P_ALL/P_PID/P_PGID wie Darwin (P_PIDFD nicht); Optionen und siginfo anders angeordnet
+		if (a0 > 2) return -tux_errno(EINVAL);
+		int opt = 0;
+		if (a3 & 1) opt |= WNOHANG;
+		if (a3 & 2) opt |= WSTOPPED;
+		if (a3 & 4) opt |= WEXITED;
+		if (a3 & 8) opt |= WCONTINUED;
+		if (a3 & 0x1000000) opt |= WNOWAIT;
+		siginfo_t si;
+		memset(&si, 0, sizeof si);
+		if (waitid((idtype_t)a0, (id_t)a1, &si, opt) != 0) return ERR();
+		if (a2) {
+			int32_t *l = (int32_t *)a2;
+			memset(l, 0, 128);
+			if (si.si_pid) {
+				l[0] = 17;   // SIGCHLD
+				l[2] = si.si_code;
+				l[4] = si.si_pid;
+				l[5] = (int32_t)si.si_uid;
+				l[6] = (si.si_code == CLD_EXITED) ? si.si_status : tux_sig_d2l(si.si_status);
+			}
+		}
+		if (a4) memset((void *)a4, 0, 144);
+		return 0;
+	}
 	case N_wait4: {
 		int st = 0;
 		int opt = 0;

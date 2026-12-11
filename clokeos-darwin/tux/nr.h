@@ -191,6 +191,7 @@ enum {
 	NR(time, NA, 201)
 	NR(mincore, 232, 27)
 	NR(capget, 90, 125)
+	NR(waitid, 95, 247)
 	NR(capset, 91, 126)
 	NR(getresuid, 148, 118)
 	NR(getresgid, 150, 120)
