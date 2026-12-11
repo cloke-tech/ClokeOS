@@ -1,5 +1,6 @@
 // Übersetzung der Linux-Systemaufrufe in Darwin-Aufrufe und Pfade in den Linux-Baum (/TUX).
 #include "tux.h"
+#include <sys/socket.h>
 #include "nr.h"
 #include <dirent.h>
 #include <errno.h>
@@ -733,6 +734,42 @@ const char *tux_map_find(uint64_t a, uint64_t *off)
 	return NULL;
 }
 
+// poll: Bits wie unter Linux. Darwin meldet bei lesbaren Pipes auch POLLPRI; Linux nur bei dringenden Daten (TCP).
+// Firefox hielt das für eine Störung, baute seine Weck-Pipe neu und drehte sich im Kreis. Außerdem liegen
+// POLLWRNORM/POLLWRBAND/POLLRDHUP bei Linux auf anderen Bits.
+static long tux_poll(struct pollfd *f, nfds_t n, int ms)
+{
+	short lev[256];
+	nfds_t m = n < 256 ? n : 256;
+	for (nfds_t i = 0; i < m; i++) {
+		short e = f[i].events, d = e & (POLLIN | POLLPRI | POLLOUT | POLLRDNORM | POLLRDBAND);
+		if (e & 0x100) d |= POLLWRNORM;
+		if (e & 0x200) d |= POLLWRBAND;
+		lev[i] = e;
+		f[i].events = d;
+	}
+	long r = poll(f, n, ms);
+	int e = errno;
+	long cnt = 0;
+	for (nfds_t i = 0; i < m; i++) {
+		short d = f[i].revents, l = d & (POLLIN | POLLOUT | POLLERR | POLLHUP | POLLNVAL | POLLRDNORM | POLLRDBAND);
+		f[i].events = lev[i];
+		if (d & POLLPRI) {
+			struct stat st;
+			if (fstat(f[i].fd, &st) == 0 && S_ISSOCK(st.st_mode) && sockatmark(f[i].fd) == 1) l |= POLLPRI;
+		}
+		if ((d & POLLOUT) && (lev[i] & 0x100)) l |= 0x100;
+		if ((d & POLLWRBAND) && (lev[i] & 0x200)) l |= 0x200;
+		if ((d & POLLHUP) && (lev[i] & 0x2000)) l |= 0x2000;   // POLLRDHUP
+		if (!(lev[i] & POLLOUT)) l &= ~POLLOUT;
+		f[i].revents = l;
+		if (l) cnt++;
+		if (tux_trace > 1 && l) fprintf(stderr, "tux[%d]:   poll fd %d events %x revents %x\n", getpid(), f[i].fd, lev[i], l);
+	}
+	if (r < 0) { errno = e; return ERR(); }
+	return n <= 256 ? cnt : r;
+}
+
 long tux_syscall(tux_regs *r)
 {
 	long v;
@@ -840,8 +877,7 @@ static long syscall_inner(tux_regs *r)
 		return 0;
 	}
 	case N_poll: {
-		long n = poll((struct pollfd *)a0, (nfds_t)a1, (int)a2);
-		return E(n);
+		return tux_poll((struct pollfd *)a0, (nfds_t)a1, (int)a2);
 	}
 	case N_select: goto select_common;
 	case N_getdents: return -tux_errno(ENOSYS);
@@ -988,7 +1024,7 @@ static long syscall_inner(tux_regs *r)
 	case N_ppoll: {
 		int ms = -1;
 		if (a2) { const struct timespec *t = (void *)a2; ms = t->tv_sec * 1000 + (t->tv_nsec + 999999) / 1000000; }
-		return E(poll((struct pollfd *)a0, (nfds_t)a1, ms));
+		return tux_poll((struct pollfd *)a0, (nfds_t)a1, ms);
 	}
 	case N_pselect6:
 	select_common: {
@@ -1038,6 +1074,9 @@ static long syscall_inner(tux_regs *r)
 		// Unbelegte alte Adresse: Linux meldet EFAULT. Firefox sucht so das Ende seines Stapels (Seite für Seite nach
 		// unten, bis EFAULT kommt); mit ENOMEM lief das endlos weiter.
 		if (msync((void *)(a0 & ~(tux_page - 1)), os ? os : tux_page, MS_ASYNC) != 0 && errno == ENOMEM) return -tux_errno(EFAULT);
+		// musl pthread_getattr_np sucht das untere Ende des Hauptstapels so; unter Linux liegt dort eine Lücke,
+		// unter tux womöglich das Programm selbst
+		if (!(a3 & 1) && tux_stack_lo && a0 < tux_stack_lo && a0 + 64 * tux_page >= tux_stack_lo) return -tux_errno(EFAULT);
 		if (!(a3 & 1)) {
 			// ohne MREMAP_MAYMOVE: nur an Ort und Stelle wachsen, wenn dahinter frei ist
 			void *want = (char *)a0 + os, *q = mmap(want, ns - os, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
@@ -1076,6 +1115,18 @@ static long syscall_inner(tux_regs *r)
 	case N_setresuid: return (int32_t)a1 != -1 && (uid_t)a1 != geteuid() ? E(seteuid((uid_t)a1)) : 0;
 	case N_setresgid: return (int32_t)a1 != -1 && (gid_t)a1 != getegid() ? E(setegid((gid_t)a1)) : 0;
 	case N_fadvise64: return 0;   // nur ein Hinweis
+	case N_capget: case N_capset: {
+		// Fähigkeiten (capabilities): tux gibt keine her. Das Programm sieht einen Prozess ohne Sonderrechte, auch als
+		// root; bwrap und glycin wählen dann den Weg über Benutzer-Namensräume (und melden, dass es den nicht gibt).
+		uint32_t *h = (uint32_t *)a0, *d = (uint32_t *)a1;
+		if (!h) return -tux_errno(EFAULT);
+		int n = h[0] == 0x19980330 ? 1 : (h[0] == 0x20071026 || h[0] == 0x20080522) ? 2 : 0;
+		if (!n) { h[0] = 0x20080522; return d ? -tux_errno(EINVAL) : 0; }
+		if (!d) return 0;
+		if (nr == N_capget) { memset(d, 0, n * 12); return 0; }
+		for (int i = 0; i < n * 3; i++) if (d[i]) return -tux_errno(EPERM);
+		return 0;
+	}
 	case N_membarrier: return a0 == 0 ? 0 : -tux_errno(EINVAL);   // Abfrage: keine Befehle (Programme fallen auf Sperren zurück)
 	case N_sched_get_priority_max: return a0 == 0 || a0 == 3 || a0 == 5 ? 0 : 99;   // SCHED_OTHER/BATCH/IDLE: 0, FIFO/RR: 99
 	case N_sched_get_priority_min: return a0 == 0 || a0 == 3 || a0 == 5 ? 0 : 1;

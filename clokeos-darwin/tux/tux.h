@@ -76,6 +76,7 @@ long tux_exec_argv(const char *path, char **argv, char **nargv, int max, char *c
 uint64_t tux_cur_tls(void);
 const char *tux_map_find(uint64_t a, uint64_t *off);
 extern int tux_fork_child;   // gesetzt im Kind nach fork(), bis der Handler zurückkehrt
+extern uint64_t tux_stack_lo;   // unteres Ende des Hauptstapels
 void tux_thread_exit(int code) __attribute__((noreturn));
 long tux_tgkill(long pid, long tid, long sig);
 long tux_futex(uint32_t *uaddr, int op, uint32_t val, const struct timespec *to, uint32_t *uaddr2, uint32_t val3);

@@ -28,6 +28,7 @@ char tux_exe[PATH_MAX];
 char tux_self[PATH_MAX];
 int tux_trace;
 int tux_fork_child;
+uint64_t tux_stack_lo;   // unteres Ende des Hauptstapels (mremap in sys.c)
 
 #define AT_NULL 0
 #define AT_PHDR 3
@@ -464,6 +465,7 @@ static uint64_t build_stack(elfinfo *prog, elfinfo *interp, const char *execfn, 
 	uint8_t *lo = tux_mmap(NULL, stack_size, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE);
 	if (lo == MAP_FAILED) die("Stapel: %s", strerror(errno));
 	uint8_t *top = lo + stack_size;
+	tux_stack_lo = (uint64_t)lo;
 	uint8_t *sp = top - 64;
 	char *argp[1024], *envpp[4096];
 	int argc = 0, envc = 0;
