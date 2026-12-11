@@ -11,6 +11,7 @@
 #import "PDMenuServer.h"
 #import "clokemacapp.h"
 #include <sys/sysctl.h>
+#include <libproc.h>
 #include <dlfcn.h>
 #include <execinfo.h>
 #include <signal.h>
@@ -525,6 +526,7 @@ static void ntStartGlyph(NSRect r)
     NSArray *_items;
     NSString *_picture;
     BOOL _pictureDark;   // beim Bild "ClokeOS": für welches Erscheinungsbild es geladen ist
+    NSArray *_extraPaths;    // laufende, nicht angeheftete Programme (Bundle-Pfade), wie bei macOS hinter den festen Kacheln
 }
 - (void)reopenProcess:(pid_t)pid;
 @end
@@ -576,6 +578,38 @@ static void ntStartGlyph(NSRect r)
 }
 
 // label, icon and bundle of each tile, nil marks the separator before the trash
+// Symbol eines Programms aus seinem Bundle wie in Launchpad (iconForFile hängt auf PureDarwin 26.5), sonst ein Ersatzsymbol
+static NSImage *dockAppIcon(NSString *app, NSString *name)
+{
+    NSBundle *b = [NSBundle bundleWithPath:app];
+    NSString *file = [b objectForInfoDictionaryKey:@"CFBundleIconFile"], *res = [b resourcePath];
+    NSMutableArray *candidates = [NSMutableArray array];
+    if ([file length]) {
+        [candidates addObject:[res stringByAppendingPathComponent:file]];
+        if (![[file pathExtension] length]) {
+            [candidates addObject:[[res stringByAppendingPathComponent:file] stringByAppendingPathExtension:@"icns"]];
+            [candidates addObject:[[res stringByAppendingPathComponent:file] stringByAppendingPathExtension:@"png"]];
+        }
+    }
+    [candidates addObject:[res stringByAppendingPathComponent:@"AppIcon.png"]];
+    [candidates addObject:[res stringByAppendingPathComponent:@"AppIcon.icns"]];
+    for (NSString *c in candidates) {
+        NSImage *img = [[NSFileManager defaultManager] fileExistsAtPath:c] ? [[NSImage alloc] initWithContentsOfFile:c] : nil;
+        if (img) return img;
+    }
+    return [NSImage imageWithSize:NSMakeSize(256, 256) flipped:NO drawingHandler:^BOOL(NSRect r) {
+        NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r, 26, 26) xRadius:46 yRadius:46];
+        NSGradient *g = [[NSGradient alloc] initWithStartingColor:[NSColor colorWithCalibratedRed:.62 green:.60 blue:.70 alpha:1]
+                                                      endingColor:[NSColor colorWithCalibratedRed:.33 green:.31 blue:.40 alpha:1]];
+        [g drawInBezierPath:p angle:-90];
+        NSString *c = [name length] ? [[name substringToIndex:1] uppercaseString] : @"?";
+        NSDictionary *at = @{ NSFontAttributeName: [NSFont boldSystemFontOfSize:110], NSForegroundColorAttributeName: [NSColor whiteColor] };
+        NSSize sz = [c sizeWithAttributes:at];
+        [c drawAtPoint:NSMakePoint(NSMidX(r) - sz.width / 2, NSMidY(r) - sz.height / 2) withAttributes:at];
+        return YES;
+    }];
+}
+
 - (NSArray *)makeItems
 {
     NSArray *spec = @[
@@ -627,7 +661,34 @@ static void ntStartGlyph(NSRect r)
         }
         [items addObject:item];
     }
+    NSUInteger at = [items count];
+    for (NSUInteger i = 0; i < [items count]; i++)
+        if (((DockItem *)items[i])->separator) { at = i; break; }
+    for (NSString *app in _extraPaths) {
+        NSBundle *b = [NSBundle bundleWithPath:app];
+        DockItem *item = [[DockItem alloc] init];
+        item->label = [b objectForInfoDictionaryKey:@"CFBundleDisplayName"] ?: [b objectForInfoDictionaryKey:@"CFBundleName"]
+                      ?: [[app lastPathComponent] stringByDeletingPathExtension];
+        item->path = app;
+        item->executable = [[b executablePath] lastPathComponent];
+        item->icon = dockAppIcon(app, item->label);
+        [items insertObject:item atIndex:at++];
+    }
     return items;
+}
+
+// ClokeOS: Bundle eines laufenden Programms, das eine eigene Kachel bekommt (nicht /System, kein Hintergrundprogramm)
+static NSString *dockAppOfProcess(pid_t pid)
+{
+    char buf[PROC_PIDPATHINFO_MAXSIZE];
+    if (proc_pidpath(pid, buf, sizeof buf) <= 0) return nil;
+    NSString *exe = [NSString stringWithUTF8String:buf];
+    NSRange r = [exe rangeOfString:@".app/Contents/MacOS/" options:NSBackwardsSearch];
+    if (r.location == NSNotFound || [exe hasPrefix:@"/System/"]) return nil;
+    NSString *app = [exe substringToIndex:r.location + 4];
+    NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:[app stringByAppendingPathComponent:@"Contents/Info.plist"]];
+    if ([info[@"LSUIElement"] boolValue] || [info[@"LSBackgroundOnly"] boolValue]) return nil;
+    return app;
 }
 
 // centred 6px above the bottom edge, the margin hangs below the screen
@@ -731,6 +792,7 @@ static void ntStartGlyph(NSRect r)
         [self checkPrefs];
     size_t len = 0;
     NSMutableDictionary *names = [NSMutableDictionary dictionary];
+    NSMutableArray *apps = [NSMutableArray array];
     BOOL changed = NO;
 
     if (sysctl(mib, 3, NULL, &len, NULL, 0) == 0 && (procs = malloc(len + 16 * sizeof(*procs))) != NULL) {
@@ -741,9 +803,26 @@ static void ntStartGlyph(NSRect r)
                 if (procs[i].kp_proc.p_stat == SZOMB)
                     continue;
                 [names setObject:[NSNumber numberWithInt:procs[i].kp_proc.p_pid] forKey:[NSString stringWithUTF8String:procs[i].kp_proc.p_comm]];
+                NSString *app = procs[i].kp_proc.p_pid > 0 ? dockAppOfProcess(procs[i].kp_proc.p_pid) : nil;
+                if (app && ![apps containsObject:app]) [apps addObject:app];
             }
         }
         free(procs);
+    }
+    // angeheftete Programme haben schon ihre Kachel; die übrigen in der Reihenfolge, in der sie zuerst liefen
+    NSMutableArray *extra = [NSMutableArray array];
+    for (NSString *app in _extraPaths) if ([apps containsObject:app]) [extra addObject:app];
+    for (NSString *app in [apps sortedArrayUsingSelector:@selector(compare:)]) {
+        BOOL pinned = [extra containsObject:app];
+        for (DockItem *item in _items)
+            if (!pinned && ![_extraPaths containsObject:item->path] && [[item->path stringByStandardizingPath] isEqual:app]) pinned = YES;
+        if (!pinned) [extra addObject:app];
+    }
+    if (![extra isEqualToArray:_extraPaths ?: @[]]) {
+        _extraPaths = extra;
+        [_tip orderOut:nil];
+        [self makeBar];
+        [self placeDock];
     }
     for (DockItem *item in _items) {
         // p_comm keeps only the first MAXCOMLEN characters

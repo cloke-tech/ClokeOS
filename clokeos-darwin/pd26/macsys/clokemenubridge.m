@@ -13,6 +13,8 @@
 // Ende von stdin (Programm beendet) beendet die Brücke.
 #import <Foundation/Foundation.h>
 #include <unistd.h>
+#include <notify.h>
+#include <sys/select.h>
 
 #define PDMenuServerName @"org.puredarwin.MenuServer"
 #define PDMenuClientNameFormat @"org.puredarwin.MenuClient.%d"
@@ -37,6 +39,7 @@
 
 @implementation Bridge {
     NSString *_clientName, *_appName;
+    int _pid;
     NSConnection *_own;
     id _server;
     NSDictionary *_menu;          // zuletzt gemeldetes Menü, erstes Menü schon mit dem Programmnamen
@@ -48,6 +51,7 @@
 - (instancetype)initWithPID:(int)pid name:(NSString *)name
 {
     self = [super init];
+    _pid = pid;
     _clientName = [NSString stringWithFormat:PDMenuClientNameFormat, pid];
     _appName = name;
     _windows = [NSMutableSet set];
@@ -138,10 +142,26 @@
 }
 
 // stdin in einem eigenen Thread (PDs Foundation hat NSFileHandleReadCompletionNotification nicht), Zeilen an den Hauptthread
+// Das Dock holt laufende Programme mit "org.puredarwin.appkit.reopen" (Zustand = pid) nach vorn; PDs AppKit hört darauf,
+// Darlings nicht: die Brücke meldet es dem Programm als {"dock":1}.
 - (void)readLoop
 {
     char buf[4096];
+    int nfd = -1, token = 0;
+    if (notify_register_file_descriptor("org.puredarwin.appkit.reopen", &nfd, 0, &token) != NOTIFY_STATUS_OK) nfd = -1;
     for (;;) {
+        fd_set rd;
+        FD_ZERO(&rd);
+        FD_SET(0, &rd);
+        if (nfd >= 0) FD_SET(nfd, &rd);
+        if (select((nfd > 0 ? nfd : 0) + 1, &rd, NULL, NULL, NULL) < 0) continue;
+        if (nfd >= 0 && FD_ISSET(nfd, &rd)) {
+            int t;
+            uint64_t pid = 0;
+            if (read(nfd, &t, sizeof t) == sizeof t && notify_get_state(token, &pid) == NOTIFY_STATUS_OK && (int)pid == _pid)
+                [self performSelectorOnMainThread:@selector(dock) withObject:nil waitUntilDone:NO];
+        }
+        if (!FD_ISSET(0, &rd)) continue;
         ssize_t n = read(0, buf, sizeof buf);
         if (n <= 0) exit(0);   // Programm beendet
         NSData *d = [NSData dataWithBytes:buf length:(NSUInteger)n];
@@ -192,6 +212,11 @@
 - (bycopy id)validateMenuStateForWindow:(NSNumber *)windowId
 {
     return _menu ?: @{ @"title" : @"", @"items" : @[] };
+}
+
+- (void)dock
+{
+    [self say:@{ @"dock" : @1 }];
 }
 
 - (oneway void)activateApplicationFromDock

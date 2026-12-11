@@ -127,8 +127,7 @@ static void update(BOOL force) {
     int active = [pw isKindOfClass: [WSWindow class]] && ![key isKindOfClass: [NSPanel class]] ? [(WSWindow *) pw windowID] : 0;
     if (active && (active != lastActive || force))
         sendLine(@{ @"activate": @(active) });
-    if (active)
-        lastActive = active;
+    lastActive = active;   /* ohne Fokus zurücksetzen: kommt dasselbe Fenster wieder nach vorn, muss die Leiste es erfahren */
 }
 
 static void observer(CFRunLoopObserverRef o, CFRunLoopActivity act, void *info) {
@@ -192,6 +191,8 @@ static NSArray *modes(void) {
         if ([w isMiniaturized])
             [w deminiaturize: nil];
         [w makeKeyAndOrderFront: nil];
+        lastActive = 0;
+        update(NO);
     }
 }
 
@@ -228,6 +229,17 @@ done:
 }
 
 @end
+
+/* Fokus vom Compositor: auch wenn AppKit das Schlüsselfenster nicht wechselt (es bleibt beim Minimieren und Holen
+ * dasselbe), muss die Leiste wieder auf dieses Programm umschalten */
+static void (*origServerFocus)(id, SEL, BOOL);
+static void focusChanged(id self, SEL _cmd, BOOL gained) {
+    origServerFocus(self, _cmd, gained);
+    if (gained) {
+        lastActive = 0;
+        lastRun = 0;
+    }
+}
 
 static BOOL noMenuInWindow(id self, SEL _cmd, NSUInteger mask) {
     return NO;
@@ -295,6 +307,10 @@ static BOOL startBridge(void) {
     Method m = class_getClassMethod([NSWindow class], @selector(hasMainMenuForStyleMask:));
     if (m != NULL)
         method_setImplementation(m, (IMP) noMenuInWindow);
+
+    Method f = class_getInstanceMethod([WSWindow class], @selector(serverFocus:));
+    if (f != NULL)
+        origServerFocus = (void (*)(id, SEL, BOOL)) method_setImplementation(f, (IMP) focusChanged);
 
     CFRunLoopRef main = CFRunLoopGetMain();
     CFRunLoopObserverRef obs = CFRunLoopObserverCreate(NULL, kCFRunLoopBeforeWaiting, true, 0, observer, NULL);
