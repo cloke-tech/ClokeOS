@@ -77,7 +77,8 @@ r="$st/root/usr/lib"
   "$r/system/libdyld.dylib=/usr/lib/system/libdyld.dylib" \
   "$st/libscproxy.dylib=/usr/lib/clokeos/libscproxy.dylib" \
   "$st/git-remote-http=/usr/libexec/git-core/git-remote-http" \
-  "$st/flock=/usr/bin/flock" "$here/macsys/codesign=/usr/bin/codesign" | tail -1
+  "$st/flock=/usr/bin/flock" "$here/macsys/codesign=/usr/bin/codesign" \
+  "$here/macsys/clokeos-macapp=/usr/libexec/clokeos-macapp" | tail -1
 
 echo "macOS-Pfade"
 names() { "$DEBUGFS" -R "ls -p $1" "$ifs" 2>/dev/null | awk -F/ 'NF > 5 && $6 != "." && $6 != ".." { print $6 }' | sort -u; }

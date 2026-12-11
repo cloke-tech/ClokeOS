@@ -49,6 +49,15 @@ st="$stage/App Store.app/Contents"; rm -rf "$stage/App Store.app"; mkdir -p "$st
 cc_mac "$st/MacOS/App Store" "$here/Store/main.m"
 cp "$here/Store/Info.plist" "$st/"
 
+echo "Anmeldung"
+# Anmeldefenster mit Einrichtungsassistent (pd26/loginwindow, Fork von PDs loginwindow, ohne ARC wie das Original)
+lw="$stage/loginwindow.app/Contents"; rm -rf "$stage/loginwindow.app"; mkdir -p "$lw/MacOS"
+xcrun clang -arch x86_64 -mmacosx-version-min=10.15 -c "$here/loginwindow/pdaccounts.c" -o "$stage/pdaccounts.o"
+xcrun clang -arch x86_64 -mmacosx-version-min=10.15 -fno-objc-arc -fblocks -Wno-deprecated-declarations -Wno-unguarded-availability-new \
+  -Wno-objc-method-access -I"$here/include" -include "$here/include/pdprivate.h" "$here"/loginwindow/{main,setup,l10n}.m "$stage/pdaccounts.o" \
+  -framework AppKit -framework Foundation -o "$lw/MacOS/loginwindow"
+cp "$here/loginwindow/Info.plist" "$lw/"
+
 echo "Compositor"
 # eigener neuswc (PDs neuswc + pdwm mit ClokeOS-Änderungen), gebaut gegen Header und Bibliotheken aus dem Image
 "$here/compositor/build.sh" "$stage/compositor" | tail -1
@@ -70,6 +79,15 @@ for f in "$W"/art[0-9][0-9].png; do n=$(basename "$f" .png); conv "$f" "$pics/Cl
 echo "Fundus"
 rm -rf "$stage/fundus" && mkdir -p "$stage/fundus"
 env -u CLOKEOS_ARCH CLOKEOS_WORK="${CLOKEOS_WORK:-$HOME/ClokeOS-work/wd}" "$top/macapps/fundus.sh" "$stage/fundus" >/dev/null
+
+echo "Mac-Frameworks"
+# Darlings Foundation/AppKit mit WS-Backend (Wayland) für Mac-Programme aus Apples SDK (macapps/install.sh; das WS-Backend
+# braucht das Basis-Image). Gestartet werden sie über /usr/libexec/clokeos-macapp (Dock, Launchpad, Fundus); CLOKEOS_NO_MACFW=1
+# lässt sie weg. Die C-Bibliotheken (libsqlite3, libxml2, libbz2, libpcre, libxar) hat PD 26.5 nicht, sie kommen nach /usr/lib.
+if [ -z "${CLOKEOS_NO_MACFW:-}" ]; then
+  rm -rf "$stage/mac"
+  CLOKEOS_PD26_BASE="$base" "$top/macapps/install.sh" "$stage/mac" | tail -1
+fi
 
 echo "Raven"
 # Windows-Programme (docs/raven-port.md): Raven mit Wayland-Desktop, Sysroot aus dem Basis-Image; CLOKEOS_NO_RAVEN=1 lässt es weg
@@ -100,6 +118,11 @@ args+=("$top/overlay-desktop/usr/bin/clokeos-install-homebrew=/usr/bin/clokeos-i
 for f in "$pics"/*.jpg; do args+=("$f=/System/Library/Desktop Pictures/$(basename "$f")"); done
 args+=("$stage/bin/MenuBar=/System/Library/CoreServices/MenuBar.app/Contents/MacOS/MenuBar")
 for f in "$mb"/*.png; do args+=("$f=/System/Library/CoreServices/MenuBar.app/Contents/Resources/$(basename "$f")"); done
+if [ -d "$stage/mac/Library/ClokeOS/MacFrameworks/AppKit.framework" ]; then
+  args+=("@$stage/mac/Library/ClokeOS/MacFrameworks=/Library/ClokeOS/MacFrameworks" "@$stage/mac/Library/ClokeOS/MacLibs=/Library/ClokeOS/MacLibs"
+         "$stage/mac/Applications/Hallo.app=/Applications/Hallo.app")
+  for f in "$stage/mac/usr/lib"/lib{sqlite3,xml2,xml2.2,bz2,bz2.1.0,pcre,pcre.0,xar,xar.1}.dylib; do [ -e "$f" ] && args+=("$f=/usr/lib/$(basename "$f")"); done
+fi
 args+=("$stage/fundus/System/Library/CoreServices/Fundus.app=/System/Library/CoreServices/Fundus.app"
        "$stage/fundus/Library/ClokeOS/MacFrameworks/FundusKit.framework/Versions/A=/Library/ClokeOS/MacFrameworks/FundusKit.framework/Versions/A")
 # ClokeOS-Release: Name, Version und Codename an einer Stelle (About-Fenster, Startmenü, Skripte lesen das)
@@ -113,6 +136,19 @@ cat > "$stage/ClokeOSVersion.plist" <<'PLIST'
 </dict></plist>
 PLIST
 args+=("$stage/ClokeOSVersion.plist=/System/Library/CoreServices/ClokeOSVersion.plist")
+# Anmeldung, Einrichtung und Branding: loginwindow mit Assistent, Sitzungsskripte, Rechnername, clokefetch,
+# Zeitzonen vom Mac (PD hat keine; der Assistent verlinkt /etc/localtime)
+cat > "$stage/clokeos-release" <<'REL'
+NAME=ClokeOS
+VERSION=4.0
+CODENAME=Venus
+BASE="PureDarwin 26.5"
+REL
+args+=("$stage/loginwindow.app=/System/Library/CoreServices/loginwindow.app"
+       "$here/session/argon-session=/usr/libexec/argon-session" "$here/session/pd-user-session=/usr/libexec/pd-user-session"
+       "$here/session/pd-set-hostname=/usr/libexec/pd-set-hostname" "$here/session/hosts=/etc/hosts"
+       "$stage/clokeos-release=/etc/clokeos-release" "$top/overlay/usr/bin/clokefetch=/usr/bin/clokefetch"
+       "@/usr/share/zoneinfo=/usr/share/zoneinfo")
 [ -n "${CLOKEOS_NO_TUX:-}" ] || while IFS= read -r a; do args+=("$a"); done < "$stage/tux/inject.args"
 "$here/inject.sh" "$out" "${args[@]}"
 # Mac-Programme (Homebrew, Bottles): Compat-libSystem, git über https, macOS-Pfade, flock, codesign (pd26/macsys.sh)
