@@ -62,6 +62,13 @@ for f in profile zshenv; do
   sed -i '' -e 's#/bin:/sbin:/usr/bin:/usr/sbin#/usr/local/bin:/bin:/sbin:/usr/bin:/usr/sbin#' "$st/$f"
   pathfiles+=("$st/$f=/etc/$f")
 done
+# zsh: compinit fragt sonst bei jedem Start nach "insecure directories", weil /usr/local/share dem Dienstbenutzer
+# _homebrew gehört (wie auf dem Mac, wo es dem Benutzer gehört); -u nimmt sie ohne Frage
+"$DEBUGFS" -R "dump /etc/zshrc $st/zshrc" "$bfs" >/dev/null 2>&1
+if [ -s "$st/zshrc" ]; then
+  sed -i '' -e 's/^compinit -d /compinit -u -d /' "$st/zshrc"
+  pathfiles+=("$st/zshrc=/etc/zshrc")
+fi
 
 r="$st/root/usr/lib"
 "$here/inject.sh" "$img" ${pathfiles[@]+"${pathfiles[@]}"} \
