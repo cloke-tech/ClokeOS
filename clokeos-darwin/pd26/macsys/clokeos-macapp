@@ -145,7 +145,30 @@ def check(app):
         short = ", ".join(os.path.basename(x) for x in miss[:4]) + (" …" if len(miss) > 4 else "")
         return "broken", T(f"“{name}” needs parts of macOS that ClokeOS does not have yet: {short}",
                            f"„{name}“ braucht Teile von macOS, die ClokeOS noch nicht hat: {short}"), exe
+    # Swift-Programme aus neueren SDKs holen Swift-Foundation (JSONEncoder, URL, Data …) aus Foundation.framework selbst
+    # ($s10Foundation…). Darlings Foundation hat diese Symbole nur, wenn ein Swift-Overlay eingebunden ist.
+    if b"_$s10Foundation" in m and not swift_foundation():
+        return "broken", T(f"“{name}” is a Swift app that needs Swift Foundation, which ClokeOS' Mac frameworks do not provide yet.",
+                           f"„{name}“ ist ein Swift-Programm und braucht Swift-Foundation, die ClokeOS' Mac-Frameworks noch nicht haben."), exe
     return "mac", "", exe
+
+
+def swift_foundation():
+    """Liefert Darlings Foundation (oder ein Re-Export davon) die Swift-Foundation-Symbole?"""
+    fw = os.path.join(MACFW, "Foundation.framework", "Foundation")
+    try:
+        with open(fw, "rb") as f:
+            data = f.read()
+    except OSError:
+        return False
+    if b"$s10Foundation11JSONDecoderC" in data:
+        return True
+    # Re-Export eines Overlays (z. B. /usr/lib/sov/fo.dylib aus swift/foundation-overlay.sh)
+    m, _ = slice_of(data)
+    for l, _w in dylibs(m) if m is not None else []:
+        if "/sov/" in l and os.path.exists(l):
+            return True
+    return False
 
 
 def launch(app, exe, files):
