@@ -1,5 +1,6 @@
 // Übersetzung der Linux-Systemaufrufe in Darwin-Aufrufe und Pfade in den Linux-Baum (/TUX).
 #include "tux.h"
+#include <sys/xattr.h>
 #include <sys/socket.h>
 #include "nr.h"
 #include <dirent.h>
@@ -698,8 +699,19 @@ static long fcntl_l2d(int fd, long cmd, long arg)
 	}
 	case 5: case 6: case 7: return 0;   // Sperren: so tun, als gäbe es sie
 	case 1031: case 1032: return 65536;  // F_SETPIPE_SZ, F_GETPIPE_SZ
-	case 1033: return 0;                 // F_ADD_SEALS: Siegel gibt es nicht, tun als ob
-	case 1034: return 0;                 // F_GET_SEALS
+	case 1033: case 1034: {
+		// F_ADD_SEALS/F_GET_SEALS: Siegel einer memfd stehen als erweitertes Attribut an der Datei, damit auch ein
+		// Prozess sie sieht, der das fd über einen Socket bekommt (Firefox prüft F_SEAL_WRITE, bevor es
+		// schreibgeschütztes Shared Memory einblendet). Erzwungen werden sie nicht.
+		uint32_t seals = 0;
+		ssize_t n = fgetxattr(fd, "org.clokeos.tux.seals", &seals, sizeof seals, 0, 0);
+		if (n != sizeof seals) return -tux_errno(EINVAL);   // keine memfd
+		if (cmd == 1034) return seals;
+		if (seals & 1) return -tux_errno(EPERM);              // F_SEAL_SEAL
+		seals |= (uint32_t)arg;
+		if (fsetxattr(fd, "org.clokeos.tux.seals", &seals, sizeof seals, 0, 0) != 0) return ERR();
+		return 0;
+	}
 	default: return -tux_errno(EINVAL);
 	}
 }

@@ -7,6 +7,7 @@
 //   signalfd = ein kqueue mit EVFILT_SIGNAL
 // Zu jedem solchen Deskriptor gibt es in `tab` ein Objekt; read/write/close/dup in sys.c fragen zuerst hier nach.
 #include "tux.h"
+#include <sys/xattr.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -491,5 +492,8 @@ long tux_memfd_create(const char *name, unsigned flags)
 	if (fd < 0) return err();
 	unlink(path);
 	if (flags & 1) fcntl(fd, F_SETFD, FD_CLOEXEC);   // MFD_CLOEXEC
+	// Siegel (sys.c, F_ADD_SEALS): ohne MFD_ALLOW_SEALING gleich F_SEAL_SEAL
+	uint32_t seals = (flags & 2) ? 0 : 1;
+	fsetxattr(fd, "org.clokeos.tux.seals", &seals, sizeof seals, 0, 0);
 	return fd;
 }
