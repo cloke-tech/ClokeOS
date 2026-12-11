@@ -9,6 +9,7 @@
 
 #import <AppKit/AppKit.h>
 #import "PDMenuServer.h"
+#import "clokemacapp.h"
 #include <sys/sysctl.h>
 #include <dlfcn.h>
 #include <execinfo.h>
@@ -778,6 +779,12 @@ static void ntStartGlyph(NSRect r)
     if (item->running) {
         if (item->pid > 0)
             [self reopenProcess:item->pid];
+        return;
+    }
+    // Mac-Programme (Apples SDK) mit ClokeOS' Mac-Frameworks, sonst über PureDarwins LaunchServices
+    if (ClokeOpenMacApp(item->path, nil)) {
+        item->running = YES;
+        [_bar setNeedsDisplay:YES];
         return;
     }
     if (![[NSWorkspace sharedWorkspace] launchApplication:item->path]) {

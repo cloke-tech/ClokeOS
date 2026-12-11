@@ -8,6 +8,7 @@
  * Copyright (c) 2026 cloke-tech, MIT
  */
 #import <AppKit/AppKit.h>
+#import "clokemacapp.h"
 #include <unistd.h>
 
 @interface NSWindow (PDBlur)
@@ -181,7 +182,7 @@ static NSArray *allApps(void)
 
 - (void)launch:(LPApp *)a
 {
-    [[NSWorkspace sharedWorkspace] launchApplication:a.path];
+    if (!ClokeOpenMacApp(a.path, nil)) [[NSWorkspace sharedWorkspace] launchApplication:a.path];
     lpQuit();
 }
 
@@ -343,7 +344,7 @@ static NSArray *recentFiles(NSUInteger max)
 
 - (void)launchPath:(NSString *)path
 {
-    if ([[path pathExtension] isEqualToString:@"app"]) [[NSWorkspace sharedWorkspace] launchApplication:path];
+    if ([[path pathExtension] isEqualToString:@"app"]) { if (!ClokeOpenMacApp(path, nil)) [[NSWorkspace sharedWorkspace] launchApplication:path]; }
     else [[NSWorkspace sharedWorkspace] openFile:path];
     lpQuit();
 }

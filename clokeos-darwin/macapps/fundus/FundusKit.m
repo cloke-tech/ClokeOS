@@ -2,6 +2,7 @@
 // Nur AppKit-Grundbausteine, die Darlings AppKit kann: eigene NSViews mit drawRect:, NSScrollView, NSTextField,
 // NSMenu. Dateisystem nur über FundusCore (fcore.h). Siehe docs/fundus.md.
 #import "FundusKit.h"
+#import "../../pd26/include/clokemacapp.h"
 #include "fcore.h"
 #include <objc/message.h>
 #include <dlfcn.h>
@@ -1528,6 +1529,8 @@ static FKQuickLookView *gQLView;
 	}
 	if (it.dimmed) { NSBeep(); return; }
 	if ([_delegate respondsToSelector:@selector(browser:openFile:)] && [_delegate browser:self openFile:it.path]) return;
+	// PureDarwin 26.5: Mac-Programme mit ClokeOS' Mac-Frameworks starten (pd26/include/clokemacapp.h; ohne das Werkzeug wie bisher)
+	if ([[it.path pathExtension] isEqualToString:@"app"] && ClokeOpenMacApp(it.path, nil)) return;
 	if (fc_open([it.path UTF8String], NULL)) NSBeep();
 }
 - (void)itemsDoubleClicked:(NSInteger)i { if (i >= 0 && i < (NSInteger)[_itemsView.items count]) [self openPath:_itemsView.items[i]]; }

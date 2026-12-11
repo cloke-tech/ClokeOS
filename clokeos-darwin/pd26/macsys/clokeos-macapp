@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""Startet Mac-Programme (mit Apples SDK gebaut) auf ClokeOS/PureDarwin 26.5 mit Darlings Frameworks.
+
+PureDarwins eigene Programme linken AppKit als .../AppKit.framework/Versions/A und Foundation als /usr/lib/libFoundation.dylib.
+Mac-Programme linken Apples Pfade .../AppKit.framework/Versions/C/AppKit bzw. .../Foundation.framework/Versions/C/Foundation.
+Daran erkennt dieses Werkzeug ein Mac-Programm. Gestartet wird es mit DYLD_FRAMEWORK_PATH=/Library/ClokeOS/MacFrameworks
+(Darlings Foundation und AppKit mit WS-Backend für Wayland). Global darf die Variable nicht gesetzt sein: PureDarwins AppKit
+lädt CoreGraphics & Co. über dieselben Pfade und bekäme sonst Darlings Fassungen.
+
+    clokeos-macapp <Programm.app> [Datei...]     startet (Dateien per -NSOpen), Rückgabe 0
+    clokeos-macapp --check <Programm.app>        prüft nur
+Rückgabe 2: kein Mac-Programm (der Aufrufer startet es wie bisher über NSWorkspace).
+Rückgabe 3: Mac-Programm, das hier nicht läuft; die Meldung für den Benutzer steht auf stdout.
+Dock, Launchpad und Fundus rufen es vor -[NSWorkspace launchApplication:] auf (pd26/include/clokemacapp.h)."""
+import os, plistlib, struct, sys
+
+MACFW = "/Library/ClokeOS/MacFrameworks"
+LOGDIR = os.path.expanduser("~/Library/Logs/ClokeOS")
+
+LC_REQ_DYLD = 0x80000000
+LOADS = {0xc, 0x18 | LC_REQ_DYLD, 0x1f | LC_REQ_DYLD, 0x23 | LC_REQ_DYLD}  # LOAD_DYLIB, LOAD_WEAK, REEXPORT, LOAD_UPWARD
+WEAK = 0x18 | LC_REQ_DYLD
+CPU_X86_64, CPU_ARM64 = 0x01000007, 0x0100000C
+
+
+DE = os.environ.get("LANG", "").startswith("de")
+
+
+def T(en, de):
+    return de if DE else en
+
+
+def executable(app):
+    """Pfad der ausführbaren Datei eines Bundles (Info.plist, auch binär) oder die Datei selbst"""
+    if os.path.isfile(app):
+        return app
+    info = os.path.join(app, "Contents", "Info.plist")
+    name = None
+    try:
+        with open(info, "rb") as f:
+            name = plistlib.load(f).get("CFBundleExecutable")
+    except Exception:
+        pass
+    macos = os.path.join(app, "Contents", "MacOS")
+    if not name:
+        try:
+            files = sorted(os.listdir(macos))
+        except OSError:
+            return None
+        name = files[0] if len(files) == 1 else os.path.splitext(os.path.basename(app.rstrip("/")))[0]
+    return os.path.join(macos, name)
+
+
+def slice_of(data):
+    """(Daten des passenden Mach-O-Teils, Fehler) aus einer dünnen oder universalen Datei"""
+    want = CPU_ARM64 if os.uname().machine in ("arm64", "aarch64") else CPU_X86_64
+    magic = struct.unpack(">I", data[:4])[0] if len(data) >= 4 else 0
+    if magic in (0xcafebabe, 0xcafebabf):
+        n = struct.unpack(">I", data[4:8])[0]
+        wide = magic == 0xcafebabf
+        archs = []
+        for i in range(n):
+            if wide:
+                cpu, _, off, size = struct.unpack(">iiQQ", data[8 + i * 32:8 + i * 32 + 24])
+            else:
+                cpu, _, off, size = struct.unpack(">iiII", data[8 + i * 20:8 + i * 20 + 16])
+            archs.append(cpu & 0xffffffff)
+            if cpu & 0xffffffff == want:
+                return data[off:off + size], None
+        return None, "arch"
+    if len(data) >= 8 and struct.unpack("<I", data[:4])[0] == 0xfeedfacf:
+        cpu = struct.unpack("<I", data[4:8])[0]
+        return (data, None) if cpu == want else (None, "arch")
+    return None, "kein Mach-O"
+
+
+def dylibs(m):
+    """[(Pfad, schwach)] aller geladenen Bibliotheken eines 64-Bit-Mach-O"""
+    ncmds, size = struct.unpack("<II", m[16:24])
+    p, out = 32, []
+    for _ in range(ncmds):
+        cmd, cs = struct.unpack("<II", m[p:p + 8])
+        if cmd in LOADS:
+            off = struct.unpack("<I", m[p + 8:p + 12])[0]
+            out.append((m[p + off:p + cs].split(b"\0")[0].decode("utf-8", "replace"), cmd == WEAK))
+        p += cs
+    return out
+
+
+def is_mac(libs):
+    return any(("/AppKit.framework/Versions/C/" in l or "/Foundation.framework/Versions/C/" in l) for l, _ in libs)
+
+
+def missing(libs):
+    """Bibliotheken, die weder ClokeOS' Mac-Frameworks noch das System haben (wie dyld mit DYLD_FRAMEWORK_PATH sucht)"""
+    out = []
+    for l, weak in libs:
+        if weak or l.startswith("@"):
+            continue
+        i = l.find(".framework/")
+        if i >= 0:
+            fw = l[l.rfind("/", 0, i) + 1:]
+            if os.path.exists(os.path.join(MACFW, fw)) or os.path.exists(l):
+                continue
+        elif os.path.exists(l) or os.path.exists(os.path.join(MACFW, os.path.basename(l))):
+            continue
+        out.append(l)
+    return out
+
+
+def check(app):
+    """(Art, Meldung, Programm): Art 'mac', 'other' oder 'broken'"""
+    exe = executable(app)
+    name = os.path.splitext(os.path.basename(app.rstrip("/")))[0]
+    if not exe or not os.path.isfile(exe):
+        return "other", "", exe
+    try:
+        with open(exe, "rb") as f:
+            data = f.read()
+    except OSError:
+        return "other", "", exe
+    m, err = slice_of(data)
+    if m is None:
+        if err == "arch":
+            return "broken", T(f"“{name}” is not available for this processor ({os.uname().machine}).",
+                               f"„{name}“ gibt es nicht für diesen Prozessor ({os.uname().machine})."), exe
+        return "other", "", exe
+    libs = dylibs(m)
+    if not is_mac(libs):
+        return "other", "", exe
+    if not os.path.isdir(os.path.join(MACFW, "AppKit.framework")):
+        return "broken", T(f"“{name}” is a Mac app, but ClokeOS' Mac frameworks ({MACFW}) are not installed.",
+                           f"„{name}“ ist ein Mac-Programm, aber ClokeOS' Mac-Frameworks ({MACFW}) fehlen."), exe
+    miss = missing(libs)
+    if miss:
+        short = ", ".join(os.path.basename(x) for x in miss[:4]) + (" …" if len(miss) > 4 else "")
+        return "broken", T(f"“{name}” needs parts of macOS that ClokeOS does not have yet: {short}",
+                           f"„{name}“ braucht Teile von macOS, die ClokeOS noch nicht hat: {short}"), exe
+    return "mac", "", exe
+
+
+def launch(app, exe, files):
+    os.makedirs(LOGDIR, exist_ok=True)
+    log = os.path.join(LOGDIR, os.path.basename(exe) + ".log")
+    env = dict(os.environ)
+    env["DYLD_FRAMEWORK_PATH"] = MACFW
+    # Darlings C-Bibliotheken mit Apples Namen (libsqlite3, libxml2, libbz2, libpcre, libxar) liegen neben den Frameworks
+    env["DYLD_FALLBACK_LIBRARY_PATH"] = ":".join([MACFW, "/usr/local/lib", "/usr/lib"])
+    env.setdefault("XDG_RUNTIME_DIR", "/var/run/user/%d" % os.getuid())
+    env.setdefault("WAYLAND_DISPLAY", "wayland-0")
+    args = [exe]
+    for f in files:
+        args += ["-NSOpen", os.path.abspath(f)]   # Darlings NSApplication liest NSOpen aus den Argumenten
+    if os.fork() == 0:
+        os.setsid()
+        try:
+            fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+            os.dup2(fd, 1)
+            os.dup2(fd, 2)
+            nul = os.open(os.devnull, os.O_RDONLY)
+            os.dup2(nul, 0)
+            # geerbte Deskriptoren schließen: hielte das Programm das Schreibende der Pipe des Aufrufers (NSTask) offen,
+            # wartete der Aufrufer (Dock, Launchpad) bis zu dessen Ende auf EOF
+            os.closerange(3, 65536)
+            os.chdir(os.path.expanduser("~"))
+            os.execve(exe, args, env)
+        finally:
+            os._exit(127)
+
+
+def main(argv):
+    only_check = len(argv) > 1 and argv[1] == "--check"
+    rest = argv[2:] if only_check else argv[1:]
+    if not rest:
+        print(__doc__.strip().splitlines()[0])
+        return 64
+    app, files = rest[0], rest[1:]
+    kind, msg, exe = check(app)
+    if kind == "other":
+        return 2
+    if kind == "broken":
+        print(msg)
+        return 3
+    if not only_check:
+        launch(app, exe, files)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
