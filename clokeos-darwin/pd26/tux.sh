@@ -19,6 +19,8 @@ tar -xzf "$ALPINE_TGZ" -C "$st/root"
 chmod 1777 "$st/root/tmp"; chmod 700 "$st/root/root"
 # Namensauflösung im Linux-Baum: tux liest /etc/resolv.conf des Gastes nicht um, darum ein fester Eintrag (QEMU-DNS und öffentliche)
 printf 'nameserver 10.0.2.3\nnameserver 1.1.1.1\n' > "$st/root/etc/resolv.conf"
+# D-Bus/GLib (Firefox, GTK) verlangen eine Maschinenkennung; je Image eine neue
+od -An -N16 -tx1 /dev/urandom | tr -d ' \n' > "$st/root/etc/machine-id"; echo >> "$st/root/etc/machine-id"
 # Paketquellen: main und community (community hat foot, htop, firefox ...)
 v="v${ALPINE_VERSION%.*}"
 printf 'https://dl-cdn.alpinelinux.org/alpine/%s/main\nhttps://dl-cdn.alpinelinux.org/alpine/%s/community\n' "$v" "$v" > "$st/root/etc/apk/repositories"
