@@ -1,0 +1,10 @@
+#!/bin/sh
+# ClokeOS: Rechnername aus /etc/clokeos-hostname (der Einrichtungsassistent schreibt <account>-clokeos), sonst clokeos;
+# /etc/hosts bekommt denselben Namen, damit er sich auflösen lässt
+name=clokeos
+[ -s /etc/clokeos-hostname ] && name=$(head -n 1 /etc/clokeos-hostname | tr -cd 'A-Za-z0-9.-')
+[ -n "$name" ] || name=clokeos
+if test -x /bin/hostname; then
+    /bin/hostname "$name"
+fi
+printf '127.0.0.1\tlocalhost %s\n::1\t\tlocalhost %s\n' "$name" "$name" > /etc/hosts
