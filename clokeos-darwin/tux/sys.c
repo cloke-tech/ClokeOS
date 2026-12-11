@@ -525,9 +525,11 @@ void tux_sys_init(void)
 
 // ---------------------------------------------------------------------------------------------
 // Prozesse
-static long do_execve(const char *path, char **argv, char **envp)
+// Befehlszeile für tux selbst, die das Linux-Programm path startet (für execve und vfork-Kinder). 0 oder -errno.
+// canon muss so lange leben wie nargv.
+long tux_exec_argv(const char *path, char **argv, char **nargv, int max, char *canon)
 {
-	char host[PATH_MAX], canon[PATH_MAX];
+	char host[PATH_MAX];
 	long e = tux_resolve(AT_FDCWD_L, path, 1, host, canon);
 	if (e < 0) return e;
 	struct stat st;
@@ -535,7 +537,6 @@ static long do_execve(const char *path, char **argv, char **envp)
 	if (S_ISDIR(st.st_mode)) return -tux_errno(EACCES);
 	if (access(host, X_OK) != 0) return -tux_errno(EACCES);
 	// tux mit denselben Einstellungen noch einmal starten; der Gast sieht argv unverändert
-	char *nargv[1040];
 	int k = 0;
 	nargv[k++] = tux_self;
 	nargv[k++] = "-r";
@@ -546,10 +547,16 @@ static long do_execve(const char *path, char **argv, char **envp)
 	nargv[k++] = argv && argv[0] ? argv[0] : (char *)path;
 	nargv[k++] = "--";
 	nargv[k++] = canon;
-	if (argv) for (int i = 1; argv[i] && k < 1038; i++) nargv[k++] = argv[i];
+	if (argv) for (int i = 1; argv[i] && k < max - 2; i++) nargv[k++] = argv[i];
 	nargv[k] = NULL;
-	char tr[8];
-	(void)tr;
+	return 0;
+}
+
+static long do_execve(const char *path, char **argv, char **envp)
+{
+	char canon[PATH_MAX], *nargv[1040];
+	long e = tux_exec_argv(path, argv, nargv, 1040, canon);
+	if (e < 0) return e;
 	execve(tux_self, nargv, envp);
 	return ERR();
 }
@@ -694,8 +701,14 @@ static void tv_to_l(const struct timeval *d, int64_t *l) { l[0] = d->tv_sec; l[1
 static long syscall_inner(tux_regs *r);
 long tux_syscall(tux_regs *r)
 {
-	long v = syscall_inner(r);
-	if (tux_trace > 1) fprintf(stderr, "tux:   -> %ld\n", v);
+	long v;
+	if (tux_cur()->vf && tux_vfork_syscall(r, &v)) {
+		if (tux_trace > 1) fprintf(stderr, "tux[%d]: vfork-Kind %ld -> %ld\n", getpid(), (long)r->nr, v);
+		return v;
+	}
+	v = syscall_inner(r);
+	if (tux_cur()->vf) tux_vfork_after(r, v);
+	if (tux_trace > 1) fprintf(stderr, "tux[%d]:   -> %ld\n", getpid(), v);
 	return v;
 }
 
@@ -703,7 +716,7 @@ static long syscall_inner(tux_regs *r)
 {
 	uint64_t a0 = r->a[0], a1 = r->a[1], a2 = r->a[2], a3 = r->a[3], a4 = r->a[4], a5 = r->a[5];
 	long nr = (long)r->nr;
-	if (tux_trace > 1) fprintf(stderr, "tux: syscall %ld(%llx, %llx, %llx)\n", nr, (unsigned long long)a0,
+	if (tux_trace > 1) fprintf(stderr, "tux[%d]: syscall %ld(%llx, %llx, %llx)\n", getpid(), nr, (unsigned long long)a0,
 	    (unsigned long long)a1, (unsigned long long)a2);
 	switch (nr) {
 	case N_read: { long x; if (tux_fdx_read((int)a0, (void *)a1, a2, &x)) return x; return E(read((int)a0, (void *)a1, a2)); }
@@ -983,7 +996,16 @@ static long syscall_inner(tux_regs *r)
 	case N_mremap: {
 		size_t os = (a1 + tux_page - 1) & ~(tux_page - 1), ns = (a2 + tux_page - 1) & ~(tux_page - 1);
 		if (ns <= os) { if (ns < os) munmap((char *)a0 + ns, os - ns); return a0; }
-		if (!(a3 & 1)) return -tux_errno(ENOMEM);
+		// Unbelegte alte Adresse: Linux meldet EFAULT. Firefox sucht so das Ende seines Stapels (Seite für Seite nach
+		// unten, bis EFAULT kommt); mit ENOMEM lief das endlos weiter.
+		if (msync((void *)(a0 & ~(tux_page - 1)), os ? os : tux_page, MS_ASYNC) != 0 && errno == ENOMEM) return -tux_errno(EFAULT);
+		if (!(a3 & 1)) {
+			// ohne MREMAP_MAYMOVE: nur an Ort und Stelle wachsen, wenn dahinter frei ist
+			void *want = (char *)a0 + os, *q = mmap(want, ns - os, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+			if (q == want) return a0;
+			if (q != MAP_FAILED) munmap(q, ns - os);
+			return -tux_errno(ENOMEM);
+		}
 		void *p = tux_mmap(NULL, ns, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE);
 		if (p == MAP_FAILED) return ERR();
 		memcpy(p, (void *)a0, os);
@@ -1005,6 +1027,14 @@ static long syscall_inner(tux_regs *r)
 	case N_getppid: return getppid();
 	case N_gettid: return tux_cur()->tid;
 	case N_getuid: return getuid();
+	case N_getresuid: { uid_t u = getuid(), e = geteuid(); if (a0) *(uint32_t *)a0 = u; if (a1) *(uint32_t *)a1 = e; if (a2) *(uint32_t *)a2 = e; return 0; }
+	case N_getresgid: { gid_t g = getgid(), e = getegid(); if (a0) *(uint32_t *)a0 = g; if (a1) *(uint32_t *)a1 = e; if (a2) *(uint32_t *)a2 = e; return 0; }
+	case N_setresuid: return (int32_t)a1 != -1 && (uid_t)a1 != geteuid() ? E(seteuid((uid_t)a1)) : 0;
+	case N_setresgid: return (int32_t)a1 != -1 && (gid_t)a1 != getegid() ? E(setegid((gid_t)a1)) : 0;
+	case N_fadvise64: return 0;   // nur ein Hinweis
+	case N_membarrier: return a0 == 0 ? 0 : -tux_errno(EINVAL);   // Abfrage: keine Befehle (Programme fallen auf Sperren zurück)
+	case N_sched_get_priority_max: return a0 == 0 || a0 == 3 || a0 == 5 ? 0 : 99;   // SCHED_OTHER/BATCH/IDLE: 0, FIFO/RR: 99
+	case N_sched_get_priority_min: return a0 == 0 || a0 == 3 || a0 == 5 ? 0 : 1;
 	case N_geteuid: return geteuid();
 	case N_getgid: return getgid();
 	case N_getegid: return getegid();
@@ -1058,6 +1088,9 @@ static long syscall_inner(tux_regs *r)
 #endif
 		}
 		uint64_t ptid = a2;
+		// CLONE_VM|CLONE_VFORK ohne CLONE_THREAD mit eigenem Stapel (musl posix_spawn, glib, Firefox): Kind teilt den Speicher,
+		// vfork.c. Ohne eigenen Stapel liefe das Kind auf dem Stapel, auf dem der Handler des Elternprozesses wartet: fork.
+		if ((fl & 0x4100) == 0x4100 && a1) return tux_vfork_clone(r, fl, a1, ptid);
 		pid_t p = fork();
 		if (p < 0) return ERR();
 		if (p == 0) {

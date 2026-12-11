@@ -75,6 +75,7 @@ static void thread_finish(void *arg)
 	}
 	if (t->defer_len) munmap((void *)t->defer_addr, t->defer_len);
 	tux_tls_free();
+	if (t->vf) tux_vfork_end(t);   // vfork-Kind: Elternprozess weiterlaufen lassen (Gaststapel wird nicht mehr benutzt)
 	free(t);
 	pthread_exit(NULL);
 }

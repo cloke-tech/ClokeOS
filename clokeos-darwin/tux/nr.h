@@ -189,5 +189,13 @@ enum {
 	NR(arch_prctl, NA, 158)
 	NR(utimes, NA, 235)
 	NR(time, NA, 201)
+	NR(getresuid, 148, 118)
+	NR(getresgid, 150, 120)
+	NR(setresuid, 147, 117)
+	NR(setresgid, 149, 119)
+	NR(fadvise64, 223, 221)
+	NR(membarrier, 283, 324)
+	NR(sched_get_priority_max, 125, 146)
+	NR(sched_get_priority_min, 126, 147)
 };
 #endif

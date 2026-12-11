@@ -333,6 +333,7 @@ long tux_thread_spawn(tux_regs *r, unsigned long fl, uint64_t stack, uint64_t pt
 {
 	thr_start *s = calloc(1, sizeof *s);
 	s->t = tux_thread_new();
+	s->t->vf = tux_pending_vf;   // vfork-Kind (vfork.c), sonst NULL
 	s->fl = fl;
 	s->ctid = ctid;
 	s->tls = tls;

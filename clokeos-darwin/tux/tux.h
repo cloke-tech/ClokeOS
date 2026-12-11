@@ -57,6 +57,7 @@ typedef struct tux_thr {
 	int ldt_idx;                 // x86_64: LDT-Eintrag für FS
 	uint64_t ldt_cur;
 	uint64_t defer_addr, defer_len;   // eigener Stapel, dessen munmap erst auf dem pthread-Stapel passiert
+	struct tux_vfork *vf;        // gesetzt, solange dieser Thread ein vfork-Kind (CLONE_VM|CLONE_VFORK) ist (vfork.c)
 	struct tux_thr *next;
 } tux_thr;
 tux_thr *tux_cur(void);
@@ -64,6 +65,14 @@ tux_thr *tux_thread_new(void);
 void tux_thread_attach(tux_thr *t);
 void tux_threads_init(void);
 void tux_threads_after_fork(void);
+// vfork.c: CLONE_VM|CLONE_VFORK als Thread im selben Speicher, execve über posix_spawn
+long tux_vfork_clone(tux_regs *r, unsigned long fl, uint64_t stack, uint64_t ptid);
+int tux_vfork_syscall(tux_regs *r, long *ret);
+void tux_vfork_after(tux_regs *r, long v);
+void tux_vfork_end(tux_thr *t);
+extern __thread struct tux_vfork *tux_pending_vf;
+long tux_exec_argv(const char *path, char **argv, char **nargv, int max, char *canon);
+uint64_t tux_cur_tls(void);
 extern int tux_fork_child;   // gesetzt im Kind nach fork(), bis der Handler zurückkehrt
 void tux_thread_exit(int code) __attribute__((noreturn));
 long tux_tgkill(long pid, long tid, long sig);
