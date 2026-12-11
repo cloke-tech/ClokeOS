@@ -71,6 +71,13 @@ echo "Fundus"
 rm -rf "$stage/fundus" && mkdir -p "$stage/fundus"
 env -u CLOKEOS_ARCH CLOKEOS_WORK="${CLOKEOS_WORK:-$HOME/ClokeOS-work/wd}" "$top/macapps/fundus.sh" "$stage/fundus" >/dev/null
 
+echo "Raven"
+# Windows-Programme (docs/raven-port.md): Raven mit Wayland-Desktop, Sysroot aus dem Basis-Image; CLOKEOS_NO_RAVEN=1 lässt es weg
+if [ -z "${CLOKEOS_NO_RAVEN:-}" ]; then
+  rm -rf "$stage/raven"
+  env -u CLOKEOS_ARCH RAVEN_BASE_IMG="$base" "$top/raven/build.sh" "$stage/raven" | tail -1
+fi
+
 echo "Image"
 cp -c "$base" "$out" 2>/dev/null || cp "$base" "$out"
 args=("$stage/bin/Dock=/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock")
@@ -82,6 +89,7 @@ cp "$stage/icons/png/appstore.png" "$st/Resources/AppIcon.png"
 args+=("$stage/App Store.app=/System/Applications/App Store.app")
 # Paketmanager cloke (Python 3 aus dem Image), der App Store ruft ihn auf
 args+=("$top/overlay-desktop/usr/bin/cloke=/usr/bin/cloke")
+[ ! -x "$stage/raven/usr/libexec/raven/raven" ] || args+=("$stage/raven/usr/libexec/raven=/usr/libexec/raven" "$top/overlay-desktop/usr/bin/raven=/usr/bin/raven")
 for f in "$pics"/*.jpg; do args+=("$f=/System/Library/Desktop Pictures/$(basename "$f")"); done
 args+=("$stage/bin/MenuBar=/System/Library/CoreServices/MenuBar.app/Contents/MacOS/MenuBar")
 for f in "$mb"/*.png; do args+=("$f=/System/Library/CoreServices/MenuBar.app/Contents/Resources/$(basename "$f")"); done

@@ -42,6 +42,7 @@ if sys.platform == "darwin":
         _m._get_proxies = lambda: {}
         sys.modules["_scproxy"] = _m
 import urllib.error  # noqa: E402
+import urllib.parse  # noqa: E402
 import urllib.request  # noqa: E402
 
 VERSION = "0.2"
@@ -494,7 +495,8 @@ def probe_caps():
             res["linux-userns"] = _probe(lc + ["bwrap", "--ro-bind", "/", "/", "/bin/true"]) if os.path.exists(root + "/usr/bin/bwrap") \
                 else (False, "no bubblewrap in the Linux root (apk add bubblewrap), user namespaces untested")
     rc = layer_command("raven")
-    res["windows"] = _probe(rc + ["--version"]) if rc else (False, "Raven is not installed")
+    # nicht nur die Datei: --selftest führt ein mitgeliefertes Windows-Konsolenprogramm aus (beim ersten Lauf richtet Raven den Prefix ein, unter TCG gut zwei Minuten)
+    res["windows"] = _probe(rc + ["--selftest"], 900) if rc else (False, "Raven is not installed")
     return {k: {"ok": bool(v[0]), "why": v[1]} for k, v in res.items()}
 
 
@@ -557,13 +559,85 @@ def missing_label(k):
 
 def cmd_doctor(a):
     c = caps(force=True)
+    up = raven_upstream() if layer_available("raven") else None
     if getattr(a, "json", False):
-        print(json.dumps(c, indent=1))
+        print(json.dumps(dict(c, **({"raven-upstream": up} if up else {})), indent=1))
         return 0
     for k, desc in CAPS.items():
         v = c.get(k, {})
         print(f"{'yes' if v.get('ok') else 'no ':3s}  {desc}\n      {v.get('why', '')}")
+    if up:
+        print(f"      {raven_upstream_text(up)}")
     return 0
+
+
+# ---------------------------------------------------------------- Raven-Upstream beobachten
+# Der Darwin-Port (raven/raven-darwin.patch im ClokeOS-Repo) sitzt auf einem festen Upstream-Commit. Hier wird nachgesehen, wie viele
+# Commits mirkobrombin/raven seitdem hat und ob es eine neuere Veröffentlichung gibt: zwei kleine GitHub-Anfragen, einen Tag im Cache.
+RAVEN_VERSION_FILE = os.environ.get("CLOKE_RAVEN_VERSION", "/usr/libexec/raven/VERSION")
+
+
+def raven_base():
+    try:
+        with open(RAVEN_VERSION_FILE) as f:
+            d = dict(line.strip().split("=", 1) for line in f if "=" in line)
+        return d if d.get("upstream") else None
+    except OSError:
+        return None
+
+
+def _github(path, timeout=20):
+    """GitHub-API-Antwort und Link-Header (für die Seitenzahl = Anzahl bei per_page=1)."""
+    url = "https://api.github.com/" + path
+    if use_curl(url):
+        r = subprocess.run(["curl", "-fsSL", "-D", "-", "--max-time", str(timeout), "-A", "cloke/" + VERSION, url], capture_output=True, timeout=timeout + 10)
+        if r.returncode != 0:
+            raise OSError(f"curl exit {r.returncode}")
+        head, _, body = r.stdout.decode(errors="replace").partition("\r\n\r\n")
+        link = next((h.split(":", 1)[1] for h in head.split("\r\n") if h.lower().startswith("link:")), "")
+        return json.loads(body or "null"), link
+    req = urllib.request.Request(url, headers={"User-Agent": "cloke/" + VERSION, "Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read() or b"null"), r.headers.get("Link", "")
+
+
+def raven_upstream(force=False):
+    """{'base', 'base_date', 'new_commits', 'latest', 'release', 'checked'} oder None (offline, kein Raven)."""
+    base = raven_base()
+    if not base:
+        return None
+    key = "raven-upstream-" + base["upstream"][:12]
+    data, ts = cache_read(key)
+    if data and not force and (OFFLINE or time.time() - ts < 86400):
+        return data
+    if OFFLINE:
+        return data
+    repo = base.get("repo", "mirkobrombin/raven")
+    try:
+        since = base.get("upstream_date", "")
+        commits, link = _github(f"repos/{repo}/commits?sha=main&per_page=1" + (f"&since={urllib.parse.quote(since)}" if since else ""))
+        m = re.search(r'[?&]page=(\d+)>; rel="last"', link or "")
+        # "since" schließt den Basis-Commit selbst ein (gleiche Zeit): ihn nicht mitzählen
+        n = max(0, (int(m.group(1)) if m else len(commits or [])) - 1)
+        latest = (commits[0]["sha"][:12], commits[0]["commit"]["committer"]["date"]) if commits else ("", "")
+        rels, _ = _github(f"repos/{repo}/releases?per_page=1")
+        rel = {"tag": rels[0]["tag_name"], "date": rels[0].get("published_at") or ""} if rels else None
+        data = {"base": base["upstream"][:12], "base_date": since, "new_commits": n, "latest": latest[0], "latest_date": latest[1],
+                "release": rel, "checked": int(time.time())}
+        cache_write(key, data)
+    except Exception as e:  # noqa: BLE001 - offline oder Rate-Limit: das letzte Ergebnis behalten
+        note(f"Raven upstream not checked ({reason(e)})")
+    return data
+
+
+def raven_upstream_text(up):
+    if not up.get("new_commits"):
+        return f"Raven upstream: no new commits since the ClokeOS base {up['base']}"
+    t = f"Raven upstream has {up['new_commits']} new commits since the ClokeOS base {up['base']} ({up['base_date'][:10]}), newest {up['latest']} ({up['latest_date'][:10]})"
+    rel = up.get("release")
+    if rel and rel.get("date", "") > up.get("base_date", ""):
+        t += f"; release {rel['tag']} of {rel['date'][:10]}"
+    return t + ". The Darwin patch has to be rebased (docs/raven-port.md, 'Updating Raven')."
 
 
 def tux_root():
@@ -638,9 +712,11 @@ def appimage_install(p):
 
 
 def winget_manifest_installer(pid):
-    """Find the newest installer for a winget package id in the winget-pkgs repository."""
+    """Neuester Installer eines winget-Pakets aus dem Repository winget-pkgs: dict mit url, type, arch, sha256, silent, nested,
+    oder None. Bevorzugt x64 (Raven auf ClokeOS x86_64), sonst x86 (32-Bit-Programme laufen im Kompatibilitätsmodus)."""
     parts = pid.split(".")
     base = f"manifests/{pid[0].lower()}/" + "/".join(parts)
+
     def api(path):
         return json.loads(fetch_url("https://api.github.com/repos/microsoft/winget-pkgs/contents/" + path, 30))
     entries = api(base)
@@ -651,46 +727,33 @@ def winget_manifest_installer(pid):
     ver = sorted(versions, key=key)[-1]
     raw = f"https://raw.githubusercontent.com/microsoft/winget-pkgs/master/{base}/{ver}/{pid}.installer.yaml"
     text = fetch_url(raw, 30).decode()
-    blocks = re.split(r"\n- ", text)
+    head, _, rest = text.partition("\nInstallers:")
+
+    def field(blk, name, fallback=""):
+        m = re.search(r"^\s*-?\s*" + name + r":\s*['\"]?([^'\"\n]+)", blk, re.M)
+        return m.group(1).strip() if m else fallback
+
+    def silent(blk):
+        m = re.search(r"InstallerSwitches:\s*\n((?:\s{2,}.*\n?)*)", blk)
+        return field(m.group(1), "Silent") if m else ""
+    top = {"type": field(head, "InstallerType"), "silent": silent(head), "nested": field(head, "NestedInstallerType"),
+           "relpath": field(head, "RelativeFilePath")}
     best = None
-    for blk in blocks:
-        url = re.search(r"InstallerUrl:\s*(\S+)", blk)
+    for blk in re.split(r"\n- ", "\n" + rest)[1:]:
+        url = field(blk, "InstallerUrl")
         if not url:
             continue
-        arch = (re.search(r"Architecture:\s*(\S+)", blk) or [None, ""])[1]
-        typ = (re.search(r"InstallerType:\s*(\S+)", blk) or re.search(r"InstallerType:\s*(\S+)", text) or [None, ""])[1]
-        # Raven on ClokeOS runs 64-bit x86 programs; prefer x64
-        if best is None or arch == "x64":
-            best = (url.group(1), typ, arch)
+        arch = field(blk, "Architecture")
+        if arch not in ("x64", "x86", "neutral"):
+            continue          # arm64-Installer laufen unter Raven auf x86_64 nicht
+        if field(blk, "Scope") == "user" and best and best["arch"] == arch:
+            continue          # Raven hat keine Rechteerhöhung; beide Scopes landen im selben Prefix, der erste genügt
+        info = {"url": url, "arch": arch, "version": ver, "type": field(blk, "InstallerType", top["type"]),
+                "sha256": field(blk, "InstallerSha256").lower(), "silent": silent(blk) or top["silent"],
+                "nested": field(blk, "NestedInstallerType", top["nested"]), "relpath": field(blk, "RelativeFilePath", top["relpath"])}
+        if best is None or (arch == "x64" and best["arch"] != "x64"):
+            best = info
     return best
-
-
-def windows_via_raven(p):
-    wine = layer_command("raven")  # the command line of the layer (a list)
-    try:
-        info = winget_manifest_installer(p.id)
-    except Exception as e:
-        print(f"cloke: could not read the winget manifest: {e}", file=sys.stderr)
-        return 1
-    if not info:
-        print("cloke: no installer found for this package", file=sys.stderr)
-        return 1
-    url, typ, _ = info
-    tmp = tempfile.mkdtemp(prefix="cloke-")
-    fn = os.path.join(tmp, os.path.basename(url.split("?")[0]) or "setup.exe")
-    print(f"Downloading {url}")
-    save_url(url, fn, 300)
-    t = typ.lower()
-    if fn.lower().endswith(".msi") or t in ("msi", "wix"):
-        cmd = wine + ["/usr/libexec/raven/msiexec.exe", "/i", fn, "/qn"]
-    elif t == "inno":
-        cmd = wine + [fn, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]
-    elif t in ("nullsoft", "nsis"):
-        cmd = wine + [fn, "/S"]
-    else:
-        cmd = wine + [fn]
-    print("Running installer through Raven:", " ".join(cmd))
-    return subprocess.call(cmd)
 
 
 # ---------------------------------------------------------------- Cache und Netz
@@ -1047,33 +1110,72 @@ def linux_cmd(args, needs_root):
 
 # ---------------------------------------------------------------- Windows über Raven
 def windows_via_raven(p):
-    wine = layer_command("raven")  # die Befehlszeile der Schicht (eine Liste)
+    raven = layer_command("raven")  # die Befehlszeile der Schicht (eine Liste)
     try:
         info = winget_manifest_installer(p.id)
     except Exception as e:  # noqa: BLE001
         err(f"could not read the winget manifest ({reason(e)})")
         return 1
     if not info:
-        err("no installer found for this package")
+        err("no installer for x64 or x86 found for this package")
         return 1
-    url, typ, _ = info
+    url, typ = info["url"], info["type"].lower()
+    if typ in ("msix", "appx"):
+        err(f"{p.id} only comes as an MSIX/AppX package, which Raven does not install yet")
+        return 1
     tmp = tempfile.mkdtemp(prefix="cloke-")
     fn = os.path.join(tmp, os.path.basename(url.split("?")[0]) or "setup.exe")
-    print(f"Downloading {url}")
+    print(f"Downloading {url} ({info['arch']}, {typ or 'exe'}, version {info['version']})")
     try:
-        save_url(url, fn, 300)
+        save_url(url, fn, 600)
     except Exception as e:  # noqa: BLE001
         err(f"download failed ({reason(e)})")
         return 1
-    t = typ.lower()
-    if fn.lower().endswith(".msi") or t in ("msi", "wix"):
-        cmd = wine + ["/usr/libexec/raven/msiexec.exe", "/i", fn, "/qn"]
-    elif t == "inno":
-        cmd = wine + [fn, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]
-    elif t in ("nullsoft", "nsis"):
-        cmd = wine + [fn, "/S"]
+    if info["sha256"]:
+        import hashlib
+        h = hashlib.sha256()
+        with open(fn, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        if h.hexdigest() != info["sha256"]:
+            err(f"checksum mismatch: the manifest says {info['sha256']}, the download is {h.hexdigest()}")
+            return 1
+    if typ == "zip":
+        import zipfile
+        out = os.path.join(tmp, "unpacked")
+        with zipfile.ZipFile(fn) as z:
+            z.extractall(out)
+        typ = info["nested"].lower() or "portable"
+        fn = os.path.join(out, info["relpath"].replace("\\", "/")) if info["relpath"] else fn
+        if typ == "portable" and not info["relpath"]:
+            exes = [os.path.join(d, f) for d, _, fs in os.walk(out) for f in fs if f.lower().endswith(".exe")]
+            if not exes:
+                err("the archive holds no .exe")
+                return 1
+            fn = exes[0]
+    if typ == "portable":
+        # wie winget: das Programm (mit seinem Ordner) bekommt einen eigenen Ordner unter C:\\Program Files, und eine App fürs Menü
+        cdrive = "/NT" if os.path.isdir("/NT") else os.path.join(os.environ.get("RAVEN_PREFIX", os.path.join(HOME, "Library", "Raven")), "NT")
+        dest = os.path.join(cdrive, "Program Files", p.id)
+        src = os.path.dirname(fn) if os.path.dirname(fn) != tmp else None
+        os.makedirs(dest, exist_ok=True)
+        if src:
+            shutil.copytree(src, dest, dirs_exist_ok=True)
+        else:
+            shutil.copy2(fn, dest)
+        target = os.path.join(dest, os.path.basename(fn))
+        print(f"Installed {target}")
+        call(["/usr/libexec/raven/raven", "--add-app", target]) if os.path.exists("/usr/libexec/raven/raven") else None
+        return 0
+    switches = info["silent"].split() if info["silent"] else \
+        {"inno": ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER"], "nullsoft": ["/S"], "nsis": ["/S"],
+         "burn": ["/quiet", "/norestart"], "wix": ["/qn"], "msi": ["/qn"]}.get(typ, [])
+    if typ == "inno" and "/CURRENTUSER" not in [x.upper() for x in switches]:
+        switches.append("/CURRENTUSER")   # Raven kann nicht erhöhen: ohne das fragt Inno nach dem Installationsmodus
+    if fn.lower().endswith(".msi") or typ in ("msi", "wix"):
+        cmd = raven + [fn] + [x for x in switches if x.lower() not in ("/i",)]
     else:
-        cmd = wine + [fn]
+        cmd = raven + [fn] + switches
     print("Running installer through Raven:", " ".join(cmd))
     return call(cmd)
 
@@ -1446,6 +1548,10 @@ def cmd_update(a):
         for cmd in cmds:
             print("Running:", " ".join(cmd))
             rc = call(cmd) or rc
+    # Raven selbst kommt mit ClokeOS; hier nur der Hinweis, ob Upstream weiter ist als der Darwin-Port
+    up = raven_upstream() if layer_available("raven") else None
+    if up:
+        print(raven_upstream_text(up))
     return rc
 
 

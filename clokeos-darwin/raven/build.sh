@@ -19,6 +19,10 @@ case "$CLOKE_ARCH" in
 esac
 
 stage="$1"
+# Basis-Image: das von config.sh (PureDarwin 20.5, X11-Desktop) oder RAVEN_BASE_IMG, z. B. das PureDarwin-26.5-Image von pd26/build.sh
+# (Wayland, kein X11: Raven zeigt seine Fenster dann über den Wayland-Desktop, Sysroot und libc++ kommen aus diesem Image)
+PD_IMG="${RAVEN_BASE_IMG:-$PD_IMG}"
+pd26=0; case "$(basename "$PD_IMG")" in *-26.*|*wayland-2[6-9]*) pd26=1 ;; esac
 REV=387c718393777983d38a43d269df1ff13bfb5c04
 src="$R/src"
 build="$R/build"
@@ -51,10 +55,56 @@ fi
 # Sysroot für den X11-Desktop: Header und Bibliotheken (xcb, xkbcommon, freetype, png) kommen aus dem PureDarwin-Image, pixman
 # wird aus dem Quelltext gebaut (meson aus einer venv)
 sys="$R/sysroot"
+[ "$(cat "$sys/.image" 2>/dev/null)" = "$(basename "$PD_IMG")" ] || rm -rf "$sys"
 if [ ! -f "$sys/lib/libpixman-1.a" ]; then
   rm -rf "$sys"; mkdir -p "$sys/lib/pkgconfig"
   read -r root_start _ < <(gpt_part "$PD_IMG" "$GUID_LINUX_FS")
   fs0="$PD_IMG?offset=$((root_start * 512))"
+  if [ "$pd26" = 1 ]; then
+    # PD 26.5: nur die nötigen Header (PDs CoreFoundation-Header würden die des Apple-SDK überdecken), Wayland statt X11.
+    # wayland-client und epoll-shim als dylib aus /lib (dort liegen sie im Image), xkbcommon statisch.
+    mkdir -p "$sys/include"
+    "$DEBUGFS" -R "rdump /include/xkbcommon /include/freetype2 /include/libpng16 /include/libepoll-shim $sys/include" "$fs0" >/dev/null 2>&1
+    for f in png.h pngconf.h pnglibconf.h zlib.h zconf.h wayland-client-core.h wayland-client-protocol.h wayland-client.h wayland-util.h \
+             wayland-version.h wayland-cursor.h wayland-egl.h wayland-egl-core.h; do
+      "$DEBUGFS" -R "dump /include/$f $sys/include/$f" "$fs0" >/dev/null 2>&1
+    done
+    for f in libxkbcommon.a libwayland-client.0.dylib libfreetype.6.20.6.dylib libcrypto.a libssl.a; do
+      "$DEBUGFS" -R "dump /lib/$f $sys/lib/$f" "$fs0" >/dev/null 2>&1
+    done
+    ln -sf libfreetype.6.20.6.dylib "$sys/lib/libfreetype.dylib"
+    scanner="${WAYLAND_SCANNER:-${CLOKEOS_PD26:-$HOME/ClokeOS-work/pd26}/build/host/wayland-scanner}"
+    protocols="${WAYLAND_PROTOCOLS_DIR:-${CLOKEOS_PD26:-$HOME/ClokeOS-work/pd26}/pd/src/ThirdParty/wayland-protocols/share/wayland-protocols}"
+    [ -x "$scanner" ] && [ -f "$protocols/stable/xdg-shell/xdg-shell.xml" ] || { echo "wayland-scanner/wayland-protocols fehlen: erst pd26/compositor/sysroot.sh laufen lassen" >&2; exit 1; }
+    mkdir -p "$sys/bin"; ln -sf "$scanner" "$sys/bin/wayland-scanner"
+    cat > "$sys/lib/pkgconfig/wayland-client.pc" <<PC
+Name: wayland-client
+Description: aus dem PD-26.5-Image
+Version: 1.25.0
+Cflags: -I$sys/include
+Libs: -L$sys/lib -lwayland-client.0
+PC
+    cat > "$sys/lib/pkgconfig/wayland-protocols.pc" <<PC
+pkgdatadir=$protocols
+Name: wayland-protocols
+Description: PDs vendorte Protokolle
+Version: 1.45
+PC
+    cat > "$sys/lib/pkgconfig/xkbcommon.pc" <<PC
+Name: xkbcommon
+Description: aus dem PD-26.5-Image (statisch)
+Version: 1.7.0
+Cflags: -I$sys/include
+Libs: -L$sys/lib -lxkbcommon
+PC
+    cat > "$sys/lib/pkgconfig/freetype2.pc" <<PC
+Name: FreeType 2
+Description: aus dem PD-26.5-Image
+Version: 26.2.20
+Cflags: -I$sys/include/freetype2
+Libs: -L$sys/lib -lfreetype
+PC
+  else
   "$DEBUGFS" -R "rdump /include $sys" "$fs0" >/dev/null 2>&1
   for f in $("$DEBUGFS" -R "ls -l /lib" "$fs0" 2>/dev/null | awk '{print $NF}' | grep -E "^lib(xcb|xkbcommon|freetype|png|X11|Xau|Xdmcp|fontconfig|expat)[^/]*\.(a|dylib)$"); do
     "$DEBUGFS" -R "dump /lib/$f $sys/lib/$f" "$fs0" >/dev/null 2>&1
@@ -62,6 +112,8 @@ if [ ! -f "$sys/lib/libpixman-1.a" ]; then
   for f in xcb xcb-xkb xcb-xfixes xcb-xinput xkbcommon xkbcommon-x11 freetype2 xproto xau xdmcp pthread-stubs; do
     "$DEBUGFS" -R "dump /lib/pkgconfig/$f.pc $sys/lib/pkgconfig/$f.pc" "$fs0" >/dev/null 2>&1
   done
+  fi
+  basename "$PD_IMG" > "$sys/.image"
   # Verknüpfungen kommen aus dem Image als leere Dateien: durch die versionierte Bibliothek ersetzen
   for f in "$sys"/lib/*.dylib; do
     [ -s "$f" ] && continue
@@ -167,6 +219,12 @@ rm -f "$build/CMakeCache.txt"
 toolchain_args="-DCMAKE_TOOLCHAIN_FILE=$HERE/raven/toolchain-$CLOKE_ARCH.cmake"
 unicorn_args=-DCMAKE_ASM_COMPILER_TARGET=x86_64-apple-macos11.0
 link_args=()
+desktop_args=-DRAVEN_DESKTOP_WAYLAND=OFF
+if [ "$pd26" = 1 ]; then
+  # PD 26.5: Wayland-Desktop (neuswc), libwayland-client liegt im Image als @rpath-Bibliothek in /usr/lib
+  desktop_args="-DRAVEN_DESKTOP_WAYLAND=ON -DRAVEN_DESKTOP_X11=OFF -DWAYLAND_SCANNER=$sys/bin/wayland-scanner"
+  link_args=("-DCMAKE_EXE_LINKER_FLAGS=-Wl,-rpath,/usr/lib")
+fi
 if [ "$CLOKE_ARCH" = arm64 ]; then
   # arm64 läuft auf dem Mac selbst: ohne Toolchain-Datei (als Cross-Build fänden die Werkzeuge der Regeln ihren Pfad nicht)
   toolchain_args="-DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0"
@@ -179,27 +237,36 @@ cmake -G Ninja -S "$src" -B "$build" $toolchain_args -DCMAKE_BUILD_TYPE=Release 
   -DFREETYPE_INCLUDE_DIR_freetype2="$sys/include/freetype2" -DFREETYPE_INCLUDE_DIR_ft2build="$sys/include/freetype2" \
   -DFREETYPE_LIBRARY_RELEASE="$sys/lib/libfreetype.dylib" -DRAVEN_SKIA_SOURCE="$text/skia" -DRAVEN_SKIA_LIBRARY="$text/cpu-fonts/libskia.a" \
   -DRAVEN_FONT_DIRECTORY="$text/fonts" -DOPENSSL_INCLUDE_DIR="$sys/ssl/include" -DOPENSSL_CRYPTO_LIBRARY="$sys/lib/libcrypto.a" -DOPENSSL_SSL_LIBRARY="$sys/lib/libssl.a" \
-  -DPNG_LIBRARY_RELEASE="$sys/png/lib/libpng16.a" -DPNG_PNG_INCLUDE_DIR="$sys/png/include" -DRAVEN_DESKTOP_WAYLAND=OFF -DCMAKE_FIND_ROOT_PATH="$sys" \
+  -DPNG_LIBRARY_RELEASE="$sys/png/lib/libpng16.a" -DPNG_PNG_INCLUDE_DIR="$sys/png/include" $desktop_args -DCMAKE_FIND_ROOT_PATH="$sys" \
   $unicorn_args ${link_args[@]+"${link_args[@]}"} -DRAVEN_RTL_COMPONENT_PATH="$R/components/rtl/raven-rtl.dll" \
   -DRAVEN_CONTROLS_COMPONENT_DIR="$R/components/controls" -DRAVEN_CONTROLS32_COMPONENT_DIR="$R/components/controls32" \
   -DRAVEN_INSTALLER_COMPONENT_DIR="$R/components/installer" -DRAVEN_INSTALLER32_COMPONENT_DIR="$R/components/installer32" >/dev/null
 ninja -C "$build" raven raven-bootstrap installer_components_64 installer_components_32 >/dev/null
 
-# PureDarwins libc++ bricht bei std::uncaught_exceptions ab: die Bibliothek wird im Image ersetzt
+# PureDarwins libc++ (20.5) bricht bei std::uncaught_exceptions ab: die Bibliothek wird im Image ersetzt. Die von PD 26.5 ruft
+# __cxa_uncaught_exceptions der libc++abi und bleibt, wie sie ist.
+if [ "$pd26" = 0 ]; then
 read -r root_start _ < <(gpt_part "$PD_IMG" "$GUID_LINUX_FS")
 fs="$PD_IMG?offset=$((root_start * 512))"
 mkdir -p "$WORK/tmp/raven"
 "$DEBUGFS" -R "dump /usr/lib/libc++.1.dylib $WORK/tmp/raven/libc++.1.dylib" "$fs" >/dev/null 2>&1
 [ -s "$WORK/tmp/raven/libc++.1.dylib" ] || { echo "libc++.1.dylib nicht aus dem Image geholt" >&2; exit 1; }
 python3 -I "$src/native/platform/patch_libcxx.py" "$WORK/tmp/raven/libc++.1.dylib" "$WORK/tmp/raven/libc++.1.dylib.patched"
+fi
 
 mkdir -p "$stage/usr/libexec/raven" "$stage/usr/lib"
 cp "$build/native/raven" "$build/native/raven-bootstrap" "$stage/usr/libexec/raven/"
 cp -R "$text/fonts" "$stage/usr/libexec/raven/fonts"
+# Stand für "raven --version" und die Upstream-Prüfung von cloke (cloke doctor / cloke update)
+{ echo "upstream=$REV"; echo "upstream_date=$(git -C "$src" show -s --format=%cI "$REV")"
+  echo "patch=$(shasum "$HERE/raven/raven-darwin.patch" | cut -c1-12)"; echo "repo=mirkobrombin/raven"; } > "$stage/usr/libexec/raven/VERSION"
 cp "$R/ucrtbase32.dll" "$stage/usr/libexec/raven/"
 [ ! -d "$build/native/x86" ] || cp -R "$build/native/x86" "$stage/usr/libexec/raven/x86"
 # die Komponenten liegen neben dem Programm: Raven sucht sie dort
 for f in "$build"/native/*.dll "$build"/native/*.exe; do [ -f "$f" ] && cp "$f" "$stage/usr/libexec/raven/"; done
-cp "$WORK/tmp/raven/libc++.1.dylib.patched" "$stage/usr/lib/libc++.1.dylib"
-chmod 755 "$stage/usr/libexec/raven/raven" "$stage/usr/libexec/raven/raven-bootstrap" "$stage/usr/lib/libc++.1.dylib"
+chmod 755 "$stage/usr/libexec/raven/raven" "$stage/usr/libexec/raven/raven-bootstrap"
+if [ "$pd26" = 0 ]; then
+  cp "$WORK/tmp/raven/libc++.1.dylib.patched" "$stage/usr/lib/libc++.1.dylib"
+  chmod 755 "$stage/usr/lib/libc++.1.dylib"
+fi
 echo "Fertig: Raven für $CLOKE_ARCH ($(wc -c < "$build/native/raven" | tr -d ' ') Bytes)"

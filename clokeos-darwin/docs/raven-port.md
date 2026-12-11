@@ -54,6 +54,77 @@ Raven runs the program's x86-64 machine code natively in a child process and ans
 License: Raven is GPL-3.0 with MIT guest adapters (`LICENSES.md`). ClokeOS releases that ship Raven must offer the
 corresponding source (Raven's own `packaging.md` describes the two-archive scheme).
 
+## Status on PureDarwin 26.5 (2026-12-11)
+
+ClokeOS 4 moved onto PureDarwin 26.5 (xnu-12377.121.6, Darwin 25.5, Argon/Wayland desktop with ClokeOS's neuswc fork, no X11). Raven runs
+there, x86_64, checked in the QEMU VM (TCG) with the image `pd26/build.sh` makes (Raven is injected by it, see below):
+
+| Check | Result |
+|---|---|
+| 64-bit console program (MinGW, `printf`, `GetNativeSystemInfo`) | output and exit code 7, 2.3 s |
+| 32-bit console program (LDT compatibility mode) | runs, `Zeiger 32 Bit` |
+| `cmd.exe /c "echo & hostname.exe & echo"` (child processes) | runs, 6 s |
+| GDI window (`CreateWindow`, `FillRect`, `TextOutA`) | shows on the Wayland desktop with text (`screenshots/raven-pd26-wayland-gdi.png`) |
+| `cloke doctor` | `windows` = yes (probe `raven --selftest` runs Raven's `hostname.exe`), plus the upstream line |
+| `cloke install 7zip --from winget -y` | winget-pkgs manifest -> `7z2606-x64.exe` (SHA-256 checked) -> `/S` through Raven, 21 s; `7z.exe a` writes an archive, `7zFM.exe` shows its window, menu and toolbar (`screenshots/raven-pd26-7zip-winget.png`) |
+| `cloke install ripgrep --from winget -y` | zip with a portable `rg.exe` installs into `C:\Program Files\BurntSushi.ripgrep.MSVC`; `rg.exe` exits 2 without output (see open points) |
+
+First start of a new prefix takes about 2 minutes under TCG (Raven registers its components with `regsvr32` child processes); later starts
+of a console program take about 2 s.
+
+### What changed between PureDarwin 20.5 and 26.5 for Raven
+
+* **libc++**: PD 26.5's `libc++.1.dylib` forwards `std::uncaught_exceptions()` and `std::exception_ptr` to `libc++abi` (`__cxa_uncaught_exceptions`,
+  `__cxa_current_primary_exception`, ...), which are implemented. The patched libc++ of the 20.5 image is no longer installed (`raven/build.sh`
+  skips `patch_libcxx.py` for a 26.5 base). `PendingError` in the old-base patch is harmless and stays until the rebase drops it.
+* **Mach exceptions**: unchanged. `task_for_pid` as root, `task_set_exception_ports` with `EXC_MASK_SYSCALL|EXC_MASK_MACH_SYSCALL`,
+  `thread_get_state/thread_set_state`, the Mach-class NT stub numbers (`eax | 0x1000000` -> `EXC_SYSCALL`) and the LDT entries for 32-bit code
+  all work as on xnu-7195. The new kernel logs two lines per guest process on the console: `raven(N) performed out-of-band resume on pid M`
+  (the `task_resume` of a process spawned with `POSIX_SPAWN_START_SUSPENDED`) and `Failed to send exception EXC_CORPSE_NOTIFY ... subcode=0x200000009`
+  (the `SIGKILL` Raven sends a finished guest makes a corpse, and nobody listens for it). Both are cosmetic.
+* **vm_remap / shared memory**: unchanged behaviour; the copy-into-guest-pages and `vm_remap` path for PE images works as before.
+* **Desktop**: no Xorg/Xwayland, so Raven's **Wayland** presentation is built instead of xcb (`-DRAVEN_DESKTOP_WAYLAND=ON -DRAVEN_DESKTOP_X11=OFF`).
+  `libwayland-client` is linked from the image (`@rpath`, rpath `/usr/lib`), `xkbcommon` statically, `wayland-scanner` and PureDarwin's
+  vendored `wayland-protocols` come from the compositor build (`pd26/compositor/sysroot.sh`). Two fixes in the patch: the Darwin shim header
+  is force-included into C++ only (the generated protocol `.c` files are C), and the Wayland frame buffers use the shimmed `memfd_create`
+  instead of `syscall(SYS_memfd_create)`. neuswc offers `wl_compositor`, `wl_shm`, `wl_subcompositor`, `xdg_wm_base` and the data device; Raven
+  draws its own Windows frame there (no `_CLOKE_TITLEBAR`/global menu on Wayland yet). The `raven` wrapper picks `--desktop=wayland` when
+  `WAYLAND_DISPLAY` is set or `DISPLAY` is not, `RAVEN_DESKTOP` overrides.
+* **Build**: `RAVEN_BASE_IMG=<pd-26.5 image> raven/build.sh <stage>` (what `pd26/build.sh` does) takes headers and libraries from that image
+  (`/include`, `/lib`) instead of the 20.5 sysroot; Skia, fonts and the MinGW components are the same.
+
+### Image build
+
+`pd26/build.sh <base> <out>` builds Raven (`raven/build.sh` with `RAVEN_BASE_IMG=<base>`, about 56 MB staged) and injects
+`/usr/libexec/raven/*` and the wrapper `/usr/bin/raven`; `CLOKEOS_NO_RAVEN=1` leaves it out. `/usr/libexec/raven/VERSION` records the upstream
+commit, its date and the patch digest (`raven --version`).
+
+### Open points on 26.5
+
+* `NtWriteFile` on the standard handles fails with `STATUS_INVALID_HANDLE` while `WriteFile` on the same handle works: programs that write
+  through ntdll directly (Rust's standard library: `rg.exe`) print nothing and exit 2. A bug of the old base; check again after the rebase.
+* MinGW GUI start code needs `ucrtbase.dll!__p__acmdln` (still missing in the old base; the test program uses its own entry point).
+* Wayland: no ClokeOS title bar or global menu for Raven windows (the X11 work used `_CLOKE_TITLEBAR`/`_CLOKE_MENU`; neuswc needs its own
+  protocol for that), no Dock entry by window class yet.
+* The guest console messages of the kernel (above).
+
+### Upstream version watch and "Updating Raven"
+
+`cloke doctor` and `cloke update` print how far `mirkobrombin/raven` is ahead of the base the Darwin patch applies to:
+`Raven upstream has N new commits since the ClokeOS base <rev> (<date>), newest <rev> (<date>); release <tag> of <date>`. cloke reads the base
+from `/usr/libexec/raven/VERSION`, asks the GitHub API twice (`commits?sha=main&since=<base date>&per_page=1`, whose `Link: rel="last"` page
+number is the count, and `releases?per_page=1`) and caches the answer for a day (`~/.cache/cloke/raven-upstream-<rev>.json`; offline or
+rate-limited it keeps the last answer). `CLOKE_RAVEN_VERSION` points it at another VERSION file for tests.
+
+Updating Raven:
+
+1. Clone upstream, check out the base (`REV` in `raven/build.sh`), apply `raven/raven-darwin.patch`, commit it as one commit.
+2. `git rebase <upstream main>`; resolve conflicts (Darwin-specific code stays behind `#ifdef __APPLE__` or in `native/platform/`).
+3. Build with `RAVEN_BASE_IMG=<pd image> raven/build.sh <stage>`, fix compile errors, test in the VM: console (`hallo64.exe`, `hallo32.exe`),
+   `cmd.exe /c`, a GDI window on the desktop, `raven --selftest`, `cloke install 7zip --from winget -y`.
+4. Write the new patch with `git diff <new base> -- native scripts CMakeLists.txt > raven/raven-darwin.patch`, set `REV` in `raven/build.sh`,
+   check that `raven/raven-arm64.patch` still applies on top (or rebase it the same way) and rebuild the image.
+
 ## Status (2026-11-06): a Windows console program runs
 
 A MinGW-built 64-bit console program (`printf`, `GetNativeSystemInfo`, exit code 7) runs through `raven --run-process` in the x86_64 VM:

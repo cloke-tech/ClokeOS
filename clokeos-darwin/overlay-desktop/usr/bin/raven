@@ -1,6 +1,8 @@
 #!/bin/sh
 # ClokeOS: Startskript für Raven (Windows-Programme ohne Wine, nur x86_64).
 #   raven programm.exe [argumente]    startet ein Windows-Programm; der Windows-Prefix liegt in ~/Library/Raven (C: ist dort der Ordner NT)
+#   raven --version                   Stand von Raven (Upstream-Commit, Darwin-Patch)
+#   raven --selftest                  führt ein mitgeliefertes Konsolenprogramm aus (cloke doctor prüft damit, ob Windows-Programme laufen)
 #   raven --inspect programm.exe      weitere Raven-Befehle werden unverändert durchgereicht
 dir=/usr/libexec/raven
 [ -x "$dir/raven" ] || { echo "raven: auf dieser Architektur nicht installiert" >&2; exit 127; }
@@ -9,7 +11,22 @@ dir=/usr/libexec/raven
 export USER
 export RAVEN_PREFIX
 mkdir -p "$RAVEN_PREFIX"
+# Desktop: Wayland (PureDarwin 26.5, neuswc) oder X11 (CloakServer auf PureDarwin 20.5); RAVEN_DESKTOP setzt ihn fest
+if [ -z "$RAVEN_DESKTOP" ]; then
+  if [ -n "$WAYLAND_DISPLAY" ] || [ -z "$DISPLAY" ]; then RAVEN_DESKTOP=wayland; else RAVEN_DESKTOP=x11; fi
+fi
 case "$1" in
+  --version)
+    up=$(sed -n 's/^upstream=//p' "$dir/VERSION" 2>/dev/null); date=$(sed -n 's/^upstream_date=//p' "$dir/VERSION" 2>/dev/null)
+    patch=$(sed -n 's/^patch=//p' "$dir/VERSION" 2>/dev/null)
+    echo "raven ${up:-unknown} (${date:-?}), ClokeOS Darwin patch ${patch:-?}"
+    exit 0 ;;
+  --selftest)
+    # ein echtes Windows-Programm (Raven's hostname.exe) ohne Fenster: läuft es, laufen Windows-Programme
+    out=$("$dir/raven" --run-process --execution=native --timeout-ms=120000 --stdio=inherit "$dir/hostname.exe" 2>&1)
+    st=$?
+    if [ $st -eq 0 ]; then echo "Windows programs run (hostname.exe: $(printf '%s' "$out" | tr -d '\r' | tail -1))"; else printf '%s\n' "$out" | tail -3; echo "hostname.exe failed (exit $st)"; fi
+    exit $st ;;
   --*) exec "$dir/raven" "$@" ;;
   "") exec "$dir/raven" ;;
 esac
@@ -23,7 +40,7 @@ case "$program" in
 esac
 # a program that was started without a shortcut gets an app (the Dock shows it while it runs)
 case "$program" in *.exe|*.EXE) "$dir/raven" --add-app "$program" >/dev/null 2>&1 ;; esac
-"$dir/raven" --run-process --execution=native --timeout-ms=3600000 --stdio=inherit --desktop=${RAVEN_DESKTOP:-x11} "$program" -- "$@"
+"$dir/raven" --run-process --execution=native --timeout-ms=3600000 --stdio=inherit --desktop="$RAVEN_DESKTOP" "$program" -- "$@"
 status=$?
 # was something installed? Start Menu shortcuts of the prefix become programs in ~/Applications (the application menu)
 "$dir/raven" --install-menu >/dev/null 2>&1
