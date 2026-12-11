@@ -580,6 +580,11 @@ RAVEN_VERSION_FILE = os.environ.get("CLOKE_RAVEN_VERSION", "/usr/libexec/raven/V
 def raven_base():
     try:
         with open(RAVEN_VERSION_FILE) as f:
+    # Paketmanager, die eine Quelle braucht (fehlt einer, ist die Quelle nicht installierbar)
+    for b, desc in TOOLS.items():
+        ok = have(b)
+        where = (shutil.which("brew") if b == "brew" else tux_root()) if ok else ""
+        print(f"{'yes' if ok else 'no ':3s}  {desc}\n      {('set up: ' + where) if ok else 'missing'}")
             d = dict(line.strip().split("=", 1) for line in f if "=" in line)
         return d if d.get("upstream") else None
     except OSError:
@@ -907,12 +912,29 @@ def fill_brew_versions(picks):
             if p.id.startswith("cask:"):
                 c = d["casks"][0]
                 p.version, p.desc = str(c.get("version", "")), c.get("desc") or ""
+# Homebrews Bottle-Namen je macOS-Version; brew nimmt die neueste, die nicht neuer als das System ist
+MAC_BOTTLE_TAGS = [(26, "tahoe"), (15, "sequoia"), (14, "sonoma"), (13, "ventura"), (12, "monterey"), (11, "big_sur")]
+
+
+def macos_major():
+    """macOS-Hauptversion, wie Homebrew sie liest (SystemVersion.plist): PureDarwin 26.5 meldet 26, ClokeOS 3 11."""
+    try:
+        return int((platform.mac_ver()[0] or "11").split(".")[0])
+    except ValueError:
+        return 11
+
+
+def bottle_tags():
+    """Bottle-Namen, die Homebrew auf diesem System gießen kann (neueste zuerst)."""
+    pre = "arm64_" if ARCH in ("arm64", "aarch64") else ""
+    return [pre + t for v, t in MAC_BOTTLE_TAGS if v <= macos_major()]
+
+
             else:
                 f = d["formulae"][0]
                 p.version, p.desc = f["versions"]["stable"], f.get("desc") or ""
                 files = ((f.get("bottle") or {}).get("stable") or {}).get("files") or {}
-                tag = "arm64_big_sur" if ARCH in ("arm64", "aarch64") else "big_sur"
-                p.nobottle = HOST == "macos" and not (tag in files or "all" in files)
+                p.nobottle = HOST == "macos" and not ("all" in files or any(t in files for t in bottle_tags()))
         except (TypeError, KeyError, IndexError):
             pass
     todo = [p for p in picks if p.backend == "brew" and not p.version]
@@ -1208,10 +1230,10 @@ def do_install(p):
             rc = appimage_install(p)
             return rc, "", p.id if rc == 0 else ""
         if p.backend == "brew" and not shutil.which("brew"):
-            err("Homebrew is not set up on this system. Run 'cloke bootstrap brew' as a normal user first.")
+            err("Homebrew is not set up on this system. Run 'cloke bootstrap brew' first.")
             return 2, "", ""
         if p.nobottle:
-            err(f"Homebrew has no bottle of {p.id} for this macOS (Big Sur) and ClokeOS cannot build from source (no compiler). "
+            err(f"Homebrew has no bottle of {p.id} for this macOS ({macos_major()}) and ClokeOS cannot build from source (no compiler). "
                 f"Try another version of it ('cloke search {p.id.split('@')[0]}').")
             return 2, "", ""
         cmd = native_cmd(p, "install")
@@ -1279,7 +1301,7 @@ def show(picks, rec):
             extra = f"  [via {p.layer()}{'' if layer_available(p.layer()) else ', not installed'}]"
         ver = f"  {p.version}" if p.version else ""
         if p.nobottle:
-            extra += "  [no Big Sur bottle, cannot be installed]"
+            extra += f"  [no bottle for macOS {macos_major()}, cannot be installed]"
         print(f"{i}. {p.label()}{ver}{extra}")
     return rec
 
@@ -1566,9 +1588,7 @@ def cmd_bootstrap(a):
     if not tool:
         err("clokeos-install-homebrew not found; install Homebrew by hand")
         return 1
-    if os.geteuid() == 0:
-        err("Homebrew refuses to run as root. Run 'cloke bootstrap brew' as a normal user.")
-        return 1
+    # als root richtet das Skript den Dienstbenutzer _homebrew ein und läuft als dieser weiter (PD 26.5: Desktop als root)
     return call([tool])
 
 

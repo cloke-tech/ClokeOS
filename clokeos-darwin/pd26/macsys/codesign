@@ -1,0 +1,10 @@
+#!/bin/sh
+# ClokeOS (PureDarwin 26.5): codesign für Werkzeuge, die es aufrufen (Homebrew auf Intel nach dem Umschreiben
+# der Ladepfade einer Bottle). Der PureDarwin-Kern prüft keine Codesignaturen, deshalb gibt es nichts zu
+# signieren: --verify meldet "gültig", --sign lässt die Datei unverändert. Beides mit Rückgabewert 0.
+for a in "$@"; do
+  case "$a" in
+    -d|--display) echo "codesign: ClokeOS checks no code signatures" >&2; exit 1 ;;
+  esac
+done
+exit 0

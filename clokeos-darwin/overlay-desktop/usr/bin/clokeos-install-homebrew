@@ -1,25 +1,63 @@
 #!/bin/bash
 # Richtet Homebrew auf ClokeOS ein: holt das Repository von GitHub (flacher Klon) in den Präfix und
-# lädt Homebrews Portable Ruby (Bottle für Big Sur). Danach geht `brew install <Paket>` für alles,
-# was Homebrew als Big-Sur-Bottle anbietet; Compiler und Bauen aus dem Quelltext sind nicht vorgesehen.
+# lädt Homebrews Portable Ruby. Danach geht `brew install <Paket>` für alles, was Homebrew als Bottle
+# für diese macOS-Version anbietet; Bauen aus dem Quelltext ist nicht vorgesehen.
 #
-#   clokeos-install-homebrew         als normaler Benutzer (nicht root, Homebrew lehnt root ab)
+#   clokeos-install-homebrew         als root oder als normaler Benutzer
 #
-# Präfix wie Homebrew: /opt/homebrew auf arm64, /usr/local auf x86_64. Das Image legt ihn
-# für die Gruppe staff beschreibbar an, ein sudo gibt es auf ClokeOS nicht.
+# Präfix wie Homebrew: /opt/homebrew auf arm64, /usr/local auf x86_64.
+# Als root (auf PureDarwin 26.5 läuft der Desktop als root, sudo und su gibt es nicht): Homebrew lehnt
+# root ab, deshalb legt das Skript den Dienstbenutzer _homebrew (Gruppe staff) an, gibt ihm den Präfix
+# und /Applications (Casks) und läuft dann als dieser Benutzer weiter. cloke startet brew später, wenn
+# es als root läuft, ebenfalls als Besitzer des Präfix.
 set -eu
 
 case "$(uname -m)" in
   arm64) prefix=/opt/homebrew repo=/opt/homebrew ;;
   *) prefix=/usr/local repo=/usr/local/Homebrew ;;
 esac
+BREW_USER="${CLOKEOS_BREW_USER:-_homebrew}"
+BREW_HOME=/var/homebrew
+
+# Verzeichnisse, in die Homebrew schreibt (nur Ordner; Dateien anderer Pakete bleiben, wie sie sind)
+brew_dirs() {
+  echo "$prefix"
+  for d in bin etc include lib sbin share var opt Cellar Caskroom Frameworks; do echo "$prefix/$d"; done
+}
 
 if [ "$(id -u)" = 0 ]; then
-  echo "Als root lehnt Homebrew die Arbeit ab. Melde dich als normaler Benutzer an." >&2
-  exit 1
+  # Benutzer anlegen, falls es ihn nicht gibt (PureDarwin liest /etc/master.passwd und /etc/passwd direkt)
+  if ! id "$BREW_USER" >/dev/null 2>&1; then
+    uid=300
+    while cut -d: -f3 /etc/passwd | grep -qx "$uid"; do uid=$((uid + 1)); done
+    echo "==> Lege Benutzer $BREW_USER (uid $uid, Gruppe staff) fuer Homebrew an"
+    echo "$BREW_USER:*:$uid:20::0:0:Homebrew:$BREW_HOME:/bin/false" >> /etc/master.passwd
+    echo "$BREW_USER:*:$uid:20:Homebrew:$BREW_HOME:/bin/false" >> /etc/passwd
+  fi
+  uid=$(id -u "$BREW_USER")
+  mkdir -p "$BREW_HOME"
+  chown "$uid:20" "$BREW_HOME"
+  for d in $(brew_dirs); do
+    mkdir -p "$d"
+    find "$d" -type d -exec chown "$uid:20" {} + 2>/dev/null || true
+  done
+  # Casks legen ihre Programme nach /Applications (wie auf dem Mac: für die Gruppe beschreibbar)
+  mkdir -p /Applications
+  chown 0:20 /Applications && chmod 775 /Applications
+  echo "==> Weiter als $BREW_USER"
+  # kein su/sudo auf ClokeOS: Python wechselt den Benutzer und startet dieses Skript neu
+  exec /usr/bin/python3 -I -c '
+import os, sys
+uid = int(sys.argv[1])
+os.setgroups([20]); os.setgid(20); os.setuid(uid)
+os.environ.update(HOME=sys.argv[2], USER=sys.argv[3], LOGNAME=sys.argv[3])
+os.chdir(sys.argv[2])
+os.execv("/bin/bash", ["bash", sys.argv[4]])
+' "$uid" "$BREW_HOME" "$BREW_USER" "$0"
 fi
+
 if [ ! -w "$prefix" ]; then
-  echo "$prefix ist fuer $(id -un) nicht beschreibbar (Gruppe staff noetig)." >&2
+  echo "$prefix ist fuer $(id -un) nicht beschreibbar. Einmal als root starten, das richtet den Praefix ein." >&2
   exit 1
 fi
 
@@ -33,16 +71,17 @@ if [ ! -e "$repo/.git" ]; then
     rm -rf "$tmp"
   else
     mv "$tmp" "$repo"
-    mkdir -p "$prefix/bin"
-    ln -sf ../Homebrew/bin/brew "$prefix/bin/brew"
   fi
 fi
+if [ "$repo" != "$prefix" ]; then
+  mkdir -p "$prefix/bin"
+  ln -sf ../Homebrew/bin/brew "$prefix/bin/brew"
+fi
 
-export PATH="$prefix/bin:$PATH"
+export PATH="$prefix/bin:$PATH" HOMEBREW_NO_ANALYTICS=1
 echo "==> Lade Portable Ruby"
 brew vendor-install ruby
 brew --version
 
 echo
-echo "Fertig. Neue Shell oeffnen (oder . /etc/profile) und zum Beispiel ausprobieren:"
-echo "  brew install figlet"
+echo "Fertig. Zum Beispiel: cloke install htop --from brew"

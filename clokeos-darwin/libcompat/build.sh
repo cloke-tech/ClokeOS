@@ -6,12 +6,14 @@
 # ohne die zwei Versionsfunktionen in <stage>. Was für ein Programm noch fehlt, zeigt libcompat/missing.py. Zweistufig gebundene Programme (Homebrews Ruby, Bottles)
 # finden die Symbole so über libSystem.
 #
-#   libcompat/build.sh <stage>     Architektur wie überall mit CLOKEOS_ARCH
+#   libcompat/build.sh <stage> [<image>]     Architektur wie überall mit CLOKEOS_ARCH; <image> statt des
+#                                            PureDarwin-Images aus config.sh (z. B. PD 26.5, pd26/macsys.sh)
 set -euo pipefail
 source "$(dirname "$0")/../config.sh"
 need "$DEBUGFS" clang nm codesign
 
 stage="$1"
+PD_IMG="${2:-$PD_IMG}"
 read -r root_start _ < <(gpt_part "$PD_IMG" "$GUID_LINUX_FS")
 fs="$PD_IMG?offset=$((root_start * 512))"
 out="$WORK/tmp/libcompat-$CLOKE_ARCH"

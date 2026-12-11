@@ -89,6 +89,8 @@ cp "$stage/icons/png/appstore.png" "$st/Resources/AppIcon.png"
 args+=("$stage/App Store.app=/System/Applications/App Store.app")
 # Paketmanager cloke (Python 3 aus dem Image), der App Store ruft ihn auf
 args+=("$top/overlay-desktop/usr/bin/cloke=/usr/bin/cloke")
+# Homebrew-Einrichtung für "cloke bootstrap brew" (läuft als root, legt den Benutzer _homebrew an)
+args+=("$top/overlay-desktop/usr/bin/clokeos-install-homebrew=/usr/bin/clokeos-install-homebrew")
 [ ! -x "$stage/raven/usr/libexec/raven/raven" ] || args+=("$stage/raven/usr/libexec/raven=/usr/libexec/raven" "$top/overlay-desktop/usr/bin/raven=/usr/bin/raven")
 for f in "$pics"/*.jpg; do args+=("$f=/System/Library/Desktop Pictures/$(basename "$f")"); done
 args+=("$stage/bin/MenuBar=/System/Library/CoreServices/MenuBar.app/Contents/MacOS/MenuBar")
@@ -107,3 +109,5 @@ cat > "$stage/ClokeOSVersion.plist" <<'PLIST'
 PLIST
 args+=("$stage/ClokeOSVersion.plist=/System/Library/CoreServices/ClokeOSVersion.plist")
 "$here/inject.sh" "$out" "${args[@]}"
+# Mac-Programme (Homebrew, Bottles): Compat-libSystem, git über https, macOS-Pfade, flock, codesign (pd26/macsys.sh)
+"$here/macsys.sh" "$base" "$out"
