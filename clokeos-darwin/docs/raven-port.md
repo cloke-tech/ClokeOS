@@ -68,9 +68,29 @@ there, x86_64, checked in the QEMU VM (TCG) with the image `pd26/build.sh` makes
 | `cloke doctor` | `windows` = yes (probe `raven --selftest` runs Raven's `hostname.exe`), plus the upstream line |
 | `cloke install 7zip --from winget -y` | winget-pkgs manifest -> `7z2606-x64.exe` (SHA-256 checked) -> `/S` through Raven, 21 s; `7z.exe a` writes an archive, `7zFM.exe` shows its window, menu and toolbar (`screenshots/raven-pd26-7zip-winget.png`) |
 | `cloke install ripgrep --from winget -y` | zip with a portable `rg.exe` installs into `C:\Program Files\BurntSushi.ripgrep.MSVC`; `rg.exe` exits 2 without output (see open points) |
+| `cloke install steam --from winget -y` | installs; the bootstrapper stops at downloading the client manifest (see Steam below) |
 
 First start of a new prefix takes about 2 minutes under TCG (Raven registers its components with `regsvr32` child processes); later starts
 of a console program take about 2 s.
+
+### Steam (`cloke install steam --from winget -y`)
+
+* The winget manifest of `Valve.Steam` gives `SteamSetup.exe` 2.10.91.91 (x86, NSIS). cloke checks its SHA-256 and runs it with `/S`
+  through Raven: done in 41 s, `C:\Program Files (x86)\Steam` holds `Steam.exe`, `bin`, `public`, `uninstall.exe`.
+* `Steam.exe` (the 32-bit bootstrapper) starts, shows its progress window on the Wayland desktop, writes `logs/bootstrap_log.txt`, finds no
+  installed client package and goes for the update: the last line it writes is `Downloading manifest: https://cdn.steamstatic.com/client/steam_client_win32`.
+  There it stays (checked for 7 minutes, twice).
+* **What blocks it** (`RAVEN_TRACE_X86=1 RAVEN_TRACE_X86_THREADS=1`): before the download the main thread calls `WSAStartup`, probes a UDP
+  and a TCP socket, opens a TCP socket, asks for the extension functions (`WSAIoctl SIO_GET_EXTENSION_FUNCTION_POINTER` twice, i.e.
+  `ConnectEx`/`AcceptEx`), creates an I/O completion port and looks up `GetQueuedCompletionStatusEx` and
+  `SetFileCompletionNotificationModes`. After the log line the worker thread only polls (`Sleep(250)`), the main thread only paints its
+  window and pumps messages (a 30 ms timer). No thread ever calls `connect`, the `ConnectEx` pointer, `getaddrinfo`, `WSARecv`/`WSASend` or
+  `GetQueuedCompletionStatus(Ex)`, and no further thread is created. So the transfer is never started: most likely the overlapped socket
+  path (the `ConnectEx` function Raven hands out, or the completion port tied to the socket) does not give Steam what it waits for, or a
+  call that is not traced (inline in the guest) fails silently. Next step: trace the `ConnectEx` pointer and the completion port with a
+  small 32-bit test program that does `ConnectEx` + `GetQueuedCompletionStatusEx` against the same host.
+* Network itself is fine: a 32-bit test program fetches the same manifest (8504 bytes, status 200) through WinHTTP and through WinINet.
+* Starting `Steam.exe` takes about 2 minutes under TCG before the guest runs (the runtime prepares the 32-bit process).
 
 ### What changed between PureDarwin 20.5 and 26.5 for Raven
 
@@ -96,7 +116,8 @@ of a console program take about 2 s.
 ### Image build
 
 `pd26/build.sh <base> <out>` builds Raven (`raven/build.sh` with `RAVEN_BASE_IMG=<base>`, about 56 MB staged) and injects
-`/usr/libexec/raven/*` and the wrapper `/usr/bin/raven`; `CLOKEOS_NO_RAVEN=1` leaves it out. `/usr/libexec/raven/VERSION` records the upstream
+`/usr/libexec/raven/*` and the wrapper `/usr/bin/raven`; `CLOKEOS_NO_RAVEN=1` leaves it out. A full run with its own stage
+(`CLOKEOS_PD26_STAGE`) on 2026-12-11 built Raven from the 26.5 image and wrote 255 files into the output image. `/usr/libexec/raven/VERSION` records the upstream
 commit, its date and the patch digest (`raven --version`).
 
 ### Open points on 26.5
