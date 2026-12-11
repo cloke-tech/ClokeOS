@@ -363,7 +363,7 @@ if [ -n "$pd26" ] && [ -f "$pd26" ]; then
   [ -s "$wsl" ] || { echo "Nicht aus $pd26 geholt: /usr/lib/libWindowServer.dylib" >&2; exit 1; }
   install_name_tool -id @loader_path/libWindowServer.dylib \
     -change /usr/lib/libCoreFoundation.dylib /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation "$wsl" 2>/dev/null
-  printf '%s\n' "$M/appkit/ws/WSDisplay.m" "$M/appkit/ws/WSWindow.m" "$M/appkit/titlebar.m" "$M/appkit/nsbundle_images.m" \
+  printf '%s\n' "$M/appkit/ws/WSDisplay.m" "$M/appkit/ws/WSWindow.m" "$M/appkit/ws/WSMenu.m" "$M/appkit/titlebar.m" "$M/appkit/nsbundle_images.m" \
     "$M/appkit/lenient.m" "$M/appkit/layout.m" "$M/appkit/softlayers.m" "$M/appkit/appearance.m" "$M/appkit/accessibility.m" \
     "$M/appkit/scrollinsets.m" "$M/appkit/overlayscrollers.m" "$M/appkit/recttrace.m" "$M/appkit/sysstubs.c" > "$obj/akw.list"
   compile_all "$obj/akw" "$src/AppKit" "$obj/akw.list" "${ak[@]}" -I"$M/appkit/ws" -DCLOKE_WS=1

@@ -43,6 +43,8 @@ cc -o "$st/flock" "$here/macsys/flock.c"
 cc -fobjc-arc -Wno-deprecated-declarations -Wno-unguarded-availability-new -I"$here/include" -include "$here/include/pdprivate.h" \
   -o "$st/open" "$here/macsys/open.m" -framework AppKit -framework Foundation
 cc -std=gnu11 -o "$st/clokeos-dmg" "$top/dmg/dmg.c"
+# Menüs der Mac-Programme in PDs Menüleiste (Gegenstück: macapps/appkit/ws/WSMenu.m)
+cc -fobjc-arc -o "$st/clokemenubridge" "$here/macsys/clokemenubridge.m" -framework Foundation
 cc -Wno-parentheses -o "$st/clokeos-pkginstall" "$top/macapps/pkginstall.c" -lz
 # CoreFoundation.framework neu: PDs Datei leitet nur an libFoundation und libCoreFoundation weiter; dazu kommt
 # ___NSDictionary0__struct, damit Programme mit Mindestsystem 11 und neuer laden (pd26/macsys/cfdict0.c)
@@ -91,7 +93,8 @@ r="$st/root/usr/lib"
   "$st/git-remote-http=/usr/libexec/git-core/git-remote-http" \
   "$st/flock=/usr/bin/flock" "$here/macsys/codesign=/usr/bin/codesign" \
   "$here/macsys/clokeos-macapp=/usr/libexec/clokeos-macapp" "$st/CoreFoundation=$cf" \
-  "$st/open=/usr/bin/open" "$st/clokeos-dmg=/usr/libexec/clokeos-dmg" "$st/clokeos-pkginstall=/usr/sbin/clokeos-pkginstall" | tail -1
+  "$st/open=/usr/bin/open" "$st/clokeos-dmg=/usr/libexec/clokeos-dmg" "$st/clokeos-pkginstall=/usr/sbin/clokeos-pkginstall" \
+  "$st/clokemenubridge=/usr/libexec/clokemenubridge" | tail -1
 
 echo "macOS-Pfade"
 names() { "$DEBUGFS" -R "ls -p $1" "$ifs" 2>/dev/null | awk -F/ 'NF > 5 && $6 != "." && $6 != ".." { print $6 }' | sort -u; }
