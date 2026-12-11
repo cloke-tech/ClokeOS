@@ -1,0 +1,3946 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index a52e8aa6..f1b2ddc0 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -1,8 +1,8 @@
+ cmake_minimum_required(VERSION 3.20)
+ project(Raven LANGUAGES C CXX)
+ 
+-if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+-    message(FATAL_ERROR "The native Raven runtime currently requires Linux")
++if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$")
++    message(FATAL_ERROR "The native Raven runtime requires Linux or Darwin (ClokeOS)")
+ endif()
+ 
+ set(CMAKE_CXX_STANDARD 20)
+diff --git a/native/CMakeLists.txt b/native/CMakeLists.txt
+index afd3ddba..c7a24970 100644
+--- a/native/CMakeLists.txt
++++ b/native/CMakeLists.txt
+@@ -12,6 +12,10 @@ add_library(raven_peparse STATIC IMPORTED)
+ set_target_properties(raven_peparse PROPERTIES IMPORTED_LOCATION ${RAVEN_PEPARSE_LIBRARY} INTERFACE_LINK_LIBRARIES "pthread;dl;m")
+ add_dependencies(raven_peparse raven_peparse_library)
+ 
++if(APPLE)
++    include_directories(BEFORE ${CMAKE_CURRENT_SOURCE_DIR}/platform/include)
++    add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-include${CMAKE_CURRENT_SOURCE_DIR}/platform/darwin_compat.h>)
++endif()
+ add_library(raven_pe STATIC pe/pe.cpp pe/loaded_image.cpp pe/module_set.cpp pe/resources.cpp)
+ target_include_directories(raven_pe PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+ target_compile_options(raven_pe PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
+@@ -77,7 +81,7 @@ endif()
+ 
+ # The runtime, and the raven command that runs it: a launcher with nothing but the C library, which asks a warm host for a start before
+ # the runtime and the system libraries it links are loaded (nt/warm_host.h).
+-add_executable(raven-runtime main.cpp)
++add_executable(raven-runtime main.cpp $<$<BOOL:${APPLE}>:platform/cxx_compat.cpp>)
+ target_link_libraries(raven-runtime PRIVATE raven_pe)
+ add_executable(raven launcher.cpp nt/warm_client.cpp)
+ # Linked statically where the toolchain can, as loading the C++ library is a share of a warm start; the sanitizers need it shared.
+@@ -85,7 +89,7 @@ include(CheckCXXSourceCompiles)
+ set(CMAKE_REQUIRED_LINK_OPTIONS -static)
+ check_cxx_source_compiles("#include <string>\nint main(int count, char **) { return int(std::to_string(count).size()); }" RAVEN_STATIC_LAUNCHER)
+ unset(CMAKE_REQUIRED_LINK_OPTIONS)
+-if(RAVEN_STATIC_LAUNCHER AND NOT RAVEN_SANITIZERS)
++if(RAVEN_STATIC_LAUNCHER AND NOT RAVEN_SANITIZERS AND NOT APPLE)
+     target_link_options(raven PRIVATE -static)
+ endif()
+ add_dependencies(raven raven-runtime)
+@@ -104,9 +108,19 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+     enable_language(ASM)
+     add_executable(raven-bootstrap cpu/bootstrap.S cpu/bootstrap_gate.S)
+     target_compile_options(raven-bootstrap PRIVATE -fno-sanitize=all)
++    if(APPLE)
++        target_link_options(raven-bootstrap PRIVATE -nostdlib -static -Wl,-e,_start,-pagezero_size,0x1000,-image_base,0x700000000000)
++    else()
+     target_link_options(raven-bootstrap PRIVATE -fno-sanitize=all -nostdlib -static
+         -Wl,-no-pie,-Ttext-segment=0x700000000000,-e,_start,--build-id=none)
+-    add_library(raven_cpu STATIC cpu/native_cpu.cpp cpu/linux_reach.cpp cpu/gates.S cpu/preludes.S cpu/agent.S cpu/agent_tasks.cpp nt/normalization.cpp nt/environment.cpp nt/system.cpp nt/firmware.cpp nt/interfaces.cpp nt/providers.cpp nt/audio_engine.cpp nt/audio_service.cpp nt/link_service.cpp nt/wma_decoder.cpp nt/wma_service.cpp nt/warm_host.cpp nt/warm_client.cpp nt/event_pulse.cpp nt/api.cpp nt/unwind.cpp nt/seh.cpp nt/apiset.cpp nt/system_exports.cpp nt/text.cpp nt/paths.cpp nt/file_api.cpp nt/ansi_api.cpp nt/shlwapi_api.cpp nt/registry_api.cpp nt/shell_api.cpp nt/platform_api.cpp nt/hash.cpp nt/version_api.cpp nt/system_api.cpp nt/process_api.cpp nt/actctx.cpp nt/security_api.cpp nt/access_token.cpp nt/event.cpp nt/guest_events.cpp nt/mutex.cpp nt/child_api.cpp nt/child_process.cpp nt/winsock_api.cpp nt/host_api.cpp nt/pipe.cpp nt/job_api.cpp nt/wave_api.cpp nt/mmio_api.cpp nt/inherit.cpp nt/handle_channel.cpp nt/elevation.cpp nt/snapshot.cpp nt/apps.cpp nt/sandbox.cpp nt/sandbox_api.cpp nt/confine.cpp nt/restart.cpp nt/service_api.cpp nt/crypt32_api.cpp nt/bcrypt_api.cpp nt/authenticode.cpp nt/process_info_api.cpp nt/font_service.cpp nt/shader_service.cpp nt/canvas_service.cpp nt/sync_api.cpp nt/threads.cpp nt/vulkan_inprocess.cpp nt/gpu_share.cpp nt/d3dkmt_api.cpp nt/thread_api.cpp nt/text_api.cpp nt/console.cpp nt/console_api.cpp nt/memory_api.cpp nt/guest_allocator.cpp nt/unload_trace.cpp nt/module_api.cpp nt/loader.cpp nt/tls.cpp nt/exceptions.cpp nt/resources.cpp nt/memory.cpp nt/objects.cpp nt/object_api.cpp nt/heap.cpp desktop/objects.cpp desktop/nonclient.cpp desktop/api.cpp desktop/surface.cpp desktop/windows.cpp desktop/system.cpp desktop/user_api.cpp desktop/window_manager.cpp desktop/window_ansi.cpp desktop/menu_manager.cpp desktop/shared_pixels.cpp desktop/foreign_surface.cpp desktop/user_ext.cpp desktop/send_input.cpp desktop/scrollbar.cpp desktop/window_long.cpp desktop/child_frame.cpp desktop/gdi.cpp desktop/gdi_api.cpp desktop/gdi_text.cpp desktop/theme.cpp nt/alpc_api.cpp)
++    endif()
++    if(APPLE)
++        # Darwin: kein Agent im Gast (Syscall User Dispatch gibt es nur unter Linux), der Gast läuft über Mach-Ausnahmen
++        set(RAVEN_CPU_PLATFORM platform/mach_guest.cpp platform/context_darwin.cpp)
++    else()
++        set(RAVEN_CPU_PLATFORM cpu/linux_reach.cpp cpu/agent.S cpu/agent_tasks.cpp)
++    endif()
++    add_library(raven_cpu STATIC cpu/native_cpu.cpp ${RAVEN_CPU_PLATFORM} cpu/gates.S cpu/preludes.S nt/normalization.cpp nt/environment.cpp nt/system.cpp nt/firmware.cpp nt/interfaces.cpp nt/providers.cpp nt/audio_engine.cpp nt/audio_service.cpp nt/link_service.cpp nt/wma_decoder.cpp nt/wma_service.cpp nt/warm_host.cpp nt/warm_client.cpp nt/event_pulse.cpp nt/api.cpp nt/unwind.cpp nt/seh.cpp nt/apiset.cpp nt/system_exports.cpp nt/text.cpp nt/paths.cpp nt/file_api.cpp nt/ansi_api.cpp nt/shlwapi_api.cpp nt/registry_api.cpp nt/shell_api.cpp nt/platform_api.cpp nt/hash.cpp nt/version_api.cpp nt/system_api.cpp nt/process_api.cpp nt/actctx.cpp nt/security_api.cpp nt/access_token.cpp nt/event.cpp nt/guest_events.cpp nt/mutex.cpp nt/child_api.cpp nt/child_process.cpp nt/winsock_api.cpp nt/host_api.cpp nt/pipe.cpp nt/job_api.cpp nt/wave_api.cpp nt/mmio_api.cpp nt/inherit.cpp nt/handle_channel.cpp nt/elevation.cpp nt/snapshot.cpp nt/apps.cpp nt/sandbox.cpp nt/sandbox_api.cpp nt/confine.cpp nt/restart.cpp nt/service_api.cpp nt/crypt32_api.cpp nt/bcrypt_api.cpp nt/authenticode.cpp nt/process_info_api.cpp nt/font_service.cpp nt/shader_service.cpp nt/canvas_service.cpp nt/sync_api.cpp nt/threads.cpp nt/vulkan_inprocess.cpp nt/gpu_share.cpp nt/d3dkmt_api.cpp nt/thread_api.cpp nt/text_api.cpp nt/console.cpp nt/console_api.cpp nt/memory_api.cpp nt/guest_allocator.cpp nt/unload_trace.cpp nt/module_api.cpp nt/loader.cpp nt/tls.cpp nt/exceptions.cpp nt/resources.cpp nt/memory.cpp nt/objects.cpp nt/object_api.cpp nt/heap.cpp desktop/objects.cpp desktop/nonclient.cpp desktop/api.cpp desktop/surface.cpp desktop/windows.cpp desktop/system.cpp desktop/user_api.cpp desktop/window_manager.cpp desktop/window_ansi.cpp desktop/menu_manager.cpp desktop/shared_pixels.cpp desktop/foreign_surface.cpp desktop/user_ext.cpp desktop/send_input.cpp desktop/scrollbar.cpp desktop/window_long.cpp desktop/child_frame.cpp desktop/gdi.cpp desktop/gdi_api.cpp desktop/gdi_text.cpp desktop/theme.cpp nt/alpc_api.cpp)
+     target_sources(raven_cpu PRIVATE nt/msix.cpp)
+     target_include_directories(raven_cpu PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+     set(NLS_SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/upstream/windows-codepages)
+@@ -251,7 +265,9 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+     if(FREETYPE_FOUND)
+         target_link_libraries(raven_cpu PUBLIC Freetype::Freetype)
+         # The Skia library that some programs link after it needs FreeType too; keep the library whatever the link order drops.
+-        target_link_options(raven_cpu INTERFACE LINKER:--no-as-needed)
++        if(NOT APPLE)
++            target_link_options(raven_cpu INTERFACE LINKER:--no-as-needed)
++        endif()
+         target_compile_definitions(raven_cpu PRIVATE RAVEN_FREETYPE=1)
+     endif()
+     set(RAVEN_SKIA_SOURCE "" CACHE PATH "Pinned Skia source directory")
+diff --git a/native/cpu/bootstrap.S b/native/cpu/bootstrap.S
+index 1ac7fe1d..fd16330e 100644
+--- a/native/cpu/bootstrap.S
++++ b/native/cpu/bootstrap.S
+@@ -1,3 +1,12 @@
++#ifdef __APPLE__
++.text
++.globl _start
++_start:
++	int3
++	syscall
++	int3
++	ud2
++#else
+ .section .text
+ /* The guest without a C library: it goes straight to the gate. */
+ .global _start
+@@ -5,3 +14,4 @@ _start:
+ 	jmp raven_gate
+ 
+ .section .note.GNU-stack,"",@progbits
++#endif
+diff --git a/native/cpu/bootstrap_gate.S b/native/cpu/bootstrap_gate.S
+index c42ab881..b819df58 100644
+--- a/native/cpu/bootstrap_gate.S
++++ b/native/cpu/bootstrap_gate.S
+@@ -1,3 +1,5 @@
++/* ClokeOS: auf Darwin hat bootstrap.S das Gate selbst, die Batch-Systemaufrufe laufen dort nicht über den Gast */
++#ifndef __APPLE__
+ .section .text
+ /* The gate the runtime finds where the guest first stops: INT3, SYSCALL, INT3, UD2, then the batch gate. Both bootstraps reach it. */
+ .global raven_gate
+@@ -31,3 +33,4 @@ raven_gate:
+ 	ud2
+ 
+ .section .note.GNU-stack,"",@progbits
++#endif
+diff --git a/native/cpu/native_cpu.cpp b/native/cpu/native_cpu.cpp
+index 2fc3898f..2244df31 100644
+--- a/native/cpu/native_cpu.cpp
++++ b/native/cpu/native_cpu.cpp
+@@ -19,7 +19,9 @@
+ #include <cstring>
+ #include <iostream>
+ #include <sstream>
++#ifndef __APPLE__
+ #include <elf.h>
++#endif
+ #include <fcntl.h>
+ #include <functional>
+ #include <csignal>
+@@ -37,6 +39,9 @@
+ #include <sys/mman.h>
+ #include <sys/eventfd.h>
+ #include <sys/socket.h>
++#ifdef __APPLE__
++#include "platform/mach_guest.h"
++#else
+ #include <linux/audit.h>
+ #include <linux/filter.h>
+ #include <linux/seccomp.h>
+@@ -44,6 +49,8 @@
+ #include <sys/ptrace.h>
+ #include <sys/syscall.h>
+ #include <sys/user.h>
++#define RAVEN_DEBUGREG_OFFSET offsetof(struct user, u_debugreg)
++#endif
+ #include <sys/uio.h>
+ #include <sys/wait.h>
+ #include <thread>
+@@ -142,6 +149,7 @@ static void trace(enum __ptrace_request operation, pid_t child, void *data = nul
+ 	}
+ }
+ 
++#ifndef __APPLE__
+ class NativeChild {
+ public:
+ 	NativeChild(std::span<const int> image_fds, const std::string &bootstrap, std::chrono::milliseconds timeout);
+@@ -759,6 +767,7 @@ std::vector<uint64_t> NativeChild::syscalls(std::span<const std::array<uint64_t,
+ 	}
+ 	return results;
+ }
++#endif // !__APPLE__
+ 
+ struct NativeProcess::State {
+ 	std::unique_ptr<NativeChild> child;
+@@ -1139,6 +1148,13 @@ NativeProcess::~NativeProcess()
+ 	forget_registers();
+ }
+ 
++#ifdef __APPLE__
++void NativeProcess::install_seccomp()
++{
++	throw std::runtime_error("the native guest sandbox (seccomp) is not available on ClokeOS");
++}
++
++#else
+ void NativeProcess::install_seccomp()
+ {
+ 	auto &child = *state->child;
+@@ -1183,6 +1199,8 @@ void NativeProcess::install_seccomp()
+ 	state->seccomp = true;
+ }
+ 
++#endif
++
+ NativeContext NativeProcess::context() const
+ {
+ 	state->require_stopped();
+@@ -1821,6 +1839,10 @@ uint64_t NativeProcess::owned_call(uint64_t entry, uint64_t trap, uint64_t numbe
+ 	try {
+ 		result = child.run_owned(entry, trap, number, a1, a2, a3, a4, a5, a6);
+ 	} catch (...) {
++#ifdef __APPLE__
++		// the memory operations are made through Mach calls here: the guest's registers were not touched, the error is the real one
++		throw;
++#endif
+ 		try {
+ 			user_regs_struct where{};
+ 			if (child.pid() != -1)
+@@ -1852,6 +1874,9 @@ static void memory_range(uint64_t address, size_t size, int protection, uint64_t
+ 
+ // MAP_32BIT only reaches the 1 GiB window that also holds the images, so 32-bit allocations take the lowest free 64 KiB aligned gap
+ // of the child's own address space and are then mapped there without replacing anything.
++#ifdef __APPLE__
++static uint64_t low_gap(pid_t pid, uint64_t size, uint64_t limit) { return raven_low_gap(pid, size, limit); }
++#else
+ static uint64_t low_gap(pid_t pid, uint64_t size, uint64_t limit)
+ {
+ 	std::ifstream maps("/proc/" + std::to_string(pid) + "/maps");
+@@ -1871,6 +1896,8 @@ static uint64_t low_gap(pid_t pid, uint64_t size, uint64_t limit)
+ 	return candidate < limit && limit - candidate >= size ? candidate : 0;
+ }
+ 
++#endif
++
+ uint64_t NativeProcess::map_memory(size_t size, int protection, uint64_t address)
+ {
+ 	std::lock_guard memory(state->memory_lock);
+@@ -2462,7 +2489,7 @@ void NativeProcess::watch_write(uint64_t address)
+ 	state->require_stopped();
+ 	const pid_t pid = state->child->pid();
+ 	const auto poke = [&](size_t index, uint64_t value) {
+-		const long offset = long(offsetof(struct user, u_debugreg)) + long(index * sizeof(unsigned long));
++		const long offset = long(RAVEN_DEBUGREG_OFFSET) + long(index * sizeof(unsigned long));
+ 		if (agent::request(PTRACE_POKEUSER, pid, reinterpret_cast<void *>(offset), reinterpret_cast<void *>(value)) == -1)
+ 			throw std::runtime_error("cannot program the debug registers");
+ 	};
+@@ -3313,6 +3340,11 @@ NativeResult NativeProcess::begin_call(uint64_t address, std::span<const uint64_
+ 		throw std::runtime_error("native call exceeds initial argument limit");
+ 	if (!state->covers(address, 1, PROT_EXEC))
+ 		throw std::runtime_error("native entry is outside executable image memory");
++	if (std::getenv("RAVEN_TRACE_STOPS")) {
++		std::fprintf(stderr, "raven: call %llx args:", (unsigned long long)address);
++		for (auto argument : arguments) std::fprintf(stderr, " %llx", (unsigned long long)argument);
++		std::fprintf(stderr, "\n");
++	}
+ 	state->child->set_timeout(timeout);
+ 	if (state->mode == NativeMode::x86)
+ 		return begin_x86_call(address, arguments, stack_ceiling, timeout);
+@@ -3779,7 +3811,7 @@ NativeResult NativeProcess::resume_task(std::chrono::milliseconds timeout)
+ 	state->side().debug_print_fault=signal==SIGSEGV && info.si_code==SI_KERNEL && registers.rax==1;
+ 	if (signal == SIGTRAP && info.si_code == TRAP_HWBKPT) {
+ 		// Reading the stop reason is enough; DR6 must be cleared or the next trap reports a stale cause.
+-		agent::request(PTRACE_POKEUSER, child.pid(), reinterpret_cast<void *>(offsetof(struct user, u_debugreg) + 6 * sizeof(unsigned long)), nullptr);
++		agent::request(PTRACE_POKEUSER, child.pid(), reinterpret_cast<void *>(RAVEN_DEBUGREG_OFFSET + 6 * sizeof(unsigned long)), nullptr);
+ 	}
+ 	const bool breakpoint = signal == SIGTRAP && (info.si_code == TRAP_BRKPT || info.si_code == SI_KERNEL);
+ 	if (breakpoint && registers.rip == (x86 ? state->return_gate : child.gate) + 1) {
+diff --git a/native/desktop/canvas.h b/native/desktop/canvas.h
+index 0d9b3991..9609d022 100644
+--- a/native/desktop/canvas.h
++++ b/native/desktop/canvas.h
+@@ -166,9 +166,16 @@ inline int32_t draw_text(TextRenderer &renderer, Canvas &canvas, std::u16string_
+ 	std::optional<size_t> underline = std::nullopt, int32_t limit = INT32_MAX)
+ {
+ 	const auto font = interface_font();
+-	if (needs_fallback(text) && limit == INT32_MAX) {
+-		const std::vector<uint16_t> units(text.begin(), text.end());
+-		const auto width = text_width(renderer, text);
++	if (needs_fallback(text)) {
++		// Characters the interface face lacks (dashes, quotes) take the fallback faces; a limit shortens the text with an ellipsis.
++		std::u16string shown(text);
++		if (limit != INT32_MAX && text_width(renderer, shown) > limit) {
++			while (shown.size() > 1 && text_width(renderer, shown + u"...") > limit)
++				shown.pop_back();
++			shown += u"...";
++		}
++		const std::vector<uint16_t> units(shown.begin(), shown.end());
++		const auto width = text_width(renderer, shown);
+ 		const auto metrics = renderer.logical_metrics(font);
+ 		const uint32_t box_width = uint32_t(width + 2), box_height = uint32_t(metrics.height);
+ 		const auto coverage = renderer.render(font, units, box_width, box_height, 0, 0);
+diff --git a/native/desktop/foreign_surface.cpp b/native/desktop/foreign_surface.cpp
+index 9660713b..975f4a89 100644
+--- a/native/desktop/foreign_surface.cpp
++++ b/native/desktop/foreign_surface.cpp
+@@ -621,7 +621,7 @@ bool take_foreign_frame(uint64_t window, uint32_t &seen, const std::function<voi
+ 		void *mapped = ::mmap(nullptr, size_t(status.st_size), PROT_READ, MAP_SHARED, file, 0);
+ 		if (mapped != MAP_FAILED) {
+ 			const auto *header = static_cast<const uint32_t *>(mapped);
+-			const uint32_t sequence = std::atomic_ref<const uint32_t>(header[3]).load(std::memory_order_acquire);
++			const uint32_t sequence = __atomic_load_n(&header[3], __ATOMIC_ACQUIRE);
+ 			const uint32_t width = header[1], height = header[2];
+ 			if (header[0] == surface_magic && sequence && sequence != seen && width && height &&
+ 				header_size + size_t(width) * height * 4 <= size_t(status.st_size)) {
+diff --git a/native/desktop/gdi_api.cpp b/native/desktop/gdi_api.cpp
+index e79931cc..fd01f300 100644
+--- a/native/desktop/gdi_api.cpp
++++ b/native/desktop/gdi_api.cpp
+@@ -20,6 +20,8 @@
+ #include <new>
+ #include <utility>
+ 
++extern char **environ;
++
+ namespace raven {
+ 
+ namespace {
+@@ -636,6 +638,19 @@ void NativeDesktop::register_gdi_api(ApiRegistry &registry)
+ 			call.ret(take);
+ 		});
+ 	});
++	// ResizePalette(palette, entries): new entries are black; SetPaletteEntries(palette, first, count, entries): the entries that fit.
++	registry.add("ResizePalette", 2, [=, this](ApiCall &call) {
++		guarded(call, 0, [&] {
++			auto *palette = objects.palette(call[0]);
++			const uint32_t count = call.u32(1);
++			if (!palette)
++				throw uint32_t(6);
++			if (!count || count > 1024)
++				throw uint32_t(87);
++			palette->entries.resize(count, 0);
++			call.ret(1);
++		});
++	});
+ 	registry.add("GetNearestPaletteIndex", 2, [=, this](ApiCall &call) {
+ 		guarded(call, clr_invalid, [&] {
+ 			const auto *palette = objects.palette(call[0]);
+@@ -656,9 +671,22 @@ void NativeDesktop::register_gdi_api(ApiRegistry &registry)
+ 			call.ret(best);
+ 		});
+ 	});
++	// RealizePalette: the palette selected into a context becomes the colour table of the indexed DIB section selected in it, which is
++	// how a program that creates its section with an empty table (Delphi's bitmaps) gets its colours.
+ 	registry.add("RealizePalette", 1, [=, this](ApiCall &call) {
+ 		guarded(call, 0, [&] {
+-			require_dc(call, 0);
++			auto &dc = require_dc(call, 0);
++			const auto *palette = dc.palette ? objects.palette(dc.palette) : nullptr;
++			auto *bitmap = objects.bitmap(dc.bitmap);
++			if (std::getenv("RAVEN_TRACE_FAIL") && bitmap && bitmap->depth <= 8)
++				std::fprintf(stderr, "realize dc=%llx palette=%llx entries=%zu dib=%d depth=%u\n", (unsigned long long)call[0], (unsigned long long)dc.palette, palette ? palette->entries.size() : size_t(0), bitmap->dib_section ? 1 : 0, unsigned(bitmap->depth));
++			if (palette && bitmap && bitmap->dib_section && bitmap->depth <= 8) {
++				bitmap->palette.assign(size_t(1) << bitmap->depth, 0);
++				for (size_t i = 0; i < bitmap->palette.size() && i < palette->entries.size(); ++i)
++					bitmap->palette[i] = palette->entries[i];
++				call.ret(palette->entries.size());
++				return;
++			}
+ 			call.ret(0);
+ 		});
+ 	});
+@@ -673,8 +701,12 @@ void NativeDesktop::register_gdi_api(ApiRegistry &registry)
+ 		});
+ 	registry.add("SelectPalette", 3, [=, this](ApiCall &call) {
+ 		guarded(call, 0, [&] {
+-			require_dc(call, 0);
+-			call.ret(0);
++			auto &dc = require_dc(call, 0);
++			if (call[1] && !objects.palette(call[1]))
++				throw uint32_t(6);
++			const auto previous = dc.palette;
++			dc.palette = call[1];
++			call.ret(previous);
+ 		});
+ 	});
+ 	registry.add("GetPixel", 3, [=, this](ApiCall &call) {
+@@ -1494,6 +1526,12 @@ void NativeDesktop::register_gdi_api(ApiRegistry &registry)
+ 				throw uint32_t(handle > 0 && handle <= 32 ? 120 : 6);
+ 			Painter painter(objects, dc);
+ 			painter.fill(rect.left, rect.top, rect.right, rect.bottom, *brush);
++			if (std::getenv("RAVEN_TRACE_FILL")) {
++				const auto *target = objects.bitmap(dc.bitmap);
++				std::fprintf(stderr, "fill dc=%llx window=%llx rect=%d,%d,%d,%d origin=%d,%d color=%06x hollow=%d changed=%d bitmap=%ux%u\n", (unsigned long long)call[0], (unsigned long long)dc.window,
++					int(rect.left), int(rect.top), int(rect.right), int(rect.bottom), int(dc.origin_x), int(dc.origin_y), unsigned(brush->color), brush->hollow ? 1 : 0, painter.changed() ? 1 : 0,
++					target ? unsigned(target->width) : 0U, target ? unsigned(target->height) : 0U);
++			}
+ 			if (painter.changed())
+ 				touched(dc);
+ 			call.ret(1);
+@@ -1806,10 +1844,42 @@ void NativeDesktop::register_gdi_api(ApiRegistry &registry)
+ 				call.store<uint16_t>(call[5] + 14, uint16_t(format));
+ 				call.store<uint32_t>(call[5] + 16, 0);
+ 				call.store<uint32_t>(call[5] + 20, uint32_t(((size_t(bitmap->width) * format + 31) / 32) * 4 * bitmap->height));
++				if (std::getenv("RAVEN_TRACE_FAIL")) {
++					std::fprintf(stderr, "getdibits query bitmap=%llx %ux%u depth=%u dib=%d palette=%zu:", (unsigned long long)call[1], unsigned(bitmap->width), unsigned(bitmap->height), unsigned(bitmap->depth), bitmap->dib_section ? 1 : 0, bitmap->palette.size());
++					for (size_t i = 0; i < std::min<size_t>(6, bitmap->palette.size()); ++i) std::fprintf(stderr, " %06x", unsigned(bitmap->palette[i]));
++					std::fprintf(stderr, "\n");
++				}
++				// An indexed bitmap hands its colour table back with the format (programs build a copy of the bitmap from it).
++				if (format <= 8 && !bitmap->palette.empty() && header_size == 40) {
++					std::vector<uint8_t> table((size_t(1) << format) * 4);
++					for (size_t entry = 0; entry < (size_t(1) << format) && entry < bitmap->palette.size(); ++entry) {
++						const uint32_t color = bitmap->palette[entry];
++						table[entry * 4] = uint8_t(color_blue(color)); table[entry * 4 + 1] = uint8_t(color_green(color)); table[entry * 4 + 2] = uint8_t(color_red(color));
++					}
++					call.write(call[5] + header_size, table);
++				}
+ 				call.ret(1);
+ 				return;
+ 			}
+ 			if (!call[4]) {
++				// Without a buffer the call still fills the colour table of an indexed format: the bitmap's own colours when it has that depth.
++				if (bit_count <= 8 && header_size == 40) {
++					const uint32_t entries = 1u << bit_count;
++					const bool own = bit_count == bitmap->depth && !bitmap->palette.empty();
++					if (std::getenv("RAVEN_TRACE_FAIL"))
++						std::fprintf(stderr, "getdibits table bitmap=%llx depth=%u own=%d first=%06x\n", (unsigned long long)call[1], unsigned(bitmap->depth), own ? 1 : 0, own ? unsigned(bitmap->palette[0]) : 0U);
++					std::vector<uint8_t> table(entries * 4);
++					for (uint32_t entry = 0; entry < entries; ++entry) {
++						if (own) {
++							const uint32_t color = entry < bitmap->palette.size() ? bitmap->palette[entry] : 0;
++							table[entry * 4] = uint8_t(color_blue(color)); table[entry * 4 + 1] = uint8_t(color_green(color)); table[entry * 4 + 2] = uint8_t(color_red(color));
++						} else {
++							const uint8_t level = bit_count == 1 ? (entry ? 255 : 0) : uint8_t(entry * 255 / (entries - 1));
++							table[entry * 4] = table[entry * 4 + 1] = table[entry * 4 + 2] = level;
++						}
++					}
++					call.write(call[5] + header_size, table);
++				}
+ 				call.ret(1);
+ 				return;
+ 			}
+diff --git a/native/desktop/objects.cpp b/native/desktop/objects.cpp
+index 47ed8434..bde275c5 100644
+--- a/native/desktop/objects.cpp
++++ b/native/desktop/objects.cpp
+@@ -752,7 +752,7 @@ IconDisplay DesktopObjects::display() const { return icon_display; }
+ TextRenderer &DesktopObjects::text()
+ {
+ 	if (!text_engine) {
+-		const auto bundled=std::filesystem::read_symlink("/proc/self/exe").parent_path()/"fonts";
++		const auto bundled=raven_self_exe().parent_path()/"fonts";
+ 		text_engine=std::make_unique<TextRenderer>(std::filesystem::is_directory(bundled) ? bundled.string() : RAVEN_FONT_DIRECTORY);
+ 	}
+ 	return *text_engine;
+diff --git a/native/desktop/objects.h b/native/desktop/objects.h
+index d6be3403..6c1fbec4 100644
+--- a/native/desktop/objects.h
++++ b/native/desktop/objects.h
+@@ -128,6 +128,8 @@ struct DesktopDC {
+ 	bool window_frame = false;
+ 	uint32_t text_color = 0,background_color = 0xffffff,background_mode = 2;
+ 	uint64_t brush = desktop_stock_brush;
++	// The logical palette selected into the context (SelectPalette); RealizePalette puts it into the colour table of a selected DIB section.
++	uint64_t palette = 0;
+ 	int32_t origin_x=0,origin_y=0;
+ 	std::optional<DesktopRect> bounds{};
+ 	// Application clipping is independent of BeginPaint's update region.
+diff --git a/native/desktop/presentation.h b/native/desktop/presentation.h
+index c47f7097..e44fe4f1 100644
+--- a/native/desktop/presentation.h
++++ b/native/desktop/presentation.h
+@@ -110,6 +110,14 @@ struct DesktopPresentation {
+ 	// Requests or leaves full screen for a top-level window, as Windows shows one whose rectangle covers the screen unless it is
+ 	// maximized with its caption. Said before the window's frame.
+ 	std::function<void(uint64_t,bool)> full_screen;
++	// ClokeOS: the window manager draws the title bar and the frame. The backend asks (left, top, right, bottom) for the part of a window's
++	// frame the host window leaves out: the frame of a window with a caption is cut off from its pixels and its coordinates, so the host window
++	// shows the client area and the menu bar. The fifth value is the window's style, for the buttons of the title bar. The window system calls this once; no provider, or zeros, keep the whole frame.
++	std::function<void(std::function<std::array<int32_t,5>(uint64_t)>)> frame_insets;
++	// ClokeOS: the menu of a window with a caption shows in the global menu bar. The backend asks for its text (lines "<depth>\t<kind>\t<number>
++	// \t<flags>\t<label>\t<key>", kind m submenu, i item, s separator, flags d disabled, c checked, r radio) and sends the chosen number back as a
++	// WM_COMMAND event of the window. The text is empty without a menu.
++	std::function<void(std::function<std::string(uint64_t)>)> menu_text;
+ };
+ 
+ }
+diff --git a/native/desktop/surface.cpp b/native/desktop/surface.cpp
+index 4b4aca27..63b9cb81 100644
+--- a/native/desktop/surface.cpp
++++ b/native/desktop/surface.cpp
+@@ -146,6 +146,11 @@ uint64_t NativeDesktop::create_section(std::span<const uint64_t> args)
+ 		}
+ 		while (palette.size() < (1U << bits)) palette.push_back(0);
+ 	}
++	if (std::getenv("RAVEN_TRACE_FAIL") && !palette.empty()) {
++		std::cerr << "dib palette";
++		for (size_t i = 0; i < std::min<size_t>(6, palette.size()); ++i) std::cerr << ' ' << std::hex << palette[i] << std::dec;
++		std::cerr << " usage=" << uint32_t(args[2]) << '\n';
++	}
+ 	const auto bitmap=allocate_dib(uint32_t(width),uint32_t(height<0 ? -height : height),bits,height<0,std::move(palette),args[4],uint32_t(args[5]));
+ 	if (!bitmap) return 0;
+ 	try {
+diff --git a/native/desktop/wayland.cpp b/native/desktop/wayland.cpp
+index a5b8621a..1443c9fe 100644
+--- a/native/desktop/wayland.cpp
++++ b/native/desktop/wayland.cpp
+@@ -32,6 +32,13 @@
+ #include <unistd.h>
+ #include <vector>
+ 
++#ifdef __APPLE__
++// Darwin gibt Seiten einer geteilten Datei mit MADV_FREE_REUSABLE nicht frei; MADV_DONTNEED reicht für den Speicherdruck
++#define RAVEN_MADV_REMOVE MADV_DONTNEED
++#else
++#define RAVEN_MADV_REMOVE MADV_REMOVE
++#endif
++
+ namespace raven {
+ 
+ #ifdef RAVEN_WAYLAND_CURSOR_SHAPE
+@@ -836,7 +843,7 @@ struct WaylandPresentation::State {
+ 			if (other(*buffer) && buffer->capacity>=pixels.size() && used-buffer->size+pixels.size()<=memory_limit) {
+ 				// The pages past the new frame go back to the system: a buffer holds only what its frame uses.
+ 				const size_t kept=(pixels.size()+4095)&~size_t(4095);
+-				madvise(static_cast<uint8_t *>(buffer->pixels)+kept,buffer->capacity-kept,MADV_REMOVE);
++				madvise(static_cast<uint8_t *>(buffer->pixels)+kept,buffer->capacity-kept,RAVEN_MADV_REMOVE);
+ 				used=used-buffer->size+pixels.size();
+ 				wl_buffer_destroy(buffer->proxy);
+ 				buffer->proxy=wl_shm_pool_create_buffer(buffer->pool,0,int32_t(width),int32_t(height),int32_t(width*4),format);
+@@ -861,7 +868,7 @@ struct WaylandPresentation::State {
+ 			buffer->stale={0,0,int32_t(width),int32_t(height)}; buffer->alpha=window.alpha;
+ 			// Twice the frame: the file is sparse, so the room costs nothing until a larger frame fills it.
+ 			buffer->capacity=(buffer->size*2+4095)&~size_t(4095);
+-			const int descriptor=int(syscall(SYS_memfd_create,"raven-frame",MFD_CLOEXEC));
++			const int descriptor=int(memfd_create("raven-frame",MFD_CLOEXEC));
+ 			if (descriptor<0) throw std::runtime_error("Wayland frame descriptor failed");
+ 			if (ftruncate(descriptor,off_t(buffer->capacity))<0) { close(descriptor); throw std::runtime_error("Wayland frame sizing failed"); }
+ 			buffer->pixels=mmap(nullptr,buffer->capacity,PROT_READ|PROT_WRITE,MAP_SHARED,descriptor,0);
+@@ -1126,7 +1133,7 @@ struct WaylandPresentation::State {
+ 		if (!target) {
+ 			if (entry->buffers.size()>=3) return;
+ 			auto buffer=std::make_unique<Buffer>(); buffer->size=buffer->capacity=size_t(width)*height*4; buffer->width=width; buffer->height=height;
+-			const int descriptor=int(syscall(SYS_memfd_create,"raven-overlay",MFD_CLOEXEC));
++			const int descriptor=int(memfd_create("raven-overlay",MFD_CLOEXEC));
+ 			if (descriptor<0) return;
+ 			if (ftruncate(descriptor,off_t(buffer->size))<0) { close(descriptor); return; }
+ 			buffer->pixels=mmap(nullptr,buffer->size,PROT_READ|PROT_WRITE,MAP_SHARED,descriptor,0);
+diff --git a/native/desktop/windows.cpp b/native/desktop/windows.cpp
+index a9cbee82..9fe97956 100644
+--- a/native/desktop/windows.cpp
++++ b/native/desktop/windows.cpp
+@@ -91,9 +91,62 @@ void NativeWindows::set_call(std::function<NativeResult(uint64_t,std::span<const
+ 	invoke=std::move(caller);
+ }
+ 
++// The menu of a window as the lines CloakServer's global menu bar reads: "<depth>\t<kind>\t<number>\t<flags>\t<label>\t<key>".
++std::string NativeWindows::global_menu_text(const DesktopWindow &window) const
++{
++	std::string out;
++	const auto *top=std::as_const(objects).menu(window.menu);
++	if (!top || top->items.empty())
++		return out;
++	const std::function<void(const DesktopMenu &,int,int)> walk=[&](const DesktopMenu &menu,int depth,int guard) {
++		if (guard > 8)
++			return;
++		for (const auto &item : menu.items) {
++			const bool separator=item.type & 0x800U;
++			const auto *sub=item.submenu ? std::as_const(objects).menu(item.submenu) : nullptr;
++			std::u16string label,key;
++			if (!separator) {
++				// "&" marks a mnemonic, a tab starts the accelerator text.
++				std::u16string text;
++				for (size_t index=0;index<item.text.size();++index) {
++					if (item.text[index]==u'&' && index+1<item.text.size()) ++index;
++					text.push_back(item.text[index]);
++				}
++				const auto tab=text.find(u'\t');
++				label=text.substr(0,tab);
++				if (tab!=text.npos) key=text.substr(tab+1);
++			}
++			std::string flags;
++			if (item.state & 3U) flags+='d';
++			if (item.state & 8U) flags+='c';
++			if (item.type & 0x200U) flags+='r';
++			out+=std::to_string(depth)+'\t'+(separator ? 's' : sub ? 'm' : 'i')+'\t'+std::to_string(sub ? 0U : item.id)+'\t'+flags+'\t'+encode_utf8(label,true)+'\t'+encode_utf8(key,true)+'\n';
++			if (sub)
++				walk(*sub,depth+1,guard+1);
++		}
++	};
++	walk(*top,0,0);
++	return out;
++}
++
+ void NativeWindows::set_presentation(DesktopPresentation backend)
+ {
+ 	presentation=std::move(backend);
++	// The window manager frames windows that have a caption: the backend cuts the frame off (caption and border) and keeps the menu bar.
++	if (presentation.frame_insets)
++		presentation.frame_insets([this](uint64_t handle) -> std::array<int32_t,5> {
++			const auto *window=std::as_const(objects).window(handle);
++			if (!window || (window->style & 0xc00000U)!=0xc00000U || window->glass || window->own_frame) return {0,0,0,0,0};
++			const auto layout=frame_layout(*window);
++			// The menu of the window shows in the global menu bar, so its bar leaves the window.
++			const int32_t menu=!global_menu_text(*window).empty() ? layout.menu_height : 0;
++			return {layout.border,layout.border+layout.caption_height+menu,layout.border,layout.border,int32_t(window->style)};
++		});
++	if (presentation.menu_text)
++		presentation.menu_text([this](uint64_t handle) -> std::string {
++			const auto *window=std::as_const(objects).window(handle);
++			return window ? global_menu_text(*window) : std::string();
++		});
+ 	refresh_screen();
+ 	if (presentation.poll) {
+ 		auto poll=presentation.poll;
+@@ -309,6 +362,12 @@ void NativeWindows::present(uint64_t handle, bool force)
+ 	dirty_roots.erase(handle);
+ 	dirty_areas.erase(handle);
+ 	dirty_whole.erase(handle);
++	if (std::getenv("RAVEN_TRACE_PRESENT")) {
++		const auto *traced=std::as_const(objects).window(handle);
++		std::fprintf(stderr,"present %llx force=%d display=%d",(unsigned long long)handle,force?1:0,presentation.present?1:0);
++		if (traced) std::fprintf(stderr," outer=%d,%d,%d,%d painted=%d updates=%d",int(traced->outer.left),int(traced->outer.top),int(traced->outer.right),int(traced->outer.bottom),traced->painted?1:0,traced->update.empty()?0:1);
++		std::fprintf(stderr,"\n");
++	}
+ 	// Without a display the frame has nowhere to go and is dropped; the window lives on as on a screen that is switched off.
+ 	if (!presentation.present) return;
+ 	// A window without area shows nothing, as on Windows. Office sizes the shadows of its dialogs and menus only through
+diff --git a/native/desktop/windows.h b/native/desktop/windows.h
+index 63a81fb3..0e88e595 100644
+--- a/native/desktop/windows.h
++++ b/native/desktop/windows.h
+@@ -503,6 +503,7 @@ private:
+ 		DesktopRect caption, menu_bar, close, maximize, minimize, icon;
+ 	};
+ 	FrameLayout frame_layout(const DesktopWindow &window) const;
++	std::string global_menu_text(const DesktopWindow &window) const;
+ 	std::vector<DesktopRect> menu_bar_items(const DesktopWindow &window);
+ 	void paint_nonclient(uint64_t window);
+ 	void paint_modern_frame(uint64_t handle,const DesktopWindow &window,const FrameLayout &layout,paint::Canvas &canvas,bool is_active,int32_t width,
+diff --git a/native/desktop/xcb.cpp b/native/desktop/xcb.cpp
+index c21a80e4..762214e0 100644
+--- a/native/desktop/xcb.cpp
++++ b/native/desktop/xcb.cpp
+@@ -47,10 +47,11 @@ template <typename T> struct Reply {
+ constexpr const char *atom_names[]={"WM_PROTOCOLS","WM_DELETE_WINDOW","WM_NAME","WM_CLASS","_NET_WM_NAME","UTF8_STRING","STRING","TEXT",
+ 	"CLIPBOARD","TARGETS","text/plain;charset=utf-8","text/plain","RAVEN_SELECTION","INCR","_NET_WM_STATE","_NET_WM_STATE_MAXIMIZED_VERT",
+ 	"_NET_WM_STATE_MAXIMIZED_HORZ","_NET_WM_MOVERESIZE","_MOTIF_WM_HINTS","_NET_WM_WINDOW_TYPE","_NET_WM_WINDOW_TYPE_POPUP_MENU","ATOM","WM_CHANGE_STATE","WM_STATE",
+-	"_NET_WM_STATE_FULLSCREEN","_XEMBED_INFO"};
++	"_NET_WM_STATE_FULLSCREEN","_XEMBED_INFO","_CLOKE_TITLEBAR","_CLOKE_MENU","_CLOKE_MENU_ACTIVATE"};
+ enum Atom { wm_protocols, wm_delete_window, wm_name, wm_class, net_wm_name, utf8_string, string_type, text_type, clipboard, targets,
+ 	text_utf8, text_plain, raven_selection, incr, net_wm_state, maximized_vert, maximized_horz, net_wm_moveresize, motif_hints,
+-	window_type, window_type_popup, atom_type, wm_change_state, wm_state, full_screen_state, xembed_info, atom_count };
++	window_type, window_type_popup, atom_type, wm_change_state, wm_state, full_screen_state, xembed_info, cloke_titlebar, cloke_menu,
++	cloke_menu_activate, atom_count };
+ 
+ }
+ 
+@@ -66,6 +67,11 @@ struct XcbPresentation::State {
+ 		// A window shown inside a window of another program (see embed), which the window manager never sees.
+ 		bool embedded=false;
+ 		uint32_t width=0,height=0,pending_width=0,pending_height=0;
++		// What the window manager frames: the host window is the frame minus these (left, top, right, bottom); width and height stay the frame's.
++		std::array<int32_t,4> inset{0,0,0,0};
++		// The style bits and size the title bar properties were last set for.
++		uint32_t hint_style=0,hint_width=0,hint_height=0;
++		std::string menu_sent;
+ 		std::string title;
+ 		// The frame the window shows, kept to repaint what the server exposes and to send only what changed.
+ 		std::vector<uint8_t> shown;
+@@ -83,6 +89,57 @@ struct XcbPresentation::State {
+ 	std::map<uint64_t,uint64_t> transient_owners;
+ 	// The host windows of other programs that top-level windows show inside, by handle (see embed).
+ 	std::map<uint64_t,xcb_window_t> embedders;
++	std::function<std::array<int32_t,5>(uint64_t)> insets_provider;
++	std::function<std::string(uint64_t)> menu_provider;
++	uint32_t last_style=0;
++	// The window manager frames windows that have a caption (CloakServer's title bar); RAVEN_FRAME=raven keeps the old way, where the program's
++	// frame is drawn by Raven and the window manager adds none.
++	static bool wm_frames() { static const bool on=!std::getenv("RAVEN_FRAME") || std::string_view(std::getenv("RAVEN_FRAME"))!="raven"; return on; }
++	std::array<int32_t,4> inset_for(uint64_t handle,uint32_t width,uint32_t height) {
++		if (!insets_provider || !wm_frames()) return {0,0,0,0};
++		const auto given=insets_provider(handle);
++		last_style=uint32_t(given[4]);
++		std::array<int32_t,4> value{given[0],given[1],given[2],given[3]};
++		for (auto &part : value) part=std::max(part,0);
++		if (int64_t(value[0])+value[2]+8>=int64_t(width) || int64_t(value[1])+value[3]+8>=int64_t(height)) return {0,0,0,0};
++		return value;
++	}
++	// Tells the window manager which title bar buttons the program's window has (a dialog has no zoom, a fixed window no resizing): lights
++	// for the buttons it lacks are greyed (_CLOKE_TITLEBAR[4] bits 3 to 5: close, minimize, zoom) and a fixed window gets equal minimum and maximum sizes.
++	void apply_hints(Window &window,uint32_t style,uint32_t host_width,uint32_t host_height) {
++		const bool framed=window.inset!=std::array<int32_t,4>{0,0,0,0};
++		const bool fixed=framed && !(style & 0x40000U);
++		if (window.hint_style==(style|0x80000000U) && (!fixed || (window.hint_width==host_width && window.hint_height==host_height))) return;
++		window.hint_style=style|0x80000000U; window.hint_width=host_width; window.hint_height=host_height;
++		if (!framed) return;
++		uint32_t title[6]={0,0,0,0,0,0};
++		if (!(style & 0x80000U)) title[4]|=1U<<3;
++		if (!(style & 0x20000U)) title[4]|=1U<<4;
++		if (!(style & 0x10000U) || fixed) title[4]|=1U<<5;
++		property(window.id,atoms[cloke_titlebar],XCB_ATOM_CARDINAL,32,6,title);
++		if (fixed) {
++			// WM_SIZE_HINTS: flags PMinSize|PMaxSize, four unused longs, then the minimum and the maximum size.
++			uint32_t hints[18]={};
++			hints[0]=16|32; hints[5]=hints[7]=host_width; hints[6]=hints[8]=host_height;
++			property(window.id,XCB_ATOM_WM_NORMAL_HINTS,XCB_ATOM_WM_SIZE_HINTS,32,18,hints);
++		} else {
++			xcb_delete_property(connection,window.id,XCB_ATOM_WM_NORMAL_HINTS);
++		}
++	}
++	// The window's menu for the global menu bar (_CLOKE_MENU), sent when it changed.
++	void update_menu(uint64_t handle,Window &window) {
++		if (!menu_provider || window.inset==std::array<int32_t,4>{0,0,0,0}) return;
++		const auto text=menu_provider(handle);
++		if (text==window.menu_sent) return;
++		window.menu_sent=text;
++		if (tracing()) std::fprintf(stderr,"x11: menu of %llx: %zu bytes, %zu lines\n",(unsigned long long)handle,text.size(),size_t(std::count(text.begin(),text.end(),'\n')));
++		if (text.empty()) xcb_delete_property(connection,window.id,atoms[cloke_menu]);
++		else property(window.id,atoms[cloke_menu],XCB_ATOM_STRING,8,uint32_t(text.size()),text.data());
++	}
++	std::array<int32_t,4> inset_of(uint64_t handle) const {
++		const auto found=windows.find(handle);
++		return found!=windows.end() ? found->second->inset : std::array<int32_t,4>{0,0,0,0};
++	}
+ 	xcb_connection_t *connection=nullptr;
+ 	xcb_screen_t *screen=nullptr;
+ 	xcb_gcontext_t gc=0;
+@@ -221,7 +278,8 @@ struct XcbPresentation::State {
+ 
+ 	void pointer_event(DesktopEventKind kind,uint32_t button=0,uint32_t pressed=0) {
+ 		if (!pointer_window && kind==DesktopEventKind::pointer_motion) return;
+-		queue({pointer_window,button,pressed,0,kind,pointer_x,pointer_y});
++		const auto inset=inset_of(pointer_window);
++		queue({pointer_window,button,pressed,0,kind,pointer_x+inset[0],pointer_y+inset[1]});
+ 	}
+ 
+ 	void property(xcb_window_t window,xcb_atom_t name,xcb_atom_t type,uint8_t format,uint32_t count,const void *data) {
+@@ -467,8 +525,9 @@ struct XcbPresentation::State {
+ 			XCB_WINDOW_CLASS_INPUT_OUTPUT,XCB_COPY_FROM_PARENT,
+ 			XCB_CW_BACK_PIXMAP|XCB_CW_BORDER_PIXEL|XCB_CW_BIT_GRAVITY|XCB_CW_OVERRIDE_REDIRECT|XCB_CW_EVENT_MASK|XCB_CW_CURSOR,values);
+ 		// WM_CLASS holds the instance and class names, each ended by a zero. A launcher names its own program with RAVEN_APP_ID, as on
+-		// Wayland; without one every program is raven.native.
++		// Wayland; ClokeOS's raven names it after the program (RAVEN_WM_CLASS); without either every program is raven.native.
+ 		const char *app_id=std::getenv("RAVEN_APP_ID");
++		if (!app_id || !*app_id) app_id=std::getenv("RAVEN_WM_CLASS");
+ 		const std::string app=app_id && *app_id ? app_id : "raven.native";
+ 		const std::string name=app+'\0'+app+'\0';
+ 		property(id,atoms[wm_class],atoms[string_type],8,uint32_t(name.size()),name.data());
+@@ -537,7 +596,7 @@ struct XcbPresentation::State {
+ 		const auto owner=windows.find(parent);
+ 		if (owner==windows.end() || !owner->second->id) throw std::runtime_error("X11 popup has no presented parent window");
+ 		Reply place(xcb_translate_coordinates_reply(connection,xcb_translate_coordinates(connection,owner->second->id,screen->root,
+-			int16_t(x),int16_t(y)),nullptr));
++			int16_t(x-owner->second->inset[0]),int16_t(y-owner->second->inset[1])),nullptr));
+ 		if (!place) throw std::runtime_error("cannot place X11 popup");
+ 		const std::array<int32_t,4> area{place->dst_x,place->dst_y,place->dst_x+int32_t(width),place->dst_y+int32_t(height)};
+ 		if (found==windows.end()) {
+@@ -640,19 +699,26 @@ struct XcbPresentation::State {
+ 		if (found==windows.end()) {
+ 			auto window=std::make_unique<Window>();
+ 			window->width=width; window->height=height;
++			window->inset=inset_for(handle,width,height);
++			const uint32_t host_width=width-uint32_t(window->inset[0]+window->inset[2]),host_height=height-uint32_t(window->inset[1]+window->inset[3]);
+ 			window->maximized=maximized.contains(handle);
+ 			window->full_screen=full_screens.contains(handle);
+ 			if (const auto embedder=embedders.find(handle); embedder!=embedders.end()) {
+ 				window->embedded=true;
++				window->inset={0,0,0,0};
+ 				window->id=make_embedded(embedder->second,width,height);
+ 			} else {
+-				window->id=make_window(false,0,0,width,height);
++				window->id=make_window(false,0,0,host_width,host_height);
+ 				property(window->id,atoms[wm_protocols],atoms[atom_type],32,1,&atoms[wm_delete_window]);
+-				// Raven draws the frame itself, as on Wayland; the window manager adds none.
+-				const uint32_t hints[]={2,0,0,0,0};
+-				property(window->id,atoms[motif_hints],atoms[motif_hints],32,5,hints);
++				// ClokeOS: ein Fenster mit Titelleiste bekommt die des Fenstermanagers; ohne zeichnet Raven, was es gibt, und der Fenstermanager nichts.
++				if (window->inset==std::array<int32_t,4>{0,0,0,0}) {
++					const uint32_t hints[]={2,0,0,0,0};
++					property(window->id,atoms[motif_hints],atoms[motif_hints],32,5,hints);
++				}
+ 				set_initial_state(*window);
+ 				apply_transient(handle,*window);
++				apply_hints(*window,last_style,host_width,host_height);
++				update_menu(handle,*window);
+ 			}
+ 			set_title(*window,title);
+ 			xcb_map_window(connection,window->id);
+@@ -674,13 +740,30 @@ struct XcbPresentation::State {
+ 		if (window.maximized && window.pending_width && window.pending_height &&
+ 			(window.pending_width!=width || window.pending_height!=height)) return;
+ 		if (window.pending_width==width && window.pending_height==height) window.resized=false;
++		// What the window manager frames can change with the style (a menu added, a caption taken off): the host window follows.
++		const auto inset=inset_for(handle,width,height);
++		const bool inset_changed=inset!=window.inset;
++		window.inset=inset;
++		const uint32_t host_width=width-uint32_t(inset[0]+inset[2]),host_height=height-uint32_t(inset[1]+inset[3]);
+ 		// A frame of another size is the program resizing its window, unless the window manager's own resize is still being answered.
+-		if ((window.width!=width || window.height!=height) && !window.resized) {
+-			const uint32_t values[]={width,height};
++		if ((window.width!=width || window.height!=height || inset_changed) && !window.resized) {
++			const uint32_t values[]={host_width,host_height};
+ 			xcb_configure_window(connection,window.id,XCB_CONFIG_WINDOW_WIDTH|XCB_CONFIG_WINDOW_HEIGHT,values);
+ 		}
++		if (tracing()) std::fprintf(stderr,"x11: present %llx frame %ux%u host %ux%u inset %d,%d,%d,%d\n",(unsigned long long)handle,width,height,host_width,host_height,inset[0],inset[1],inset[2],inset[3]);
+ 		window.width=width; window.height=height;
+-		attach_frame(window,width,height,pixels);
++		apply_hints(window,last_style,host_width,host_height);
++		update_menu(handle,window);
++		if (inset_changed) window.shown_width=0;
++		if (inset==std::array<int32_t,4>{0,0,0,0}) {
++			attach_frame(window,width,height,pixels);
++		} else {
++			// Only the part the host window shows is sent.
++			std::vector<uint8_t> cropped(size_t(host_width)*host_height*4);
++			for (uint32_t row=0;row<host_height;++row)
++				std::memcpy(cropped.data()+size_t(row)*host_width*4,pixels.data()+(size_t(row)+size_t(inset[1]))*width*4+size_t(inset[0])*4,size_t(host_width)*4);
++			attach_frame(window,host_width,host_height,cropped);
++		}
+ 		xcb_flush(connection);
+ 		if (xcb_connection_has_error(connection)) throw std::runtime_error("X11 connection failed during presentation");
+ 	}
+@@ -808,8 +891,9 @@ struct XcbPresentation::State {
+ 			const auto &event=*reinterpret_cast<const xcb_configure_notify_event_t *>(generic);
+ 			auto *window=window_of(event.window);
+ 			if (!window || window->is_popup || event.window!=event.event) return;
+-			if (event.width==window->width && event.height==window->height) { window->resized=false; window->pending_width=window->pending_height=0; return; }
+-			window->pending_width=event.width; window->pending_height=event.height; window->resized=true;
++			const uint32_t frame_width=event.width+uint32_t(window->inset[0]+window->inset[2]),frame_height=event.height+uint32_t(window->inset[1]+window->inset[3]);
++			if (frame_width==window->width && frame_height==window->height) { window->resized=false; window->pending_width=window->pending_height=0; return; }
++			window->pending_width=frame_width; window->pending_height=frame_height; window->resized=true;
+ 			return;
+ 		}
+ 		case XCB_MAP_NOTIFY: case XCB_UNMAP_NOTIFY: {
+@@ -841,6 +925,9 @@ struct XcbPresentation::State {
+ 			const auto &event=*reinterpret_cast<const xcb_client_message_event_t *>(generic);
+ 			if (event.type==atoms[wm_protocols] && event.data.data32[0]==atoms[wm_delete_window])
+ 				if (auto *window=window_of(event.window)) window->closed=true;
++			// The choice of an entry of the window's menu in the global menu bar: WM_COMMAND with its number.
++			if (event.type==atoms[cloke_menu_activate])
++				if (const auto handle=handle_of(event.window)) queue({handle,0x111,uint64_t(event.data.data32[0] & 0xffff),0});
+ 			return;
+ 		}
+ 		case XCB_FOCUS_IN: case XCB_FOCUS_OUT: {
+@@ -871,7 +958,7 @@ struct XcbPresentation::State {
+ 			root_x=event.root_x; root_y=event.root_y;
+ 			const auto *window=window_of(event.event);
+ 			// Under a popup grab the pointer outside the program's windows is reported to the popup; it is over no window then.
+-			if (!window || event.event_x<0 || event.event_y<0 || event.event_x>=int32_t(window->width) || event.event_y>=int32_t(window->height)) return;
++			if (!window || event.event_x<0 || event.event_y<0 || event.event_x>=int32_t(window->width)-window->inset[0]-window->inset[2] || event.event_y>=int32_t(window->height)-window->inset[1]-window->inset[3]) return;
+ 			pointer_window=handle_of(event.event);
+ 			pointer_x=event.event_x; pointer_y=event.event_y;
+ 			pointer_event(DesktopEventKind::pointer_motion);
+@@ -971,6 +1058,7 @@ struct XcbPresentation::State {
+ 		const xcb_window_t parent=found!=windows.end() && found->second->id ? found->second->id : screen->root;
+ 		shown=shown && parent!=screen->root;
+ 		width=std::clamp(width,1U,8192U); height=std::clamp(height,1U,8192U);
++		if (found!=windows.end()) { x-=found->second->inset[0]; y-=found->second->inset[1]; }
+ 		auto &entry=hosted[window];
+ 		if (!entry.id) {
+ 			entry.id=xcb_generate_id(connection);
+@@ -1010,7 +1098,8 @@ struct XcbPresentation::State {
+ 		release_constraint();
+ 		const auto found=windows.find(handle);
+ 		if (rectangle && found!=windows.end() && !found->second->is_popup && found->second->id) {
+-			const auto &value=*rectangle;
++			auto value=*rectangle;
++			value[0]-=found->second->inset[0]; value[2]-=found->second->inset[0]; value[1]-=found->second->inset[1]; value[3]-=found->second->inset[1];
+ 			// A rectangle of a point or two holds the pointer still: raw motion keeps being reported.
+ 			const bool locked=value[2]-value[0]<=2 && value[3]-value[1]<=2;
+ 			confinement=xcb_generate_id(connection);
+@@ -1158,6 +1247,8 @@ DesktopPresentation XcbPresentation::callbacks()
+ 	result.transient_for=[this](uint64_t handle,uint64_t owner) { state->transient_for(handle,owner); };
+ 	result.embed=[this](uint64_t handle,uint64_t host) { state->embed(handle,host); };
+ 	result.full_screen=[this](uint64_t handle,bool wanted) { state->full_screen(handle,wanted); };
++	result.frame_insets=[this](std::function<std::array<int32_t,5>(uint64_t)> provider) { state->insets_provider=std::move(provider); };
++	result.menu_text=[this](std::function<std::string(uint64_t)> provider) { state->menu_provider=std::move(provider); };
+ 	return result;
+ }
+ 
+diff --git a/native/guest/raven-shell/shell.c b/native/guest/raven-shell/shell.c
+index 53cc97a3..4725412e 100644
+--- a/native/guest/raven-shell/shell.c
++++ b/native/guest/raven-shell/shell.c
+@@ -1950,3 +1950,31 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
+ 		DisableThreadLibraryCalls(instance);
+ 	return TRUE;
+ }
++
++/* SHGetImageList: the system image lists as comctl32 image lists of the sizes the shell uses (large, small, extra large, small again,
++ * jumbo), empty until a program adds to them; the interface comes from the image list itself. Programs that ask for it (Inno Setup's
++ * folder tree) refuse to go on without one. */
++HRESULT WINAPI SHGetImageList(int which, REFIID iid, void **out)
++{
++	static const int sizes[5] = {32, 16, 48, 16, 256};
++	static HIMAGELIST lists[5];
++	typedef HIMAGELIST (WINAPI *create_type)(int, int, UINT, int, int);
++	typedef HRESULT (WINAPI *query_type)(HIMAGELIST, REFIID, void **);
++	if (!out)
++		return E_INVALIDARG;
++	*out = NULL;
++	if (which < 0 || which > 4)
++		return E_INVALIDARG;
++	HMODULE controls = LoadLibraryW(L"comctl32.dll");
++	if (!controls)
++		return E_FAIL;
++	create_type create = (create_type)GetProcAddress(controls, "ImageList_Create");
++	query_type query = (query_type)GetProcAddress(controls, "HIMAGELIST_QueryInterface");
++	if (!create || !query)
++		return E_NOINTERFACE;
++	if (!lists[which])
++		lists[which] = create(sizes[which], sizes[which], 0x21 /* ILC_COLOR32 | ILC_MASK */, 8, 8);
++	if (!lists[which])
++		return E_OUTOFMEMORY;
++	return query(lists[which], iid, out);
++}
+diff --git a/native/main.cpp b/native/main.cpp
+index 4847358c..a2d924b5 100644
+--- a/native/main.cpp
++++ b/native/main.cpp
+@@ -52,8 +52,15 @@
+ #include <fcntl.h>
+ #include <unistd.h>
+ #include <sys/stat.h>
++#include "menu.h"
+ #include <sys/wait.h>
++#ifdef __linux__
+ #include <sys/prctl.h>
++static bool child_subreaper(bool on) { return ::prctl(PR_SET_CHILD_SUBREAPER, on ? 1 : 0) == 0; }
++#else
++// Darwin kennt keinen Subreaper: der Vergleich des Prefix nach einer Installation entfällt dort
++static bool child_subreaper(bool) { return false; }
++#endif
+ #include <sys/resource.h>
+ #include <stdexcept>
+ 
+@@ -203,7 +210,7 @@ static int add_vst(int argc, char **argv)
+ 		std::cerr << "usage: raven --add-vst PLUGIN.vst3 [FOLDER]\n";
+ 		return 2;
+ 	}
+-	const auto runtime = fs::read_symlink("/proc/self/exe").parent_path();
++	const auto runtime = raven_self_exe().parent_path();
+ 	for (const auto *name : {"raven", "raven-vst.so", "raven-vsthost.exe"})
+ 		if (!fs::is_regular_file(runtime / name)) {
+ 			std::cerr << "raven: " << (runtime / name).string() << " is missing: this build has no VST 3 bridge\n";
+@@ -257,6 +264,11 @@ int main(int argc, char **argv)
+ 	// The guest's clock is calibrated from here to when the guest starts.
+ 	raven::clock_origin();
+ #endif
++	// Diagnose: jeder Prozess schreibt seine Meldungen in <RAVEN_TRACE_FILE>.<pid> (Kindprozesse haben sonst kein stderr)
++	if (const char *trace = std::getenv("RAVEN_TRACE_FILE"); trace && *trace) {
++		const std::string path = std::string(trace) + "." + std::to_string(::getpid());
++		[[maybe_unused]] auto *reopened = std::freopen(path.c_str(), "a", stderr);
++	}
+ 	if (std::getenv("RAVEN_BACKTRACE")) {
+ 		// The first backtrace loads the unwinder, which allocates; a damaged heap must not stop the one taken at the fault.
+ 		void *frame;
+@@ -273,6 +285,9 @@ int main(int argc, char **argv)
+ 			return 2;
+ 		// A file is fully buffered once opened; diagnostics are read while the process runs, a line at a time.
+ 		std::setvbuf(stderr, nullptr, _IOLBF, 0);
++		// Gets the file another descriptor than 2 (a child starts without standard handles), std::cerr still writes to 2.
++		if (::fileno(stderr) != 2)
++			::dup2(::fileno(stderr), 2);
+ 	}
+ 	// The threads of a guest run in parallel unless RAVEN_SERIAL asks for one at a time, or the process may use only one processor: a
+ 	// thread waiting in a served stub would then spin away the time of the host thread that answers it.
+@@ -284,10 +299,22 @@ int main(int argc, char **argv)
+ 		return add_vst(argc, argv);
+ 	// A restart of Windows: the moves and deletions installers left for it, then the programs that run once at the next logon.
+ 	if (mode == "--reboot") {
+-		const auto done = raven::simulate_restart(raven::NativePrefix::from_environment(), std::filesystem::read_symlink("/proc/self/exe"));
++		const auto done = raven::simulate_restart(raven::NativePrefix::from_environment(), raven_self_exe());
+ 		std::cout << "restarted: " << done << " pending operations and programs ran\n";
+ 		return 0;
+ 	}
++	// ClokeOS: the Start Menu shortcuts of the prefix become application bundles in ~/Applications (or the folder named).
++	if (mode == "--add-app" && argc > 2) {
++		std::filesystem::path applications = argc > 3 ? std::filesystem::path(argv[3]) : std::filesystem::path(std::getenv("HOME") ? std::getenv("HOME") : ".") / "Applications";
++		std::cout << (raven::menu::add_app(raven::NativePrefix::from_environment(), argv[2], applications) ? "app added\n" : "no app added\n");
++		return 0;
++	}
++	if (mode == "--install-menu") {
++		std::filesystem::path applications = argc > 2 ? std::filesystem::path(argv[2]) : std::filesystem::path(std::getenv("HOME") ? std::getenv("HOME") : ".") / "Applications";
++		const auto count = raven::menu::install(raven::NativePrefix::from_environment(), applications);
++		std::cout << "menu: " << count << " programs in " << applications.string() << '\n';
++		return 0;
++	}
+ 	// Snapshots of the prefix: taken by hand, listed, and restored, the newest unless one is named.
+ 	if (mode == "--snapshot-prefix" || mode == "--restore-prefix" || mode == "--list-snapshots") {
+ 		const auto prefix = raven::NativePrefix::from_environment().root();
+@@ -485,7 +512,7 @@ int main(int argc, char **argv)
+ 			}
+ 			if (run_modules || run_process) {
+ #ifdef RAVEN_NATIVE_CPU
+-				const auto bootstrap = std::filesystem::read_symlink("/proc/self/exe").parent_path() / "raven-bootstrap";
++				const auto bootstrap = raven_self_exe().parent_path() / "raven-bootstrap";
+ 				if (run_process) {
+ 					// The control panel and the file dialog of the prefix's system folders run from the runtime's own folder, as a program started
+ 					// by another one does (start_program): the prefix's copy may have been replaced.
+@@ -498,7 +525,7 @@ int main(int argc, char **argv)
+ 						const auto prefix_root=std::filesystem::absolute(raven::NativePrefix::from_environment().root()).lexically_normal();
+ 						if ((name=="control.exe" || name=="raven-picker.exe") && (folder=="system32" || folder=="syswow64") &&
+ 							file.string().starts_with(prefix_root.string()+"/")) {
+-							const auto runtime=std::filesystem::read_symlink("/proc/self/exe").parent_path();
++							const auto runtime=raven_self_exe().parent_path();
+ 							runtime_program=((folder=="syswow64" ? runtime/"x86" : runtime)/name).string();
+ 							argv[first_file]=runtime_program.data();
+ 						}
+@@ -510,7 +537,7 @@ int main(int argc, char **argv)
+ 					// its creator had.
+ 					// The runtime's control panel and file dialog, run from the runtime's own folder, are trusted.
+ 					{
+-						const auto runtime=std::filesystem::read_symlink("/proc/self/exe").parent_path();
++						const auto runtime=raven_self_exe().parent_path();
+ 						std::error_code error;
+ 						const auto image=std::filesystem::canonical(argv[first_file],error);
+ 						const auto name=image.filename().string();
+@@ -539,7 +566,7 @@ int main(int argc, char **argv)
+ 					// The system's own programs, libraries and tables the runtime ships, in the system directory of each width as Windows has them; a
+ 					// copy that is missing or differs from the runtime's is put back.
+ 					{
+-						const auto runtime = std::filesystem::read_symlink("/proc/self/exe").parent_path();
++						const auto runtime = raven_self_exe().parent_path();
+ 						for (const auto &[from, folder] : {std::pair{runtime, "system32"}, std::pair{runtime / "x86", "syswow64"}})
+ 							for (const char *program : {"cmd.exe", "msiexec.exe", "regsvr32.exe", "control.exe", "raven-picker.exe", "dism.exe", "fondue.exe", "regedit.exe", "mscoree.dll", "riched20.dll",
+ 									"msftedit.dll", "l_intl.nls", "find.exe", "findstr.exe", "more.com", "sort.exe", "where.exe", "xcopy.exe", "attrib.exe",
+@@ -549,7 +576,7 @@ int main(int argc, char **argv)
+ 								// The 64-bit Registry Editor lives in the Windows folder itself.
+ 								const bool windows_folder = std::string_view(program) == "regedit.exe" && std::string_view(folder) == "system32";
+ 								const auto source_file = from / program,
+-									target = windows_folder ? prefix.root() / "drive_c" / "windows" / program : prefix.root() / "drive_c" / "windows" / folder / program;
++									target = windows_folder ? prefix.windows_directory() / program : prefix.windows_directory() / folder / program;
+ 								if (!std::filesystem::exists(source_file, error))
+ 									continue;
+ 								if (std::filesystem::exists(target, error) && std::filesystem::file_size(target, error) == std::filesystem::file_size(source_file, error) &&
+@@ -593,9 +620,9 @@ int main(int argc, char **argv)
+ 								const auto file = from / server;
+ 								if (std::filesystem::exists(file, error))
+ 									stamp += file.string() + " " + std::to_string(std::filesystem::file_size(file, error)) + " " +
+-										std::to_string(std::filesystem::last_write_time(file, error).time_since_epoch().count()) + "\n";
++										std::to_string(static_cast<long long>(std::filesystem::last_write_time(file, error).time_since_epoch().count())) + "\n";
+ 							}
+-						const auto marker = prefix.root() / "drive_c" / "windows" / "raven-registered.txt";
++						const auto marker = prefix.windows_directory() / "raven-registered.txt";
+ 						std::string recorded;
+ 						if (std::ifstream input(marker); input)
+ 							recorded.assign(std::istreambuf_iterator<char>(input), {});
+@@ -604,7 +631,7 @@ int main(int argc, char **argv)
+ 							// The prefix counts as registered only when every registration succeeded; a failed one is tried again next time.
+ 							bool registered = true;
+ 							for (const char *folder : {"system32", "syswow64"}) {
+-								const auto program = prefix.root() / "drive_c" / "windows" / folder / "regsvr32.exe";
++								const auto program = prefix.windows_directory() / folder / "regsvr32.exe";
+ 								if (!std::filesystem::exists(program))
+ 									continue;
+ 								for (const char *server : servers) {
+@@ -614,7 +641,7 @@ int main(int argc, char **argv)
+ 										// Setup is quiet: only a failure says anything, on standard error.
+ 										if (const int quiet = ::open("/dev/null", O_WRONLY | O_CLOEXEC); quiet >= 0)
+ 											::dup2(quiet, 1);
+-										const std::string self = std::filesystem::read_symlink("/proc/self/exe").string(), path = program.string();
++										const std::string self = raven_self_exe().string(), path = program.string();
+ 										::execl(self.c_str(), self.c_str(), "--run-process", "--execution=native", "--timeout-ms=60000", path.c_str(), "--", "/s",
+ 											server, static_cast<char *>(nullptr));
+ 										::_exit(127);
+@@ -633,6 +660,15 @@ int main(int argc, char **argv)
+ 					// like an installer and that no other program started. The ten newest of these snapshots are kept.
+ 					const bool started_alone = !command_line_text && handle_channel_fd < 0;
+ 					const auto program_name = std::filesystem::path(argv[first_file]).filename().string();
++					// ClokeOS: die Fenster des Programms tragen seinen Namen als Fensterklasse (Menüleiste und Dock kennen es daran)
++					{
++						std::string window_class = std::filesystem::path(argv[first_file]).stem().string();
++						for (auto &character : window_class)
++							if (character == ' ' || character == '\t')
++								character = '_';
++						if (!window_class.empty())
++							setenv("RAVEN_WM_CLASS", window_class.c_str(), 1);
++					}
+ 					const bool installing = started_alone && !std::getenv("RAVEN_PREFIX_SETUP") && !std::getenv("RAVEN_NO_SNAPSHOT") &&
+ 						raven::installer_like(entry->image, program_name);
+ 					if (installing) {
+@@ -647,7 +683,7 @@ int main(int argc, char **argv)
+ 						}
+ 						// What the installation made belongs to the program it installed: once the installer and every program it started have
+ 						// ended, the prefix is compared with the snapshot. This process waits for them, and the installer runs in a child.
+-						if (!before.empty() && ::prctl(PR_SET_CHILD_SUBREAPER, 1) == 0) {
++						if (!before.empty() && child_subreaper(true)) {
+ 							const pid_t installer = ::fork();
+ 							// The programs the installer starts, the setup it unpacks among them, install with it.
+ 							if (installer == 0)
+@@ -673,7 +709,7 @@ int main(int argc, char **argv)
+ 								}
+ 								return code;
+ 							}
+-							::prctl(PR_SET_CHILD_SUBREAPER, 0);
++							child_subreaper(false);
+ 						}
+ 					}
+ 					// Every program takes the identity of its own executable: the program an installation recorded, or for one nothing installed
+@@ -681,7 +717,7 @@ int main(int argc, char **argv)
+ 					// own layer. An installer and the programs it starts install, the runtime's own programs and the system's serve every
+ 					// program, and none of them has one.
+ 					{
+-						const auto runtime = std::filesystem::read_symlink("/proc/self/exe").parent_path();
++						const auto runtime = raven_self_exe().parent_path();
+ 						std::error_code error;
+ 						const auto image = std::filesystem::canonical(argv[first_file], error);
+ 						const bool own = !error && (image.parent_path() == runtime || image.parent_path().parent_path() == runtime);
+@@ -696,7 +732,7 @@ int main(int argc, char **argv)
+ 						raven::warm_defer([root = std::filesystem::absolute(prefix.root()).lexically_normal(),
+ 							abstract = x11 || (!std::getenv("WAYLAND_DISPLAY") && std::getenv("DISPLAY"))] { raven::confine(root, abstract); });
+ 					// The libraries installed for every program, in the system directory of the program's width.
+-					const auto system_directory = prefix.root() / "drive_c" / "windows" / (entry->image.is_64 ? "system32" : "syswow64");
++					const auto system_directory = prefix.windows_directory() / (entry->image.is_64 ? "system32" : "syswow64");
+ 					// The program's own manifest names the side-by-side assemblies its libraries come from; it is read from the file, as the
+ 					// first libraries are found before the process exists.
+ 					{
+@@ -707,7 +743,7 @@ int main(int argc, char **argv)
+ 								manifest.assign(reinterpret_cast<const char *>(bytes.data()), bytes.size());
+ 								break;
+ 							}
+-						raven::activation_contexts().prepare(prefix.root() / "drive_c" / "windows" / "WinSxS" / "Manifests", entry->image.is_64, manifest,
++						raven::activation_contexts().prepare(prefix.windows_directory() / "WinSxS" / "Manifests", entry->image.is_64, manifest,
+ 							std::filesystem::absolute(argv[first_file]).parent_path());
+ 					}
+ 					// A library of the other width is passed over, as the Windows loader goes on searching past it.
+@@ -782,7 +818,7 @@ int main(int argc, char **argv)
+ 					// known once the program's launch is (below), before its libraries are loaded.
+ 					std::vector<std::filesystem::path> later_folders;
+ 					// The components for 32-bit programs are the same libraries built for 32 bits, in a directory beside the runtime.
+-					const auto component_directory = std::filesystem::read_symlink("/proc/self/exe").parent_path() / (entry->image.is_64 ? "" : "x86");
++					const auto component_directory = raven_self_exe().parent_path() / (entry->image.is_64 ? "" : "x86");
+ 					// An app of a package looks for its libraries in its package graph first: its own package, then the packages it depends on.
+ 					std::vector<std::filesystem::path> package_graph;
+ 					if (app_user_model_id)
+@@ -815,7 +851,7 @@ int main(int argc, char **argv)
+ 						// A 64-bit program built against msvcrt.dll gets the C runtime component as that library too: a runtime of its own, as
+ 						// msvcrt is beside ucrtbase on Windows.
+ 						if (!selected && name=="msvcrt.dll" && entry->image.is_64) {
+-							const auto component = std::filesystem::read_symlink("/proc/self/exe").parent_path() / "ucrtbase.dll";
++							const auto component = raven_self_exe().parent_path() / "ucrtbase.dll";
+ 							if (std::filesystem::exists(component))
+ 								return read_module(component.c_str());
+ 						}
+@@ -827,7 +863,7 @@ int main(int argc, char **argv)
+ 								return read_module(component.c_str());
+ 						if (!selected && name=="ucrtbase.dll") {
+ 							// A 32-bit program gets the 32-bit build of the component.
+-							const auto component = std::filesystem::read_symlink("/proc/self/exe").parent_path() / (entry->image.is_64 ? "ucrtbase.dll" : "ucrtbase32.dll");
++							const auto component = raven_self_exe().parent_path() / (entry->image.is_64 ? "ucrtbase.dll" : "ucrtbase32.dll");
+ 							if (std::filesystem::exists(component))
+ 								return read_module(component.c_str());
+ 						}
+@@ -860,7 +896,7 @@ int main(int argc, char **argv)
+ 					};
+ 					// The guest heap component ships beside the runtime when the build provisioned it.
+ 					if (entry->image.is_64 && !modules.all().contains("raven-rtl.dll")) {
+-						const auto component = std::filesystem::read_symlink("/proc/self/exe").parent_path() / "raven-rtl.dll";
++						const auto component = raven_self_exe().parent_path() / "raven-rtl.dll";
+ 						if (std::filesystem::exists(component))
+ 							modules.add("raven-rtl.dll", read_file(component.c_str()));
+ 					}
+@@ -1108,7 +1144,7 @@ int main(int argc, char **argv)
+ 		if (run_entry) {
+ #ifdef RAVEN_NATIVE_CPU
+ 			raven::LoadedImage loaded(image, image.image_base);
+-			const auto bootstrap = std::filesystem::read_symlink("/proc/self/exe").parent_path() / "raven-bootstrap";
++			const auto bootstrap = raven_self_exe().parent_path() / "raven-bootstrap";
+ 			return native_result(raven::run_native_entry(image, loaded, bootstrap.string(), std::chrono::seconds(5)));
+ #else
+ 			throw std::runtime_error("native execution requires an x86-64 Linux host");
+diff --git a/native/menu.h b/native/menu.h
+new file mode 100644
+index 00000000..70226bb6
+--- /dev/null
++++ b/native/menu.h
+@@ -0,0 +1,446 @@
++// ClokeOS: installed Windows programs in the application menu.
++// `raven --install-menu [Applications folder]` reads the shortcuts (.lnk) the installers left in the Start Menu folders of the prefix
++// and writes one Name.app bundle per program: a start script, an Info.plist and the program's icon as PNG. CloakServer lists bundles
++// of ~/Applications. A bundle that this tool wrote carries the key RavenShortcut and is rewritten or removed with its shortcut;
++// bundles of other origin are never touched.
++#pragma once
++
++#include "nt/prefix.h"
++#include "pe/pe.h"
++#include "pe/resources.h"
++
++#include <algorithm>
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <filesystem>
++#include <fstream>
++#include <iostream>
++#include <optional>
++#include <set>
++#include <string>
++#include <sys/stat.h>
++#include <vector>
++
++namespace raven::menu {
++
++namespace fs = std::filesystem;
++
++struct Shortcut {
++	std::string name;       // file name without .lnk
++	std::string target;     // Windows path of the program
++	std::string arguments;
++	std::string directory;  // working directory (Windows path)
++	std::string icon;       // Windows path of the file holding the icon
++};
++
++inline std::string utf8_of(const std::u16string &text)
++{
++	std::string out;
++	for (size_t i = 0; i < text.size(); ++i) {
++		uint32_t c = text[i];
++		if (c >= 0xd800 && c < 0xdc00 && i + 1 < text.size() && text[i + 1] >= 0xdc00 && text[i + 1] < 0xe000)
++			c = 0x10000 + ((c - 0xd800) << 10) + (text[++i] - 0xdc00);
++		if (c < 0x80) out += char(c);
++		else if (c < 0x800) { out += char(0xc0 | c >> 6); out += char(0x80 | (c & 63)); }
++		else if (c < 0x10000) { out += char(0xe0 | c >> 12); out += char(0x80 | ((c >> 6) & 63)); out += char(0x80 | (c & 63)); }
++		else { out += char(0xf0 | c >> 18); out += char(0x80 | ((c >> 12) & 63)); out += char(0x80 | ((c >> 6) & 63)); out += char(0x80 | (c & 63)); }
++	}
++	return out;
++}
++
++inline uint32_t le(const std::vector<uint8_t> &b, size_t at, size_t n)
++{
++	uint32_t v = 0;
++	for (size_t i = 0; i < n && at + i < b.size(); ++i) v |= uint32_t(b[at + i]) << (8 * i);
++	return v;
++}
++
++inline std::vector<uint8_t> read_file(const fs::path &path)
++{
++	std::ifstream in(path, std::ios::binary);
++	return std::vector<uint8_t>((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
++}
++
++// [MS-SHLLINK]: header, optional item id list, link info (local base path), then the string data.
++inline std::optional<Shortcut> parse_link(const fs::path &path)
++{
++	const auto b = read_file(path);
++	if (b.size() < 76 || le(b, 0, 4) != 0x4c) return std::nullopt;
++	const uint32_t flags = le(b, 20, 4);
++	size_t at = 76;
++	if (flags & 0x1) at += 2 + le(b, at, 2);
++	Shortcut link;
++	link.name = path.stem().string();
++	if (flags & 0x2) {
++		const size_t start = at, size = le(b, at, 4), header = le(b, at + 4, 4), kind = le(b, at + 8, 4);
++		if (size < 28 || start + size > b.size()) return std::nullopt;
++		if (kind & 1) {
++			size_t offset = le(b, start + 16, 4);
++			if (header >= 0x24 && le(b, start + 28, 4)) {
++				std::u16string wide;
++				for (size_t p = start + le(b, start + 28, 4); p + 1 < b.size() && (b[p] || b[p + 1]); p += 2) wide.push_back(char16_t(b[p] | b[p + 1] << 8));
++				link.target = utf8_of(wide);
++			} else {
++				for (size_t p = start + offset; p < b.size() && b[p]; ++p) link.target.push_back(char(b[p]));
++			}
++		}
++		at = start + size;
++	}
++	const auto text = [&](uint32_t flag) -> std::string {
++		if (!(flags & flag)) return {};
++		const size_t count = le(b, at, 2);
++		at += 2;
++		std::string out;
++		if (flags & 0x80) {
++			std::u16string wide;
++			for (size_t i = 0; i < count && at + 2 * i + 1 < b.size(); ++i) wide.push_back(char16_t(b[at + 2 * i] | b[at + 2 * i + 1] << 8));
++			out = utf8_of(wide);
++			at += count * 2;
++		} else {
++			out.assign(reinterpret_cast<const char *>(b.data()) + std::min(at, b.size()), std::min(count, b.size() - std::min(at, b.size())));
++			at += count;
++		}
++		return out;
++	};
++	text(0x4);                            // name
++	const auto relative = text(0x8);
++	link.directory = text(0x10);
++	link.arguments = text(0x20);
++	link.icon = text(0x40);
++	if (link.target.empty()) link.target = relative;
++	if (link.target.empty()) return std::nullopt;
++	return link;
++}
++
++// ---- icon: the biggest image of the first icon group of an .exe or .ico, as PNG -----------------------------------------
++
++inline uint32_t crc32_of(const uint8_t *data, size_t n, uint32_t crc = 0)
++{
++	static uint32_t table[256];
++	if (!table[1])
++		for (uint32_t i = 0; i < 256; ++i) {
++			uint32_t c = i;
++			for (int k = 0; k < 8; ++k) c = c & 1 ? 0xedb88320u ^ (c >> 1) : c >> 1;
++			table[i] = c;
++		}
++	crc = ~crc;
++	for (size_t i = 0; i < n; ++i) crc = table[(crc ^ data[i]) & 255] ^ (crc >> 8);
++	return ~crc;
++}
++
++// RGBA to PNG with stored (uncompressed) deflate blocks: big, but valid and no library needed.
++inline std::vector<uint8_t> png_of(const std::vector<uint8_t> &rgba, uint32_t width, uint32_t height)
++{
++	std::vector<uint8_t> raw;
++	for (uint32_t y = 0; y < height; ++y) {
++		raw.push_back(0);
++		raw.insert(raw.end(), rgba.begin() + size_t(y) * width * 4, rgba.begin() + size_t(y + 1) * width * 4);
++	}
++	std::vector<uint8_t> z{0x78, 0x01};
++	uint32_t a = 1, s = 0;
++	for (const auto byte : raw) { a = (a + byte) % 65521; s = (s + a) % 65521; }
++	for (size_t at = 0; at < raw.size();) {
++		const size_t n = std::min<size_t>(65535, raw.size() - at);
++		z.push_back(at + n == raw.size() ? 1 : 0);
++		z.push_back(uint8_t(n)); z.push_back(uint8_t(n >> 8)); z.push_back(uint8_t(~n)); z.push_back(uint8_t(~n >> 8));
++		z.insert(z.end(), raw.begin() + at, raw.begin() + at + n);
++		at += n;
++	}
++	const uint32_t adler = s << 16 | a;
++	for (int shift = 24; shift >= 0; shift -= 8) z.push_back(uint8_t(adler >> shift));
++	std::vector<uint8_t> png{0x89, 'P', 'N', 'G', 13, 10, 26, 10};
++	const auto chunk = [&](const char *type, const std::vector<uint8_t> &data) {
++		for (int shift = 24; shift >= 0; shift -= 8) png.push_back(uint8_t(data.size() >> shift));
++		std::vector<uint8_t> body(type, type + 4);
++		body.insert(body.end(), data.begin(), data.end());
++		png.insert(png.end(), body.begin(), body.end());
++		const uint32_t crc = crc32_of(body.data(), body.size());
++		for (int shift = 24; shift >= 0; shift -= 8) png.push_back(uint8_t(crc >> shift));
++	};
++	std::vector<uint8_t> header;
++	for (const uint32_t v : {width, height}) for (int shift = 24; shift >= 0; shift -= 8) header.push_back(uint8_t(v >> shift));
++	header.insert(header.end(), {8, 6, 0, 0, 0});
++	chunk("IHDR", header);
++	chunk("IDAT", z);
++	chunk("IEND", {});
++	return png;
++}
++
++// One icon image (PNG, or the DIB of an .ico/RT_ICON without file header) to PNG bytes.
++inline std::vector<uint8_t> icon_png(const std::vector<uint8_t> &d)
++{
++	if (d.size() > 8 && d[0] == 0x89 && d[1] == 'P') return d;
++	if (d.size() < 40 || le(d, 0, 4) < 40) return {};
++	const uint32_t header = le(d, 0, 4), width = le(d, 4, 4), height2 = le(d, 8, 4), bits = le(d, 14, 2), used = le(d, 32, 4);
++	const uint32_t height = height2 / 2;
++	if (!width || width > 512 || !height || height > 512) return {};
++	const size_t colors = bits <= 8 ? (used ? used : size_t(1) << bits) : 0;
++	const size_t table = header, pixels = table + colors * 4;
++	const size_t stride = ((size_t(width) * bits + 31) / 32) * 4, mask_stride = ((size_t(width) + 31) / 32) * 4;
++	const size_t masks = pixels + stride * height;
++	std::vector<uint8_t> rgba(size_t(width) * height * 4);
++	bool any_alpha = false;
++	for (uint32_t y = 0; y < height; ++y)
++		for (uint32_t x = 0; x < width; ++x) {
++			const size_t row = pixels + size_t(height - 1 - y) * stride;
++			uint8_t r = 0, g = 0, bl = 0, a = 255;
++			if (bits == 32) {
++				const size_t p = row + x * 4;
++				if (p + 3 >= d.size()) return {};
++				bl = d[p]; g = d[p + 1]; r = d[p + 2]; a = d[p + 3];
++				any_alpha = any_alpha || a;
++			} else if (bits == 24) {
++				const size_t p = row + x * 3;
++				if (p + 2 >= d.size()) return {};
++				bl = d[p]; g = d[p + 1]; r = d[p + 2];
++			} else if (bits == 8 || bits == 4 || bits == 1) {
++				const size_t p = row + (size_t(x) * bits) / 8;
++				if (p >= d.size()) return {};
++				const unsigned shift = 8 - bits - (unsigned(x) * bits) % 8;
++				const size_t index = (d[p] >> shift) & ((1u << bits) - 1);
++				const size_t c = table + index * 4;
++				if (c + 2 >= d.size()) return {};
++				bl = d[c]; g = d[c + 1]; r = d[c + 2];
++			} else {
++				return {};
++			}
++			uint8_t *out = &rgba[(size_t(y) * width + x) * 4];
++			out[0] = r; out[1] = g; out[2] = bl; out[3] = a;
++		}
++	if (bits != 32 || !any_alpha)
++		for (uint32_t y = 0; y < height; ++y)
++			for (uint32_t x = 0; x < width; ++x) {
++				const size_t p = masks + size_t(height - 1 - y) * mask_stride + x / 8;
++				rgba[(size_t(y) * width + x) * 4 + 3] = p < d.size() && (d[p] >> (7 - x % 8) & 1) ? 0 : 255;
++			}
++	return png_of(rgba, width, height);
++}
++
++inline std::vector<uint8_t> best_icon(const std::vector<uint8_t> &file, bool is_ico)
++{
++	std::vector<std::pair<uint32_t, std::vector<uint8_t>>> images;   // size, image data
++	if (is_ico) {
++		if (file.size() < 6) return {};
++		for (size_t i = 0, n = le(file, 4, 2); i < n && 6 + i * 16 + 16 <= file.size(); ++i) {
++			const size_t e = 6 + i * 16;
++			const uint32_t size = le(file, e + 8, 4), offset = le(file, e + 12, 4), w = file[e] ? file[e] : 256;
++			if (offset + size <= file.size()) images.push_back({w, std::vector<uint8_t>(file.begin() + offset, file.begin() + offset + size)});
++		}
++	} else {
++		try {
++			PEImage image(file);
++			const auto resources = image.resources();
++			const auto offset_of = [&](uint32_t rva) -> std::optional<size_t> {
++				for (const auto &s : image.sections)
++					if (rva >= s.address && rva < s.address + std::max(s.virtual_size, s.file_size)) return size_t(rva - s.address) + s.file_offset;
++				return std::nullopt;
++			};
++			const auto bytes_of = [&](const PEResource &r) -> std::vector<uint8_t> {
++				const auto o = offset_of(r.data_address);
++				if (!o || *o + r.size > file.size()) return {};
++				return std::vector<uint8_t>(file.begin() + *o, file.begin() + *o + r.size);
++			};
++			const PEResource *group = nullptr;
++			for (const auto &r : resources)
++				if (const auto *t = std::get_if<uint32_t>(&r.type); t && *t == 14 && !group) group = &r;
++			if (!group) return {};
++			const auto g = bytes_of(*group);
++			for (size_t i = 0, n = le(g, 4, 2); i < n && 6 + i * 14 + 14 <= g.size(); ++i) {
++				const size_t e = 6 + i * 14;
++				const uint32_t w = g[e] ? g[e] : 256, id = le(g, e + 12, 2);
++				for (const auto &r : resources)
++					if (const auto *t = std::get_if<uint32_t>(&r.type), *n2 = std::get_if<uint32_t>(&r.name); t && *t == 3 && n2 && *n2 == id) {
++						images.push_back({w, bytes_of(r)});
++						break;
++					}
++			}
++		} catch (...) {
++			return {};
++		}
++	}
++	std::sort(images.begin(), images.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
++	for (const auto &[size, data] : images)
++		if (const auto png = icon_png(data); !png.empty()) return png;
++	return {};
++}
++
++// ---- bundles -----------------------------------------------------------------------------------------------------------
++
++inline std::string xml_escape(const std::string &s)
++{
++	std::string out;
++	for (const char c : s) out += c == '&' ? "&amp;" : c == '<' ? "&lt;" : c == '>' ? "&gt;" : std::string(1, c);
++	return out;
++}
++
++inline std::string sh_quote(const std::string &s)
++{
++	std::string out = "'";
++	for (const char c : s) out += c == '\'' ? "'\\''" : std::string(1, c);
++	return out + "'";
++}
++
++inline void collect(const fs::path &folder, std::vector<fs::path> &links)
++{
++	std::error_code ec;
++	if (!fs::is_directory(folder, ec)) return;
++	for (fs::recursive_directory_iterator it(folder, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec))
++		if (it->is_regular_file(ec) && it->path().extension() == ".lnk") links.push_back(it->path());
++}
++
++inline std::string lower(std::string s)
++{
++	for (auto &c : s) c = char(std::tolower((unsigned char)c));
++	return s;
++}
++
++// Returns how many bundles were written.
++inline int install(const NativePrefix &prefix, const fs::path &applications)
++{
++	std::vector<fs::path> links;
++	const fs::path root = prefix.c_drive();
++	collect(root / "ProgramData/Microsoft/Windows/Start Menu/Programs", links);
++	std::error_code ec;
++	// Of the users' own Start Menu folders only the user's: the tree is shared, the application menu is not.
++	const char *login = std::getenv("USER");
++	if (login && *login)
++		collect(root / "Users" / login / "AppData/Roaming/Microsoft/Windows/Start Menu/Programs", links);
++	std::set<std::string> wanted;
++	int written = 0;
++	fs::create_directories(applications, ec);
++	for (const auto &path : links) {
++		const auto link = parse_link(path);
++		if (!link) continue;
++		const std::string target_lower = lower(link->target), name_lower = lower(link->name);
++		if (target_lower.size() < 4 || target_lower.substr(target_lower.size() - 4) != ".exe") continue;
++		if (name_lower.find("uninstall") != std::string::npos || name_lower.find("unins") == 0 || target_lower.find("unins0") != std::string::npos) continue;
++		const auto host = prefix.resolve(link->target);
++		if (!host || !fs::exists(*host, ec)) continue;
++		std::string clean;
++		for (const char c : link->name) if (c != '/' && c != ':' && c != '\\' && c != '"') clean += c;
++		if (clean.empty() || wanted.count(clean)) continue;
++		wanted.insert(clean);
++		const fs::path bundle = applications / (clean + ".app");
++		if (fs::exists(bundle / "Contents/Info.plist", ec)) {
++			const auto old = read_file(bundle / "Contents/Info.plist");
++			if (std::string(old.begin(), old.end()).find("RavenShortcut") == std::string::npos) continue;   // not ours
++		} else if (fs::exists(bundle, ec)) {
++			continue;
++		}
++		fs::create_directories(bundle / "Contents/MacOS", ec);
++		fs::create_directories(bundle / "Contents/Resources", ec);
++		std::string identifier = "org.raven.";
++		for (const char c : lower(clean)) identifier += std::isalnum((unsigned char)c) ? c : '-';
++		const bool has_icon = [&] {
++			std::string source = link->icon.empty() ? link->target : link->icon;
++			const auto comma = source.rfind(',');
++			if (comma != std::string::npos && source.find_first_not_of("-0123456789", comma + 1) == std::string::npos) source.erase(comma);
++			for (const char c : std::string("\"")) source.erase(std::remove(source.begin(), source.end(), c), source.end());
++			auto icon_host = prefix.resolve(source);
++			if (!icon_host || !fs::exists(*icon_host, ec)) icon_host = host;
++			const bool ico = lower(icon_host->extension().string()) == ".ico";
++			auto png = best_icon(read_file(*icon_host), ico);
++			if (png.empty() && icon_host != host) png = best_icon(read_file(*host), false);
++			if (png.empty()) return false;
++			std::ofstream(bundle / "Contents/Resources/icon.png", std::ios::binary).write(reinterpret_cast<const char *>(png.data()), std::streamsize(png.size()));
++			return true;
++		}();
++		std::ofstream plist(bundle / "Contents/Info.plist");
++		// The same layout as CloakServer writes its own property lists in: key and value on lines of their own.
++		const auto item = [&](const char *key, const std::string &value) { plist << "\t<key>" << key << "</key>\n\t<string>" << xml_escape(value) << "</string>\n"; };
++		plist << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
++			<< "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
++			<< "<plist version=\"1.0\">\n<dict>\n";
++		item("CFBundleName", clean);
++		item("CFBundleDisplayName", clean);
++		item("CFBundleIdentifier", identifier);
++		item("CFBundleExecutable", "launch");
++		if (has_icon) item("CFBundleIconFile", "icon");
++		item("CFBundlePackageType", "APPL");
++		{
++			// The window class Raven gives the program's windows (the stem of the file, no blanks): ties the windows to this app
++			std::string window_class = host->stem().string();
++			for (auto &c : window_class) if (c == ' ' || c == '\t') c = '_';
++			item("CLWindowClasses", window_class);
++		}
++		item("RavenShortcut", link->target);
++		plist << "</dict>\n</plist>\n";
++		plist.close();
++		const fs::path script = bundle / "Contents/MacOS/launch";
++		{
++			std::ofstream out(script);
++			const std::string directory = link->directory.empty() ? std::string() : prefix.resolve(link->directory).value_or(fs::path()).string();
++			out << "#!/bin/sh\n# written by `raven --install-menu` from a Start Menu shortcut\n";
++			if (!directory.empty()) out << "cd " << sh_quote(directory) << " 2>/dev/null\n";
++			out << "exec raven " << sh_quote(host->string());
++			if (!link->arguments.empty()) out << " " << link->arguments;   // the shortcut's arguments are a command line already
++			out << "\n";
++		}
++		::chmod(script.c_str(), 0755);
++		++written;
++	}
++	// A bundle whose shortcut is gone (the program was uninstalled) goes with it.
++	for (const auto &entry : fs::directory_iterator(applications, ec)) {
++		if (entry.path().extension() != ".app") continue;
++		const auto info = read_file(entry.path() / "Contents/Info.plist");
++		if (std::string(info.begin(), info.end()).find("RavenShortcut") == std::string::npos) continue;
++		if (!wanted.count(entry.path().stem().string())) fs::remove_all(entry.path(), ec);
++	}
++	return written;
++}
++
++
++// `raven --add-app <program.exe> [Applications folder]`: a program started without a shortcut (a double click on its file) gets an app bundle too,
++// so that it shows in the Dock while it runs. Installers, the tools Raven ships and programs that already have a bundle are left out.
++inline bool add_app(const NativePrefix &prefix, const fs::path &program, const fs::path &applications)
++{
++	std::error_code ec;
++	const std::string stem = program.stem().string();
++	const std::string lowered = lower(stem);
++	if (stem.empty() || lowered.find("setup") != std::string::npos || lowered.find("install") != std::string::npos || lowered.find("unins") != std::string::npos ||
++		lower(program.extension().string()) != ".exe" || !fs::exists(program, ec))
++		return false;
++	if (program.string().rfind("/usr/libexec/raven/", 0) == 0)
++		return false;
++	std::string clean;
++	for (const char c : stem) if (c != '/' && c != ':' && c != '\\' && c != '"') clean += c;
++	const fs::path bundle = applications / (clean + ".app");
++	if (clean.empty() || fs::exists(bundle, ec))
++		return false;
++	fs::create_directories(bundle / "Contents/MacOS", ec);
++	fs::create_directories(bundle / "Contents/Resources", ec);
++	const auto png = best_icon(read_file(program), false);
++	if (!png.empty())
++		std::ofstream(bundle / "Contents/Resources/icon.png", std::ios::binary).write(reinterpret_cast<const char *>(png.data()), std::streamsize(png.size()));
++	std::string window_class = stem;
++	for (auto &c : window_class) if (c == ' ' || c == '\t') c = '_';
++	std::string identifier = "org.raven.";
++	for (const char c : lower(clean)) identifier += std::isalnum((unsigned char)c) ? c : '-';
++	std::ofstream plist(bundle / "Contents/Info.plist");
++	const auto item = [&](const char *key, const std::string &value) { plist << "\t<key>" << key << "</key>\n\t<string>" << xml_escape(value) << "</string>\n"; };
++	plist << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
++		<< "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n";
++	item("CFBundleName", clean);
++	item("CFBundleDisplayName", clean);
++	item("CFBundleIdentifier", identifier);
++	item("CFBundleExecutable", "launch");
++	if (!png.empty()) item("CFBundleIconFile", "icon");
++	item("CFBundlePackageType", "APPL");
++	item("CLWindowClasses", window_class);
++	item("RavenProgram", program.string());
++	plist << "</dict>\n</plist>\n";
++	plist.close();
++	const fs::path script = bundle / "Contents/MacOS/launch";
++	{
++		std::ofstream out(script);
++		out << "#!/bin/sh\n# written by `raven --add-app` for a program that was started without a shortcut\n";
++		out << "cd " << sh_quote(program.parent_path().string()) << " 2>/dev/null\nexec raven " << sh_quote(program.string()) << "\n";
++	}
++	::chmod(script.c_str(), 0755);
++	(void)prefix;
++	return true;
++}
++
++}
+diff --git a/native/nt/access_token.cpp b/native/nt/access_token.cpp
+index 247b706b..422adf95 100644
+--- a/native/nt/access_token.cpp
++++ b/native/nt/access_token.cpp
+@@ -42,11 +42,19 @@ public:
+ 		lock.l_whence = SEEK_SET;
+ 		int result;
+ 		do result = ::fcntl(descriptor, F_SETLKW, &lock); while (result < 0 && errno == EINTR);
++#ifdef __APPLE__
++		// POSIX-Shm kennt unter Darwin keine fcntl-Sperren: ohne Sperre weiterarbeiten
++		if (result < 0)
++			this->descriptor = -1;
++#else
+ 		if (result < 0)
+ 			throw std::runtime_error("cannot lock access token storage");
++#endif
+ 	}
+ 	~TokenLock()
+ 	{
++		if (descriptor < 0)
++			return;
+ 		struct flock lock{};
+ 		lock.l_type = F_UNLCK;
+ 		lock.l_whence = SEEK_SET;
+@@ -62,7 +70,7 @@ private:
+ void AccessToken::map()
+ {
+ 	struct stat information{};
+-	if (descriptor < 0 || ::fstat(descriptor, &information) || information.st_size != sizeof(Shared))
++	if (descriptor < 0 || ::fstat(descriptor, &information) || off_t(information.st_size) < off_t(sizeof(Shared)))
+ 		throw std::runtime_error("invalid access token storage");
+ 	const auto mapped = ::mmap(nullptr, sizeof(Shared), PROT_READ | PROT_WRITE, MAP_SHARED, descriptor, 0);
+ 	if (mapped == MAP_FAILED)
+diff --git a/native/nt/authenticode.cpp b/native/nt/authenticode.cpp
+index 7b15b601..40f03305 100644
+--- a/native/nt/authenticode.cpp
++++ b/native/nt/authenticode.cpp
+@@ -505,7 +505,7 @@ X509_STORE *trust_anchors()
+ 		// The code signing roots every Windows installation has: those a build put beside the runtime, else the ones downloaded before,
+ 		// and any still missing are fetched from Microsoft now, once, and kept when their digest matches the table.
+ 		std::error_code error;
+-		const auto beside = std::filesystem::read_symlink("/proc/self/exe", error).parent_path() / "roots";
++		const auto beside = raven_self_exe(error).parent_path() / "roots";
+ 		const auto cached = downloaded_roots();
+ 		// Without a network the first failed download stops the others, so a computer offline waits for one attempt only.
+ 		bool reachable = !cached.empty() && !std::getenv("RAVEN_NO_ROOT_DOWNLOAD");
+diff --git a/native/nt/bcrypt_api.cpp b/native/nt/bcrypt_api.cpp
+index 3084fd0b..3d27913b 100644
+--- a/native/nt/bcrypt_api.cpp
++++ b/native/nt/bcrypt_api.cpp
+@@ -459,7 +459,8 @@ uint32_t ec_magic(Kind kind, const std::string &group, bool private_key, bool ge
+ 		                          : (private_key ? magic_ecdsa_private_generic : magic_ecdsa_public_generic);
+ 	const uint32_t index = group == "prime256v1" ? 1 : group == "secp384r1" ? 3 : 5;
+ 	const uint32_t base = kind == Kind::ecdh ? 0x304b4345 : 0x30534345; // ECK0, ECS0
+-	return base + index + (private_key ? 1 : 0);
++	// the digit is the fourth byte of the magic ("ECK1", "ECS2"), not its lowest
++	return base + ((index + (private_key ? 1 : 0)) << 24);
+ }
+ 
+ EVP_PKEY *rsa_key(const std::vector<uint8_t> &blob, bool private_key)
+diff --git a/native/nt/child_process.cpp b/native/nt/child_process.cpp
+index 2960d043..a9e1cbfe 100644
+--- a/native/nt/child_process.cpp
++++ b/native/nt/child_process.cpp
+@@ -29,6 +29,23 @@
+ #include <sys/socket.h>
+ #include <unistd.h>
+ 
++// Auf Darwin laesst sich POSIX-Shm nicht mit read/write benutzen: kleine Datenbloecke gehen ueber eine sofort geloeschte Tempdatei
++static int blob_file(const char *name)
++{
++#ifdef __APPLE__
++	const char *dir = std::getenv("TMPDIR");
++	std::string path = std::string(dir && *dir ? dir : "/tmp") + "/raven-blob-XXXXXX";
++	const int fd = ::mkstemp(path.data());
++	if (fd < 0)
++		return -1;
++	::unlink(path.c_str());
++	::fcntl(fd, F_SETFD, FD_CLOEXEC);
++	return fd;
++#else
++	return ::memfd_create(name, MFD_CLOEXEC);
++#endif
++}
++
+ extern char **environ;
+ 
+ namespace raven {
+@@ -102,6 +119,12 @@ bool runtime_process_alive(pid_t pid)
+ {
+ 	if (pid <= 0)
+ 		return false;
++#ifdef __APPLE__
++	const auto process = raven_process(pid);
++	return process.exists && !process.zombie && raven_process_path(pid) == raven_self_exe().string();
++#else
++	if (pid <= 0)
++		return false;
+ 	std::ifstream stat("/proc/" + std::to_string(pid) + "/stat");
+ 	std::string text;
+ 	std::getline(stat, text);
+@@ -116,6 +139,7 @@ bool runtime_process_alive(pid_t pid)
+ 	if (theirs_length < 0 && errno == EACCES)
+ 		return process_requests_bound(pid);
+ 	return mine_length > 0 && mine_length == theirs_length && std::equal(mine, mine + mine_length, theirs);
++#endif
+ }
+ 
+ void ProcessObject::adopt(int process)
+@@ -184,7 +208,13 @@ std::shared_ptr<ProcessObject> spawn_child(const ChildLaunch &launch, uint32_t &
+ 	// The child may write to the terminal too, moving the cursor where this process cannot follow it.
+ 	TerminalConsole::instance().mark_stale();
+ 	char self[4096];
++#ifdef __APPLE__
++	const auto self_path = raven_self_exe().string();
++	const auto length = ssize_t(std::min(self_path.size(), sizeof(self) - 1));
++	std::memcpy(self, self_path.data(), size_t(length));
++#else
+ 	const auto length = ::readlink("/proc/self/exe", self, sizeof(self) - 1);
++#endif
+ 	if (length <= 0) {
+ 		error = 5;
+ 		return nullptr;
+@@ -226,7 +256,7 @@ std::shared_ptr<ProcessObject> spawn_child(const ChildLaunch &launch, uint32_t &
+ 	};
+ 	if (!launch.environment.empty()) {
+ 		// The block travels in an anonymous file the child reads once and closes.
+-		const int file = ::memfd_create("raven-environment", MFD_CLOEXEC);
++		const int file = blob_file("raven-environment");
+ 		if (file < 0) {
+ 			error = 8;
+ 			return nullptr;
+@@ -265,7 +295,7 @@ std::shared_ptr<ProcessObject> spawn_child(const ChildLaunch &launch, uint32_t &
+ 		records.push_back(std::move(record));
+ 	}
+ 	if (!records.empty()) {
+-		const int file = ::memfd_create("raven-handles", MFD_CLOEXEC);
++		const int file = blob_file("raven-handles");
+ 		const auto bytes = serialize_inherited(records);
+ 		if (file < 0 || ::write(file, bytes.data(), bytes.size()) != ssize_t(bytes.size())) {
+ 			if (file >= 0)
+@@ -283,7 +313,7 @@ std::shared_ptr<ProcessObject> spawn_child(const ChildLaunch &launch, uint32_t &
+ 	// The runtime's messages in the child go where this runtime writes its own, apart from the program's standard error.
+ 	arguments.push_back("--diagnostics-fd=" + std::to_string(pass(2)));
+ 	// The child writes its exit code into a file both share.
+-	const int exit_file = ::memfd_create("raven-exit", MFD_CLOEXEC);
++	const int exit_file = blob_file("raven-exit");
+ 	const int exit_kept = exit_file < 0 ? -1 : ::fcntl(exit_file, F_DUPFD_CLOEXEC, 0);
+ 	if (exit_kept >= 0) {
+ 		owned.push_back(exit_file);
+@@ -375,6 +405,11 @@ std::shared_ptr<ProcessObject> spawn_child(const ChildLaunch &launch, uint32_t &
+ 	release();
+ 	}
+ 	if (status) {
++		if (std::getenv("RAVEN_TRACE_API")) {
++			size_t bytes = 0;
++			for (auto &a : arguments) bytes += a.size() + 1;
++			fprintf(stderr, "raven: posix_spawn failed %d args=%zu bytes=%zu passes=%zu\n", status, arguments.size(), bytes, passes.size());
++		}
+ 		if (gate_pair[1] >= 0)
+ 			::close(gate_pair[1]);
+ 		if (channel_pair[0] >= 0)
+diff --git a/native/nt/desktop_lock.h b/native/nt/desktop_lock.h
+index 296ac85e..e87719d7 100644
+--- a/native/nt/desktop_lock.h
++++ b/native/nt/desktop_lock.h
+@@ -32,7 +32,9 @@ public:
+ 		// Whoever waits to take it whole goes before new shared holders, or threads drawing without a pause would keep it from the turn.
+ 		pthread_rwlockattr_t attributes;
+ 		pthread_rwlockattr_init(&attributes);
++#ifndef __APPLE__
+ 		pthread_rwlockattr_setkind_np(&attributes, PTHREAD_RWLOCK_PREFER_WRITER_NONRECURSIVE_NP);
++#endif
+ 		pthread_rwlock_init(&lock, &attributes);
+ 		pthread_rwlockattr_destroy(&attributes);
+ 	}
+diff --git a/native/nt/event.cpp b/native/nt/event.cpp
+index 784c6efe..e656e91a 100644
+--- a/native/nt/event.cpp
++++ b/native/nt/event.cpp
+@@ -41,7 +41,7 @@ EventObject::EventObject(int descriptor) : type(0), local_signaled(false), descr
+ {
+ 	try {
+ 		struct stat information{};
+-		if (descriptor < 0 || ::fstat(descriptor, &information) || information.st_size != sizeof(Shared))
++		if (descriptor < 0 || ::fstat(descriptor, &information) || off_t(information.st_size) < off_t(sizeof(Shared)))
+ 			throw std::runtime_error("invalid event storage");
+ 		void *mapped = ::mmap(nullptr, sizeof(Shared), PROT_READ | PROT_WRITE, MAP_SHARED, descriptor, 0);
+ 		if (mapped == MAP_FAILED)
+diff --git a/native/nt/font_service.cpp b/native/nt/font_service.cpp
+index 0b79ee8b..4b118e1a 100644
+--- a/native/nt/font_service.cpp
++++ b/native/nt/font_service.cpp
+@@ -115,12 +115,12 @@ std::vector<uint8_t> scan_fonts()
+ 	std::error_code error;
+ 	std::vector<std::filesystem::path> roots;
+ 	try {
+-		const auto installed = NativePrefix::from_environment().root() / "drive_c" / "windows" / "Fonts";
++		const auto installed = NativePrefix::from_environment().windows_directory() / "Fonts";
+ 		if (std::filesystem::is_directory(installed, error))
+ 			roots.push_back(installed);
+ 	} catch (const std::exception &) {}
+ 	// The fonts Raven bundles, such as the Raven Sans dialog faces, then the host's.
+-	if (const auto bundled = std::filesystem::read_symlink("/proc/self/exe", error).parent_path() / "fonts"; std::filesystem::is_directory(bundled, error))
++	if (const auto bundled = raven_self_exe(error).parent_path() / "fonts"; std::filesystem::is_directory(bundled, error))
+ 		roots.push_back(bundled);
+ #ifdef RAVEN_FONT_DIRECTORY
+ 	else if (std::filesystem::is_directory(RAVEN_FONT_DIRECTORY, error))
+diff --git a/native/nt/interfaces.cpp b/native/nt/interfaces.cpp
+index 0d0c557c..108f79a3 100644
+--- a/native/nt/interfaces.cpp
++++ b/native/nt/interfaces.cpp
+@@ -34,10 +34,12 @@ std::vector<HostInterface> host_interfaces()
+ 			std::strncpy(request.ifr_name, entry->ifa_name, IFNAMSIZ - 1);
+ 			if (::ioctl(probe, SIOCGIFMTU, &request) == 0)
+ 				interface.mtu = uint32_t(request.ifr_mtu);
++			#ifndef __APPLE__
+ 			if (interface.type != if_type_loopback && ::ioctl(probe, SIOCGIFHWADDR, &request) == 0) {
+ 				std::memcpy(interface.hardware, request.ifr_hwaddr.sa_data, 6);
+ 				interface.hardware_length = 6;
+ 			}
++#endif
+ 			::close(probe);
+ 		}
+ 		interfaces.push_back(std::move(interface));
+diff --git a/native/nt/mutex.cpp b/native/nt/mutex.cpp
+index 4a46152e..fa277866 100644
+--- a/native/nt/mutex.cpp
++++ b/native/nt/mutex.cpp
+@@ -36,7 +36,7 @@ MutexObject::MutexObject(int descriptor) : descriptor(descriptor)
+ {
+ 	try {
+ 		struct stat information{};
+-		if (descriptor < 0 || ::fstat(descriptor, &information) || information.st_size != sizeof(MutexState))
++		if (descriptor < 0 || ::fstat(descriptor, &information) || off_t(information.st_size) < off_t(sizeof(MutexState)))
+ 			throw std::runtime_error("invalid mutex storage");
+ 		void *mapped = ::mmap(nullptr, sizeof(MutexState), PROT_READ | PROT_WRITE, MAP_SHARED, descriptor, 0);
+ 		if (mapped == MAP_FAILED)
+diff --git a/native/nt/paths.cpp b/native/nt/paths.cpp
+index c6ecc601..9605582d 100644
+--- a/native/nt/paths.cpp
++++ b/native/nt/paths.cpp
+@@ -302,7 +302,7 @@ std::optional<std::filesystem::path> NativePaths::drive_root(char16_t letter) co
+ 			return std::nullopt;
+ 		return std::filesystem::path("/");
+ 	}
+-	auto root = prefix.root() / (std::string("drive_") + char(letter));
++	auto root = letter == u'c' ? prefix.c_drive() : prefix.drive_directory(char(letter));
+ 	std::error_code ignored;
+ 	if (letter != u'c' && !std::filesystem::is_directory(root, ignored))
+ 		return std::nullopt;
+@@ -857,9 +857,23 @@ std::u16string NativePaths::user_name() const
+ std::u16string NativePaths::user_profile() const
+ {
+ 	const auto profile = u"C:\\Users\\" + user_name();
+-	for (const auto *part : {u"", u"\\AppData\\Roaming", u"\\AppData\\Local\\Temp", u"\\Documents", u"\\Desktop"})
++	for (const auto *part : {u"", u"\\AppData\\Roaming", u"\\AppData\\Local\\Temp"})
+ 		if (const auto resolved = resolve(profile + part))
+ 			std::filesystem::create_directories(resolved->host);
++	// The user's folders of the same names are the user's own folders on the host: C:\Users\<name>\Documents is ~/Documents.
++	const char *home = std::getenv("HOME");
++	for (const auto &[windows_name, host_name] : {std::pair{u"\\Documents", "Documents"}, std::pair{u"\\Desktop", "Desktop"}, std::pair{u"\\Downloads", "Downloads"},
++			std::pair{u"\\Pictures", "Pictures"}, std::pair{u"\\Music", "Music"}, std::pair{u"\\Videos", "Movies"}})
++		if (const auto resolved = resolve(profile + windows_name)) {
++			std::error_code error;
++			if (std::filesystem::symlink_status(resolved->host, error).type() != std::filesystem::file_type::not_found)
++				continue;
++			const auto target = home && *home ? std::filesystem::path(home) / host_name : std::filesystem::path();
++			if (!target.empty() && std::filesystem::is_directory(target, error))
++				std::filesystem::create_directory_symlink(target, resolved->host, error);
++			else
++				std::filesystem::create_directories(resolved->host, error);
++		}
+ 	return profile;
+ }
+ 
+diff --git a/native/nt/prefix.cpp b/native/nt/prefix.cpp
+index 8d550297..8aeaa9d8 100644
+--- a/native/nt/prefix.cpp
++++ b/native/nt/prefix.cpp
+@@ -12,22 +12,67 @@
+ 
+ namespace raven {
+ 
++std::filesystem::path NativePrefix::c_drive() const
++{
++	if (const char *chosen = std::getenv("RAVEN_C_DRIVE"); chosen && *chosen)
++		return chosen;
++	// ClokeOS ships /NT, the Windows tree of the system that every user shares (Users/<name> is each user's own folder).
++	std::error_code error;
++	if (std::filesystem::is_directory("/NT", error))
++		return "/NT";
++	return directory / "NT";
++}
++
++std::filesystem::path NativePrefix::drive_directory(char letter) const
++{
++	return directory / "Volumes" / std::string(1, char(std::toupper(static_cast<unsigned char>(letter))));
++}
++
+ NativePrefix::NativePrefix(std::filesystem::path root) : directory(std::move(root))
+ {
+ 	if (directory.empty())
+ 		throw std::runtime_error("native prefix requires a directory");
++	// A prefix made before the folders were named like NT: drive_c becomes NT, windows becomes Windows, drive_<x> becomes Volumes/<X>.
++	{
++		std::error_code error;
++		const auto old_c = directory / "drive_c";
++		if (std::filesystem::is_directory(old_c, error) && !std::filesystem::exists(c_drive(), error)) {
++			std::filesystem::create_directories(c_drive().parent_path(), error);
++			std::filesystem::rename(old_c, c_drive(), error);
++			if (!error && std::filesystem::is_directory(c_drive() / "windows", error) && !std::filesystem::exists(c_drive() / "Windows", error))
++				std::filesystem::rename(c_drive() / "windows", c_drive() / "Windows", error);
++		}
++		for (char letter = 'a'; letter <= 'z'; ++letter) {
++			const auto old_drive = directory / (std::string("drive_") + letter);
++			if (letter != 'c' && std::filesystem::is_directory(old_drive, error) && !std::filesystem::exists(drive_directory(letter), error)) {
++				std::filesystem::create_directories(directory / "Volumes", error);
++				std::filesystem::rename(old_drive, drive_directory(letter), error);
++			}
++		}
++	}
+ 	// A new prefix starts with no programs: the records and layers left beside its path by a prefix removed before belong to that one.
+-	if (std::error_code missing; !std::filesystem::exists(directory / "drive_c", missing)) {
++	if (std::error_code missing; !std::filesystem::exists(c_drive(), missing)) {
+ 		std::filesystem::remove_all(apps_directory(directory), missing);
+ 		std::filesystem::remove_all(layers_directory(directory), missing);
+ 	}
+ 	// The folders every Windows installation has, so that programs can put files in the places they expect.
+-	for (const char *folder : {"windows", "windows/system32", "windows/syswow64", "Program Files/Common Files", "Program Files (x86)/Common Files",
++	for (const char *folder : {"Windows", "Windows/system32", "Windows/syswow64", "Program Files/Common Files", "Program Files (x86)/Common Files",
+ 			"ProgramData/Microsoft/Windows/Start Menu/Programs",
+ 			"Users/Public/Desktop", "Users/Public/Documents", "Users/Public/Music", "Users/Public/Pictures", "Users/Public/Videos"})
+-		std::filesystem::create_directories(directory / "drive_c" / folder);
++	{
++		// Folders of a tree the users share are open to their group: whoever creates one makes it for everybody (Users/<name> stays the user's).
++		std::error_code error;
++		auto path = c_drive();
++		std::filesystem::create_directories(path, error);
++		const std::filesystem::path relative(folder);
++		for (const auto &part : relative) {
++			path /= part;
++			if (std::filesystem::create_directory(path, error))
++				std::filesystem::permissions(path, std::filesystem::perms::owner_all | std::filesystem::perms::group_all | std::filesystem::perms::others_read | std::filesystem::perms::others_exec, error);
++		}
++	}
+ 	// The Fonts folder holds the installed fonts, as on Windows: links to the host's font files, made once when the folder is new.
+-	const auto fonts = directory / "drive_c" / "windows" / "Fonts";
++	const auto fonts = windows_directory() / "Fonts";
+ 	std::error_code error;
+ 	if (std::filesystem::create_directory(fonts, error)) {
+ 		std::vector<std::filesystem::path> roots{"/usr/share/fonts", "/usr/local/share/fonts"};
+@@ -49,7 +94,7 @@ void NativePrefix::place_runtime_components(const std::filesystem::path &runtime
+ {
+ 	// The loader takes these libraries from beside the runtime whatever the prefix holds: the copies only answer programs that search for,
+ 	// read or hash them. A newer runtime refreshes them.
+-	const auto windows = directory / "drive_c" / "windows";
++	const auto windows = windows_directory();
+ 	for (const auto &[source, folder] : {std::pair{runtime, "system32"}, std::pair{runtime / "x86", "syswow64"}})
+ 		for (const auto name : runtime_components) {
+ 			std::error_code error;
+@@ -111,12 +156,12 @@ std::optional<std::filesystem::path> NativePrefix::resolve(std::string_view wind
+ 	for (auto &character : text)
+ 		if (character == '\\')
+ 			character = '/';
+-	std::filesystem::path base = directory / "drive_c" / "windows";
++	std::filesystem::path base = windows_directory();
+ 	if (text.size() >= 2 && text[1] == ':') {
+ 		const char drive = char(text[0] | 0x20);
+ 		if (drive < 'a' || drive > 'z')
+ 			return std::nullopt;
+-		base = directory / (std::string("drive_") + drive);
++		base = drive == 'c' ? c_drive() : drive_directory(drive);
+ 		text.erase(0, 2);
+ 	}
+ 	if (!text.empty() && text[0] == '/')
+diff --git a/native/nt/prefix.h b/native/nt/prefix.h
+index 603827eb..46479089 100644
+--- a/native/nt/prefix.h
++++ b/native/nt/prefix.h
+@@ -14,6 +14,12 @@ public:
+ 	static NativePrefix from_environment();
+ 	const std::filesystem::path &root() const { return directory; }
+ 	std::filesystem::path registry_file() const { return directory / "registry.dat"; }
++	// ClokeOS: the C: drive is the folder NT of the prefix (NT/Windows, NT/Program Files, NT/Users ...), or the folder RAVEN_C_DRIVE names.
++	// A prefix from before the rename (drive_c, windows) is renamed when the prefix is opened.
++	std::filesystem::path c_drive() const;
++	std::filesystem::path windows_directory() const { return c_drive() / "Windows"; }
++	// Other drives live in Volumes/<letter>.
++	std::filesystem::path drive_directory(char letter) const;
+ 	// Maps a Windows path to the prefix: drive letters become drive_<letter>, bare names live in the Windows directory.
+ 	std::optional<std::filesystem::path> resolve(std::string_view windows_path) const;
+ 	// Copies the libraries the runtime ships into System32 and SysWOW64, where programs that open them as files look for them.
+diff --git a/native/nt/process_info_api.cpp b/native/nt/process_info_api.cpp
+index 0de14888..99dc9f99 100644
+--- a/native/nt/process_info_api.cpp
++++ b/native/nt/process_info_api.cpp
+@@ -1,3 +1,6 @@
++#ifdef __APPLE__
++#include <sys/sysctl.h>
++#endif
+ #include "access_token.h"
+ #include "child_process.h"
+ #include "elevation.h"
+@@ -74,6 +77,9 @@ uint64_t filetime_now()
+ // CPU time a running child has used so far, in nanoseconds; 0 once the host no longer lists it.
+ static uint64_t child_cpu_nanoseconds(pid_t pid)
+ {
++#ifdef __APPLE__
++	return raven_process(pid).cpu_ns;
++#endif
+ 	std::ifstream stat("/proc/" + std::to_string(pid) + "/stat");
+ 	std::string text;
+ 	std::getline(stat, text);
+@@ -614,6 +620,19 @@ void register_process_info_api(ApiRegistry &registry, KernelContext &context)
+ 			call.store<uint16_t>(call[2], 0x8664);
+ 		call.ret(1);
+ 	});
++	// Als Gast laeuft nur x86 (WOW64); alles andere ist nicht unterstuetzt
++	registry.add("IsWow64GuestMachineSupported", 2, [](ApiCall &call) {
++		if (!call[1]) {
++			call.ret(0x80070057U);
++			return;
++		}
++		call.store<uint32_t>(call[1], uint16_t(call.u32(0)) == 0x14c ? 1 : 0);
++		call.ret(0);
++	});
++	// IsEqualGUID(a, b): whether two 16-byte identifiers match (a null pointer matches nothing).
++	registry.add("IsEqualGUID", 2, [](ApiCall &call) {
++		call.ret(call[0] && call[1] && call.read(call[0], 16) == call.read(call[1], 16) ? 1 : 0);
++	});
+ 	// The machine runs x64 programs in user and kernel mode and 32-bit x86 ones in the WOW64 container; nothing else.
+ 	registry.add("GetMachineTypeAttributes", 2, [](ApiCall &call) {
+ 		if (!call[1]) {
+@@ -1206,7 +1225,14 @@ void register_process_info_api(ApiRegistry &registry, KernelContext &context)
+ 					call.ret(0xc0000005U);
+ 					return;
+ 				}
++#ifdef __APPLE__
++				long line = 0;
++				size_t width = sizeof line;
++				if (sysctlbyname("hw.cachelinesize", &line, &width, nullptr, 0) != 0)
++					line = 64;
++#else
+ 				const long line = sysconf(_SC_LEVEL1_DCACHE_LINESIZE);
++#endif
+ 				call.store<uint32_t>(call[1], line >= 16 && line <= 256 && !(line & (line - 1)) ? uint32_t(line) : 64);
+ 				call.ret(0);
+ 			} catch (const ApiFault &) {
+diff --git a/native/nt/providers.cpp b/native/nt/providers.cpp
+index d1daa04b..ed54d1c4 100644
+--- a/native/nt/providers.cpp
++++ b/native/nt/providers.cpp
+@@ -1835,6 +1835,17 @@ std::vector<uint8_t> moved_provider(std::vector<uint8_t> bytes, uint64_t base)
+ 	return bytes;
+ }
+ 
++// MulDiv for a 32-bit program (stdcall, three words): rounds half away from zero, -1 for a zero divisor or a result beyond 32 bits.
++static const std::vector<uint8_t> &x86_muldiv_code()
++{
++	static const std::vector<uint8_t> code{
++		0x53, 0x8b, 0x44, 0x24, 0x08, 0xf7, 0x6c, 0x24, 0x0c, 0x8b, 0x4c, 0x24, 0x10, 0x85, 0xc9, 0x74, 0x3e, 0x89, 0xd3, 0x31, 0xcb, 0x85, 0xd2, 0x79,
++		0x07, 0xf7, 0xd8, 0x83, 0xd2, 0x00, 0xf7, 0xda, 0x85, 0xc9, 0x79, 0x02, 0xf7, 0xd9, 0x56, 0x89, 0xce, 0xd1, 0xee, 0x01, 0xf0, 0x83, 0xd2, 0x00,
++		0x39, 0xca, 0x73, 0x1a, 0xf7, 0xf1, 0x85, 0xdb, 0x78, 0x06, 0x85, 0xc0, 0x78, 0x10, 0xeb, 0x09, 0x3d, 0x00, 0x00, 0x00, 0x80, 0x77, 0x07, 0xf7,
++		0xd8, 0x5e, 0x5b, 0xc2, 0x0c, 0x00, 0x5e, 0xb8, 0xff, 0xff, 0xff, 0xff, 0x5b, 0xc2, 0x0c, 0x00};
++	return code;
++}
++
+ std::vector<uint8_t> runtime_provider(std::string_view name, uint64_t base,
+ 	std::span<const std::string_view> exports, bool x86, std::span<const std::string_view> data_exports,
+ 	std::span<const std::pair<std::string_view, uint16_t>> ordinal_exports, bool fast_paths)
+@@ -1946,7 +1957,14 @@ std::vector<uint8_t> runtime_provider(std::string_view name, uint64_t base,
+ 	const size_t queued_start = blocks_start + block_size;
+ 	const size_t queued_end = queued_start + queued_count * queued_prelude_size;
+ 	const size_t services_start = service_count ? (queued_end + 63) & ~size_t(63) : queued_end;
+-	const size_t end = services_start + service_count * service_room;
++	// A 32-bit program multiplies and divides through MulDiv in its pixel loops; a trap for each call costs a round trip to the
++	// runtime, so the 32-bit provider answers it in the guest (see x86_muldiv_code).
++	const auto x86_inline = [&](std::string_view symbol) { return x86 && symbol == "MulDiv" && (name == "kernel32.dll" || name == "kernelbase.dll"); };
++	const size_t inline_start = services_start + service_count * service_room;
++	size_t inline_count = 0;
++	for (const auto symbol : exports)
++		inline_count += x86_inline(symbol);
++	const size_t end = inline_start + inline_count * 96;
+ 	std::vector<uint8_t> bytes((end + 511) & ~size_t(511));
+ 	const auto rva = [](size_t offset) { return 0x1000 + offset - 0x200; };
+ 	const auto put = [&](size_t offset, uint64_t value, size_t width = 4) {
+@@ -1999,7 +2017,7 @@ std::vector<uint8_t> runtime_provider(std::string_view name, uint64_t base,
+ 	text(module_name, name);
+ 	size_t cursor = module_name + name.size() + 1;
+ 	size_t fast_next = 0, served_next = 0, clock_next = 0, commit_next = 0, strings_next = strings_start, blocks_next = blocks_start;
+-	size_t queued_next = queued_start, services_next = services_start;
++	size_t queued_next = queued_start, services_next = services_start, inline_next = 0;
+ 	for (size_t index = 0; index < exports.size(); ++index) {
+ 		size_t code = 0x200 + index * 16;
+ 		const uint32_t service = x86 ? 0 : nt_service_number(name, exports[index]);
+@@ -2015,7 +2033,13 @@ std::vector<uint8_t> runtime_provider(std::string_view name, uint64_t base,
+ 			code = services_next;
+ 			services_next += service_room;
+ 			std::copy(raven_nt_syscall, raven_nt_syscall_end, bytes.begin() + ptrdiff_t(code));
++#ifdef __APPLE__
++			// XNU meldet EXC_SYSCALL nur für eine Mach-Trap-Nummer, die es nicht kennt; eine reine Nummer liefe als BSD-Systemaufruf.
++			// TODO Darwin: der Weg über die Service-Seite (Flag gesetzt, jmp rax) trägt dieselbe Nummer und muss auf Darwin aus bleiben
++			put(code + size_t(raven_nt_syscall_service - raven_nt_syscall) - 4, service | 0x1000000);
++#else
+ 			put(code + size_t(raven_nt_syscall_service - raven_nt_syscall) - 4, service);
++#endif
+ 			put(code + size_t(raven_nt_syscall_flag - raven_nt_syscall) - 4, service_page);
+ 			if (calls) {
+ 				const size_t stub = code + service_stub;
+@@ -2095,6 +2119,11 @@ std::vector<uint8_t> runtime_provider(std::string_view name, uint64_t base,
+ 			const auto prelude = queued_prelude(int32_t(served) - int32_t(code), *call);
+ 			std::copy(prelude.begin(), prelude.end(), bytes.begin() + ptrdiff_t(code));
+ 		}
++		if (x86_inline(exports[index])) {
++			code = inline_start + inline_next++ * 96;
++			const auto &body = x86_muldiv_code();
++			std::copy(body.begin(), body.end(), bytes.begin() + ptrdiff_t(code));
++		}
+ 		const auto data = std::find(data_exports.begin(), data_exports.end(), exports[index]);
+ 		const size_t entry = numbered ? slot_of[index] - 1 : index;
+ 		put(functions + entry * 4, data == data_exports.end() ? rva(code) : rva(data_start + size_t(data - data_exports.begin()) * 16));
+diff --git a/native/nt/service_api.cpp b/native/nt/service_api.cpp
+index beeb7c2d..410b715c 100644
+--- a/native/nt/service_api.cpp
++++ b/native/nt/service_api.cpp
+@@ -63,6 +63,12 @@ bool alive(uint32_t pid)
+ {
+ 	if (!pid)
+ 		return false;
++#ifdef __APPLE__
++	{
++		const auto process = raven_process(pid_t(pid));
++		return process.exists && !process.zombie;
++	}
++#endif
+ 	std::ifstream stat("/proc/" + std::to_string(pid) + "/stat");
+ 	std::string line;
+ 	if (!std::getline(stat, line))
+diff --git a/native/nt/shared_file.h b/native/nt/shared_file.h
+index 5e35c635..1a86c88f 100644
+--- a/native/nt/shared_file.h
++++ b/native/nt/shared_file.h
+@@ -13,13 +13,19 @@
+ #include <fcntl.h>
+ #include <filesystem>
+ #include <functional>
++#ifdef __APPLE__
++#include "platform/futex_darwin.h"
++#else
+ #include <linux/futex.h>
++#endif
+ #include <memory>
+ #include <mutex>
+ #include <string>
+ #include <sys/file.h>
+ #include <sys/mman.h>
++#ifndef __APPLE__
+ #include <sys/syscall.h>
++#endif
+ #include <thread>
+ #include <unistd.h>
+ 
+@@ -61,6 +67,21 @@ inline std::atomic<uint32_t> *shared_changes()
+ 	return word;
+ }
+ 
++#ifdef __APPLE__
++// ClokeOS: XNU hat kein futex_waitv; wake_word geht über __ulock_wake (futex_darwin.h), und NativeThreads::can_wait_words()
++// sagt nein, so dass wait_words nie gerufen wird (die Aufrufer fragen vorher)
++inline void wake_word(std::atomic<uint32_t> *word)
++{
++	if (word)
++		RAVEN_FUTEX_WAKE_ALL(word);
++}
++
++inline bool wait_words(const std::vector<std::atomic<uint32_t> *> &, const std::vector<uint32_t> &, std::atomic<uint32_t> &, uint32_t,
++	const timespec *)
++{
++	return false;
++}
++#else
+ // Wakes the processes that sleep on a shared object's word (KernelObject::wait_word).
+ inline void wake_word(std::atomic<uint32_t> *word)
+ {
+@@ -81,12 +102,15 @@ inline bool wait_words(const std::vector<std::atomic<uint32_t> *> &words, const
+ 	const long result = ::syscall(SYS_futex_waitv, entries, count, 0, until, CLOCK_MONOTONIC);
+ 	return result >= 0 || errno != ENOSYS;
+ }
++#define RAVEN_FUTEX_WAKE_ALL(word) ::syscall(SYS_futex, word, FUTEX_WAKE, INT32_MAX, nullptr, nullptr, 0)
++#define RAVEN_FUTEX_WAIT(word, seen) ::syscall(SYS_futex, word, FUTEX_WAIT, seen, nullptr, nullptr, 0)
++#endif
+ 
+ inline void announce_shared_change()
+ {
+ 	if (auto *word = shared_changes()) {
+ 		word->fetch_add(1);
+-		::syscall(SYS_futex, word, FUTEX_WAKE, INT32_MAX, nullptr, nullptr, 0);
++		RAVEN_FUTEX_WAKE_ALL(word);
+ 	}
+ }
+ 
+@@ -104,7 +128,7 @@ inline void listen_shared_changes()
+ 		std::thread([word] {
+ 			for (;;) {
+ 				const uint32_t seen = word->load();
+-				::syscall(SYS_futex, word, FUTEX_WAIT, seen, nullptr, nullptr, 0);
++				RAVEN_FUTEX_WAIT(word, seen);
+ 				if (const int descriptor = shared_change_listener.load(); descriptor >= 0) {
+ 					const uint64_t one = 1;
+ 					[[maybe_unused]] const auto written = ::write(descriptor, &one, sizeof one);
+diff --git a/native/nt/threads.cpp b/native/nt/threads.cpp
+index 649d1a7d..9767b824 100644
+--- a/native/nt/threads.cpp
++++ b/native/nt/threads.cpp
+@@ -1471,8 +1471,12 @@ uint32_t NativeThreads::sleep_on_words(GuestThread &me, const std::vector<std::s
+ // Whether the kernel can sleep on several words at once (futex_waitv, Linux 5.16): an empty list is refused as invalid where it can.
+ bool NativeThreads::can_wait_words()
+ {
++#ifdef __APPLE__
++	return false;   // ClokeOS: XNU hat kein futex_waitv
++#else
+ 	static const bool supported = ::syscall(SYS_futex_waitv, nullptr, 0, 0, nullptr, CLOCK_MONOTONIC) < 0 && errno != ENOSYS;
+ 	return supported;
++#endif
+ }
+ 
+ std::optional<uint32_t> NativeThreads::wait_shared_beside(const std::vector<std::shared_ptr<KernelObject>> &held,
+diff --git a/native/nt/threads.h b/native/nt/threads.h
+index d7b5f665..0e3b65e9 100644
+--- a/native/nt/threads.h
++++ b/native/nt/threads.h
+@@ -14,10 +14,16 @@
+ #include <memory>
+ #include <mutex>
+ #include <optional>
++#ifdef __APPLE__
++#include "platform/context_darwin.h"
++#else
+ #include <ucontext.h>
++#endif
+ #include <poll.h>
+ #include <pthread.h>
+ #include <thread>
++#include <stdexcept>
++#include <string>
+ #include <vector>
+ 
+ namespace raven {
+@@ -31,7 +37,11 @@ struct GuestThread {
+ 	uint64_t teb = 0, stack_low = 0, stack_high = 0;
+ 	State state = State::ready;
+ 	NativeThreadState snapshot;
++#ifdef __APPLE__
++	RavenContext context{};
++#else
+ 	ucontext_t context{};
++#endif
+ 	std::unique_ptr<char[]> host_stack;
+ 	// Wait condition: pure check, evaluated by the scheduler; the thread resumes when it holds or the wake time passes.
+ 	std::function<bool()> ready;
+@@ -165,6 +175,7 @@ struct ThreadExit {
+ 	bool detach = false;
+ };
+ 
++
+ // Cooperative scheduler over one traced process: guest threads switch only inside API calls.
+ // RAVEN_TRACE_TIMEOUTS: the shortest time-out, in milliseconds, of the waits the runtime names when they end (a second when it holds no
+ // number), and the event sets beside them; nothing without it.
+diff --git a/native/nt/x86_loader.cpp b/native/nt/x86_loader.cpp
+index 387ae4a1..b9efd093 100644
+--- a/native/nt/x86_loader.cpp
++++ b/native/nt/x86_loader.cpp
+@@ -55,7 +55,7 @@ std::optional<std::vector<uint8_t>> NativeX86Loader::read_library(const std::str
+ {
+ 	// The runtime's own components come from beside it, in their 32-bit builds.
+ 	if (std::find(std::begin(runtime_components), std::end(runtime_components), name) != std::end(runtime_components)) {
+-		const auto component = std::filesystem::read_symlink("/proc/self/exe").parent_path() / "x86" / name;
++		const auto component = raven_self_exe().parent_path() / "x86" / name;
+ 		if (std::filesystem::exists(component)) {
+ 			identity = name;
+ 			return read_all(component);
+@@ -63,7 +63,7 @@ std::optional<std::vector<uint8_t>> NativeX86Loader::read_library(const std::str
+ 	}
+ 	// The C runtime comes from the runtime's own directory, in its 32-bit build.
+ 	if (name == "ucrtbase.dll") {
+-		const auto component = std::filesystem::read_symlink("/proc/self/exe").parent_path() / "ucrtbase32.dll";
++		const auto component = raven_self_exe().parent_path() / "ucrtbase32.dll";
+ 		if (!std::filesystem::exists(component))
+ 			return std::nullopt;
+ 		identity = name;
+@@ -85,7 +85,7 @@ std::optional<std::vector<uint8_t>> NativeX86Loader::read_library(const std::str
+ 		// The common controls, DirectSound and DirectInput resolve to the runtime's components when the program does not ship its own,
+ 		// however late it loads them.
+ 		if (std::find(std::begin(fallback_components), std::end(fallback_components), name) != std::end(fallback_components)) {
+-			const auto component = std::filesystem::read_symlink("/proc/self/exe").parent_path() / "x86" / name;
++			const auto component = raven_self_exe().parent_path() / "x86" / name;
+ 			if (std::filesystem::exists(component)) {
+ 				identity = name;
+ 				file = component;
+diff --git a/native/nt/x86_process.cpp b/native/nt/x86_process.cpp
+index eb206b64..f8efa31a 100644
+--- a/native/nt/x86_process.cpp
++++ b/native/nt/x86_process.cpp
+@@ -794,6 +794,8 @@ NativeResult run_native_process_x86(ModuleSet &modules, PEModule &entry,
+ 		images.push_back(&module->loaded);
+ 	const auto deadline = std::chrono::steady_clock::now() + timeout;
+ 	NativeProcess process(images, bootstrap, timeout, NativeMode::x86, entry.image.stack_reserve);
++	// MulDiv runs in the guest (the provider holds its code at the export), so no breakpoint stands at its address.
++	std::erase_if(traps, [](const auto &trap) { return trap.second.first == "MulDiv"; });
+ 	for (const auto &[address, api] : traps)
+ 		process.add_api_trap(address, api.second);
+ 	// Stubs of exports forwarded to a component keep their breakpoint; trapping them lets callers that read the export table directly
+diff --git a/native/pe/loaded_image.cpp b/native/pe/loaded_image.cpp
+index ca1dc762..dc9dd36e 100644
+--- a/native/pe/loaded_image.cpp
++++ b/native/pe/loaded_image.cpp
+@@ -1,4 +1,7 @@
+ #include "loaded_image.h"
++#ifdef __APPLE__
++#include "platform/mach_guest.h"
++#endif
+ 
+ #include <algorithm>
+ #include <cerrno>
+@@ -33,6 +36,13 @@ LoadedImage::LoadedImage(const PEImage &image, uint64_t base, bool relocated)
+ 			throw std::system_error(errno, std::generic_category(), "size PE backing file");
+ 		// The contents go in through the descriptor: copying them through the mapping took a page fault for every page of a library
+ 		// of hundreds of megabytes, in every process that loads it.
++#ifdef __APPLE__
++		// POSIX shared memory objects take no pwrite: the contents go through the mapping
++		void *mapping = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
++		if (mapping == MAP_FAILED)
++			throw std::system_error(errno, std::generic_category(), "map PE backing file");
++		const auto put = [&](std::span<const uint8_t> source, uint64_t offset) { std::memcpy(static_cast<uint8_t *>(mapping) + offset, source.data(), source.size()); };
++#else
+ 		const auto put = [&](std::span<const uint8_t> source, uint64_t offset) {
+ 			for (size_t done = 0; done < source.size();) {
+ 				const auto written = pwrite(fd, source.data() + done, source.size() - done, static_cast<off_t>(offset + done));
+@@ -43,14 +53,20 @@ LoadedImage::LoadedImage(const PEImage &image, uint64_t base, bool relocated)
+ 				done += size_t(written);
+ 			}
+ 		};
++#endif
+ 		put(image.file_span(0, image.headers_size), 0);
+ 		for (const auto &section : image.sections)
+ 			if (section.file_size)
+ 				put(image.file_span(section.address, section.file_size), section.address);
++#ifndef __APPLE__
+ 		void *mapping = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+ 		if (mapping == MAP_FAILED)
+ 			throw std::system_error(errno, std::generic_category(), "map PE backing file");
++#endif
+ 		storage = static_cast<uint8_t *>(mapping);
++#ifdef __APPLE__
++		raven_register_image(fd, storage, size);
++#endif
+ 		for (size_t page = 0; page * page_size < image.headers_size; ++page)
+ 			protections[page] = PROT_READ;
+ 		for (const auto &section : image.sections) {
+@@ -192,6 +208,10 @@ LoadedImage &LoadedImage::operator=(LoadedImage &&other) noexcept
+ 
+ void LoadedImage::release()
+ {
++#ifdef __APPLE__
++	if (fd >= 0 && storage)
++		raven_unregister_image(fd);
++#endif
+ 	if (storage)
+ 		munmap(storage, size);
+ 	if (fd >= 0)
+@@ -242,9 +262,16 @@ void LoadedImage::detach()
+ 			const off_t hole = std::min<off_t>(lseek(fd, data, SEEK_HOLE), off_t(size));
+ 			// The kernel copies file to file without the pages being faulted into this process; a kernel that cannot copies through it.
+ 			for (off_t done = data; done < hole;) {
++#ifdef __APPLE__
++				// Darwin hat kein copy_file_range: der Inhalt geht durch diesen Prozess
++				ssize_t written = -1;
++				errno = 0;
++				if (true)
++#else
+ 				loff_t from = done, to = done;
+ 				auto written = copy_file_range(fd, &from, copy, &to, size_t(hole - done), 0);
+ 				if (written <= 0 && errno != EINTR)
++#endif
+ 					written = pwrite(copy, storage + done, size_t(hole - done), done);
+ 				if (written < 0 && errno == EINTR)
+ 					continue;
+diff --git a/native/platform/context_darwin.cpp b/native/platform/context_darwin.cpp
+new file mode 100644
+index 00000000..ef22819f
+--- /dev/null
++++ b/native/platform/context_darwin.cpp
+@@ -0,0 +1,18 @@
++// ClokeOS: see context_darwin.h
++#ifdef __APPLE__
++__asm__(
++	".text\n"
++	".globl _raven_context_switch\n"
++	"_raven_context_switch:\n"
++	"\tpushq %rbp\n\tpushq %rbx\n\tpushq %r12\n\tpushq %r13\n\tpushq %r14\n\tpushq %r15\n"
++	"\tmovq %rsp, (%rdi)\n"
++	"\tmovq (%rsi), %rsp\n"
++	"\tpopq %r15\n\tpopq %r14\n\tpopq %r13\n\tpopq %r12\n\tpopq %rbx\n\tpopq %rbp\n"
++	"\tretq\n"
++	".globl _raven_context_start\n"
++	"_raven_context_start:\n"
++	"\tmovq %r13, %rdi\n"
++	"\tmovq %r14, %rsi\n"
++	"\tcallq *%r12\n"
++	"\tud2\n");
++#endif
+diff --git a/native/platform/context_darwin.h b/native/platform/context_darwin.h
+new file mode 100644
+index 00000000..3c411730
+--- /dev/null
++++ b/native/platform/context_darwin.h
+@@ -0,0 +1,49 @@
++// ClokeOS: PureDarwin's libSystem has no getcontext/makecontext/swapcontext; the guest threads' coroutines use this small x86-64 version
++#pragma once
++#ifdef __APPLE__
++#include <cstddef>
++#include <cstdarg>
++#include <cstdint>
++#include <cstring>
++
++struct RavenContext {
++	void *stack_pointer = nullptr;
++	struct { void *ss_sp = nullptr; size_t ss_size = 0; } uc_stack;
++	RavenContext *uc_link = nullptr;
++};
++
++extern "C" void raven_context_switch(RavenContext *from, RavenContext *to);
++extern "C" void raven_context_start();
++
++static inline int getcontext(RavenContext *context)
++{
++	context->stack_pointer = nullptr;
++	return 0;
++}
++
++static inline void makecontext(RavenContext *context, void (*function)(), int count, ...)
++{
++	va_list arguments;
++	va_start(arguments, count);
++	uint64_t first = count > 0 ? uint64_t(va_arg(arguments, unsigned)) : 0, second = count > 1 ? uint64_t(va_arg(arguments, unsigned)) : 0;
++	va_end(arguments);
++	auto top = reinterpret_cast<uintptr_t>(context->uc_stack.ss_sp) + context->uc_stack.ss_size;
++	top &= ~uintptr_t(15);
++	auto *frame = reinterpret_cast<uint64_t *>(top - 9 * 8);
++	frame[0] = 0;                                        // r15
++	frame[1] = second;                                   // r14: second argument
++	frame[2] = first;                                    // r13: first argument
++	frame[3] = reinterpret_cast<uint64_t>(function);     // r12: function
++	frame[4] = 0;                                        // rbx
++	frame[5] = 0;                                        // rbp
++	frame[6] = reinterpret_cast<uint64_t>(&raven_context_start);
++	frame[7] = frame[8] = 0;
++	context->stack_pointer = frame;
++}
++
++static inline int swapcontext(RavenContext *from, RavenContext *to)
++{
++	raven_context_switch(from, to);
++	return 0;
++}
++#endif
+diff --git a/native/platform/cxx_compat.cpp b/native/platform/cxx_compat.cpp
+new file mode 100644
+index 00000000..79b5b260
+--- /dev/null
++++ b/native/platform/cxx_compat.cpp
+@@ -0,0 +1,14 @@
++// ClokeOS: PureDarwin's libc++ (20.5) stubs std::uncaught_exceptions with an abort, and iostream sentries call it.
++#ifdef __APPLE__
++#include <exception>
++
++extern "C" void *__cxa_get_globals() noexcept;
++
++namespace std {
++int uncaught_exceptions() noexcept
++{
++	struct Globals { void *caught; unsigned int uncaught; };
++	return int(static_cast<Globals *>(__cxa_get_globals())->uncaught);
++}
++}
++#endif
+diff --git a/native/platform/darwin_compat.h b/native/platform/darwin_compat.h
+new file mode 100644
+index 00000000..68bfd4df
+--- /dev/null
++++ b/native/platform/darwin_compat.h
+@@ -0,0 +1,273 @@
++// ClokeOS: the Linux interfaces Raven uses that XNU does not have. Included into every source file on Darwin
++// (CMake adds -include). Keep this file free of logic that belongs in the Mach backend (cpu/native_cpu_mach.cpp).
++#pragma once
++#ifdef __APPLE__
++#ifndef __APPLE_USE_RFC_3542
++#define __APPLE_USE_RFC_3542 1
++#endif
++#ifndef _XOPEN_SOURCE
++#define _XOPEN_SOURCE 700
++#endif
++#ifndef _DARWIN_C_SOURCE
++#define _DARWIN_C_SOURCE
++#endif
++#include <errno.h>
++#include <fcntl.h>
++#include <poll.h>
++#include <sys/mman.h>
++#include <sys/random.h>
++#include <sys/socket.h>
++#include <sys/stat.h>
++#include <sys/time.h>
++#include <sys/types.h>
++#include <sys/ucred.h>
++#include <time.h>
++#include <unistd.h>
++#include <stdio.h>
++#include <string.h>
++
++// ptrace's register block: the Mach backend fills it from x86_THREAD_STATE64
++struct user_regs_struct {
++	unsigned long long r15, r14, r13, r12, rbp, rbx, r11, r10, r9, r8, rax, rcx, rdx, rsi, rdi, orig_rax, rip, cs, eflags, rsp, ss,
++		fs_base, gs_base, ds, es, fs, gs;
++};
++
++// memfd_create: an unlinked POSIX shared memory object
++#define MFD_CLOEXEC 0x0001u
++#define MFD_ALLOW_SEALING 0x0002u
++static inline int memfd_create(const char *name, unsigned flags)
++{
++	static unsigned counter;
++	char path[64];
++	snprintf(path, sizeof path, "/raven.%d.%u", int(getpid()), __atomic_add_fetch(&counter, 1, __ATOMIC_RELAXED));
++	(void)name;
++	const int fd = shm_open(path, O_RDWR | O_CREAT | O_EXCL, 0600);
++	if (fd < 0)
++		return -1;
++	shm_unlink(path);
++	if (flags & MFD_CLOEXEC)
++		fcntl(fd, F_SETFD, FD_CLOEXEC);
++	return fd;
++}
++#define F_ADD_SEALS 1033
++#define F_GET_SEALS 1034
++#define F_SEAL_SEAL 0x0001
++#define F_SEAL_SHRINK 0x0002
++#define F_SEAL_GROW 0x0004
++#define F_SEAL_WRITE 0x0008
++
++// socket and pipe flags
++#define SOCK_CLOEXEC 0x10000000
++#define SOCK_NONBLOCK 0x20000000
++#define MSG_CMSG_CLOEXEC 0
++#define POLLRDHUP 0
++#define SO_PEERCRED LOCAL_PEERCRED
++#define CLOCK_BOOTTIME CLOCK_MONOTONIC
++#define CLOCK_MONOTONIC_COARSE CLOCK_MONOTONIC
++#define CLOCK_REALTIME_COARSE CLOCK_REALTIME
++#define TCP_KEEPIDLE TCP_KEEPALIVE
++#define st_mtim st_mtimespec
++#define st_atim st_atimespec
++#define st_ctim st_ctimespec
++#define O_PATH 0
++#define O_NOATIME 0
++#define O_DIRECT 0
++
++static inline void raven_apply_flags(int fd, int flags)
++{
++	if (fd < 0)
++		return;
++	if (flags & SOCK_CLOEXEC)
++		fcntl(fd, F_SETFD, FD_CLOEXEC);
++	if (flags & SOCK_NONBLOCK)
++		fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
++}
++static inline int raven_socket(int domain, int type, int protocol)
++{
++	const int fd = socket(domain, type & ~(SOCK_CLOEXEC | SOCK_NONBLOCK), protocol);
++	raven_apply_flags(fd, type);
++	return fd;
++}
++static inline int raven_socketpair(int domain, int type, int protocol, int sv[2])
++{
++	// Darwin has no SOCK_SEQPACKET for AF_UNIX: datagram sockets keep the message boundaries
++	int base = type & ~(SOCK_CLOEXEC | SOCK_NONBLOCK);
++	if (domain == AF_UNIX && base == 5 /* Linux SOCK_SEQPACKET */)
++		base = SOCK_DGRAM;
++	const int rc = socketpair(domain, base, protocol, sv);
++	if (rc == 0) {
++		raven_apply_flags(sv[0], type);
++		raven_apply_flags(sv[1], type);
++	}
++	return rc;
++}
++static inline int accept4(int fd, struct sockaddr *address, socklen_t *length, int flags)
++{
++	const int result = accept(fd, address, length);
++	raven_apply_flags(result, flags);
++	return result;
++}
++static inline int raven_pipe2(int fds[2], int flags)
++{
++	const int rc = pipe(fds);
++	if (rc == 0) {
++		raven_apply_flags(fds[0], flags & O_NONBLOCK ? SOCK_NONBLOCK | SOCK_CLOEXEC * !!(flags & O_CLOEXEC) : SOCK_CLOEXEC * !!(flags & O_CLOEXEC));
++		raven_apply_flags(fds[1], flags & O_NONBLOCK ? SOCK_NONBLOCK | SOCK_CLOEXEC * !!(flags & O_CLOEXEC) : SOCK_CLOEXEC * !!(flags & O_CLOEXEC));
++	}
++	return rc;
++}
++#define pipe2 raven_pipe2
++
++// peer credentials of a UNIX socket: struct ucred and SO_PEERCRED
++struct ucred { pid_t pid; uid_t uid; gid_t gid; };
++#undef SO_PEERCRED
++#define SO_PEERCRED 0x5ea1
++static inline int raven_getsockopt(int fd, int level, int option, void *value, socklen_t *length)
++{
++	if (level == SOL_SOCKET && option == SO_PEERCRED) {
++		ucred *credentials = static_cast<ucred *>(value);
++		pid_t pid = 0;
++		socklen_t size = sizeof pid;
++		uid_t uid;
++		gid_t gid;
++		if (getpeereid(fd, &uid, &gid) != 0 || getsockopt(fd, 0 /* SOL_LOCAL */, 0x002 /* LOCAL_PEERPID */, &pid, &size) != 0)
++			return -1;
++		credentials->pid = pid;
++		credentials->uid = uid;
++		credentials->gid = gid;
++		*length = sizeof(ucred);
++		return 0;
++	}
++	return getsockopt(fd, level, option, value, length);
++}
++#define getsockopt raven_getsockopt
++
++// reentrant netdb lookups: Darwin has only the non-reentrant ones
++#include <netdb.h>
++#include <mutex>
++static inline std::mutex &raven_netdb_lock() { static std::mutex lock; return lock; }
++static inline int getservbyname_r(const char *name, const char *protocol, servent *result, char *, size_t, servent **found)
++{
++	std::lock_guard lock(raven_netdb_lock());
++	const servent *entry = getservbyname(name, protocol);
++	*found = entry ? (*result = *entry, result) : nullptr;
++	return 0;
++}
++static inline int getservbyport_r(int port, const char *protocol, servent *result, char *, size_t, servent **found)
++{
++	std::lock_guard lock(raven_netdb_lock());
++	const servent *entry = getservbyport(port, protocol);
++	*found = entry ? (*result = *entry, result) : nullptr;
++	return 0;
++}
++static inline int getprotobyname_r(const char *name, protoent *result, char *, size_t, protoent **found)
++{
++	std::lock_guard lock(raven_netdb_lock());
++	const protoent *entry = getprotobyname(name);
++	*found = entry ? (*result = *entry, result) : nullptr;
++	return 0;
++}
++static inline int getprotobynumber_r(int number, protoent *result, char *, size_t, protoent **found)
++{
++	std::lock_guard lock(raven_netdb_lock());
++	const protoent *entry = getprotobynumber(number);
++	*found = entry ? (*result = *entry, result) : nullptr;
++	return 0;
++}
++
++// processors
++struct cpu_set_t { unsigned long bits[16]; };
++#define CPU_ZERO(set) memset((set), 0, sizeof(cpu_set_t))
++#define CPU_SET(cpu, set) ((set)->bits[(cpu) / 64] |= 1ul << ((cpu) % 64))
++#define CPU_ISSET(cpu, set) (((set)->bits[(cpu) / 64] >> ((cpu) % 64)) & 1ul)
++static inline int CPU_COUNT(const cpu_set_t *set) { int n = 0; for (unsigned long w : set->bits) n += __builtin_popcountl(w); return n; }
++static inline int sched_getaffinity(pid_t, size_t, cpu_set_t *set)
++{
++	memset(set, 0, sizeof *set);
++	const long online = sysconf(_SC_NPROCESSORS_ONLN);
++	for (long cpu = 0; cpu < online && cpu < 1024; cpu++)
++		CPU_SET(cpu, set);
++	return 0;
++}
++static inline int sched_getcpu() { return -1; }
++
++static inline int ppoll(struct pollfd *descriptors, nfds_t count, const struct timespec *timeout, const void *)
++{
++	return poll(descriptors, count, timeout ? int(timeout->tv_sec * 1000 + (timeout->tv_nsec + 999999) / 1000000) : -1);
++}
++#ifndef SI_KERNEL
++#define SI_KERNEL 0x80
++#endif
++#ifndef TRAP_HWBKPT
++#define TRAP_HWBKPT 4
++#endif
++#define GRND_NONBLOCK 1
++#define GRND_RANDOM 2
++static inline ssize_t getrandom(void *buffer, size_t length, unsigned)
++{
++	size_t done = 0;
++	while (done < length) {
++		const size_t chunk = length - done > 256 ? 256 : length - done;
++		if (getentropy(static_cast<char *>(buffer) + done, chunk) != 0)
++			return done ? ssize_t(done) : -1;
++		done += chunk;
++	}
++	return ssize_t(length);
++}
++#include <filesystem>
++#include <mach-o/dyld.h>
++// /proc/self/exe
++static inline std::filesystem::path raven_self_exe(std::error_code &error)
++{
++	char buffer[4096];
++	uint32_t size = sizeof buffer;
++	if (_NSGetExecutablePath(buffer, &size) != 0) {
++		error = std::make_error_code(std::errc::filename_too_long);
++		return {};
++	}
++	return std::filesystem::canonical(buffer, error);
++}
++static inline std::filesystem::path raven_self_exe()
++{
++	std::error_code error;
++	const auto path = raven_self_exe(error);
++	if (error)
++		throw std::filesystem::filesystem_error("cannot find the running program", error);
++	return path;
++}
++
++// the replacements for the /proc/<pid>/stat reads: state, and the CPU time in nanoseconds
++#include <libproc.h>
++#include <sys/proc_info.h>
++#include <sys/sysctl.h>
++struct RavenProcess { bool exists = false, zombie = false; unsigned long long cpu_ns = 0; };
++static inline RavenProcess raven_process(pid_t pid)
++{
++	RavenProcess result;
++	proc_taskallinfo info{};
++	if (proc_pidinfo(pid, PROC_PIDTASKALLINFO, 0, &info, sizeof info) == int(sizeof info)) {
++		result.exists = true;
++		result.zombie = info.pbsd.pbi_status == SZOMB;
++		result.cpu_ns = info.ptinfo.pti_total_user + info.ptinfo.pti_total_system;
++	}
++	return result;
++}
++static inline std::string raven_process_path(pid_t pid)
++{
++	char path[PROC_PIDPATHINFO_MAXSIZE];
++	const int length = proc_pidpath(pid, path, sizeof path);
++	return length > 0 ? std::string(path, size_t(length)) : std::string();
++}
++// fcntl: sealing is not available; sealed objects are only a safety net, so the requests succeed
++template <class... Arguments> static inline int raven_fcntl(int descriptor, int command, Arguments... arguments)
++{
++	if (command == F_ADD_SEALS)
++		return 0;
++	if (command == F_GET_SEALS)
++		return 0xf;
++	return ::fcntl(descriptor, command, arguments...);
++}
++#define fcntl raven_fcntl
++#define socket raven_socket
++#define socketpair raven_socketpair
++#endif
+diff --git a/native/platform/futex_darwin.h b/native/platform/futex_darwin.h
+new file mode 100644
+index 00000000..63bc2be7
+--- /dev/null
++++ b/native/platform/futex_darwin.h
+@@ -0,0 +1,9 @@
++// ClokeOS: futex on a word in shared memory (every process of the prefix maps it) through the ulock calls of libsystem_kernel
++#pragma once
++#include <cstdint>
++extern "C" int __ulock_wait(uint32_t operation, void *address, uint64_t value, uint32_t timeout_us);
++extern "C" int __ulock_wake(uint32_t operation, void *address, uint64_t wake_value);
++#define RAVEN_UL_COMPARE_AND_WAIT_SHARED 3u
++#define RAVEN_ULF_WAKE_ALL 0x100u
++#define RAVEN_FUTEX_WAKE_ALL(word) __ulock_wake(RAVEN_UL_COMPARE_AND_WAIT_SHARED | RAVEN_ULF_WAKE_ALL, (word), 0)
++#define RAVEN_FUTEX_WAIT(word, seen) __ulock_wait(RAVEN_UL_COMPARE_AND_WAIT_SHARED, (word), (seen), 0)
+diff --git a/native/platform/include/sys/eventfd.h b/native/platform/include/sys/eventfd.h
+new file mode 100644
+index 00000000..41367434
+--- /dev/null
++++ b/native/platform/include/sys/eventfd.h
+@@ -0,0 +1,39 @@
++// ClokeOS: eventfd as a datagram socket connected to itself: write(8 bytes) posts an event, read returns one
++#pragma once
++#include <cstdint>
++#include <cstdio>
++#include <fcntl.h>
++#include <sys/socket.h>
++#include <sys/un.h>
++#include <unistd.h>
++#include <cstring>
++#define EFD_CLOEXEC 0x80000
++#define EFD_NONBLOCK 0x800
++#define EFD_SEMAPHORE 1
++typedef uint64_t eventfd_t;
++static inline int eventfd(unsigned initial, int flags)
++{
++	static unsigned counter;
++	const int fd = ::socket(AF_UNIX, SOCK_DGRAM, 0);
++	if (fd < 0)
++		return -1;
++	sockaddr_un address{};
++	address.sun_family = AF_UNIX;
++	std::snprintf(address.sun_path, sizeof address.sun_path, "/tmp/.raven-ev.%d.%u", int(::getpid()), __atomic_add_fetch(&counter, 1, __ATOMIC_RELAXED));
++	address.sun_len = uint8_t(sizeof address);
++	if (::bind(fd, reinterpret_cast<sockaddr *>(&address), sizeof address) != 0 ||
++		::connect(fd, reinterpret_cast<sockaddr *>(&address), sizeof address) != 0) {
++		::close(fd);
++		return -1;
++	}
++	::unlink(address.sun_path);
++	if (flags & EFD_CLOEXEC)
++		::fcntl(fd, F_SETFD, FD_CLOEXEC);
++	if (flags & EFD_NONBLOCK)
++		::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK);
++	if (initial) {
++		const uint64_t value = initial;
++		[[maybe_unused]] const auto written = ::write(fd, &value, sizeof value);
++	}
++	return fd;
++}
+diff --git a/native/platform/include/sys/inotify.h b/native/platform/include/sys/inotify.h
+new file mode 100644
+index 00000000..51347f2d
+--- /dev/null
++++ b/native/platform/include/sys/inotify.h
+@@ -0,0 +1,29 @@
++// ClokeOS: no inotify on XNU yet; change notifications report failure (FindFirstChangeNotification fails with an error)
++#pragma once
++#include <cerrno>
++#include <cstdint>
++#define IN_NONBLOCK 0x800
++#define IN_CLOEXEC 0x80000
++#define IN_ACCESS 0x1
++#define IN_MODIFY 0x2
++#define IN_ATTRIB 0x4
++#define IN_CLOSE_WRITE 0x8
++#define IN_CLOSE_NOWRITE 0x10
++#define IN_OPEN 0x20
++#define IN_MOVED_FROM 0x40
++#define IN_MOVED_TO 0x80
++#define IN_CREATE 0x100
++#define IN_DELETE 0x200
++#define IN_DELETE_SELF 0x400
++#define IN_MOVE_SELF 0x800
++#define IN_ONLYDIR 0x1000000
++#define IN_DONT_FOLLOW 0x2000000
++#define IN_EXCL_UNLINK 0x4000000
++#define IN_MASK_ADD 0x20000000
++#define IN_ISDIR 0x40000000
++#define IN_Q_OVERFLOW 0x4000
++#define IN_IGNORED 0x8000
++struct inotify_event { int wd; uint32_t mask, cookie, len; char name[]; };
++static inline int inotify_init1(int) { errno = ENOSYS; return -1; }
++static inline int inotify_add_watch(int, const char *, uint32_t) { errno = ENOSYS; return -1; }
++static inline int inotify_rm_watch(int, int) { errno = ENOSYS; return -1; }
+diff --git a/native/platform/include/sys/sysinfo.h b/native/platform/include/sys/sysinfo.h
+new file mode 100644
+index 00000000..dc34388b
+--- /dev/null
++++ b/native/platform/include/sys/sysinfo.h
+@@ -0,0 +1,27 @@
++// ClokeOS: sysinfo from sysctl
++#pragma once
++#include <cstdint>
++#include <sys/sysctl.h>
++#include <sys/time.h>
++#include <sys/types.h>
++struct sysinfo { long uptime; unsigned long loads[3], totalram, freeram, sharedram, bufferram, totalswap, freeswap; unsigned short procs;
++	unsigned long totalhigh, freehigh; unsigned mem_unit; };
++static inline int sysinfo(struct sysinfo *info)
++{
++	*info = {};
++	uint64_t memory = 0;
++	size_t length = sizeof memory;
++	sysctlbyname("hw.memsize", &memory, &length, nullptr, 0);
++	timeval boot{};
++	length = sizeof boot;
++	int name[2] = {CTL_KERN, KERN_BOOTTIME};
++	if (sysctl(name, 2, &boot, &length, nullptr, 0) == 0) {
++		timeval now{};
++		gettimeofday(&now, nullptr);
++		info->uptime = long(now.tv_sec - boot.tv_sec);
++	}
++	info->totalram = memory;
++	info->freeram = memory / 2;
++	info->mem_unit = 1;
++	return 0;
++}
+diff --git a/native/platform/mach_guest.cpp b/native/platform/mach_guest.cpp
+new file mode 100644
+index 00000000..46ced211
+--- /dev/null
++++ b/native/platform/mach_guest.cpp
+@@ -0,0 +1,834 @@
++// ClokeOS: guest-process control on XNU, see mach_guest.h
++#ifdef __APPLE__
++#include "platform/mach_guest.h"
++
++#include <atomic>
++#include <cerrno>
++#include <csignal>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <iostream>
++#include <mach/mach.h>
++#include <mach/mach_vm.h>
++#include <spawn.h>
++#include <sys/mman.h>
++#include <sys/wait.h>
++#include <stdexcept>
++#include <vector>
++
++extern char **environ;
++// Defined by darwin_compat.h as an alias of the Linux user_regs_struct
++#include "platform/darwin_compat.h"
++#undef ptrace
++
++namespace {
++
++// PureDarwin's kernel prints a line for every mach_vm_allocate on another task; mach_vm_map without an object does the same silently
++constexpr mach_vm_address_t anywhere_start = 0x100000000000ULL;
++
++kern_return_t allocate(mach_port_t task, mach_vm_address_t *address, mach_vm_size_t size, int flags)
++{
++	if ((flags & VM_FLAGS_ANYWHERE) && *address == 0)
++		*address = anywhere_start;
++	return mach_vm_map(task, address, size, 0, flags, MACH_PORT_NULL, 0, FALSE, VM_PROT_READ | VM_PROT_WRITE, VM_PROT_ALL, VM_INHERIT_NONE);
++}
++
++std::mutex children_lock;
++std::mutex images_lock;
++std::map<int, std::pair<void *, size_t>> images;
++std::map<pid_t, raven::NativeChild *> children;
++
++#pragma pack(4)
++struct ExceptionRequest {
++	mach_msg_header_t head;
++	mach_msg_body_t body;
++	mach_msg_port_descriptor_t thread, task;
++	NDR_record_t ndr;
++	exception_type_t exception;
++	mach_msg_type_number_t code_count;
++	int64_t code[2];
++	char padding[512];
++};
++struct ExceptionReply {
++	mach_msg_header_t head;
++	NDR_record_t ndr;
++	kern_return_t result;
++};
++#pragma pack()
++
++[[noreturn]] void fail(const std::string &what, kern_return_t result)
++{
++	throw std::runtime_error("native " + what + ": " + mach_error_string(result));
++}
++
++void protect(mach_port_t task, uint64_t address, uint64_t size, int protection)
++{
++	vm_prot_t rights = VM_PROT_NONE;
++	if (protection & PROT_READ) rights |= VM_PROT_READ;
++	if (protection & PROT_WRITE) rights |= VM_PROT_WRITE;
++	if (protection & PROT_EXEC) rights |= VM_PROT_EXECUTE;
++	const auto result = mach_vm_protect(task, address, size, FALSE, rights);
++	if (result != KERN_SUCCESS) {
++		if (std::getenv("RAVEN_TRACE_API")) {
++			vm_region_basic_info_data_64_t info;
++			mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
++			mach_port_t object;
++			mach_vm_address_t probe = address;
++			mach_vm_size_t probed = 0;
++			const auto found = mach_vm_region(task, &probe, &probed, VM_REGION_BASIC_INFO_64, reinterpret_cast<vm_region_info_t>(&info), &count, &object);
++			std::fprintf(stderr, "raven: mprotect %llx+%llx to %d failed; region %llx+%llx found=%d prot=%d max=%d shared=%d\n", (unsigned long long)address,
++				(unsigned long long)size, int(rights), (unsigned long long)probe, (unsigned long long)probed, int(found), int(info.protection),
++				int(info.max_protection), int(info.shared));
++		}
++		fail("mprotect", result);
++	}
++}
++
++}
++
++void raven_register_image(int descriptor, void *storage, size_t size)
++{
++	std::lock_guard lock(images_lock);
++	images[descriptor] = {storage, size};
++}
++
++void raven_unregister_image(int descriptor)
++{
++	std::lock_guard lock(images_lock);
++	images.erase(descriptor);
++}
++
++uint64_t raven_low_gap(pid_t pid, uint64_t size, uint64_t limit)
++{
++	raven::NativeChild *child = nullptr;
++	{
++		std::lock_guard lock(children_lock);
++		const auto found = children.find(pid);
++		if (found != children.end())
++			child = found->second;
++	}
++	return child ? child->low_gap(size, limit) : 0;
++}
++
++long raven_ptrace(enum __ptrace_request request, pid_t pid, void *address, void *data)
++{
++	raven::NativeChild *child = nullptr;
++	{
++		std::lock_guard lock(children_lock);
++		const auto found = children.find(pid);
++		if (found != children.end())
++			child = found->second;
++	}
++	if (!child) {
++		errno = ESRCH;
++		return -1;
++	}
++	return child->request(request, address, data);
++}
++
++ssize_t raven_process_vm_readv(pid_t pid, const struct iovec *local, unsigned long, const struct iovec *remote, unsigned long, unsigned long)
++{
++	raven::NativeChild *child = nullptr;
++	{
++		std::lock_guard lock(children_lock);
++		const auto found = children.find(pid);
++		if (found != children.end())
++			child = found->second;
++	}
++	if (!child) { errno = ESRCH; return -1; }
++	return child->read_memory(reinterpret_cast<uint64_t>(remote->iov_base), local->iov_base, local->iov_len);
++}
++
++ssize_t raven_process_vm_writev(pid_t pid, const struct iovec *local, unsigned long, const struct iovec *remote, unsigned long, unsigned long)
++{
++	raven::NativeChild *child = nullptr;
++	{
++		std::lock_guard lock(children_lock);
++		const auto found = children.find(pid);
++		if (found != children.end())
++			child = found->second;
++	}
++	if (!child) { errno = ESRCH; return -1; }
++	return child->write_memory(reinterpret_cast<uint64_t>(remote->iov_base), local->iov_base, local->iov_len);
++}
++
++namespace raven {
++
++NativeChild::NativeChild(std::span<const int>, const std::string &bootstrap, std::chrono::milliseconds timeout)
++	: deadline(std::chrono::steady_clock::now() + timeout)
++{
++	posix_spawnattr_t attributes;
++	posix_spawnattr_init(&attributes);
++	posix_spawnattr_setflags(&attributes, POSIX_SPAWN_START_SUSPENDED | POSIX_SPAWN_SETPGROUP);
++	posix_spawnattr_setpgroup(&attributes, 0);
++	char *arguments[] = {const_cast<char *>(bootstrap.c_str()), nullptr};
++	const int spawned = posix_spawn(&pid, bootstrap.c_str(), nullptr, &attributes, arguments, environ);
++	posix_spawnattr_destroy(&attributes);
++	if (spawned != 0) {
++		pid = -1;
++		throw std::runtime_error("cannot start native guest: " + std::string(std::strerror(spawned)));
++	}
++	mach_port_t guest_task = MACH_PORT_NULL;
++	kern_return_t result = task_for_pid(mach_task_self(), pid, &guest_task);
++	if (result != KERN_SUCCESS) {
++		kill(pid, SIGKILL);
++		waitpid(pid, nullptr, 0);
++		pid = -1;
++		fail("task_for_pid (run as root)", result);
++	}
++	task = guest_task;
++	mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &exception_port);
++	mach_port_insert_right(mach_task_self(), exception_port, exception_port, MACH_MSG_TYPE_MAKE_SEND);
++	result = task_set_exception_ports(task, EXC_MASK_BREAKPOINT | EXC_MASK_BAD_ACCESS | EXC_MASK_BAD_INSTRUCTION | EXC_MASK_ARITHMETIC |
++		EXC_MASK_SOFTWARE | EXC_MASK_EMULATION | EXC_MASK_SYSCALL | EXC_MASK_MACH_SYSCALL, exception_port, EXCEPTION_DEFAULT | MACH_EXCEPTION_CODES, x86_THREAD_STATE64);
++	if (result != KERN_SUCCESS) {
++		stop();
++		fail("task_set_exception_ports", result);
++	}
++	{
++		std::lock_guard lock(children_lock);
++		children[pid] = this;
++	}
++	listener = std::thread([this] { listen(); });
++	try {
++		task_resume(task);
++		const int status = wait();
++		if (!WIFSTOPPED(status) || WSTOPSIG(status) != SIGTRAP)
++			throw std::runtime_error("native bootstrap did not reach setup trap");
++		user_regs_struct registers{};
++		request(PTRACE_GETREGS, nullptr, &registers);
++		gate = registers.rip - 1;
++		uint32_t code = 0;
++		if (read_memory(gate, &code, sizeof code) != ssize_t(sizeof code) || code != 0xcc050fcc)
++			throw std::runtime_error("native bootstrap syscall gate is invalid");
++	} catch (...) {
++		stop();
++		throw;
++	}
++}
++
++NativeChild::~NativeChild()
++{
++	stop();
++}
++
++void NativeChild::set_timeout(std::chrono::milliseconds timeout)
++{
++	if (timeout.count() <= 0)
++		throw std::runtime_error("native execution requires a positive timeout");
++	deadline = std::chrono::steady_clock::now() + timeout;
++}
++
++void NativeChild::enable_parallel()
++{
++	throw std::runtime_error("parallel native execution is not supported on ClokeOS");
++}
++
++pid_t NativeChild::clone_task(uint64_t)
++{
++	throw std::runtime_error("parallel native execution is not supported on ClokeOS");
++}
++
++void NativeChild::stop()
++{
++	closing = true;
++	if (pid != -1) {
++		{
++			std::lock_guard lock(children_lock);
++			children.erase(pid);
++		}
++		kill(pid, SIGKILL);
++	}
++	if (listener.joinable())
++		listener.join();
++	if (pid != -1) {
++		int status = 0;
++		while (waitpid(pid, &status, 0) == -1 && errno == EINTR) {}
++		pid = -1;
++	}
++	if (thread != MACH_PORT_NULL) {
++		mach_port_deallocate(mach_task_self(), thread);
++		thread = MACH_PORT_NULL;
++	}
++	if (exception_port != MACH_PORT_NULL) {
++		mach_port_destroy(mach_task_self(), exception_port);
++		exception_port = MACH_PORT_NULL;
++	}
++	if (task != MACH_PORT_NULL) {
++		mach_port_deallocate(mach_task_self(), task);
++		task = MACH_PORT_NULL;
++	}
++	pending = false;
++}
++
++void NativeChild::listen()
++{
++	ExceptionRequest message;
++	while (!closing) {
++		const kern_return_t result = mach_msg(&message.head, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof message, exception_port, 20, MACH_PORT_NULL);
++		if (result == KERN_SUCCESS) {
++			Event event{Event::stopped, 0, message.thread.name, SIGSEGV, 0, 0, {}};
++			if (message.task.name != MACH_PORT_NULL)
++				mach_port_deallocate(mach_task_self(), message.task.name);
++			const int64_t code0 = message.code_count > 0 ? message.code[0] : 0;
++			const int64_t code1 = message.code_count > 1 ? message.code[1] : 0;
++			switch (message.exception) {
++			case EXC_BREAKPOINT:
++				event.signal = SIGTRAP;
++				event.code = code0 == 1 ? 2 /* TRAP_TRACE */ : 1 /* TRAP_BRKPT */;
++				break;
++			case EXC_BAD_ACCESS:
++				event.signal = SIGSEGV;
++				event.code = code0 == KERN_INVALID_ADDRESS ? 1 : code0 == KERN_PROTECTION_FAILURE ? 2 : 0x80;
++				event.address = code0 == KERN_INVALID_ADDRESS || code0 == KERN_PROTECTION_FAILURE ? uint64_t(code1) : 0;
++				if (std::getenv("RAVEN_TRACE_API")) {
++					vm_region_basic_info_data_64_t info{};
++					mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
++					mach_port_t object;
++					mach_vm_address_t probe = uint64_t(code1);
++					mach_vm_size_t probed = 0;
++					const auto found = mach_vm_region(task, &probe, &probed, VM_REGION_BASIC_INFO_64, reinterpret_cast<vm_region_info_t>(&info), &count, &object);
++					x86_thread_state64_t seg{};
++					mach_msg_type_number_t seg_count = x86_THREAD_STATE64_COUNT;
++					thread_get_state(message.thread.name, x86_THREAD_STATE64, reinterpret_cast<thread_state_t>(&seg), &seg_count);
++					uint8_t stubdata[16] = {};
++					if (compat_ready)
++						read_memory(stub + 0x40, stubdata, sizeof stubdata);
++					std::fprintf(stderr, "raven: segments cs=%llx fs=%llx gs=%llx rip=%llx rsp=%llx; ldt code=%x data=%x fs=%x; stub data: %02x%02x %02x%02x far %02x%02x%02x%02x %02x%02x\n",
++						(unsigned long long)seg.__cs, (unsigned long long)seg.__fs, (unsigned long long)seg.__gs, (unsigned long long)seg.__rip, (unsigned long long)seg.__rsp,
++						ldt_code, ldt_data, ldt_fs, stubdata[1], stubdata[0], stubdata[3], stubdata[2], stubdata[7], stubdata[6], stubdata[5], stubdata[4], stubdata[9], stubdata[8]);
++					std::fprintf(stderr, "raven: access fault code=%lld addr=%llx; region %llx+%llx found=%d prot=%d max=%d\n", (long long)code0, (unsigned long long)code1,
++						(unsigned long long)probe, (unsigned long long)probed, int(found), int(info.protection), int(info.max_protection));
++				}
++				break;
++			case EXC_BAD_INSTRUCTION:
++				event.signal = SIGILL;
++				event.code = 1;
++				break;
++			case EXC_SYSCALL:
++			case EXC_MACH_SYSCALL:
++				event.signal = SIGTRAP | 0x80;
++				event.code = 0;
++				event.address = uint64_t(code0) & 0xffffff;
++				break;
++			case EXC_ARITHMETIC:
++				event.signal = SIGFPE;
++				event.code = 1;
++				break;
++			default:
++				event.signal = SIGILL;
++				event.code = 1;
++			}
++			if (std::getenv("RAVEN_TRACE_STOPS"))
++				std::fprintf(stderr, "raven: guest exception %d code=%lld,%llx -> signal %d\n", int(message.exception), (long long)code0, (unsigned long long)code1, event.signal);
++			event.message.assign(reinterpret_cast<uint8_t *>(&message.head), reinterpret_cast<uint8_t *>(&message.head) + sizeof message.head);
++			{
++				std::lock_guard lock(mutex);
++				events.push_back(std::move(event));
++			}
++			ready.notify_all();
++			continue;
++		}
++		int status = 0;
++		const pid_t exited = waitpid(pid, &status, WNOHANG);
++		if (exited == pid && (WIFEXITED(status) || WIFSIGNALED(status))) {
++			{
++				std::lock_guard lock(mutex);
++				events.push_back(Event{Event::exited, status, 0, 0, 0, 0, {}});
++			}
++			ready.notify_all();
++			return;
++		}
++	}
++}
++
++int NativeChild::wait(const std::function<bool()> *)
++{
++	std::unique_lock lock(mutex);
++	if (!ready.wait_until(lock, deadline, [&] { return !events.empty(); }))
++		return -1;
++	Event event = std::move(events.front());
++	events.pop_front();
++	if (event.kind == Event::exited) {
++		pid = -1;
++		return event.status;
++	}
++	if (thread != MACH_PORT_NULL && thread != event.thread)
++		mach_port_deallocate(mach_task_self(), thread);
++	thread = event.thread;
++	pending = true;
++	pending_message = std::move(event.message);
++	last_signal = event.signal;
++	last_code = event.code;
++	last_address = event.address;
++	return (event.signal << 8) | 0x7f;
++}
++
++void NativeChild::reply(kern_return_t result)
++{
++	if (!pending)
++		return;
++	pending = false;
++	armed = false;
++	mach_msg_header_t request;
++	std::memcpy(&request, pending_message.data(), sizeof request);
++	ExceptionReply answer{};
++	answer.head.msgh_bits = MACH_MSGH_BITS(MACH_MSGH_BITS_REMOTE(request.msgh_bits), 0);
++	answer.head.msgh_size = sizeof answer;
++	answer.head.msgh_remote_port = request.msgh_remote_port;
++	answer.head.msgh_local_port = MACH_PORT_NULL;
++	answer.head.msgh_id = request.msgh_id + 100;
++	answer.ndr = NDR_record;
++	answer.result = result;
++	mach_msg(&answer.head, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof answer, 0, MACH_PORT_NULL, 1000, MACH_PORT_NULL);
++}
++
++ssize_t NativeChild::read_memory(uint64_t address, void *buffer, size_t size)
++{
++	mach_vm_size_t done = 0;
++	const kern_return_t result = mach_vm_read_overwrite(task, address, size, reinterpret_cast<mach_vm_address_t>(buffer), &done);
++	if (result != KERN_SUCCESS) {
++		errno = EFAULT;
++		return -1;
++	}
++	return ssize_t(done);
++}
++
++ssize_t NativeChild::write_memory(uint64_t address, const void *buffer, size_t size)
++{
++	const kern_return_t result = mach_vm_write(task, address, reinterpret_cast<vm_offset_t>(buffer), mach_msg_type_number_t(size));
++	if (result != KERN_SUCCESS) {
++		errno = EFAULT;
++		return -1;
++	}
++	return ssize_t(size);
++}
++
++void NativeChild::set_gs_base(uint64_t base)
++{
++	if (base == gs_base)
++		return;
++	// The guest sets its own GS base: the thread runs the machine-dependent call _thread_set_tsd_base at the bootstrap gate and stops
++	// at the next trap there; its registers are put back afterwards.
++	x86_thread_state64_t saved;
++	mach_msg_type_number_t count = x86_THREAD_STATE64_COUNT;
++	if (thread_get_state(thread, x86_THREAD_STATE64, reinterpret_cast<thread_state_t>(&saved), &count) != KERN_SUCCESS)
++		throw std::runtime_error("cannot read guest registers");
++	x86_thread_state64_t call = saved;
++	call.__rip = gate + 1;
++	call.__rax = 0x3000003;
++	call.__rdi = base;
++	call.__rsi = 0;
++	thread_set_state(thread, x86_THREAD_STATE64, reinterpret_cast<thread_state_t>(&call), count);
++	reply(KERN_SUCCESS);
++	const auto previous = deadline;
++	deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
++	const int status = wait();
++	deadline = previous;
++	if (!WIFSTOPPED(status) || WSTOPSIG(status) != SIGTRAP)
++		throw std::runtime_error("native GS base call did not reach its trap");
++	count = x86_THREAD_STATE64_COUNT;
++	x86_thread_state64_t after;
++	thread_get_state(thread, x86_THREAD_STATE64, reinterpret_cast<thread_state_t>(&after), &count);
++	if (after.__rip != gate + 4)
++		throw std::runtime_error("native GS base call stopped outside its gate");
++	thread_set_state(thread, x86_THREAD_STATE64, reinterpret_cast<thread_state_t>(&saved), x86_THREAD_STATE64_COUNT);
++	gs_base = base;
++}
++
++uint64_t NativeChild::low_gap(uint64_t size, uint64_t limit)
++{
++	constexpr uint64_t granularity = 0x10000;
++	uint64_t candidate = 0x20000;
++	for (;;) {
++		mach_vm_address_t probe = candidate;
++		mach_vm_size_t probed = 0;
++		vm_region_basic_info_data_64_t info;
++		mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
++		mach_port_t object;
++		if (mach_vm_region(task, &probe, &probed, VM_REGION_BASIC_INFO_64, reinterpret_cast<vm_region_info_t>(&info), &count, &object) != KERN_SUCCESS)
++			return candidate < limit && limit - candidate >= size ? candidate : 0;
++		if (probe >= limit)
++			return candidate < limit && limit - candidate >= size ? candidate : 0;
++		if (probe >= candidate && probe - candidate >= size)
++			return candidate;
++		candidate = std::max(candidate, (probe + probed + granularity - 1) & ~(granularity - 1));
++	}
++}
++
++// Runs one system call of the guest's own thread at the bootstrap gate (the thread stops at the next trap there) and restores its registers.
++uint64_t NativeChild::inject_syscall(uint64_t number, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t *flags)
++{
++	x86_thread_state64_t saved;
++	mach_msg_type_number_t count = x86_THREAD_STATE64_COUNT;
++	if (thread_get_state(thread, x86_THREAD_STATE64, reinterpret_cast<thread_state_t>(&saved), &count) != KERN_SUCCESS)
++		throw std::runtime_error("cannot read guest registers");
++	x86_thread_state64_t call = saved;
++	call.__rip = gate + 1;
++	call.__rax = number;
++	call.__rdi = a1;
++	call.__rsi = a2;
++	call.__rdx = a3;
++	thread_set_state(thread, x86_THREAD_STATE64, reinterpret_cast<thread_state_t>(&call), count);
++	reply(KERN_SUCCESS);
++	const auto previous = deadline;
++	deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
++	const int status = wait();
++	deadline = previous;
++	if (!WIFSTOPPED(status) || WSTOPSIG(status) != SIGTRAP)
++		throw std::runtime_error("native guest system call did not reach its trap");
++	x86_thread_state64_t after;
++	count = x86_THREAD_STATE64_COUNT;
++	thread_get_state(thread, x86_THREAD_STATE64, reinterpret_cast<thread_state_t>(&after), &count);
++	if (after.__rip != gate + 4)
++		throw std::runtime_error("native guest system call stopped outside its gate");
++	if (flags)
++		*flags = after.__rflags;
++	thread_set_state(thread, x86_THREAD_STATE64, reinterpret_cast<thread_state_t>(&saved), x86_THREAD_STATE64_COUNT);
++	return after.__rax;
++}
++
++// i386_set_ldt of the machine-dependent calls (class 3, number 5); index 0xffffffff lets the kernel choose
++uint64_t NativeChild::install_ldt_entry(uint32_t index, uint64_t descriptor)
++{
++	write_memory(stub_address + 0x800, &descriptor, sizeof descriptor);
++	uint64_t flags = 0;
++	const uint64_t result = inject_syscall(0x3000005, index, stub_address + 0x800, 1, &flags);
++	if (flags & 1)
++		throw std::runtime_error("i386_set_ldt failed: " + std::to_string(result));
++	return result;
++}
++
++void NativeChild::ensure_compat()
++{
++	if (compat_ready)
++		return;
++	// The entry stub: loads DS, ES and FS from its data and jumps far into the 32-bit code; no general register is touched.
++	mach_vm_address_t where = stub_address;
++	if (mach_vm_map(task, &where, 4096, 0, VM_FLAGS_FIXED, MACH_PORT_NULL, 0, FALSE, VM_PROT_ALL, VM_PROT_ALL, VM_INHERIT_NONE) != KERN_SUCCESS)
++		throw std::runtime_error("cannot map the 32-bit entry stub");
++	stub = stub_address;
++	ldt_code = uint16_t((install_ldt_entry(0xffffffffu, 0x00CFFA000000FFFFULL) << 3) | 7);
++	ldt_data = uint16_t((install_ldt_entry(0xffffffffu, 0x00CFF2000000FFFFULL) << 3) | 7);
++	// the FS descriptor is rewritten for every TEB; its index is chosen now
++	ldt_fs_index = uint32_t(install_ldt_entry(0xffffffffu, 0x00CFF2000000FFFFULL));
++	ldt_fs = uint16_t((ldt_fs_index << 3) | 7);
++	uint8_t code[128] = {};
++	size_t at = 0;
++	auto rel = [&](size_t instruction_end, size_t target) { return int32_t(int64_t(target) - int64_t(instruction_end)); };
++	const size_t data = 0x40;                       // ds_sel at 0x40, fs_sel at 0x42, far pointer at 0x44 (eip, cs)
++	code[at++] = 0x8e; code[at++] = 0x1d; { const int32_t r = rel(at + 4, data); std::memcpy(code + at, &r, 4); at += 4; }       // mov ds_sel(%rip),%ds
++	code[at++] = 0x8e; code[at++] = 0x05; { const int32_t r = rel(at + 4, data); std::memcpy(code + at, &r, 4); at += 4; }       // mov ds_sel(%rip),%es
++	code[at++] = 0x8e; code[at++] = 0x25; { const int32_t r = rel(at + 4, data + 2); std::memcpy(code + at, &r, 4); at += 4; }   // mov fs_sel(%rip),%fs
++	code[at++] = 0xff; code[at++] = 0x2d; { const int32_t r = rel(at + 4, data + 4); std::memcpy(code + at, &r, 4); at += 4; }   // ljmp *far(%rip)
++	std::memcpy(code + data, &ldt_data, 2);
++	std::memcpy(code + data + 2, &ldt_fs, 2);
++	write_memory(stub, code, sizeof code);
++	compat_ready = true;
++}
++
++long NativeChild::request(enum __ptrace_request operation, void *address, void *data)
++{
++	switch (operation) {
++	case PTRACE_CONT:
++	case PTRACE_SYSEMU:
++		if (!pending) {
++			errno = ESRCH;
++			return -1;
++		}
++		reply(KERN_SUCCESS);
++		return 0;
++	case PTRACE_SINGLESTEP: {
++		x86_thread_state64_t state;
++		mach_msg_type_number_t count = x86_THREAD_STATE64_COUNT;
++		thread_get_state(thread, x86_THREAD_STATE64, reinterpret_cast<thread_state_t>(&state), &count);
++		state.__rflags |= 0x100;
++		thread_set_state(thread, x86_THREAD_STATE64, reinterpret_cast<thread_state_t>(&state), count);
++		reply(KERN_SUCCESS);
++		return 0;
++	}
++	case PTRACE_SETOPTIONS:
++		return 0;
++	case PTRACE_GETREGS: {
++		if (!pending) { errno = ESRCH; return -1; }
++		x86_thread_state64_t state;
++		mach_msg_type_number_t count = x86_THREAD_STATE64_COUNT;
++		if (thread_get_state(thread, x86_THREAD_STATE64, reinterpret_cast<thread_state_t>(&state), &count) != KERN_SUCCESS) {
++			errno = ESRCH;
++			return -1;
++		}
++		auto &r = *static_cast<user_regs_struct *>(data);
++		r = {};
++		r.r15 = state.__r15; r.r14 = state.__r14; r.r13 = state.__r13; r.r12 = state.__r12; r.rbp = state.__rbp; r.rbx = state.__rbx;
++		r.r11 = state.__r11; r.r10 = state.__r10; r.r9 = state.__r9; r.r8 = state.__r8; r.rax = state.__rax; r.rcx = state.__rcx;
++		r.rdx = state.__rdx; r.rsi = state.__rsi; r.rdi = state.__rdi; r.orig_rax = last_signal == (SIGTRAP | 0x80) ? last_address : uint64_t(-1); r.rip = state.__rip;
++		r.cs = state.__cs; r.eflags = state.__rflags; r.rsp = state.__rsp; r.ss = 0x2b; r.fs_base = 0; r.gs_base = gs_base;
++		r.fs = state.__fs; r.gs = state.__gs;
++		if (compat_ready && (state.__cs == ldt_code || armed)) {
++			if (armed)
++				r.rip = armed_eip;
++			// the guest stopped in compatibility mode: the registers read as under Linux (selectors 0x23 and 0x2b, FS entry 0)
++			r.cs = 0x23;
++			r.ss = r.ds = r.es = 0x2b;
++			r.fs = 7;
++			r.gs = 0;
++		}
++		return 0;
++	}
++	case PTRACE_SETREGS: {
++		if (!pending) { errno = ESRCH; return -1; }
++		const auto &r = *static_cast<const user_regs_struct *>(data);
++		if (std::getenv("RAVEN_TRACE_STOPS"))
++			std::fprintf(stderr, "raven: setregs rip=%llx rsp=%llx cs=%llx rax=%llx\n", (unsigned long long)r.rip, (unsigned long long)r.rsp, (unsigned long long)r.cs, (unsigned long long)r.rax);
++		x86_thread_state64_t state;
++		mach_msg_type_number_t count = x86_THREAD_STATE64_COUNT;
++		if (thread_get_state(thread, x86_THREAD_STATE64, reinterpret_cast<thread_state_t>(&state), &count) != KERN_SUCCESS) {
++			errno = ESRCH;
++			return -1;
++		}
++		state.__r15 = r.r15; state.__r14 = r.r14; state.__r13 = r.r13; state.__r12 = r.r12; state.__rbp = r.rbp; state.__rbx = r.rbx;
++		state.__r11 = r.r11; state.__r10 = r.r10; state.__r9 = r.r9; state.__r8 = r.r8; state.__rax = r.rax; state.__rcx = r.rcx;
++		state.__rdx = r.rdx; state.__rsi = r.rsi; state.__rdi = r.rdi; state.__rip = r.rip; state.__rflags = r.eflags; state.__rsp = r.rsp;
++		if (r.cs == 0x23) {
++			// 32-bit code: the thread re-enters compatibility mode through the stub, whose far pointer holds the target
++			ensure_compat();
++			const uint32_t eip = uint32_t(r.rip);
++			uint8_t far[6];
++			std::memcpy(far, &eip, 4);
++			std::memcpy(far + 4, &ldt_code, 2);
++			write_memory(stub + 0x44, far, 6);
++			state.__rip = stub;
++			state.__rsp = uint32_t(r.rsp);
++			armed = true;
++			armed_eip = eip;
++		} else
++			armed = false;
++		if (thread_set_state(thread, x86_THREAD_STATE64, reinterpret_cast<thread_state_t>(&state), count) != KERN_SUCCESS) {
++			errno = EIO;
++			return -1;
++		}
++		if (r.cs != 0x23 && r.gs_base != gs_base)
++			set_gs_base(r.gs_base);
++		return 0;
++	}
++	case PTRACE_GETSIGINFO: {
++		auto *info = static_cast<siginfo_t *>(data);
++		*info = {};
++		info->si_signo = last_signal;
++		info->si_code = last_code;
++		info->si_addr = reinterpret_cast<void *>(last_address);
++		return 0;
++	}
++	case PTRACE_GETFPREGS: {
++		if (!pending) { errno = ESRCH; return -1; }
++		x86_float_state64_t plain;
++		mach_msg_type_number_t count = x86_FLOAT_STATE64_COUNT;
++		if (thread_get_state(thread, x86_FLOAT_STATE64, reinterpret_cast<thread_state_t>(&plain), &count) != KERN_SUCCESS) {
++			errno = EIO;
++			return -1;
++		}
++		std::memcpy(data, &plain.__fpu_fcw, 512);
++		return 0;
++	}
++	case PTRACE_GETREGSET:
++	case PTRACE_SETREGSET: {
++		if (!pending) { errno = ESRCH; return -1; }
++		auto *vector = static_cast<iovec *>(data);
++		const bool avx = true;
++		x86_avx_state64_t state;
++		mach_msg_type_number_t count = x86_AVX_STATE64_COUNT;
++		kern_return_t result = thread_get_state(thread, x86_AVX_STATE64, reinterpret_cast<thread_state_t>(&state), &count);
++		bool have_avx = avx && result == KERN_SUCCESS;
++		if (!have_avx) {
++			x86_float_state64_t plain;
++			count = x86_FLOAT_STATE64_COUNT;
++			if (thread_get_state(thread, x86_FLOAT_STATE64, reinterpret_cast<thread_state_t>(&plain), &count) != KERN_SUCCESS) {
++				errno = EIO;
++				return -1;
++			}
++			std::memset(&state, 0, sizeof state);
++			std::memcpy(&state, &plain, sizeof plain);
++		}
++		const size_t size = have_avx ? 832 : 576;
++		auto *fx = reinterpret_cast<uint8_t *>(&state.__fpu_fcw);
++		auto *high = reinterpret_cast<uint8_t *>(&state.__fpu_ymmh0);
++		if (operation == PTRACE_GETREGSET) {
++			if (vector->iov_len < size) { errno = EINVAL; return -1; }
++			auto *out = static_cast<uint8_t *>(vector->iov_base);
++			std::memset(out, 0, size);
++			std::memcpy(out, fx, 512);
++			const uint64_t mask = have_avx ? 7 : 3;
++			std::memcpy(out + 512, &mask, 8);
++			if (have_avx)
++				std::memcpy(out + 576, high, 256);
++			vector->iov_len = size;
++			return 0;
++		}
++		if (vector->iov_len < 512) { errno = EINVAL; return -1; }
++		const auto *in = static_cast<const uint8_t *>(vector->iov_base);
++		std::memcpy(fx, in, 512);
++		if (have_avx && vector->iov_len >= 832)
++			std::memcpy(high, in + 576, 256);
++		const kern_return_t set = have_avx ? thread_set_state(thread, x86_AVX_STATE64, reinterpret_cast<thread_state_t>(&state), x86_AVX_STATE64_COUNT) :
++			thread_set_state(thread, x86_FLOAT_STATE64, reinterpret_cast<thread_state_t>(&state), x86_FLOAT_STATE64_COUNT);
++		if (set != KERN_SUCCESS) { errno = EIO; return -1; }
++		return 0;
++	}
++	case PTRACE_PEEKTEXT:
++	case PTRACE_PEEKDATA: {
++		uint64_t word = 0;
++		errno = 0;
++		if (read_memory(reinterpret_cast<uint64_t>(address), &word, sizeof word) != ssize_t(sizeof word)) {
++			errno = EIO;
++			return -1;
++		}
++		return long(word);
++	}
++	case PTRACE_POKEUSER:
++		return 0;
++	default:
++		errno = ENOSYS;
++		return -1;
++	}
++}
++
++uint64_t NativeChild::syscall(uint64_t number, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6)
++{
++	switch (number) {
++	case SYS_mmap: {
++		uint64_t address = a1;
++		const uint64_t size = a2;
++		const int protection = int(a3), flags = int(a4);
++		const int descriptor = int(a5);
++		const uint64_t offset = a6;
++		const bool fixed = flags & (MAP_FIXED | MAP_FIXED_NOREPLACE);
++		const int placement = (fixed && address ? VM_FLAGS_FIXED : VM_FLAGS_ANYWHERE) | ((flags & MAP_FIXED) ? VM_FLAGS_OVERWRITE : 0);
++		kern_return_t result;
++		if (flags & MAP_ANON) {
++			if (flags & MAP_FIXED)
++				mach_vm_deallocate(task, address, size);
++			mach_vm_address_t where = address;
++			if ((flags & MAP_32BIT) && !address) {
++				where = low_gap(size, 0x100000000ULL);
++				if (!where)
++					throw std::runtime_error("native mmap: no 32-bit address space left");
++				result = allocate(task, &where, size, VM_FLAGS_FIXED);
++			} else
++				result = allocate(task, &where, size, (fixed && address ? VM_FLAGS_FIXED : VM_FLAGS_ANYWHERE));
++			if (result != KERN_SUCCESS)
++				fail("mmap", result);
++			if (protection != (PROT_READ | PROT_WRITE))
++				protect(task, where, size, protection);
++			return where;
++		}
++		std::pair<void *, size_t> image{nullptr, 0};
++		{
++			std::lock_guard lock(images_lock);
++			const auto found = images.find(descriptor);
++			if (found != images.end())
++				image = found->second;
++		}
++		if (image.first && offset == 0 && size <= image.second) {
++			// a PE image: its pages are copied into guest memory and the host's view is replaced by a shared view of them
++			if (flags & MAP_FIXED)
++				mach_vm_deallocate(task, address, size);
++			mach_vm_address_t where = address;
++			result = allocate(task, &where, size, (fixed && address ? VM_FLAGS_FIXED : VM_FLAGS_ANYWHERE));
++			if (result != KERN_SUCCESS)
++				fail("mmap of an image", result);
++			result = mach_vm_write(task, where, reinterpret_cast<vm_offset_t>(image.first), mach_msg_type_number_t(size));
++			if (result != KERN_SUCCESS)
++				fail("copy of an image", result);
++			vm_address_t host = reinterpret_cast<vm_address_t>(image.first);
++			vm_prot_t current = VM_PROT_NONE, maximum = VM_PROT_NONE;
++			result = vm_remap(mach_task_self(), &host, size, 0, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE, task, where, FALSE, &current, &maximum, VM_INHERIT_NONE);
++			if (result != KERN_SUCCESS)
++				fail("sharing of an image", result);
++			if (protection != (PROT_READ | PROT_WRITE))
++				protect(task, where, size, protection);
++			return where;
++		}
++		// a shared object: the host maps it, a memory entry names its pages, and the guest maps the entry
++		void *view = mmap(nullptr, size, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_SHARED, descriptor, off_t(offset));
++		if (view == MAP_FAILED)
++			view = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, descriptor, off_t(offset));
++		if (view == MAP_FAILED)
++			throw std::runtime_error("native mmap: cannot map the shared object in the host: " + std::string(std::strerror(errno)));
++		// vm_remap without copying shares the host's pages with the guest
++		vm_address_t remapped = address;
++		vm_prot_t current = VM_PROT_NONE, maximum = VM_PROT_NONE;
++		const int remap_flags = (fixed && address ? VM_FLAGS_FIXED : VM_FLAGS_ANYWHERE) | ((flags & MAP_FIXED) ? VM_FLAGS_OVERWRITE : 0);
++		if ((remap_flags & VM_FLAGS_ANYWHERE) && remapped == 0)
++			remapped = anywhere_start;
++		result = vm_remap(task, &remapped, size, 0, remap_flags, mach_task_self(), reinterpret_cast<vm_address_t>(view), FALSE, &current, &maximum,
++			VM_INHERIT_NONE);
++		munmap(view, size);
++		if (result != KERN_SUCCESS)
++			fail("mmap of a shared object", result);
++		const mach_vm_address_t where = remapped;
++		if (protection != (VM_PROT_READ | VM_PROT_WRITE))
++			protect(task, where, size, protection);
++		return where;
++	}
++	case SYS_mprotect:
++		protect(task, a1, a2, int(a3));
++		return 0;
++	case SYS_munmap: {
++		const auto result = mach_vm_deallocate(task, a1, a2);
++		if (result != KERN_SUCCESS)
++			fail("munmap", result);
++		return 0;
++	}
++	case SYS_madvise: {
++		// MADV_DONTNEED: the pages read as zero again
++		mach_vm_address_t where = a1;
++		mach_vm_size_t size = a2;
++		vm_region_basic_info_data_64_t info;
++		mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
++		mach_port_t object;
++		mach_vm_address_t probe = a1;
++		mach_vm_size_t probed = 0;
++		if (mach_vm_region(task, &probe, &probed, VM_REGION_BASIC_INFO_64, reinterpret_cast<vm_region_info_t>(&info), &count, &object) != KERN_SUCCESS || probe > a1)
++			return 0;
++		const vm_prot_t rights = info.protection;
++		mach_vm_deallocate(task, where, size);
++		if (allocate(task, &where, size, VM_FLAGS_FIXED) != KERN_SUCCESS)
++			throw std::runtime_error("native madvise: cannot re-create the pages");
++		if (rights != (VM_PROT_READ | VM_PROT_WRITE))
++			mach_vm_protect(task, where, size, FALSE, rights);
++		return 0;
++	}
++	case SYS_openat: {
++		// the descriptor named as /proc/<pid>/fd/<n> is the host's own: the guest and the host share one descriptor table here
++		char path[128] = {};
++		if (read_memory(a2, path, sizeof path - 1) < 0)
++			throw std::runtime_error("native openat: cannot read the path");
++		const char *marker = std::strstr(path, "/fd/");
++		if (!marker)
++			throw std::runtime_error("native openat: unsupported path");
++		return uint64_t(std::atoi(marker + 4));
++	}
++	case SYS_modify_ldt: {
++		// func 1: write one entry (struct user_desc: entry, base, limit, flags); the guest's TEB descriptor, always entry 0 under Linux
++		if (a1 != 1)
++			throw std::runtime_error("native modify_ldt: only writing an entry is supported");
++		uint32_t fields[4] = {};
++		if (read_memory(a2, fields, sizeof fields) < 0)
++			throw std::runtime_error("native modify_ldt: cannot read the descriptor");
++		ensure_compat();
++		const uint64_t base = fields[1], limit = fields[2];
++		const uint64_t descriptor = (limit & 0xffff) | ((base & 0xffffff) << 16) | (uint64_t(0xF2) << 40) | (((limit >> 16) & 0xf) << 48) |
++			(uint64_t((fields[3] & 0x10) ? 0xc : 0x4) << 52) | ((base >> 24) << 56);
++		install_ldt_entry(ldt_fs_index, descriptor);
++		return 0;
++	}
++	case SYS_close:
++		return 0;
++	default:
++		throw std::runtime_error("native syscall " + std::to_string(number) + " is not available on ClokeOS");
++	}
++}
++
++}
++#endif
+diff --git a/native/platform/mach_guest.h b/native/platform/mach_guest.h
+new file mode 100644
+index 00000000..b602bcf7
+--- /dev/null
++++ b/native/platform/mach_guest.h
+@@ -0,0 +1,167 @@
++// ClokeOS: the guest-process control of cpu/native_cpu.cpp on XNU. Raven drives its x86-64 guest with ptrace (stops, registers,
++// memory, injected system calls); here the same operations are made from a Mach task port and exception messages, and
++// ptrace() and the wait statuses are emulated on top of them so that native_cpu.cpp stays as it is.
++#pragma once
++#ifdef __APPLE__
++#include <chrono>
++#include <condition_variable>
++#include <cstdint>
++#include <deque>
++#include <functional>
++#include <map>
++#include <mutex>
++#include <optional>
++#include <span>
++#include <string>
++#include <thread>
++#include <mach/kern_return.h>
++#include <sys/types.h>
++#include <sys/uio.h>
++
++// Linux numbers: only tokens for NativeChild::syscall, which maps them to Mach VM calls
++#undef SYS_mmap
++#undef SYS_mprotect
++#undef SYS_munmap
++#undef SYS_madvise
++#undef SYS_close
++#undef SYS_openat
++#undef SYS_recvmsg
++#undef SYS_clone
++#undef SYS_modify_ldt
++#undef SYS_prctl
++#undef SYS_seccomp
++#define SYS_close 3
++#define SYS_mmap 9
++#define SYS_mprotect 10
++#define SYS_munmap 11
++#define SYS_madvise 28
++#define SYS_recvmsg 47
++#define SYS_clone 56
++#define SYS_modify_ldt 154
++#define SYS_prctl 157
++#define SYS_openat 257
++#define SYS_seccomp 317
++#define MAP_FIXED_NOREPLACE 0x00100000
++#define MAP_32BIT 0x00400000
++#define MADV_DONTNEED_LINUX 4
++#ifndef AT_FDCWD
++#define AT_FDCWD (-100)
++#endif
++#ifndef MSG_CMSG_CLOEXEC
++#define MSG_CMSG_CLOEXEC 0
++#endif
++#ifndef MSG_NOSIGNAL
++#define MSG_NOSIGNAL 0
++#endif
++#define __WALL 0
++
++enum __ptrace_request {
++	PTRACE_TRACEME = 0, PTRACE_PEEKTEXT = 1, PTRACE_PEEKDATA = 2, PTRACE_PEEKUSER = 3, PTRACE_POKEUSER = 6, PTRACE_CONT = 7,
++	PTRACE_SINGLESTEP = 9, PTRACE_GETREGS = 12, PTRACE_SETREGS = 13, PTRACE_GETFPREGS = 14, PTRACE_SYSEMU = 31, PTRACE_SETOPTIONS = 0x4200,
++	PTRACE_GETEVENTMSG = 0x4201, PTRACE_GETSIGINFO = 0x4202, PTRACE_GETREGSET = 0x4204, PTRACE_SETREGSET = 0x4205,
++};
++#define PTRACE_O_EXITKILL 0
++#define PTRACE_O_TRACESYSGOOD 0
++#define PTRACE_O_TRACECLONE 0
++#define PTRACE_O_TRACESECCOMP 0
++#define PTRACE_EVENT_CLONE 3
++#define PTRACE_EVENT_SECCOMP 7
++#define NT_X86_XSTATE 0x202
++#ifndef TRAP_BRKPT
++#define TRAP_BRKPT 1
++#endif
++#ifndef TRAP_TRACE
++#define TRAP_TRACE 2
++#endif
++
++#define RAVEN_DEBUGREG_OFFSET 0
++struct user_fpregs_struct { unsigned char head[160]; unsigned int xmm_space[64]; unsigned char tail[96]; };
++
++// the ptrace requests of native_cpu.cpp; pid names a NativeChild
++long raven_ptrace(enum __ptrace_request request, pid_t pid, void *address, void *data);
++#define ptrace raven_ptrace
++ssize_t raven_process_vm_readv(pid_t pid, const struct iovec *local, unsigned long local_count, const struct iovec *remote, unsigned long remote_count, unsigned long flags);
++ssize_t raven_process_vm_writev(pid_t pid, const struct iovec *local, unsigned long local_count, const struct iovec *remote, unsigned long remote_count, unsigned long flags);
++#define process_vm_readv raven_process_vm_readv
++#define process_vm_writev raven_process_vm_writev
++
++uint64_t raven_low_gap(pid_t pid, uint64_t size, uint64_t limit);
++
++// A PE image is backed by a shared memory object that cannot be mapped executable; mapping it into the guest copies it into guest memory
++// and re-points the host's view at those pages.
++void raven_register_image(int descriptor, void *storage, size_t size);
++void raven_unregister_image(int descriptor);
++
++namespace raven {
++
++class NativeChild {
++public:
++	NativeChild(std::span<const int> image_fds, const std::string &bootstrap, std::chrono::milliseconds timeout);
++	~NativeChild();
++	NativeChild(const NativeChild &) = delete;
++	NativeChild &operator=(const NativeChild &) = delete;
++	pid_t pid = -1;
++	uint64_t gate = 0;
++	int wait(const std::function<bool()> *served = nullptr);
++	uint64_t syscall(uint64_t number, uint64_t a1 = 0, uint64_t a2 = 0, uint64_t a3 = 0, uint64_t a4 = 0, uint64_t a5 = 0, uint64_t a6 = 0);
++	void stop();
++	void send_descriptor(int) {}
++	int descriptor_socket() const { return -1; }
++	void set_timeout(std::chrono::milliseconds timeout);
++	void enable_parallel();
++	pid_t clone_task(uint64_t);
++	bool take_stop(pid_t, int &) { return false; }
++	void stop_task(pid_t) {}
++	void pause_task() {}
++	int execution_descriptor() const { return -1; }
++	void drain_execution() {}
++	void set_slice(std::chrono::steady_clock::duration) {}
++	void ensure_slice(std::chrono::steady_clock::time_point) {}
++	void clear_slice() {}
++
++	// the emulated ptrace operations
++	long request(enum __ptrace_request request, void *address, void *data);
++	ssize_t read_memory(uint64_t address, void *buffer, size_t size);
++	ssize_t write_memory(uint64_t address, const void *buffer, size_t size);
++	// the lowest free 64 KiB aligned gap below `limit` for a 32-bit guest's allocation
++	uint64_t low_gap(uint64_t size, uint64_t limit);
++
++private:
++	struct Event {
++		enum Kind { stopped, exited } kind;
++		int status;
++		uint32_t thread;
++		int signal, code;
++		uint64_t address;
++		std::vector<uint8_t> message;
++	};
++	void listen();
++	void reply(kern_return_t result);
++	void set_gs_base(uint64_t base);
++	// 32-bit (compatibility mode) guests: the LDT, the entry stub and the translation of the ptrace registers
++	uint64_t inject_syscall(uint64_t number, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t *flags = nullptr);
++	void ensure_compat();
++	uint64_t install_ldt_entry(uint32_t index, uint64_t descriptor);
++	bool compat_ready = false, armed = false;
++	uint32_t armed_eip = 0;
++	uint16_t ldt_code = 0, ldt_data = 0, ldt_fs = 0;
++	uint32_t ldt_fs_index = 0;
++	uint64_t stub = 0;
++	static constexpr uint64_t stub_address = 0x10000;
++	uint32_t task = 0, exception_port = 0, thread = 0;
++	std::chrono::steady_clock::time_point deadline;
++	std::thread listener;
++	std::mutex mutex;
++	std::condition_variable ready;
++	std::deque<Event> events;
++	std::atomic<bool> closing{false};
++	bool pending = false;
++	std::vector<uint8_t> pending_message;
++	int last_signal = 0, last_code = 0;
++	uint64_t last_address = 0;
++	uint64_t gs_base = 0;
++	std::map<uint64_t, uint64_t> host_views;
++};
++
++}
++#endif
+diff --git a/native/platform/patch_libcxx.py b/native/platform/patch_libcxx.py
+new file mode 100644
+index 00000000..54d58dbe
+--- /dev/null
++++ b/native/platform/patch_libcxx.py
+@@ -0,0 +1,23 @@
++#!/usr/bin/env python3
++"""PureDarwin's libc++.1.dylib (20.5) has std::uncaught_exceptions() as an abort ("not yet implemented"); iostream sentries
++inside the library call it. Replaces its first bytes by `xor eax,eax; ret` (no exception in flight).
++
++  patch_libcxx.py <in> <out>
++"""
++import subprocess
++import sys
++
++src, dst = sys.argv[1], sys.argv[2]
++data = bytearray(open(src, 'rb').read())
++out = subprocess.run(['nm', '-m', src], capture_output=True, text=True, check=True).stdout
++offset = None
++for line in out.splitlines():
++    if line.endswith('__ZSt19uncaught_exceptionsv') and '(__TEXT,__text)' in line:
++        offset = int(line.split()[0], 16)
++if offset is None:
++    sys.exit('uncaught_exceptions not found')
++# __TEXT starts at file offset 0 and vm address 0 in PureDarwin's libc++
++assert bytes(data[offset:offset + 1]) != b'\x31', 'already patched'
++data[offset:offset + 3] = b'\x31\xc0\xc3'
++open(dst, 'wb').write(data)
++print('patched uncaught_exceptions at', hex(offset))
+diff --git a/scripts/provision-controls.py b/scripts/provision-controls.py
+index edfc3f94..86914e7d 100644
+--- a/scripts/provision-controls.py
++++ b/scripts/provision-controls.py
+@@ -171,7 +171,7 @@ def main():
+                    "SHGetFileInfoW", "SHGetFileInfoA", "wnsprintfW", "wnsprintfA", "wvnsprintfW", "wvnsprintfA",
+                    "RegisterDragDrop", "RevokeDragDrop", "DoDragDrop", "OleDuplicateData",
+                    "RoOriginateError", "RoOriginateErrorW", "RoOriginateLanguageException", "GetRestrictedErrorInfo", "SetRestrictedErrorInfo", "RoClearError",
+-                   "RoGetErrorReportingFlags", "RoSetErrorReportingFlags")
++                   "RoGetErrorReportingFlags", "RoSetErrorReportingFlags", "SHGetImageList")
+     (output / "raven-shell.def").write_text("NAME raven-shell.dll\nEXPORTS\n" + "".join(definition_line(name, shell_defined.get(name)) for name in shell_names))
+     run([triple + "-gcc", "-shared", "-nostdlib", f"-Wl,--entry,{entry_point},--image-base,{bases['shell']:#x},--no-insert-timestamp", *link_extra,
+          "-o", output / "raven-shell.dll", *shell_objects, output / "raven-shell.def", "-luser32", "-lgdi32", "-ladvapi32", "-lkernel32", "-lole32", "-loleaut32", "-luuid", "-lruntimeobject", "-lgcc"])

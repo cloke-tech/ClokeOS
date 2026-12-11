@@ -125,6 +125,42 @@ Updating Raven:
 4. Write the new patch with `git diff <new base> -- native scripts CMakeLists.txt > raven/raven-darwin.patch`, set `REV` in `raven/build.sh`,
    check that `raven/raven-arm64.patch` still applies on top (or rebase it the same way) and rebuild the image.
 
+### Rebase onto upstream 013f61b (2026-12-10): work in progress
+
+Upstream moved 1890 commits past the base (387c718 -> 013f61b) and changed its architecture on Linux: a Rust PE parser (`native/peparse`,
+built by cargo), a small `raven` launcher with a warm host (`launcher.cpp`, `nt/warm_host.cpp`, `nt/warm_client.cpp`) in front of
+`raven-runtime`, an in-guest agent that answers system calls inside the guest (`cpu/agent.S`, `cpu/agent_tasks.cpp`, `cpu/linux_reach.cpp`,
+Syscall User Dispatch, signals), `futex_waitv` waits on shared words, a service page for NT system calls (`raven_nt_syscall` with a flag at
+`0x7ffe1000` and `jmp rax`), Landlock confinement, pidfd child handles and MSIX packages.
+
+`raven/raven-darwin-013f61b.wip.patch` is the Darwin patch rebased onto 013f61b: all 39 conflict hunks in 17 files are resolved
+(`git apply` on 013f61b works), plus first fixes for the new code (`bootstrap_gate.S` is Linux-only, the Wayland frames use the
+`memfd_create` shim and `MADV_DONTNEED`, the PE backing file is copied without `copy_file_range`, no child subreaper on Darwin, a plain rwlock for the desktop lock, the cache line size from
+`hw.cachelinesize`, the Darwin CPU sources replace the agent in `raven_cpu`). Decisions taken while resolving: upstream's own fixes win where both sides fixed the same bug
+(`DrawThemeParentBackground`, `std::exception_ptr` instead of `PendingError`, IPropertyStore of links), ClokeOS keeps `_CLOKE_TITLEBAR`/
+`_CLOKE_MENU` next to upstream's XEmbed and full-screen support, `RAVEN_APP_ID` comes before ClokeOS's `RAVEN_WM_CLASS`, the 32-bit MulDiv
+code moves behind the new service stubs. The NT system call stub keeps the Mach class (`service | 0x1000000`) on Darwin; the service-page
+path of the same stub carries that number too and has to stay off on Darwin (marked `TODO Darwin`).
+
+It does **not build for Darwin yet**. A configure against the PD 26.5 sysroot gets 208 of 214 build steps far, and the compile errors left
+are all Linux-only code that needs a Darwin counterpart:
+
+| Area | Files | What Darwin needs |
+|---|---|---|
+| In-guest agent | `cpu/agent_context.h`, `cpu/agent_tasks.cpp`, `cpu/linux_reach.cpp`, `cpu/agent.S` | `ucontext` `gregs`/`REG_*` -> `__darwin_mcontext64->__ss`; Syscall User Dispatch has no Darwin equivalent, so the agent stays off and `agent::request` falls back to the Mach-exception path |
+| ELF assembler | `cpu/gates.S`, `cpu/preludes.S` | `.section` names and the `{load}` prefix in Mach-O syntax |
+| Warm host | `nt/warm_host.cpp` | `signalfd` -> kqueue `EVFILT_SIGNAL` (or no warm host on Darwin) |
+| Confinement | `nt/confine.cpp` | Landlock has no Darwin equivalent: off |
+| Children | `nt/child_process.cpp` | `pidfd_open` -> kqueue `EVFILT_PROC` |
+| Shared waits | `nt/link_service.cpp`, `nt/shared_file.h` | `linux/futex.h`/`futex_waitv` -> `__ulock_wait`/`__ulock_wake` (single words) |
+| MSIX | `nt/msix.cpp` | `linux/fs.h` (`FICLONE`) -> `clonefile` |
+| PE parser | `native/peparse` (Rust) | cargo has to build for `x86_64-apple-darwin` (`rustup target add x86_64-apple-darwin`), linked with the PD 26.5 libSystem |
+| Prefix layout | `nt/apps.cpp`, `nt/prefix.cpp` | upstream assumes `drive_c`; ClokeOS's `NT/` layout is kept by the migration block in `prefix.cpp`, `apps.cpp` still has to follow it |
+
+Until that is done the image keeps Raven 387c718 with `raven/raven-darwin.patch`, which is what `cloke doctor` reports against. To go on:
+clone upstream, check out 013f61b, `git apply raven/raven-darwin-013f61b.wip.patch`, commit, then work through the table above with
+`RAVEN_BASE_IMG=<pd-26.5 image>` builds (the configure line is the one in `raven/build.sh`).
+
 ## Status (2026-11-06): a Windows console program runs
 
 A MinGW-built 64-bit console program (`printf`, `GetNativeSystemInfo`, exit code 7) runs through `raven --run-process` in the x86_64 VM:
