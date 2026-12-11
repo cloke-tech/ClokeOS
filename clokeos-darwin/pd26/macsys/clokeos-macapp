@@ -178,6 +178,11 @@ def launch(app, exe, files):
     env["DYLD_FRAMEWORK_PATH"] = MACFW
     # Darlings C-Bibliotheken mit Apples Namen (libsqlite3, libxml2, libbz2, libpcre, libxar) liegen neben den Frameworks
     env["DYLD_FALLBACK_LIBRARY_PATH"] = ":".join([MACFW, "/usr/local/lib", "/usr/lib"])
+    # PDs eigene /usr/lib/libCoreFoundation.dylib und libFoundation.dylib auf Darlings Frameworks umlenken (MacLibs): PDs Swift-Overlays
+    # (libswiftDispatch, libswiftCoreFoundation, die Swift-Programme schwach linken) laden sonst PDs CF/Foundation dazu, deren Klassen
+    # (NSBundle …) Darlings verdrängen, und AppKit findet kein Backend mehr ("Failed to connect to a window server").
+    if os.path.isdir("/Library/ClokeOS/MacLibs"):
+        env["DYLD_LIBRARY_PATH"] = "/Library/ClokeOS/MacLibs"
     env.setdefault("XDG_RUNTIME_DIR", "/var/run/user/%d" % os.getuid())
     env.setdefault("WAYLAND_DISPLAY", "wayland-0")
     args = [exe]

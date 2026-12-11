@@ -156,7 +156,8 @@ PY
 else : > "$w/out/alias.s"; fi
 aliasargs=(); while read -r x y; do aliasargs+=(-alias "$x" "$y"); done < "$w/out/alias.s"
 clang -arch $a -c "$here/overlay/dstub.c" -o "$w/out/dstub.o"
-clang -arch $a -fno-objc-arc -c -x objective-c -isysroot "$sdk" "$here/overlay/dstub.m" -o "$w/out/dstub2.o"
+dflags=(); [ "$rt" != "$run" ] && dflags=(-DCLOKE_PD_DISPATCH=1)   # PD 26.5: OS_dispatch_*-Klassen aus PDs libdispatch
+clang -arch $a -fno-objc-arc -Wno-objc-property-synthesis -c -x objective-c -isysroot "$sdk" ${dflags[@]+"${dflags[@]}"} "$here/overlay/dstub.m" -o "$w/out/dstub2.o"
 cat > "$w/out/sys.tbd" <<'T'
 --- !tapi-tbd
 tbd-version: 4
