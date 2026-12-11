@@ -50,6 +50,7 @@ int tux_errno(int e)
 	case EPROTONOSUPPORT: return 93;
 	case ESOCKTNOSUPPORT: return 94;
 	case ENOTSUP: return 95;
+	case EOPNOTSUPP: return 95;   // Darwin 102, Linux gleich ENOTSUP
 	case EPFNOSUPPORT: return 96;
 	case EAFNOSUPPORT: return 97;
 	case EADDRINUSE: return 98;
@@ -230,6 +231,13 @@ int tux_resolve(int dirfd, const char *path, int follow, char *host, char *guest
 				if (!strcmp(c, "..")) pop_comp(cur);
 				else if (strcmp(c, ".")) { strlcat(cur, "/", sizeof cur); strlcat(cur, c, sizeof cur); }
 				*q = sv;
+			}
+			if (!strncmp(cur, "/dev/shm", 8) && (cur[8] == 0 || cur[8] == '/')) {
+				// POSIX-Shared-Memory (shm_open, Firefox ohne memfd): Darwin hat kein /dev/shm, ein Ordner in /private/tmp tut es
+				char t[PATH_MAX];
+				mkdir("/private/tmp/.tux-shm", 01777);
+				snprintf(t, sizeof t, "/private/tmp/.tux-shm%s", cur + 8);
+				strlcpy(cur, t, sizeof cur);
 			}
 			goto done;
 		}
@@ -699,16 +707,43 @@ static void tv_from_l(const int64_t *l, struct timeval *d) { d->tv_sec = l[0]; d
 static void tv_to_l(const struct timeval *d, int64_t *l) { l[0] = d->tv_sec; l[1] = d->tv_usec; }
 
 static long syscall_inner(tux_regs *r);
+// Welche Datei liegt wo (nur für Absturzmeldungen): mmap mit Datei merkt sich Adresse, Länge, Dateiabstand und Pfad
+static struct { uint64_t a, n, off; char *path; } maps[2048];
+static int nmaps;
+static pthread_mutex_t maps_m = PTHREAD_MUTEX_INITIALIZER;
+static void map_note(uint64_t a, uint64_t n, uint64_t off, int fd)
+{
+	char hp[PATH_MAX];
+	if (fcntl(fd, F_GETPATH, hp) < 0) return;
+	pthread_mutex_lock(&maps_m);
+	int i = 0;
+	for (; i < nmaps; i++) if (maps[i].a == a) break;   // gleiche Adresse neu belegt: ersetzen
+	if (i == nmaps && nmaps < 2048) nmaps++;
+	if (i < nmaps) {
+		free(maps[i].path);
+		maps[i].a = a; maps[i].n = n; maps[i].off = off; maps[i].path = strdup(hp);
+	}
+	pthread_mutex_unlock(&maps_m);
+}
+// Datei zu einer Adresse; *off = Abstand in der Datei. NULL, wenn unbekannt.
+const char *tux_map_find(uint64_t a, uint64_t *off)
+{
+	for (int i = 0; i < nmaps; i++)
+		if (a >= maps[i].a && a < maps[i].a + maps[i].n) { *off = a - maps[i].a + maps[i].off; return maps[i].path; }
+	return NULL;
+}
+
 long tux_syscall(tux_regs *r)
 {
 	long v;
 	if (tux_cur()->vf && tux_vfork_syscall(r, &v)) {
-		if (tux_trace > 1) fprintf(stderr, "tux[%d]: vfork-Kind %ld -> %ld\n", getpid(), (long)r->nr, v);
+		if (tux_trace > 1) fprintf(stderr, "tux[%d]: vfork-Kind %ld(%llx, %llx, %llx) -> %ld\n", getpid(), (long)r->nr,
+			    (unsigned long long)r->a[0], (unsigned long long)r->a[1], (unsigned long long)r->a[2], v);
 		return v;
 	}
 	v = syscall_inner(r);
 	if (tux_cur()->vf) tux_vfork_after(r, v);
-	if (tux_trace > 1) fprintf(stderr, "tux[%d]:   -> %ld\n", getpid(), v);
+	if (tux_trace > 1) fprintf(stderr, "tux[%d.%ld]:   -> %ld\n", getpid(), (long)tux_cur()->tid, v);
 	return v;
 }
 
@@ -716,7 +751,7 @@ static long syscall_inner(tux_regs *r)
 {
 	uint64_t a0 = r->a[0], a1 = r->a[1], a2 = r->a[2], a3 = r->a[3], a4 = r->a[4], a5 = r->a[5];
 	long nr = (long)r->nr;
-	if (tux_trace > 1) fprintf(stderr, "tux[%d]: syscall %ld(%llx, %llx, %llx)\n", getpid(), nr, (unsigned long long)a0,
+	if (tux_trace > 1) fprintf(stderr, "tux[%d.%ld]: syscall %ld(%llx, %llx, %llx)\n", getpid(), (long)tux_cur()->tid, nr, (unsigned long long)a0,
 	    (unsigned long long)a1, (unsigned long long)a2);
 	switch (nr) {
 	case N_read: { long x; if (tux_fdx_read((int)a0, (void *)a1, a2, &x)) return x; return E(read((int)a0, (void *)a1, a2)); }
@@ -983,7 +1018,11 @@ static long syscall_inner(tux_regs *r)
 		return tot;
 	}
 	// Speicher
-	case N_mmap: return sys_mmap(a0, a1, (int)a2, (int)a3, (int)a4, a5);
+	case N_mmap: {
+		long v = sys_mmap(a0, a1, (int)a2, (int)a3, (int)a4, a5);
+		if (v > 0 && !(a3 & 0x20) && (int)a4 >= 0) map_note((uint64_t)v, a1, a5, (int)a4);   // nicht MAP_ANONYMOUS
+		return v;
+	}
 	case N_munmap:
 		// ein Thread, der seinen eigenen Stapel freigibt (musl: __unmapself), würde sich den Boden wegziehen
 		if ((uintptr_t)*r->sp >= a0 && (uintptr_t)*r->sp < a0 + a1) {
@@ -1014,6 +1053,11 @@ static long syscall_inner(tux_regs *r)
 	}
 	case N_msync: return E(msync((void *)a0, a1, (int)a2));
 	case N_madvise: return 0;
+	case N_mincore: {   // Darwin: gleiche Bedeutung von Bit 0 (Seite im Speicher), unbelegt -> ENOMEM wie Linux
+		if (mincore((void *)a0, a1, (char *)a2) != 0) return ERR();
+		for (size_t i = 0, n = (a1 + tux_page - 1) / tux_page; i < n; i++) ((unsigned char *)a2)[i] &= 1;
+		return 0;
+	}
 	case N_brk: {
 		if (!brk_base) return (long)brk_cur;
 		uint8_t *want = (uint8_t *)a0;
@@ -1123,11 +1167,15 @@ static long syscall_inner(tux_regs *r)
 	case N_exit_group: _exit((int)a0);
 	case N_kill: {
 		int s = (int)a1;
+		if (tux_trace) fprintf(stderr, "tux[%d]: kill(%ld, %d)\n", getpid(), (long)a0, s);
 		if (s) { s = tux_sig_l2d(s); if (s < 0) return -tux_errno(EINVAL); }
 		return E(kill((pid_t)a0, s));
 	}
-	case N_tkill: return tux_tgkill(0, a0, a1);
-	case N_tgkill: return tux_tgkill(a0, a1, a2);
+	case N_tkill: case N_tgkill: {
+		long pid = nr == N_tkill ? 0 : (long)a0, tid = nr == N_tkill ? (long)a0 : (long)a1, sg = nr == N_tkill ? (long)a1 : (long)a2;
+		if (tux_trace) fprintf(stderr, "tux[%d]: tgkill(%ld, %ld, %ld)\n", getpid(), pid, tid, sg);
+		return tux_tgkill(pid, tid, sg);
+	}
 	case N_rt_sigaction: return tux_sigaction(a0, (void *)a1, (void *)a2, a3);
 	case N_rt_sigprocmask: return tux_sigprocmask(a0, (const uint64_t *)a1, (uint64_t *)a2, a3);
 	case N_rt_sigpending: {
@@ -1293,7 +1341,14 @@ static long syscall_inner(tux_regs *r)
 		return tux_futex((uint32_t *)a0, (int)a1, (uint32_t)a2, (cmd == 0 || cmd == 9) ? tp : (const struct timespec *)a3,
 		    (uint32_t *)a4, (uint32_t)a5);
 	}
-	case N_fallocate: return -tux_errno(EOPNOTSUPP);
+	case N_fallocate: {
+		// nur Modus 0 (Datei mindestens so groß machen); Firefox legt so sein Shared Memory an
+		if (a1 != 0) return -tux_errno(EOPNOTSUPP);
+		struct stat st;
+		if (fstat((int)a0, &st) != 0) return ERR();
+		if ((off_t)(a2 + a3) > st.st_size && ftruncate((int)a0, (off_t)(a2 + a3)) != 0) return ERR();
+		return 0;
+	}
 	case N_socket: return tux_socket(a0, a1, a2);
 	case N_socketpair: return tux_socketpair(a0, a1, a2, (int *)a3);
 	case N_bind: return tux_bind((int)a0, (void *)a1, (uint32_t)a2);

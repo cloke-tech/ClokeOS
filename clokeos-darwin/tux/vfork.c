@@ -33,7 +33,8 @@ struct tux_vfork {
 	pid_t pgrp;
 	int opened[MAXFD], nopened;       // vom Kind wirklich geöffnet (im gemeinsamen Prozess): danach im Elternprozess schließen
 	int closed[MAXFD], nclosed;       // in der Sicht des Kindes geschlossen
-	char cwd[PATH_MAX];               // Arbeitsordner des Elternprozesses (chdir des Kindes wird danach zurückgenommen)
+	char cwd[PATH_MAX];
+	void *altstack;                   // Signalstapel des Kind-Threads               // Arbeitsordner des Elternprozesses (chdir des Kindes wird danach zurückgenommen)
 };
 
 __thread struct tux_vfork *tux_pending_vf;
@@ -80,12 +81,24 @@ long tux_vfork_clone(tux_regs *r, unsigned long fl, uint64_t stack, uint64_t pti
 	while (!vf->done) pthread_cond_wait(&vf->c, &vf->m);
 	pthread_mutex_unlock(&vf->m);
 	long pid = vf->pid;
+	if (tux_trace) fprintf(stderr, "tux[%d]: vfork-Elternteil weiter, pid %ld\n", getpid(), pid);
 	for (int i = 0; i < vf->nopened; i++) close(vf->opened[i]);
 	strlcpy(tux_cwd, vf->cwd, sizeof tux_cwd);
 	posix_spawn_file_actions_destroy(&vf->fa);
+	free(vf->altstack);
 	free(vf);
 	if (pid > 0 && (fl & 0x100000) && ptid) *(int *)ptid = (int)pid;   // CLONE_PARENT_SETTID
 	return pid;
+}
+
+// Der Stapel des Kindes ist bei musl nur ein Puffer von ~5 KiB im Rahmen des Elternthreads. tux' Handler liefe dort
+// hinaus und zerstörte den wartenden Elternthread: darum läuft SIGTRAP in diesem Thread auf einem eigenen Stapel.
+#define ALTSZ (512 << 10)
+void tux_vfork_altstack(tux_thr *t)
+{
+	t->vf->altstack = malloc(ALTSZ);
+	stack_t ss = {.ss_sp = t->vf->altstack, .ss_size = ALTSZ, .ss_flags = 0};
+	sigaltstack(&ss, NULL);
 }
 
 // Ende des Kind-Threads (thread_finish in thr.c, schon auf dem Stapel des pthreads): Elternprozess weiterlaufen lassen
@@ -93,6 +106,8 @@ void tux_vfork_end(tux_thr *t)
 {
 	struct tux_vfork *vf = t->vf;
 	t->vf = NULL;
+	stack_t ss = {.ss_flags = SS_DISABLE};
+	sigaltstack(&ss, NULL);   // läuft schon auf dem pthread-Stapel
 	pthread_mutex_lock(&vf->m);
 	vf->done = 1;
 	pthread_cond_signal(&vf->c);
@@ -123,8 +138,10 @@ static long spawn_exec(struct tux_vfork *vf, const char *path, char **argv, char
 	if (vf->flags & POSIX_SPAWN_SETPGROUP) posix_spawnattr_setpgroup(&at, vf->pgrp);
 	posix_spawnattr_setflags(&at, fl);
 	pid_t pid;
+	if (tux_trace) fprintf(stderr, "tux[%d]: vfork-Kind startet %s\n", getpid(), canon);
 	int err = posix_spawn(&pid, tux_self, &vf->fa, &at, nargv, envp ? envp : environ);
 	posix_spawnattr_destroy(&at);
+	if (tux_trace) fprintf(stderr, "tux[%d]: vfork-Kind posix_spawn -> %d (pid %d)\n", getpid(), err, err ? -1 : pid);
 	if (err) return -tux_errno(err);
 	child_done(vf, pid);
 }

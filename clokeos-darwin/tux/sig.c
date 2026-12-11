@@ -4,6 +4,32 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#include <libproc.h>
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
+
+// In welcher Datei liegt pc? Region und ihr Anfang; die erste Region derselben Datei ist die Ladeadresse
+static void tux_where(unsigned long long pc)
+{
+	char fn[1024];
+	uint64_t off;
+	const char *g = tux_map_find(pc, &off);
+	if (g) { fprintf(stderr, "tux:   in %s, Dateiabstand %llx\n", g, (unsigned long long)off); return; }
+	if (proc_regionfilename(getpid(), pc, fn, sizeof fn) > 0) {
+		mach_vm_address_t a = 0, base = 0;
+		mach_vm_size_t sz;
+		vm_region_basic_info_data_64_t info;
+		mach_msg_type_number_t cnt;
+		mach_port_t obj;
+		char f2[1024];
+		for (;; a += sz) {
+			cnt = VM_REGION_BASIC_INFO_COUNT_64;
+			if (mach_vm_region(mach_task_self(), &a, &sz, VM_REGION_BASIC_INFO_64, (vm_region_info_t)&info, &cnt, &obj) != KERN_SUCCESS || a > pc) break;
+			if (!base && proc_regionfilename(getpid(), a, f2, sizeof f2) > 0 && !strcmp(f2, fn)) base = a;
+		}
+		fprintf(stderr, "tux:   in %s, Ladeadresse %llx, Abstand %llx\n", fn, (unsigned long long)base, pc - (unsigned long long)base);
+	}
+}
 
 static const int l2d[65] = {[0] = 0, 1, 2, 3, 4, 5, 6, 10, 8, 9, 30, 11, 31, 13, 14, 15, -1, 20, 19, 17, 18, 21, 22, 16, 24,
     25, 26, 27, 28, 23, -1, 12};
@@ -94,6 +120,16 @@ static void tramp(int dsig, siginfo_t *si, void *uc)
 		}
 	}
 #endif
+	if (tux_trace && (dsig == SIGSEGV || dsig == SIGBUS || dsig == SIGFPE) && uc) {
+		ucontext_t *u = uc;
+#ifdef TUX_ARM64
+		unsigned long long pc = u->uc_mcontext->__ss.__pc;
+#else
+		unsigned long long pc = u->uc_mcontext->__ss.__rip;
+#endif
+		fprintf(stderr, "tux: Signal %d an den Handler des Programms (Adresse %p, pc=%llx)\n", dsig, si ? si->si_addr : NULL, pc);
+		tux_where(pc);
+	}
 	if (g.handler > 1) {
 		if (g.flags & L_SA_SIGINFO) ((void (*)(int, void *, void *))g.handler)(ls, &lsi, luc);
 		else ((void (*)(int))g.handler)(ls);
@@ -108,8 +144,9 @@ static void crash(int sig, siginfo_t *si, void *uc)
 #else
 	unsigned long long pc = u->uc_mcontext->__ss.__rip, lr = 0, sp = u->uc_mcontext->__ss.__rsp;
 #endif
-	fprintf(stderr, "tux: Programm abgestürzt (Signal %d, Adresse %p, pc=%llx lr=%llx sp=%llx)\n", sig, si->si_addr, pc, lr,
-	    sp);
+	fprintf(stderr, "tux: Programm abgestürzt (Signal %d, Adresse %p, pc=%llx lr=%llx sp=%llx, code %d, von pid %d)\n", sig,
+	    si->si_addr, pc, lr, sp, si->si_code, (int)si->si_pid);
+	tux_where(pc);
 	signal(sig, SIG_DFL);
 	raise(sig);
 }

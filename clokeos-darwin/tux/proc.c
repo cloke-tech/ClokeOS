@@ -263,7 +263,7 @@ static void gen_fd(void)
 	char d[PATH_MAX];
 	snprintf(d, sizeof d, "%s/.p/fd", root);
 	mkdirs(d);
-	for (int i = 0; i < 256; i++) {
+	for (int i = 0; i < 1024; i++) {
 		char hp[PATH_MAX], rel[64];
 		snprintf(rel, sizeof rel, ".p/fd/%d", i);
 		if (fcntl(i, F_GETFD) < 0) {
@@ -273,7 +273,10 @@ static void gen_fd(void)
 			continue;
 		}
 		struct stat st;
-		if (fcntl(i, F_GETPATH, hp) == 0) put_link(rel, hp);
+		// gelöschte Dateien (memfd) haben keinen Pfad mehr: /dev/fd/N öffnet dieselbe Datei (Firefox öffnet so eine
+		// schreibgeschützte Kopie seines Shared Memory)
+		if (fcntl(i, F_GETPATH, hp) == 0 && stat(hp, &st) == 0) put_link(rel, hp);
+		else if (fstat(i, &st) == 0 && S_ISREG(st.st_mode)) { snprintf(hp, sizeof hp, "/dev/fd/%d", i); put_link(rel, hp); }
 		else if (fstat(i, &st) == 0 && S_ISSOCK(st.st_mode)) put_link(rel, "socket:[0]");
 		else if (fstat(i, &st) == 0 && S_ISFIFO(st.st_mode)) put_link(rel, "pipe:[0]");
 		else put_link(rel, "anon_inode:[0]");

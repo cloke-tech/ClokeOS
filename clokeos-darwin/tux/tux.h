@@ -70,9 +70,11 @@ long tux_vfork_clone(tux_regs *r, unsigned long fl, uint64_t stack, uint64_t pti
 int tux_vfork_syscall(tux_regs *r, long *ret);
 void tux_vfork_after(tux_regs *r, long v);
 void tux_vfork_end(tux_thr *t);
+void tux_vfork_altstack(tux_thr *t);
 extern __thread struct tux_vfork *tux_pending_vf;
 long tux_exec_argv(const char *path, char **argv, char **nargv, int max, char *canon);
 uint64_t tux_cur_tls(void);
+const char *tux_map_find(uint64_t a, uint64_t *off);
 extern int tux_fork_child;   // gesetzt im Kind nach fork(), bis der Handler zurückkehrt
 void tux_thread_exit(int code) __attribute__((noreturn));
 long tux_tgkill(long pid, long tid, long sig);

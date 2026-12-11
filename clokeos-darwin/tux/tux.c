@@ -323,6 +323,7 @@ static void *thread_main(void *arg)
 	char probe;
 	s.t->host_sp = (void *)(((uintptr_t)&probe - 1024) & ~15UL);
 	tux_thread_attach(s.t);
+	if (s.t->vf) tux_vfork_altstack(s.t);
 	if (s.fl & 0x80000) tux_tls_new(s.tls);   // CLONE_SETTLS
 	else tux_tls_new(0);
 	if ((s.fl & 0x1000000) && s.ctid) *(int *)s.ctid = s.t->tid;       // CLONE_CHILD_SETTID
@@ -362,7 +363,8 @@ static void install_trap(void)
 	memset(&sa, 0, sizeof sa);
 	sa.sa_sigaction = on_trap;
 	// Haltepunkte kommen auch innerhalb eines anderen Handlers vor: nichts sperren
-	sa.sa_flags = SA_SIGINFO | SA_NODEFER;
+	// SA_ONSTACK: nur vfork-Kinder haben einen eigenen Signalstapel (vfork.c), alle anderen bleiben auf dem Gaststapel
+	sa.sa_flags = SA_SIGINFO | SA_NODEFER | SA_ONSTACK;
 	sigemptyset(&sa.sa_mask);
 	sigaction(SIGTRAP, &sa, NULL);
 	sigaction(SIGILL, &sa, NULL);
@@ -587,6 +589,20 @@ int main(int argc, char **argv)
 	const char *argv0 = NULL, *cwd = NULL;
 	if (getenv("TUX_ROOT")) strlcpy(tux_root, getenv("TUX_ROOT"), sizeof tux_root);
 	if (getenv("TUX_TRACE")) tux_trace = atoi(getenv("TUX_TRACE"));
+	if (tux_trace) {
+		// Meldungen von tux auf eine eigene Kopie von stderr: Programme leiten fd 2 oft nach /dev/null um (gfxtest)
+		// TUX_LOG=<Ordner>: je Prozess eine Datei tux-<pid>.log (auch für Kinder, deren stderr umgeleitet ist)
+		char lp[PATH_MAX];
+		int fd = -1;
+		if (getenv("TUX_LOG")) {
+			snprintf(lp, sizeof lp, "%s/tux-%d.log", getenv("TUX_LOG"), (int)getpid());
+			int l = open(lp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+			if (l >= 0) { fd = fcntl(l, F_DUPFD_CLOEXEC, 200); close(l); }
+		}
+		if (fd < 0) fd = fcntl(2, F_DUPFD_CLOEXEC, 200);
+		FILE *f = fd >= 0 ? fdopen(fd, "w") : NULL;
+		if (f) { setvbuf(f, NULL, _IONBF, 0); __stderrp = f; }
+	}
 	for (; i < argc && argv[i][0] == '-' && argv[i][1]; i++) {
 		if (!strcmp(argv[i], "--")) { i++; break; }
 		else if (!strcmp(argv[i], "-r") && i + 1 < argc) strlcpy(tux_root, argv[++i], sizeof tux_root);
@@ -635,7 +651,8 @@ int main(int argc, char **argv)
 	char *genv[4096];
 	int ne = 0, have_path = 0;
 	for (char **e = environ; *e && ne < 4090; e++) {
-		if (!strncmp(*e, "TUX_", 4)) continue;
+		// TUX_TRACE und TUX_LOG bleiben: Kinder des Programms (über execve) sollen ebenso protokollieren
+		if (!strncmp(*e, "TUX_", 4) && strncmp(*e, "TUX_TRACE=", 10) && strncmp(*e, "TUX_LOG=", 8)) continue;
 		if (!strncmp(*e, "PATH=", 5)) have_path = 1;
 		genv[ne++] = *e;
 	}
