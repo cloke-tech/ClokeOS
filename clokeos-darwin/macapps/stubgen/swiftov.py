@@ -219,4 +219,5 @@ def main():
     print("\n".join(report))
 
 
-main()
+if __name__ == "__main__":   # auch als Modul nutzbar (add_reexport für macapps/install.sh)
+    main()

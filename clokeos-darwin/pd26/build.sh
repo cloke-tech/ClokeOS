@@ -122,6 +122,14 @@ if [ -d "$stage/mac/Library/ClokeOS/MacFrameworks/AppKit.framework" ]; then
   args+=("@$stage/mac/Library/ClokeOS/MacFrameworks=/Library/ClokeOS/MacFrameworks" "@$stage/mac/Library/ClokeOS/MacLibs=/Library/ClokeOS/MacLibs"
          "$stage/mac/Applications/Hallo.app=/Applications/Hallo.app")
   for f in "$stage/mac/usr/lib"/lib{sqlite3,xml2,xml2.2,bz2,bz2.1.0,pcre,pcre.0,xar,xar.1}.dylib; do [ -e "$f" ] && args+=("$f=/usr/lib/$(basename "$f")"); done
+  # Swift-Foundation-Overlay (swift/pd26-overlay.sh): fo.dylib, fo2.dylib, combine.dylib, Darlings Foundation re-exportiert sie; dazu die
+  # Swift-Module, die PD 26.5 nicht hat (nur neue Dateien in /usr/lib/swift, PDs eigene Laufzeit bleibt)
+  if [ -f "$stage/mac/usr/lib/sov/fo.dylib" ]; then
+    args+=("$stage/mac/usr/lib/sov=/usr/lib/sov")
+    for l in Synchronization Observation _StringProcessing _RegexParser RegexBuilder CompatibilitySpan; do
+      f="$stage/mac/usr/lib/swift/libswift$l.dylib"; [ -f "$f" ] && args+=("$f=/usr/lib/swift/libswift$l.dylib")
+    done
+  fi
 fi
 args+=("$stage/fundus/System/Library/CoreServices/Fundus.app=/System/Library/CoreServices/Fundus.app"
        "$stage/fundus/Library/ClokeOS/MacFrameworks/FundusKit.framework/Versions/A=/Library/ClokeOS/MacFrameworks/FundusKit.framework/Versions/A")

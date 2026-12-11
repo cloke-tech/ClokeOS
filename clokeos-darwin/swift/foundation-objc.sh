@@ -1,18 +1,23 @@
 #!/bin/bash
-# Baut <Swift-Ordner>/run-arm64/fo2.dylib: die ObjC-Schicht des Foundation-Overlays (NSArray/NSDictionary/NSSet/NSString, IndexSet, CharacterSet,
+# Baut <Swift-Ordner>/run-<arch>/fo2.dylib: die ObjC-Schicht des Foundation-Overlays (NSArray/NSDictionary/NSSet/NSString, IndexSet, CharacterSet,
 # Notification, NSError, NSNumber, KVO …) aus Apples altem, offenem Overlay (Swift 5.3, stdlib/public/Darwin/Foundation; ABI-stabil),
 # dazu die Overlays ObjectiveC, CoreGraphics (CGFloat), Dispatch und Darwin (MachError) aus demselben Stand. Alles mit dem ABI-Namen des Moduls,
 # gegen die Foundation-Header des SDK, und auf fo.dylib (swift/foundation-overlay.sh) gelinkt. Quellen: raw.githubusercontent.com/apple/swift (rund 2 MB).
 #
 #   swift/foundation-objc.sh [Swift-Ordner (swiftsrc)] [Ordner mit den FoundationEssentials-Objekten]   Standard: $CLOKEOS_WORK/swiftsrc
+#
+# SWIFT_ARCH und SWIFT_RT wie bei swift/foundation-overlay.sh. Bringt SWIFT_RT eigene ObjectiveC- und Dispatch-Overlays mit (PureDarwin 26.5),
+# kommen die aus dem 5.3-Stand nicht in fo2.dylib, gelinkt wird gegen die vorhandenen. Ohne Logics Importliste (CLOKE_IMPORTS) nimmt der Alias-Schritt
+# die Swift-Symbole aus Apples Foundation.tbd im SDK: was ein Programm aus Foundation importieren kann, hat dort seinen Namen.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 sw="${1:-${CLOKEOS_WORK:-$HOME/ClokeOS-work}/swiftsrc}"
 fb="${2:-${CLOKEOS_WORK:-$HOME/ClokeOS-work}/swift-foundation-build/swift-foundation/.build/release}"
 fs="${fb%/.build/*}"   # swift-foundation-Ordner (Sources/_FoundationCShims)
-run="$sw/run-arm64"; w="$sw/fnov"; tag=swift-5.3-RELEASE
+a="${SWIFT_ARCH:-arm64}"; run="$sw/run-$a"; rt="${SWIFT_RT:-$run}"; w="$sw/fnov"; tag=swift-5.3-RELEASE
 raw="https://raw.githubusercontent.com/apple/swift/$tag/stdlib/public"
 sdk="$(xcrun --show-sdk-path)"
+[ "$a" = arm64 ] || w="$sw/fnov-$a"   # eigene Ausgabe je Architektur (die Quellen werden mitgeladen, ~2 MB)
 mkdir -p "$w/src" "$w/shims" "$w/out"
 get() { [ -s "$w/$2" ] || curl -fsSL "$raw/$1" -o "$w/$2"; }
 # Foundation-Overlay: nur diese Dateien (Rest steckt in FoundationEssentials oder braucht Combine/URLSession)
@@ -91,22 +96,29 @@ python3 "$gyb" --line-directive '' -o "$w/src/NSValue.swift" "$w/src/NSValue.swi
 python3 "$gyb" -DCMAKE_SIZEOF_VOID_P=8 --line-directive '' -o "$w/src/CGFloat.swift" "$w/src/CGFloat.swift.gyb"
 sed -i '' 's/^import CoreGraphics/import CoreFoundation/' "$w/src/NSValue.swift"
 ocinc="$sw/combine/OpenCombine/Sources/COpenCombineHelpers/include"   # Clang-Modul, von dem das Combine-Modul abhängt
-common=(-Xcc "-fmodule-map-file=$ocinc/module.modulemap" -Xcc "-I$ocinc" -c -Onone -wmo -parse-as-library -swift-version 5 -enable-library-evolution -target arm64-apple-macos26.0 -sdk "$sdk" -Xcc "-I$w/shims" -I "$w/shims"
+cmb="$sw/combine/out"; [ "$a" = arm64 ] || cmb="$sw/combine/out-$a"   # Combine.swiftmodule aus swift/combine.sh
+common=(-Xcc "-fmodule-map-file=$ocinc/module.modulemap" -Xcc "-I$ocinc" -c -Onone -wmo -parse-as-library -swift-version 5 -enable-library-evolution -target $a-apple-macos26.0 -sdk "$sdk" -Xcc "-I$w/shims" -I "$w/shims"
         -Xfrontend -disable-implicit-concurrency-module-import -Xfrontend -disable-implicit-string-processing-module-import)
 fo=(); for f in $FILES Bridging FileManagerEnum; do fo+=("$w/src/$f.swift"); done
 # NSValue/NSNumber brauchen CGFloat aus dem SDK; NSValue wird mit übersetzt, wenn es sich übersetzen lässt
-swiftc "${common[@]}" -module-name Foundation -Xfrontend -import-underlying-module -I "$fb" -I "$sw/combine/out" \
+swiftc "${common[@]}" -module-name Foundation -Xfrontend -import-underlying-module -I "$fb" -I "$cmb" \
   -Xcc "-I$fs/Sources/_FoundationCShims/include" "${fo[@]}" -o "$w/out/fnov.o"
-ovc() { m=$1; shift; swiftc "${common[@]}" -module-name "$m" -Xfrontend -import-underlying-module -I "$sw/combine/out" "$@" -o "$w/out/ov$m.o"; }
-ovc ObjectiveC "$w/src/ObjectiveC.swift"
+ovc() { m=$1; shift; swiftc "${common[@]}" -module-name "$m" -Xfrontend -import-underlying-module -I "$cmb" "$@" -o "$w/out/ov$m.o"; }
 ovc CoreGraphics "$w/src/CGFloat.swift"
-ovc Dispatch "$w"/src/Disp*.swift
-ovc Darwin "$w/src/MachError.swift"
+own=()   # ObjectiveC/Dispatch/Darwin aus dem 5.3-Stand nur, wenn die Laufzeit sie nicht selbst hat (sonst doppelte Typen und Konformanzen)
+if [ -f "$rt/libswiftDispatch.dylib" ] && [ "$rt" != "$run" ]; then
+  own=("$rt/libswiftObjectiveC.dylib" "$rt/libswiftDispatch.dylib")
+else
+  ovc ObjectiveC "$w/src/ObjectiveC.swift"
+  ovc Dispatch "$w"/src/Disp*.swift
+  ovc Darwin "$w/src/MachError.swift"
+  own=("$w/out/ovObjectiveC.o" "$w/out/ovDispatch.o" "$w/out/ovDarwin.o")
+fi
 # SwiftUI-Platzhalter (nur Typen mit Metadaten, swift/swiftui-gen.py aus den SDK-Schnittstellen und der Importliste)
 swiftui_obj=()
 if [ -f "${CLOKE_IMPORTS:-${CLOKEOS_WORK:-$HOME/ClokeOS-work}/out/stubgen/imports.json}" ]; then
   python3 -I "$here/swiftui-gen.py" "${CLOKE_IMPORTS:-${CLOKEOS_WORK:-$HOME/ClokeOS-work}/out/stubgen/imports.json}" "$w/src/SwiftUIPlaceholders.swift" 2>/dev/null
-  swiftc -c -O -wmo -parse-as-library -swift-version 5 -enable-library-evolution -module-name SwiftUI -target arm64-apple-macos11.0 -sdk "$sdk" \
+  swiftc -c -O -wmo -parse-as-library -swift-version 5 -enable-library-evolution -module-name SwiftUI -target $a-apple-macos11.0 -sdk "$sdk" \
     "$w/src/SwiftUIPlaceholders.swift" "$here/overlay/SwiftUIFuncs.swift" -o "$w/out/ovSwiftUI.o" && swiftui_obj=("$w/out/ovSwiftUI.o")
 fi
 cp "$here/overlay/CoreData.swift" "$w/src/CoreData.swift"
@@ -114,6 +126,12 @@ ovc CoreData "$w/src/CoreData.swift"
 # Logics Code importiert z. B. URL._bridgeToObjectiveC unter dem Namen der Typ-eigenen Methode; meine Fassung steht als Erweiterung ("10FoundationE")
 # in einem anderen Modul und heißt deshalb anders. Aliase (ld -alias, gilt auch für Deskriptoren und Metadaten): dieselben Namen zeigen auf meine Fassung.
 imports="${CLOKE_IMPORTS:-${CLOKEOS_WORK:-$HOME/ClokeOS-work}/out/stubgen/imports.json}"
+if [ ! -f "$imports" ]; then   # ohne Logics Importliste: alle Swift-Symbole aus Apples Foundation.tbd (Form wie imports.json)
+  imports="$w/out/sdk-imports.json"
+  python3 -I -c 'import json, re, sys
+syms = sorted(set(re.findall(r"(\$s[A-Za-z0-9_]+)", open(sys.argv[1]).read())))
+json.dump({"Foundation": {"symbols": ["_" + s for s in syms]}}, open(sys.argv[2], "w"))' "$sdk/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation.tbd" "$imports"
+fi
 if [ -f "$imports" ]; then
 python3 -I - "$imports" "$w/out/fnov.o" "$w/out/alias.s" "$run/fo.dylib" <<'PY'
 import json, subprocess, sys
@@ -136,23 +154,23 @@ with open(out, "w") as f:
 print("Aliase:", n, file=sys.stderr)
 PY
 else : > "$w/out/alias.s"; fi
-aliasargs=(); while read -r a b; do aliasargs+=(-alias "$a" "$b"); done < "$w/out/alias.s"
-clang -arch arm64 -c "$here/overlay/dstub.c" -o "$w/out/dstub.o"
-clang -arch arm64 -fno-objc-arc -c -x objective-c -isysroot "$sdk" "$here/overlay/dstub.m" -o "$w/out/dstub2.o"
+aliasargs=(); while read -r x y; do aliasargs+=(-alias "$x" "$y"); done < "$w/out/alias.s"
+clang -arch $a -c "$here/overlay/dstub.c" -o "$w/out/dstub.o"
+clang -arch $a -fno-objc-arc -c -x objective-c -isysroot "$sdk" "$here/overlay/dstub.m" -o "$w/out/dstub2.o"
 cat > "$w/out/sys.tbd" <<'T'
 --- !tapi-tbd
 tbd-version: 4
-targets: [ arm64-macos ]
+targets: [ x86_64-macos, arm64-macos ]
 install-name: '/usr/lib/libSystemX.B.dylib'
 current-version: 1292
 compatibility-version: 1
 exports:
-  - targets: [ arm64-macos ]
+  - targets: [ x86_64-macos, arm64-macos ]
     symbols: [ dummy_sym ]
 ...
 T
-ld -arch arm64 -dylib -o "$run/fo2.dylib" "$w"/out/fnov.o "$w"/out/ovObjectiveC.o "$w"/out/ovCoreGraphics.o "$w"/out/ovDispatch.o "$w"/out/ovDarwin.o "$w"/out/ovCoreData.o ${swiftui_obj[@]+"${swiftui_obj[@]}"} \
-  "$w"/out/dstub.o "$w"/out/dstub2.o "${aliasargs[@]}" "$run/fo.dylib" "$run/libswiftCore.dylib" "$run/libswift_Concurrency.dylib" "$run/libswiftDarwin.dylib" "$w/out/sys.tbd" \
+ld -arch $a -dylib -o "$run/fo2.dylib" "$w"/out/fnov.o "$w"/out/ovCoreGraphics.o "${own[@]}" "$w"/out/ovCoreData.o ${swiftui_obj[@]+"${swiftui_obj[@]}"} \
+  "$w"/out/dstub.o "$w"/out/dstub2.o "${aliasargs[@]}" "$run/fo.dylib" "$rt/libswiftCore.dylib" "$rt/libswift_Concurrency.dylib" "$rt/libswiftDarwin.dylib" "$w/out/sys.tbd" \
   -platform_version macos 11.0 11.0 -install_name /usr/lib/sov/fo2.dylib -rpath /usr/lib/swift -not_for_dyld_shared_cache -undefined dynamic_lookup \
   -L"$sdk/usr/lib" -lobjc 2>&1 | grep -v warning || true
 install_name_tool -change /usr/lib/libSystemX.B.dylib /usr/lib/libSystem.B.dylib "$run/fo2.dylib"

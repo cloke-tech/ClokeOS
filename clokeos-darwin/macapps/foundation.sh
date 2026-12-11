@@ -192,9 +192,10 @@ echo "Baue Foundation"
 patch_list darling-foundation "$obj/fnd.list"
 compile_all "$obj/fnd" "$FND" "$obj/fnd.list" -include "$M/include/cloke_fnd_compat.h" \
   -I"$FND/include/Foundation" -DNSBUILDINGFOUNDATION=1
+# headerpad: Platz für die LC_REEXPORT_DYLIB der Swift-Overlays (/usr/lib/sov/fo.dylib, fo2.dylib), die macapps/install.sh nachträgt
 "${LD[@]}" -o "$obj/Foundation" "$obj"/fnd/*.o \
   -install_name /System/Library/Frameworks/Foundation.framework/Versions/C/Foundation \
-  -compatibility_version 300 -current_version 1349 \
+  -compatibility_version 300 -current_version 1349 -Wl,-headerpad,0x400 \
   -Wl,-reexport_library,"$obj/CoreFoundation" -Wl,-reexport_library,"$pd/usr/lib/libobjc.A.dylib" \
   "$pd/usr/lib/libSystem.B.dylib" "$pd/usr/lib/system/libdyld.dylib" "$pd/lib/libxml2.a" "$pd/usr/lib/libz.1.dylib" \
   "$pd/usr/lib/libicucore.A.dylib" 2>&1 | grep -v '^ld: warning' || true

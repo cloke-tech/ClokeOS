@@ -96,6 +96,15 @@ if [ -f "$sw/fo.dylib" ]; then
   done
   cp "$sw/fo.dylib" "$sw/fo2.dylib" "$sw/combine.dylib" "$stage/usr/lib/sov/"
 fi
+# PureDarwin 26.5 (x86_64, swift/pd26-overlay.sh): ohne Logics Importliste (kein swiftov.py) re-exportiert Darlings Foundation das Overlay
+# direkt; die Swift-Laufzeit ist PureDarwins eigene in /usr/lib/swift (gleiche Installnamen). clokeos-macapp erkennt es am Re-Export.
+if [ -n "${CLOKEOS_PD26_BASE:-}" ] && [ ! -f "$WORK/out/stubgen/imports.json" ] && [ -f "$sw/fo.dylib" ] && [ -f "$sw/fo2.dylib" ]; then
+  for o in fo fo2; do
+    r=$(python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import swiftov; print(swiftov.add_reexport(*sys.argv[2:]))' \
+      "$M/stubgen" "$stage/Library/ClokeOS/MacFrameworks/Foundation.framework/Versions/C/Foundation" "/usr/lib/sov/$o.dylib" "$CLOKE_ARCH_CC")
+    echo "Swift-Foundation: Re-Export /usr/lib/sov/$o.dylib: $r"
+  done
+fi
 # Neu gebautes libobjc (libobjc/build.sh): nur auf Wunsch (CLOKE_LIBOBJC=1, macapps/logicimage.sh setzt es), arm64
 if [ "${CLOKE_LIBOBJC:-}" = 1 ]; then
   "$HERE/libobjc/build.sh" > /dev/null && { mkdir -p "$stage/usr/lib"; cp "$WORK/out/libobjc-$CLOKE_ARCH/libobjc.A.dylib" "$stage/usr/lib/libobjc.A.dylib"; } || echo "libobjc nicht gebaut"
