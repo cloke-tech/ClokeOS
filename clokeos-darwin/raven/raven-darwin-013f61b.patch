@@ -943,7 +943,7 @@ index 4b4aca27..63b9cb81 100644
  	if (!bitmap) return 0;
  	try {
 diff --git a/native/desktop/wayland.cpp b/native/desktop/wayland.cpp
-index a5b8621a..34a34825 100644
+index a5b8621a..73e01f74 100644
 --- a/native/desktop/wayland.cpp
 +++ b/native/desktop/wayland.cpp
 @@ -25,6 +25,9 @@
@@ -1092,7 +1092,56 @@ index a5b8621a..34a34825 100644
  					DesktopEvent event{state.keyboard_window,0,0,0,DesktopEventKind::keyboard_focus};
  					try {
  						event.held_keys.resize(keys->size/sizeof(uint32_t));
-@@ -701,8 +805,10 @@ struct WaylandPresentation::State {
+@@ -548,10 +652,25 @@ struct WaylandPresentation::State {
+ 				auto &state=*static_cast<State *>(data);
+ 				if (state.selection_offer && state.selection_offer!=offer) { state.offer_mimes.erase(state.selection_offer); wl_data_offer_destroy(state.selection_offer); }
+ 				state.selection_offer=offer; ++state.selection_counter;
++				// ClokeOS: PDs Compositor schickt der alten Quelle kein cancelled, wenn ein anderes Programm kopiert. Die eigene Quelle trägt
++				// einen eigenen Typ; eine Auswahl ohne ihn gehört jemand anderem, dann ist die eigene Quelle erledigt.
++				if (state.data_source && offer && !state.offer_mimes[offer].contains(state.owner_mime())) {
++					wl_data_source_destroy(state.data_source); state.data_source=nullptr;
++				}
++				if (std::getenv("RAVEN_TRACE_CLIP")) {
++					std::fprintf(stderr,"clipboard: selection %p, types",(void *)offer);
++					if (offer) for (const auto &mime : state.offer_mimes[offer]) std::fprintf(stderr," %s",mime.c_str());
++					std::fprintf(stderr,"\n");
++				}
+ 			}};
+ 		wl_data_device_add_listener(data_device,&listener,this);
+ 	}
+ 
++	// Der Typ, an dem Raven seine eigene Auswahl erkennt.
++	static const std::string &owner_mime() {
++		static const std::string mime="application/x-raven-selection-"+std::to_string(::getpid());
++		return mime;
++	}
+ 	void publish_text(std::string_view text) {
+ 		if (!data_device || !data_manager) return;
+ 		if (data_source) { wl_data_source_destroy(data_source); data_source=nullptr; }
+@@ -576,11 +695,14 @@ struct WaylandPresentation::State {
+ 			},[](void *,wl_data_source *) {},[](void *,wl_data_source *) {},[](void *,wl_data_source *,uint32_t) {}};
+ 		wl_data_source_add_listener(data_source,&listener,this);
+ 		for (const auto *mime : text_mimes) wl_data_source_offer(data_source,mime);
++		wl_data_source_offer(data_source,owner_mime().c_str());
++		if (std::getenv("RAVEN_TRACE_CLIP")) std::fprintf(stderr,"clipboard: publish %zu bytes, serial %u\n",text.size(),last_serial);
+ 		wl_data_device_set_selection(data_device,data_source,last_serial);
+ 		wl_display_flush(display);
+ 	}
+ 
+ 	std::optional<std::pair<uint64_t,std::string>> fetch_text() {
++		if (std::getenv("RAVEN_TRACE_CLIP")) std::fprintf(stderr,"clipboard: fetch (device %d, offer %p, own source %d)\n",data_device!=nullptr,(void *)selection_offer,data_source!=nullptr);
+ 		if (!data_device || !selection_offer || data_source) return std::nullopt;
+ 		const auto known=offer_mimes.find(selection_offer);
+ 		if (known==offer_mimes.end()) return std::nullopt;
+@@ -605,6 +727,7 @@ struct WaylandPresentation::State {
+ 			if (text.size()>(16U<<20)) break;
+ 		}
+ 		close(pipes[0]);
++		if (std::getenv("RAVEN_TRACE_CLIP")) std::fprintf(stderr,"clipboard: fetched %zu bytes as %s\n",text.size(),mime);
+ 		return std::make_pair(selection_counter,std::move(text));
+ 	}
+ 
+@@ -701,8 +824,10 @@ struct WaylandPresentation::State {
  		while (wl_display_prepare_read(display)!=0)
  			if (wl_display_dispatch_pending(display)<0) throw std::runtime_error("Wayland pending events failed");
  		const auto flushed=wl_display_flush(display);
@@ -1105,7 +1154,7 @@ index a5b8621a..34a34825 100644
  		const auto polling_error=ready<0 ? errno : 0;
  		if (ready<=0 || !(socket.revents & POLLIN)) wl_display_cancel_read(display);
  		else if (wl_display_read_events(display)<0) throw std::runtime_error("Wayland socket read failed");
-@@ -836,7 +942,7 @@ struct WaylandPresentation::State {
+@@ -836,7 +961,7 @@ struct WaylandPresentation::State {
  			if (other(*buffer) && buffer->capacity>=pixels.size() && used-buffer->size+pixels.size()<=memory_limit) {
  				// The pages past the new frame go back to the system: a buffer holds only what its frame uses.
  				const size_t kept=(pixels.size()+4095)&~size_t(4095);
@@ -1114,7 +1163,7 @@ index a5b8621a..34a34825 100644
  				used=used-buffer->size+pixels.size();
  				wl_buffer_destroy(buffer->proxy);
  				buffer->proxy=wl_shm_pool_create_buffer(buffer->pool,0,int32_t(width),int32_t(height),int32_t(width*4),format);
-@@ -861,7 +967,7 @@ struct WaylandPresentation::State {
+@@ -861,7 +986,7 @@ struct WaylandPresentation::State {
  			buffer->stale={0,0,int32_t(width),int32_t(height)}; buffer->alpha=window.alpha;
  			// Twice the frame: the file is sparse, so the room costs nothing until a larger frame fills it.
  			buffer->capacity=(buffer->size*2+4095)&~size_t(4095);
@@ -1123,7 +1172,7 @@ index a5b8621a..34a34825 100644
  			if (descriptor<0) throw std::runtime_error("Wayland frame descriptor failed");
  			if (ftruncate(descriptor,off_t(buffer->capacity))<0) { close(descriptor); throw std::runtime_error("Wayland frame sizing failed"); }
  			buffer->pixels=mmap(nullptr,buffer->capacity,PROT_READ|PROT_WRITE,MAP_SHARED,descriptor,0);
-@@ -1126,7 +1232,7 @@ struct WaylandPresentation::State {
+@@ -1126,7 +1251,7 @@ struct WaylandPresentation::State {
  		if (!target) {
  			if (entry->buffers.size()>=3) return;
  			auto buffer=std::make_unique<Buffer>(); buffer->size=buffer->capacity=size_t(width)*height*4; buffer->width=width; buffer->height=height;
@@ -1132,7 +1181,7 @@ index a5b8621a..34a34825 100644
  			if (descriptor<0) return;
  			if (ftruncate(descriptor,off_t(buffer->size))<0) { close(descriptor); return; }
  			buffer->pixels=mmap(nullptr,buffer->size,PROT_READ|PROT_WRITE,MAP_SHARED,descriptor,0);
-@@ -1324,6 +1430,7 @@ DesktopPresentation WaylandPresentation::callbacks()
+@@ -1324,6 +1449,7 @@ DesktopPresentation WaylandPresentation::callbacks()
  {
  	DesktopPresentation result{[this](uint64_t handle,std::string_view title,uint32_t width,uint32_t height,std::span<const uint8_t> pixels) {
  		state->present(handle,title,width,height,pixels);
@@ -1140,7 +1189,7 @@ index a5b8621a..34a34825 100644
  	},[this](uint64_t handle) {
  		state->maximized.erase(handle);
  		state->full_screens.erase(handle);
-@@ -1336,6 +1443,7 @@ DesktopPresentation WaylandPresentation::callbacks()
+@@ -1336,6 +1462,7 @@ DesktopPresentation WaylandPresentation::callbacks()
  		std::erase_if(state->pending,[&](const DesktopEvent &event) { return event.window==handle; });
  		if (state->constrained_window==handle) state->release_constraint();
  		std::erase_if(state->overlays,[&](const auto &entry) { return entry.second->root==handle; });
@@ -1148,7 +1197,7 @@ index a5b8621a..34a34825 100644
  		if (state->surfaces.erase(handle) && state->display) state->sync();
  	},
  	[this](std::chrono::milliseconds budget) {
-@@ -1406,6 +1514,9 @@ DesktopPresentation WaylandPresentation::callbacks()
+@@ -1406,6 +1533,9 @@ DesktopPresentation WaylandPresentation::callbacks()
  	result.quiet=[this] { return state->quiet(); };
  	result.minimize=[this](uint64_t handle) { state->minimize(handle); };
  	result.changed_within=[this](uint64_t handle,std::array<int32_t,4> area) { state->within[handle]=area; };

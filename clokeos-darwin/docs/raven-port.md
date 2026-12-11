@@ -217,8 +217,19 @@ Traps and open points:
   the keyboard focus never names the window. Raven therefore also activates the window's menus on a pointer press in it.
 - With the QMP relative mouse of the test rig, picking an entry with the mouse in an open bar menu did not reach the bar
   (the highlight lags several items behind in TCG); Return on a highlighted entry did. Not checked with a real mouse.
-- Traffic-light clicks (close/minimize/zoom) and window dragging by the new title bar are not yet checked in the VM.
-- Dock icon (pd26/Dock shows only its fixed list and running state by process name), file dialogs and clipboard: open.
+- Checked in the VM afterwards: zoom (green) maximizes and restores, minimize (yellow) hides the window, dragging the title bar
+  moves the window (the button must still be held when the program has handled the press: slow in TCG). After zoom the
+  compositor leaves no window active until the next click.
+- Clipboard, both ways, checked with ClokeOS' Text Editor: Notepad++ Select All + Copy, Text Editor Paste shows the text;
+  Text Editor Select All + Copy, Notepad++ Paste shows it (24 bytes, `RAVEN_TRACE_CLIP=1` logs it). Fix needed for this: PD's
+  compositor sends no `cancelled` to the old data source when another program copies, so Raven kept refusing to read
+  ("own source"). Raven's own source now offers an extra type `application/x-raven-selection-<pid>`; a selection without
+  it belongs to someone else and drops Raven's source. The compositor does echo Raven's own selection back to it.
+- Keyboard shortcuts with modifiers could not be tested: `vmctl.py key ctrl-a` (QEMU sendkey) reaches no program with its
+  modifier, not even the Mac apps; plain keys work. The test drove menus with a small DO client instead (`dotest <client> <window>
+  <top> <item>`, calls `activateMenuItemAtPath:` like the bar).
+- Dock icon (pd26/Dock shows only its fixed list and running state by process name; a minimized Raven window has no way back
+  except the program's own menu) and file dialogs: open.
 - The VM test rig for clicks: `~/ClokeOS-work-raven26/tools/qclick.py` (QMP, relative steps from the last position; `QHOME=1`
   goes to the top-left corner first).
 
