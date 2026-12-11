@@ -188,6 +188,28 @@ and from a pipe, `7z.exe a`, and `cloke install 7zip --from winget -y`. Steam's 
 (after "Downloading manifest", see above). Not checked yet: the arm64 image (still 387c718), Inno/MSI installers with the new runtime,
 `raven --install-menu` with upstream's newer Start Menu code.
 
+### Installers on Raven 013f61b (2026-12-11)
+
+Upstream check: `mirkobrombin/raven` main is still 013f61b (no new commits since the port).
+
+Checked in the PD 26.5 VM with the image's `raven` wrapper and prefix `~/Library/Raven` (C: = `NT/`, `NT/Users/root`):
+
+* **NSIS** (`setup-nsis.exe /S`, 32-bit): installs `payload.exe` and `uninst.exe` to `C:\Program Files\RavenTest`; `uninst.exe /S` removes them.
+* **MSI** (`raven test.msi /qn`, wixl package): installs `hello.exe`; `raven msiexec /x Z:\tmp\test.msi /qn` removes it.
+* **Inno Setup 6.7.4** (`/VERYSILENT /CURRENTUSER`, 32-bit stub + setup stage): installs to `C:\Users\root\AppData\Local\Programs\Inno Setup 6`
+  with its Start Menu links (2:43 under TCG); `raven --install-menu` turns the links into apps in `~/Applications`.
+  It failed first with "file not found" for its own setup stage: 013f61b caches folder listings and drops them on inotify events,
+  which XNU does not have, so the cache falls back to the folder's time; PD's file system has whole-second times and a listing read
+  in the same second the folder got its first file stayed stale. A listing read while the folder is younger than two seconds is now
+  never kept (`nt/paths.cpp`).
+* **ISCC** (the installed command-line compiler): preprocessing failed because `SearchPathW` put the search folder in front of an
+  absolute file name and did not split `;` lists (fixed, `nt/file_api.cpp`); compiling then stops at `BeginUpdateResourceW`, which
+  Raven does not implement (3.0 could not compile setups either). Open.
+* `RAVEN_TRACE_SPAWN=1` prints how `CreateProcess` resolves the program (each candidate, host path, exists).
+* 013f61b keeps a copy of the whole prefix before each install in `~/Library/Raven.snapshots/<time>-install-<name>`; it grows quickly.
+
+Not checked yet on 013f61b: the non-silent Inno wizard to the last page, `Compil32.exe` (the VM was gone while it started), Notepad++.
+
 ## Status (2026-11-06): a Windows console program runs
 
 A MinGW-built 64-bit console program (`printf`, `GetNativeSystemInfo`, exit code 7) runs through `raven --run-process` in the x86_64 VM:

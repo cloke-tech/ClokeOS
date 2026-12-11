@@ -2036,6 +2036,27 @@ index 3084fd0b..3d27913b 100644
  }
  
  EVP_PKEY *rsa_key(const std::vector<uint8_t> &blob, bool private_key)
+diff --git a/native/nt/child_api.cpp b/native/nt/child_api.cpp
+index 98738f90..d949eb25 100644
+--- a/native/nt/child_api.cpp
++++ b/native/nt/child_api.cpp
+@@ -98,9 +98,14 @@ std::shared_ptr<ProcessObject> start_program(KernelContext &context, const std::
+ 			for (const auto &folder : paths.search_folders())
+ 				add(folder + u"\\" + name);
+ 		}
+-		for (const auto &candidate : candidates)
+-			if (const auto resolved = paths.resolve(candidate); resolved && resolved->exists && std::filesystem::is_regular_file(resolved->host))
++		for (const auto &candidate : candidates) {
++			const auto resolved = paths.resolve(candidate);
++			if (std::getenv("RAVEN_TRACE_SPAWN"))
++				std::fprintf(stderr, "raven: program candidate %s -> %s exists=%d denied=%d\n", to_utf8(candidate).c_str(),
++					resolved ? resolved->host.c_str() : "(none)", resolved ? int(resolved->exists) : -1, resolved ? int(resolved->denied) : -1);
++			if (resolved && resolved->exists && std::filesystem::is_regular_file(resolved->host))
+ 				return resolved;
++		}
+ 		return std::nullopt;
+ 	};
+ 	std::optional<NativePaths::Resolved> image;
 diff --git a/native/nt/child_process.cpp b/native/nt/child_process.cpp
 index 2960d043..e10986dd 100644
 --- a/native/nt/child_process.cpp
@@ -2295,7 +2316,7 @@ index 784c6efe..e656e91a 100644
  		void *mapped = ::mmap(nullptr, sizeof(Shared), PROT_READ | PROT_WRITE, MAP_SHARED, descriptor, 0);
  		if (mapped == MAP_FAILED)
 diff --git a/native/nt/file_api.cpp b/native/nt/file_api.cpp
-index 214fc120..c7608006 100644
+index 214fc120..b09696ee 100644
 --- a/native/nt/file_api.cpp
 +++ b/native/nt/file_api.cpp
 @@ -970,6 +970,28 @@ void register_file_api(ApiRegistry &registry, KernelContext &context)
@@ -2327,6 +2348,36 @@ index 214fc120..c7608006 100644
  		const auto write = registry.find(reading ? "ReadFile" : "WriteFile");
  		if (!write || !call[4]) {
  			call.ret(0xc000000dU);
+@@ -2789,8 +2811,18 @@ void register_file_api(ApiRegistry &registry, KernelContext &context)
+ 		if (call[2] && file.find(u'.') == std::u16string::npos)
+ 			file += call.wide(call[2]);
+ 		std::vector<std::u16string> directories;
+-		if (call[0]) {
+-			directories.push_back(call.wide(call[0]));
++		// A name with a drive or a leading backslash is looked at itself, as Windows does; the folders are a list separated by semicolons.
++		const bool absolute = (file.size() >= 2 && file[1] == u':') || file.front() == u'\\' || file.front() == u'/';
++		if (absolute) {
++			directories.push_back(u"");
++		} else if (call[0]) {
++			const auto list = call.wide(call[0]);
++			for (size_t start = 0; start <= list.size();) {
++				const auto end = std::min(list.find(u';', start), list.size());
++				if (end > start)
++					directories.push_back(list.substr(start, end - start));
++				start = end + 1;
++			}
+ 		} else {
+ 			const auto &image = context.launch.image_path;
+ 			const auto slash = image.find_last_of(u'\\');
+@@ -2802,7 +2834,7 @@ void register_file_api(ApiRegistry &registry, KernelContext &context)
+ 		}
+ 		for (const auto &directory : directories) {
+ 			std::u16string candidate = directory;
+-			if (candidate.empty() || candidate.back() != u'\\')
++			if (!absolute && (candidate.empty() || candidate.back() != u'\\'))
+ 				candidate.push_back(u'\\');
+ 			candidate += file;
+ 			const auto resolved = paths.resolve(candidate);
 diff --git a/native/nt/font_service.cpp b/native/nt/font_service.cpp
 index 0b79ee8b..4b118e1a 100644
 --- a/native/nt/font_service.cpp
@@ -2432,10 +2483,22 @@ index 4a46152e..fa277866 100644
  		void *mapped = ::mmap(nullptr, sizeof(MutexState), PROT_READ | PROT_WRITE, MAP_SHARED, descriptor, 0);
  		if (mapped == MAP_FAILED)
 diff --git a/native/nt/paths.cpp b/native/nt/paths.cpp
-index c6ecc601..9605582d 100644
+index c6ecc601..2446d7e0 100644
 --- a/native/nt/paths.cpp
 +++ b/native/nt/paths.cpp
-@@ -302,7 +302,7 @@ std::optional<std::filesystem::path> NativePaths::drive_root(char16_t letter) co
+@@ -153,6 +153,11 @@ std::optional<std::string> case_match(const std::filesystem::path &directory, co
+ 					listings->forget(listings->folders.begin()->first);
+ 			// Watched before it is read: a change made while it is read drops the listing at the next lookup.
+ 			Listing listing{status.st_mtim, -1, {}, {}};
++			// Without change notifications (inotify fails on Darwin) only the folder's time tells a listing is stale, and file systems with
++			// whole-second times keep it through a change made in the same second: a listing read while the folder still changes is never
++			// taken as current, the next lookup reads the folder again.
++			if (!settled)
++				listing.changed = {};
+ 			if (listings->notify >= 0)
+ 				listing.watch = ::inotify_add_watch(listings->notify, directory.c_str(),
+ 					IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO | IN_DELETE_SELF | IN_MOVE_SELF | IN_ONLYDIR);
+@@ -302,7 +307,7 @@ std::optional<std::filesystem::path> NativePaths::drive_root(char16_t letter) co
  			return std::nullopt;
  		return std::filesystem::path("/");
  	}
@@ -2444,7 +2507,7 @@ index c6ecc601..9605582d 100644
  	std::error_code ignored;
  	if (letter != u'c' && !std::filesystem::is_directory(root, ignored))
  		return std::nullopt;
-@@ -857,9 +857,23 @@ std::u16string NativePaths::user_name() const
+@@ -857,9 +862,23 @@ std::u16string NativePaths::user_name() const
  std::u16string NativePaths::user_profile() const
  {
  	const auto profile = u"C:\\Users\\" + user_name();
