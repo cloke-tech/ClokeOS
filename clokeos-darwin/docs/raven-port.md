@@ -188,6 +188,40 @@ and from a pipe, `7z.exe a`, and `cloke install 7zip --from winget -y`. Steam's 
 (after "Downloading manifest", see above). Not checked yet: the arm64 image (still 387c718), Inno/MSI installers with the new runtime,
 `raven --install-menu` with upstream's newer Start Menu code.
 
+### Windows on the PD 26.5 desktop: title bar and menu bar (2026-12-11)
+
+Raven 013f61b draws the frame of a window itself on Wayland (there is no window manager frame as with CloakServer on X11).
+The ClokeOS patch changes that frame (`native/desktop/frame.cpp`, `NativeWindows::cloke_frame()`):
+
+- The caption is the ClokeOS title bar: traffic lights on the left (close, minimize, zoom; 12 pt, 20 pt apart), title centred,
+  no icon, no system menu, no Windows buttons on the right. A button the window style leaves out stays grey and does nothing.
+  Hovering shows the ×, − and + signs. `RAVEN_FRAME=windows` keeps the Windows 11 caption; on Linux `RAVEN_FRAME=cloke` turns it on.
+- The menu of a window goes to the ClokeOS menu bar (pd26/MenuBar). The window loses its menu row (frame layout and
+  WM_NCCALCSIZE count no menu), so the program gets that space as client area.
+- The bridge is `raven-menubar` (`raven/menubar/raven-menubar.m`, Foundation only, built by `raven/build.sh` into
+  `/usr/libexec/raven`). raven-runtime starts it on the first window with a menu and talks to it over two pipes:
+  `M <window> <bytes>` + menu text (the `_CLOKE_MENU` lines), `A <window>` on focus, `N <name>` for the bold app menu;
+  back come `C <window> <id>` (turned into WM_COMMAND) and `Q <window>` (WM_CLOSE from "<App> beenden" ⌘Q).
+  It registers as `org.puredarwin.MenuClient.<pid of raven-runtime>`, so the bar drops the menus when Raven ends.
+  `RAVEN_MENUBAR=0` turns it off (menu stays in the window), `RAVEN_MENUBAR_TRACE=1` logs both sides.
+- The app name is `RAVEN_APP_NAME`, else the part of the first window title after the last " - " (Notepad++).
+
+Tested in the PD 26.5 VM with Notepad++ 8.9.9.1 (x64): traffic lights and centred title shown, red/yellow/green when active,
+grey when inactive; the bar shows "Notepad++ File Edit Search View Encoding Language Settings Tools Macro Run Plugins Window ?"
+plus Notepad++'s own "▼" and "×" items; the "?" menu opens in the bar with all entries; choosing "About Notepad++" through the
+menu client (DO call `activateMenuItemAtPath:` as the bar makes it) opens Notepad++'s About dialog. Typing into Notepad++ works.
+
+Traps and open points:
+- PD's Foundation lacks `NSFileHandleNotificationDataItem`: the helper reads stdin in a dispatch thread instead.
+- The compositor sends `wl_keyboard.enter` with a surface Raven does not know (no window, hosted or overlay surface matches), so
+  the keyboard focus never names the window. Raven therefore also activates the window's menus on a pointer press in it.
+- With the QMP relative mouse of the test rig, picking an entry with the mouse in an open bar menu did not reach the bar
+  (the highlight lags several items behind in TCG); Return on a highlighted entry did. Not checked with a real mouse.
+- Traffic-light clicks (close/minimize/zoom) and window dragging by the new title bar are not yet checked in the VM.
+- Dock icon (pd26/Dock shows only its fixed list and running state by process name), file dialogs and clipboard: open.
+- The VM test rig for clicks: `~/ClokeOS-work-raven26/tools/qclick.py` (QMP, relative steps from the last position; `QHOME=1`
+  goes to the top-left corner first).
+
 ### Installers on Raven 013f61b (2026-12-11)
 
 Upstream check: `mirkobrombin/raven` main is still 013f61b (no new commits since the port).

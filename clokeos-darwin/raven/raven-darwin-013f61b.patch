@@ -624,6 +624,135 @@ index 9660713b..975f4a89 100644
  			const uint32_t width = header[1], height = header[2];
  			if (header[0] == surface_magic && sequence && sequence != seen && width && height &&
  				header_size + size_t(width) * height * 4 <= size_t(status.st_size)) {
+diff --git a/native/desktop/frame.cpp b/native/desktop/frame.cpp
+index a763a188..59c9599d 100644
+--- a/native/desktop/frame.cpp
++++ b/native/desktop/frame.cpp
+@@ -22,7 +22,8 @@ NativeWindows::FrameLayout NativeWindows::frame_layout(const DesktopWindow &wind
+ 	const auto adjusted = adjust_window_rect(metrics, {0, 0, 0, 0}, style, false, window.ex_style);
+ 	layout.border = -adjusted.left;
+ 	layout.caption_height = (style & 0xc00000U) == 0xc00000U ? metrics.caption : 0;
+-	layout.menu_height = window.menu ? metrics.menu : 0;
++	// ClokeOS: steht das Menü in der globalen Leiste, hat das Fenster keine Menüzeile
++	layout.menu_height = window.menu && !menu_in_bar() ? metrics.menu : 0;
+ 	layout.edge = (style & 0x40000U) || (style & 0xc00000U) == 0x400000U || (style & 0xc00000U) == 0xc00000U;
+ 	const int32_t border = layout.border;
+ 	layout.caption = {border, border, width - border, border + std::max(layout.caption_height - 1, 0)};
+@@ -47,9 +48,36 @@ NativeWindows::FrameLayout NativeWindows::frame_layout(const DesktopWindow &wind
+ 	}
+ 	layout.icon = {layout.caption.left + 2, layout.caption.top + (layout.caption.bottom - layout.caption.top - 16) / 2, layout.caption.left + 18,
+ 		layout.caption.top + (layout.caption.bottom - layout.caption.top - 16) / 2 + 16};
++	if (cloke_frame() && layout.caption_height) {
++		// ClokeOS: die Ampel links in der Titelzeile (schließen, minimieren, zoomen; 12 Punkte, 20 Punkte Abstand wie auf dem Mac), kein Symbol
++		// und kein Systemmenü. Ein Knopf, den der Stil weglässt, bleibt als graue Ampel stehen (nonclient_hit gibt ihn dann nicht zurück).
++		const int32_t middle = (layout.caption.top + layout.caption.bottom) / 2;
++		const auto light = [&](int32_t index) {
++			const int32_t centre = layout.caption.left + 14 + 20 * index;
++			return DesktopRect{centre - 7, middle - 7, centre + 7, middle + 7};
++		};
++		layout.close = layout.minimize = layout.maximize = {0, 0, 0, 0};
++		if (style & 0x80000U) {
++			layout.close = light(0);
++			layout.minimize = light(1);
++			layout.maximize = light(2);
++		}
++		layout.icon = {0, 0, 0, 0};
++	}
+ 	return layout;
+ }
+ 
++// ClokeOS: Raven-Fenster bekommen die ClokeOS-Titelzeile (Ampel links, Titel in der Mitte); RAVEN_FRAME=windows behält die von Windows 11.
++bool NativeWindows::cloke_frame()
++{
++#ifdef __APPLE__
++	static const bool on = !std::getenv("RAVEN_FRAME") || std::string_view(std::getenv("RAVEN_FRAME")) != "windows";
++#else
++	static const bool on = std::getenv("RAVEN_FRAME") && std::string_view(std::getenv("RAVEN_FRAME")) == "cloke";
++#endif
++	return on;
++}
++
+ uint64_t NativeWindows::nonclient_hit(const DesktopWindow &window,int32_t x,int32_t y) const
+ {
+ 	constexpr uint64_t nowhere=0,client=1,caption=2,system_menu=3,menu=5,minimize=8,maximize=9,left=10,right=11,top=12,top_left=13,
+@@ -61,8 +89,8 @@ uint64_t NativeWindows::nonclient_hit(const DesktopWindow &window,int32_t x,int3
+ 	const int32_t px=x-outer.left,py=y-outer.top;
+ 	const auto inside=[&](DesktopRect rect) { return px>=rect.left && px<rect.right && py>=rect.top && py<rect.bottom; };
+ 	if (inside(layout.close)) return close;
+-	if (inside(layout.maximize)) return maximize;
+-	if (inside(layout.minimize)) return minimize;
++	if (inside(layout.maximize)) return !cloke_frame() || (window.style & 0x10000U) ? maximize : caption;
++	if (inside(layout.minimize)) return !cloke_frame() || (window.style & 0x20000U) ? minimize : caption;
+ 	if (layout.caption_height && (window.style & 0x80000U) && inside(layout.icon)) return system_menu;
+ 	if (layout.caption_height && inside({layout.caption.left,layout.caption.top,layout.caption.right,layout.caption.bottom+1})) return caption;
+ 	if (layout.menu_height && inside(layout.menu_bar)) return menu;
+@@ -240,7 +268,7 @@ void NativeWindows::paint_nonclient(uint64_t handle)
+ 		for (int32_t y = client_top; over_frame && y < client_bottom; ++y)
+ 			std::memcpy(pixels + (size_t(y) * bitmap->width + client_left) * 4, kept.data() + size_t(y - client_top) * row_bytes, row_bytes);
+ 	};
+-	if (themed()) {
++	if (themed() || cloke_frame()) {
+ 		paint_modern_frame(handle, *window, layout, canvas, is_active, width, height);
+ 		restore();
+ 		return;
+@@ -351,6 +379,37 @@ void NativeWindows::paint_caption_buttons(uint64_t handle, const DesktopWindow &
+ 	const uint32_t ink = window.caption_text ? *window.caption_text : dark ? (is_active ? shade(0xff, 0xff, 0xff) : shade(0x9a, 0x9a, 0x9a))
+ 		: is_active ? shade(0x1a, 0x1a, 0x1a) : shade(0x8a, 0x8a, 0x8a);
+ 	const bool maximized = (window.style & 0x01000000U) != 0;
++	if (cloke_frame()) {
++		// Die Ampel: rot, gelb, grün im aktiven Fenster, grau im inaktiven und für Knöpfe, die der Stil weglässt; unter dem Zeiger die Zeichen.
++		const bool hovering = hovered_frame_window == handle && (hovered_frame_hit == 20 || hovered_frame_hit == 8 || hovered_frame_hit == 9);
++		const auto light = [&](DesktopRect rect, uint64_t hit, uint32_t color) {
++			if (rect.right <= rect.left)
++				return;
++			const bool enabled = hit == 20 || (window.style & (hit == 9 ? 0x10000U : 0x20000U));
++			const bool lit = enabled && (is_active || hovering);
++			const uint32_t fill = lit ? color : dark ? shade(0x4c, 0x4c, 0x4c) : shade(0xd6, 0xd6, 0xd6);
++			const double cx = (rect.left + rect.right) / 2.0, cy = (rect.top + rect.bottom) / 2.0;
++			shapes.circle(cx, cy, 6, fill, lit ? std::optional<uint32_t>(shade(uint32_t((color & 0xff) * 0.85), uint32_t((color >> 8 & 0xff) * 0.85),
++				uint32_t((color >> 16 & 0xff) * 0.85))) : std::nullopt, 0.5);
++			if (!(lit && hovering))
++				return;
++			const uint32_t glyph = shade(0x4d, 0x1a, 0x10);
++			if (hit == 20) {
++				shapes.segment(cx - 2.5, cy - 2.5, cx + 2.5, cy + 2.5, 1.2, glyph);
++				shapes.segment(cx + 2.5, cy - 2.5, cx - 2.5, cy + 2.5, 1.2, glyph);
++			} else if (hit == 8) {
++				shapes.segment(cx - 3, cy, cx + 3, cy, 1.2, shade(0x7a, 0x4c, 0x00));
++			} else {
++				shapes.segment(cx - 3, cy, cx + 3, cy, 1.2, shade(0x0a, 0x55, 0x14));
++				if (!maximized)
++					shapes.segment(cx, cy - 3, cx, cy + 3, 1.2, shade(0x0a, 0x55, 0x14));
++			}
++		};
++		light(layout.close, 20, shade(0xff, 0x5f, 0x57));
++		light(layout.minimize, 8, shade(0xfe, 0xbc, 0x2e));
++		light(layout.maximize, 9, shade(0x28, 0xc8, 0x40));
++		return;
++	}
+ 	const auto button = [&](DesktopRect rect, uint64_t hit) {
+ 		if (rect.right <= rect.left)
+ 			return;
+@@ -406,11 +465,18 @@ void NativeWindows::paint_modern_frame(uint64_t handle, const DesktopWindow &win
+ 			: dark ? (is_active ? shade(0x4a, 0x4a, 0x4a) : shade(0x3c, 0x3c, 0x3c)) : is_active ? shade(0xb9, 0xbf, 0xc7) : shade(0xd2, 0xd2, 0xd2));
+ 	if (layout.caption_height) {
+ 		auto &renderer = objects.text();
+-		const int32_t text_left = layout.caption.left + (window.style & 0x80000U ? 22 : 8);
++		int32_t text_left = layout.caption.left + (window.style & 0x80000U ? 22 : 8);
+ 		int32_t text_right = layout.caption.right - 8;
+ 		for (const auto &button : {layout.minimize, layout.maximize, layout.close})
+ 			if (button.right > button.left)
+ 				text_right = std::min(text_right, button.left - 8);
++		if (cloke_frame()) {
++			// ClokeOS: der Titel steht in der Mitte des Fensters, rechts der Ampel
++			const int32_t after = std::max({layout.caption.left + 8, layout.close.right + 8, layout.minimize.right + 8, layout.maximize.right + 8});
++			text_right = layout.caption.right - 8;
++			const int32_t wanted = text_width(renderer, window.title);
++			text_left = std::max(after, (layout.caption.left + layout.caption.right - wanted) / 2);
++		}
+ 		const auto metrics = renderer.metrics(interface_font());
+ 		draw_text(renderer, canvas, window.title, text_left, layout.caption.top + (layout.caption.bottom - layout.caption.top - metrics.height) / 2,
+ 			ink, std::nullopt, text_right - text_left);
 diff --git a/native/desktop/gdi_api.cpp b/native/desktop/gdi_api.cpp
 index e79931cc..fd01f300 100644
 --- a/native/desktop/gdi_api.cpp
@@ -814,10 +943,20 @@ index 4b4aca27..63b9cb81 100644
  	if (!bitmap) return 0;
  	try {
 diff --git a/native/desktop/wayland.cpp b/native/desktop/wayland.cpp
-index a5b8621a..1443c9fe 100644
+index a5b8621a..34a34825 100644
 --- a/native/desktop/wayland.cpp
 +++ b/native/desktop/wayland.cpp
-@@ -32,6 +32,13 @@
+@@ -25,6 +25,9 @@
+ #include <ctime>
+ #include <map>
+ #include <poll.h>
++#include <spawn.h>
++extern char **environ;
++#include <signal.h>
+ #include <stdexcept>
+ #include <sys/mman.h>
+ #include <sys/syscall.h>
+@@ -32,6 +35,13 @@
  #include <unistd.h>
  #include <vector>
  
@@ -831,7 +970,142 @@ index a5b8621a..1443c9fe 100644
  namespace raven {
  
  #ifdef RAVEN_WAYLAND_CURSOR_SHAPE
-@@ -836,7 +843,7 @@ struct WaylandPresentation::State {
+@@ -176,6 +186,91 @@ struct WaylandPresentation::State {
+ 	uint64_t pending_move=0;
+ 	const char *input_error="unsupported native input event or input queue exhaustion";
+ 	std::vector<DesktopEvent> pending;
++	// ClokeOS: die Menüs der Fenster stehen in der globalen Menüleiste. raven-menubar (eigener Prozess, Foundation und Distributed
++	// Objects) reicht den Menütext an die Leiste und gibt gewählte Einträge als Zeilen zurück; hier werden sie WM_COMMAND.
++	std::function<std::string(uint64_t)> menu_provider;
++	int menubar_in=-1,menubar_out=-1;
++	pid_t menubar_pid=0;
++	bool menubar_failed=false,menubar_named=false;
++	std::string menubar_input;
++	std::map<uint64_t,std::string> menus_sent;
++	static std::string menubar_program() {
++		if (const char *path=std::getenv("RAVEN_MENUBAR")) return *path && std::strcmp(path,"0")!=0 ? path : "";
++		const char *path="/usr/libexec/raven/raven-menubar";
++		return ::access(path,X_OK)==0 ? path : "";
++	}
++	bool menubar_start() {
++		if (menubar_pid>0) return true;
++		if (menubar_failed) return false;
++		menubar_failed=true;
++		const auto program=menubar_program();
++		if (program.empty()) return false;
++		int to[2],from[2];
++		if (::pipe(to)!=0) return false;
++		if (::pipe(from)!=0) { ::close(to[0]); ::close(to[1]); return false; }
++		posix_spawn_file_actions_t actions;
++		posix_spawn_file_actions_init(&actions);
++		posix_spawn_file_actions_adddup2(&actions,to[0],0);
++		posix_spawn_file_actions_adddup2(&actions,from[1],1);
++		posix_spawn_file_actions_addclose(&actions,to[1]);
++		posix_spawn_file_actions_addclose(&actions,from[0]);
++		const auto owner=std::to_string(::getpid());
++		char *argv[]={const_cast<char *>(program.c_str()),const_cast<char *>(owner.c_str()),nullptr};
++		const int failed=posix_spawn(&menubar_pid,program.c_str(),&actions,nullptr,argv,::environ);
++		posix_spawn_file_actions_destroy(&actions);
++		::close(to[0]); ::close(from[1]);
++		if (failed) { ::close(to[1]); ::close(from[0]); menubar_pid=0; return false; }
++		::signal(SIGPIPE,SIG_IGN);
++		::fcntl(to[1],F_SETFD,FD_CLOEXEC); ::fcntl(from[0],F_SETFD,FD_CLOEXEC);
++		::fcntl(from[0],F_SETFL,::fcntl(from[0],F_GETFL)|O_NONBLOCK);
++		menubar_in=to[1]; menubar_out=from[0]; menubar_failed=false;
++		return true;
++	}
++	void menubar_write(const std::string &text) {
++		for (size_t done=0;done<text.size();) {
++			const auto wrote=::write(menubar_in,text.data()+done,text.size()-done);
++			if (wrote<0 && errno==EINTR) continue;
++			if (wrote<=0) { ::close(menubar_in); ::close(menubar_out); menubar_in=menubar_out=-1; menubar_pid=0; menubar_failed=true; return; }
++			done+=size_t(wrote);
++		}
++	}
++	void publish_menu(uint64_t handle,std::string_view title) {
++		if (!menu_provider) return;
++		auto text=menu_provider(handle);
++		auto found=menus_sent.find(handle);
++		if (found==menus_sent.end() ? text.empty() : found->second==text) return;
++		if (!menubar_start()) return;
++		if (!menubar_named) {
++			// Der Name des Programms: RAVEN_APP_NAME, sonst der Teil des Titels nach dem letzten " - " (Notepad++), sonst der Titel.
++			std::string name=std::getenv("RAVEN_APP_NAME") ? std::getenv("RAVEN_APP_NAME") : std::string(title);
++			if (!std::getenv("RAVEN_APP_NAME")) if (const auto dash=name.rfind(" - "); dash!=name.npos) name=name.substr(dash+3);
++			std::replace(name.begin(),name.end(),'\n',' ');
++			if (!name.empty()) { menubar_write("N "+name+"\n"); menubar_named=true; }
++		}
++		menubar_write("M "+std::to_string(handle)+" "+std::to_string(text.size())+"\n"+text);
++		menus_sent[handle]=std::move(text);
++		if (keyboard_window==handle) menubar_write("A "+std::to_string(handle)+"\n");
++	}
++	void menubar_focus(uint64_t handle) {
++		if (menubar_in>=0 && menus_sent.count(handle) && !menus_sent[handle].empty()) menubar_write("A "+std::to_string(handle)+"\n");
++	}
++	void menubar_read() {
++		if (menubar_out<0) return;
++		char buffer[512];
++		for (;;) {
++			const auto got=::read(menubar_out,buffer,sizeof buffer);
++			if (got>0) { menubar_input.append(buffer,size_t(got)); continue; }
++			if (got==0) { ::close(menubar_out); ::close(menubar_in); menubar_in=menubar_out=-1; menubar_pid=0; menubar_failed=true; }
++			break;
++		}
++		for (size_t end;(end=menubar_input.find('\n'))!=std::string::npos;menubar_input.erase(0,end+1)) {
++			const auto line=menubar_input.substr(0,end);
++			if (std::getenv("RAVEN_MENUBAR_TRACE")) std::fprintf(stderr,"raven: menu bar says %s\n",line.c_str());
++			unsigned long long window=0; unsigned number=0;
++			if (std::sscanf(line.c_str(),"C %llu %u",&window,&number)==2 && surfaces.count(window)) pending.push_back({window,0x111,uint64_t(number & 0xffff),0});
++			else if (std::sscanf(line.c_str(),"Q %llu",&window)==1 && surfaces.count(window)) pending.push_back({window,0x10,0,0});
++		}
++	}
+ 	// Host selection: text offered by other clients is fetched on demand, text from the guest is served to whoever asks.
+ 	wl_data_device_manager *data_manager=nullptr;
+ 	wl_data_device *data_device=nullptr;
+@@ -410,6 +505,9 @@ struct WaylandPresentation::State {
+ 					auto &state=*static_cast<State *>(data);
+ 					state.last_serial=serial;
+ 					if (pressed) state.press_serial=serial;
++					// ClokeOS: der Compositor meldet den Tastaturfokus nicht immer mit der Fläche des Fensters (keyboard enter ohne bekanntes
++					// Fenster); ein Klick in ein Fenster holt dessen Menüs in die Leiste auch dann.
++					if (pressed && state.pointer_window) state.menubar_focus(state.pointer_window);
+ 					state.buttons_down=pressed ? state.buttons_down+1 : state.buttons_down ? state.buttons_down-1 : 0;
+ 					if (pressed && state.pending_move) {
+ 						const auto found=state.surfaces.find(state.pending_move);
+@@ -467,6 +565,11 @@ struct WaylandPresentation::State {
+ 					state.keyboard_window=0;
+ 					for (const auto &[handle,window] : state.surfaces) if (window->proxy==surface) state.keyboard_window=handle;
+ 					if (std::getenv("RAVEN_TRACE_KEYS")) fprintf(stderr,"keyboard enter %p -> %llx\n",(void *)surface,(unsigned long long)state.keyboard_window);
++					if (std::getenv("RAVEN_TRACE_KEYS") && !state.keyboard_window) {
++						for (const auto &[handle,window] : state.surfaces) fprintf(stderr,"  surface %llx %p popup %d\n",(unsigned long long)handle,(void *)window->proxy,window->is_popup);
++						for (const auto &[handle,entry] : state.hosted) fprintf(stderr,"  hosted %llx %p\n",(unsigned long long)handle,(void *)entry->proxy);
++						for (const auto &[handle,entry] : state.overlays) fprintf(stderr,"  overlay %llx %p\n",(unsigned long long)handle,(void *)entry->proxy);
++					}
+ 					// Focus sent to a surface just destroyed, as a popup menu made again or closed, was on its way before the compositor heard: nothing has focus.
+ 					if (!state.keyboard_window) { state.keyboard_event({0,0,0,0,DesktopEventKind::keyboard_focus}); return; }
+ 					// Wayland does not say when a minimized window comes back; the window getting the keyboard is the sign, and the program is
+@@ -475,6 +578,7 @@ struct WaylandPresentation::State {
+ 						shown.iconic=false;
+ 						state.keyboard_event({state.keyboard_window,0x112,0xf120,0});
+ 					}
++					state.menubar_focus(state.keyboard_window);
+ 					DesktopEvent event{state.keyboard_window,0,0,0,DesktopEventKind::keyboard_focus};
+ 					try {
+ 						event.held_keys.resize(keys->size/sizeof(uint32_t));
+@@ -701,8 +805,10 @@ struct WaylandPresentation::State {
+ 		while (wl_display_prepare_read(display)!=0)
+ 			if (wl_display_dispatch_pending(display)<0) throw std::runtime_error("Wayland pending events failed");
+ 		const auto flushed=wl_display_flush(display);
+-		pollfd socket{wl_display_get_fd(display),short(POLLIN | (flushed<0 ? POLLOUT : 0)),0};
+-		const auto ready=poll(&socket,1,int(budget.count()));
++		pollfd sockets[2]{{wl_display_get_fd(display),short(POLLIN | (flushed<0 ? POLLOUT : 0)),0},{menubar_out,POLLIN,0}};
++		auto &socket=sockets[0];
++		const auto ready=poll(sockets,menubar_out>=0 ? 2 : 1,int(budget.count()));
++		if (menubar_out>=0 && sockets[1].revents) menubar_read();
+ 		const auto polling_error=ready<0 ? errno : 0;
+ 		if (ready<=0 || !(socket.revents & POLLIN)) wl_display_cancel_read(display);
+ 		else if (wl_display_read_events(display)<0) throw std::runtime_error("Wayland socket read failed");
+@@ -836,7 +942,7 @@ struct WaylandPresentation::State {
  			if (other(*buffer) && buffer->capacity>=pixels.size() && used-buffer->size+pixels.size()<=memory_limit) {
  				// The pages past the new frame go back to the system: a buffer holds only what its frame uses.
  				const size_t kept=(pixels.size()+4095)&~size_t(4095);
@@ -840,7 +1114,7 @@ index a5b8621a..1443c9fe 100644
  				used=used-buffer->size+pixels.size();
  				wl_buffer_destroy(buffer->proxy);
  				buffer->proxy=wl_shm_pool_create_buffer(buffer->pool,0,int32_t(width),int32_t(height),int32_t(width*4),format);
-@@ -861,7 +868,7 @@ struct WaylandPresentation::State {
+@@ -861,7 +967,7 @@ struct WaylandPresentation::State {
  			buffer->stale={0,0,int32_t(width),int32_t(height)}; buffer->alpha=window.alpha;
  			// Twice the frame: the file is sparse, so the room costs nothing until a larger frame fills it.
  			buffer->capacity=(buffer->size*2+4095)&~size_t(4095);
@@ -849,7 +1123,7 @@ index a5b8621a..1443c9fe 100644
  			if (descriptor<0) throw std::runtime_error("Wayland frame descriptor failed");
  			if (ftruncate(descriptor,off_t(buffer->capacity))<0) { close(descriptor); throw std::runtime_error("Wayland frame sizing failed"); }
  			buffer->pixels=mmap(nullptr,buffer->capacity,PROT_READ|PROT_WRITE,MAP_SHARED,descriptor,0);
-@@ -1126,7 +1133,7 @@ struct WaylandPresentation::State {
+@@ -1126,7 +1232,7 @@ struct WaylandPresentation::State {
  		if (!target) {
  			if (entry->buffers.size()>=3) return;
  			auto buffer=std::make_unique<Buffer>(); buffer->size=buffer->capacity=size_t(width)*height*4; buffer->width=width; buffer->height=height;
@@ -858,8 +1132,34 @@ index a5b8621a..1443c9fe 100644
  			if (descriptor<0) return;
  			if (ftruncate(descriptor,off_t(buffer->size))<0) { close(descriptor); return; }
  			buffer->pixels=mmap(nullptr,buffer->size,PROT_READ|PROT_WRITE,MAP_SHARED,descriptor,0);
+@@ -1324,6 +1430,7 @@ DesktopPresentation WaylandPresentation::callbacks()
+ {
+ 	DesktopPresentation result{[this](uint64_t handle,std::string_view title,uint32_t width,uint32_t height,std::span<const uint8_t> pixels) {
+ 		state->present(handle,title,width,height,pixels);
++		if (const auto found=state->surfaces.find(handle);found!=state->surfaces.end() && !found->second->is_popup) state->publish_menu(handle,title);
+ 	},[this](uint64_t handle) {
+ 		state->maximized.erase(handle);
+ 		state->full_screens.erase(handle);
+@@ -1336,6 +1443,7 @@ DesktopPresentation WaylandPresentation::callbacks()
+ 		std::erase_if(state->pending,[&](const DesktopEvent &event) { return event.window==handle; });
+ 		if (state->constrained_window==handle) state->release_constraint();
+ 		std::erase_if(state->overlays,[&](const auto &entry) { return entry.second->root==handle; });
++		if (state->menus_sent.erase(handle) && state->menubar_in>=0) state->menubar_write("M "+std::to_string(handle)+" 0\n");
+ 		if (state->surfaces.erase(handle) && state->display) state->sync();
+ 	},
+ 	[this](std::chrono::milliseconds budget) {
+@@ -1406,6 +1514,9 @@ DesktopPresentation WaylandPresentation::callbacks()
+ 	result.quiet=[this] { return state->quiet(); };
+ 	result.minimize=[this](uint64_t handle) { state->minimize(handle); };
+ 	result.changed_within=[this](uint64_t handle,std::array<int32_t,4> area) { state->within[handle]=area; };
++	// ClokeOS: nur wenn raven-menubar da ist, wandern die Menüs aus dem Fenster in die Leiste
++	if (!State::menubar_program().empty())
++		result.menu_text=[this](std::function<std::string(uint64_t)> provider) { state->menu_provider=std::move(provider); };
+ 	result.shown_within=[this](uint64_t handle,std::array<int32_t,4> area) { state->on_screen[handle]=area; };
+ 	result.translucent=[this](uint64_t handle,bool alpha) {
+ 		if (alpha) state->translucent.insert(handle);
 diff --git a/native/desktop/windows.cpp b/native/desktop/windows.cpp
-index a9cbee82..9fe97956 100644
+index a9cbee82..df31d4fb 100644
 --- a/native/desktop/windows.cpp
 +++ b/native/desktop/windows.cpp
 @@ -91,9 +91,62 @@ void NativeWindows::set_call(std::function<NativeResult(uint64_t,std::span<const
@@ -938,8 +1238,17 @@ index a9cbee82..9fe97956 100644
  	// Without a display the frame has nowhere to go and is dropped; the window lives on as on a screen that is switched off.
  	if (!presentation.present) return;
  	// A window without area shows nothing, as on Windows. Office sizes the shadows of its dialogs and menus only through
+@@ -2489,7 +2548,7 @@ uint64_t NativeWindows::default_message(std::span<const uint64_t> args)
+ 		// The extended form (NCCALCSIZE_PARAMS) starts with the proposed window rectangle, which becomes the client rectangle.
+ 		auto rect=process.read_memory(args[3],16);
+ 		// The client area is the window rectangle minus what AdjustWindowRectEx adds for this style.
+-		const auto frame=adjust_window_rect(objects.nonclient_metrics(),{0,0,0,0},window->style & ~0x10000000U,window->menu!=0,window->ex_style);
++		const auto frame=adjust_window_rect(objects.nonclient_metrics(),{0,0,0,0},window->style & ~0x10000000U,window->menu!=0 && !menu_in_bar(),window->ex_style);
+ 		const int32_t edges[4]={frame.left,frame.top,frame.right,frame.bottom};
+ 		for (size_t index=0;index<4;++index)
+ 			put(rect,index*4,uint32_t(int32_t(read(rect,index*4,4))-edges[index]),4);
 diff --git a/native/desktop/windows.h b/native/desktop/windows.h
-index 63a81fb3..0e88e595 100644
+index 63a81fb3..710643eb 100644
 --- a/native/desktop/windows.h
 +++ b/native/desktop/windows.h
 @@ -503,6 +503,7 @@ private:
@@ -950,6 +1259,17 @@ index 63a81fb3..0e88e595 100644
  	std::vector<DesktopRect> menu_bar_items(const DesktopWindow &window);
  	void paint_nonclient(uint64_t window);
  	void paint_modern_frame(uint64_t handle,const DesktopWindow &window,const FrameLayout &layout,paint::Canvas &canvas,bool is_active,int32_t width,
+@@ -559,6 +560,10 @@ private:
+ 	// any application name; the windows a program allowed dark mode and the app mode it prefers (0 default, 1 allow dark, 2 force dark,
+ 	// 3 force light).
+ 	bool themed() const;
++	// ClokeOS: die Titelzeile mit der Ampel statt der von Windows (frame.cpp)
++	static bool cloke_frame();
++	// ClokeOS: die Menüs stehen in der globalen Menüleiste (Titelzeile von ClokeOS und ein Backend, das sie dorthin bringt)
++	bool menu_in_bar() const { return cloke_frame() && bool(presentation.menu_text); }
+ 	std::map<uint64_t, std::string> themes;
+ 	std::set<uint64_t> dark_themes;
+ 	std::map<uint64_t, uint64_t> window_themes;
 diff --git a/native/desktop/xcb.cpp b/native/desktop/xcb.cpp
 index c21a80e4..762214e0 100644
 --- a/native/desktop/xcb.cpp

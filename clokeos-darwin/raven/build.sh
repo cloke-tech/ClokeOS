@@ -292,6 +292,13 @@ for f in "$build"/native/*.dll "$build"/native/*.exe "$build"/native/*.com "$bui
   cp "$f" "$stage/usr/libexec/raven/"
 done
 chmod 755 "$stage/usr/libexec/raven/raven" "$stage/usr/libexec/raven/raven-bootstrap"
+# ClokeOS: raven-menubar bringt die Menüs der Windows-Fenster in die Menüleiste von PD 26.5 (Distributed Objects, pd26/include/PDMenuServer.h)
+if [ "$CLOKE_ARCH" = x86_64 ]; then
+  xcrun clang -arch x86_64 -mmacosx-version-min=10.15 -fobjc-arc -Wno-deprecated-declarations -Wno-unguarded-availability-new \
+    -I"$HERE/pd26/include" -include "$HERE/pd26/include/pdprivate.h" "$HERE/raven/menubar/raven-menubar.m" -framework Foundation \
+    -o "$stage/usr/libexec/raven/raven-menubar"
+  chmod 755 "$stage/usr/libexec/raven/raven-menubar"
+fi
 if [ "$pd26" = 0 ]; then
   cp "$WORK/tmp/raven/libc++.1.dylib.patched" "$stage/usr/lib/libc++.1.dylib"
   chmod 755 "$stage/usr/lib/libc++.1.dylib"
