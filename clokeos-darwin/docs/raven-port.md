@@ -122,8 +122,7 @@ commit, its date and the patch digest (`raven --version`).
 
 ### Open points on 26.5
 
-* `NtWriteFile` on the standard handles fails with `STATUS_INVALID_HANDLE` while `WriteFile` on the same handle works: programs that write
-  through ntdll directly (Rust's standard library: `rg.exe`) print nothing and exit 2. A bug of the old base; check again after the rebase.
+* `NtWriteFile` on the standard handles failed with `STATUS_INVALID_HANDLE` (`rg.exe` printed nothing): fixed with the 013f61b port (below).
 * MinGW GUI start code needs `ucrtbase.dll!__p__acmdln` (still missing in the old base; the test program uses its own entry point).
 * Wayland: no ClokeOS title bar or global menu for Raven windows (the X11 work used `_CLOKE_TITLEBAR`/`_CLOKE_MENU`; neuswc needs its own
   protocol for that), no Dock entry by window class yet.
@@ -143,44 +142,51 @@ Updating Raven:
 2. `git rebase <upstream main>`; resolve conflicts (Darwin-specific code stays behind `#ifdef __APPLE__` or in `native/platform/`).
 3. Build with `RAVEN_BASE_IMG=<pd image> raven/build.sh <stage>`, fix compile errors, test in the VM: console (`hallo64.exe`, `hallo32.exe`),
    `cmd.exe /c`, a GDI window on the desktop, `raven --selftest`, `cloke install 7zip --from winget -y`.
-4. Write the new patch with `git diff <new base> -- native scripts CMakeLists.txt > raven/raven-darwin.patch`, set `REV` in `raven/build.sh`,
-   check that `raven/raven-arm64.patch` still applies on top (or rebase it the same way) and rebuild the image.
+4. Write the new patch with `git diff <new base> -- native scripts CMakeLists.txt > raven/raven-darwin-<rev>.patch`, set `REV` and
+   `patches` in `raven/build.sh` (x86_64 and arm64 can be on different bases), check that `raven/raven-arm64.patch` still applies on top
+   (or rebase it the same way) and rebuild the image.
 
-### Rebase onto upstream 013f61b (2026-12-10): work in progress
+### Raven 013f61b on Darwin (2026-12-11)
 
-Upstream moved 1890 commits past the base (387c718 -> 013f61b) and changed its architecture on Linux: a Rust PE parser (`native/peparse`,
-built by cargo), a small `raven` launcher with a warm host (`launcher.cpp`, `nt/warm_host.cpp`, `nt/warm_client.cpp`) in front of
-`raven-runtime`, an in-guest agent that answers system calls inside the guest (`cpu/agent.S`, `cpu/agent_tasks.cpp`, `cpu/linux_reach.cpp`,
-Syscall User Dispatch, signals), `futex_waitv` waits on shared words, a service page for NT system calls (`raven_nt_syscall` with a flag at
-`0x7ffe1000` and `jmp rax`), Landlock confinement, pidfd child handles and MSIX packages.
+Upstream moved 1890 commits past the old base (387c718 -> 013f61b) and changed its architecture on Linux: a Rust PE parser (`native/peparse`,
+`native/waits`, built by cargo), a small `raven` launcher with a warm host in front of `raven-runtime`, an in-guest agent that answers system
+calls inside the guest (Syscall User Dispatch), `futex_waitv` waits, a service page for NT system calls at `0x7ffe1000`, Landlock
+confinement, pidfd child handles and MSIX packages. `raven/raven-darwin-013f61b.patch` is the Darwin port on top of 013f61b, and
+`raven/build.sh` builds it for x86_64. arm64 stays on 387c718 with `raven-darwin.patch` + `raven-arm64.patch`, because the Unicorn backend
+has not been moved yet.
 
-`raven/raven-darwin-013f61b.wip.patch` is the Darwin patch rebased onto 013f61b: all 39 conflict hunks in 17 files are resolved
-(`git apply` on 013f61b works), plus first fixes for the new code (`bootstrap_gate.S` is Linux-only, the Wayland frames use the
-`memfd_create` shim and `MADV_DONTNEED`, the PE backing file is copied without `copy_file_range`, no child subreaper on Darwin, a plain rwlock for the desktop lock, the cache line size from
-`hw.cachelinesize`, the Darwin CPU sources replace the agent in `raven_cpu`). Decisions taken while resolving: upstream's own fixes win where both sides fixed the same bug
-(`DrawThemeParentBackground`, `std::exception_ptr` instead of `PendingError`, IPropertyStore of links), ClokeOS keeps `_CLOKE_TITLEBAR`/
-`_CLOKE_MENU` next to upstream's XEmbed and full-screen support, `RAVEN_APP_ID` comes before ClokeOS's `RAVEN_WM_CLASS`, the 32-bit MulDiv
-code moves behind the new service stubs. The NT system call stub keeps the Mach class (`service | 0x1000000`) on Darwin; the service-page
-path of the same stub carries that number too and has to stay off on Darwin (marked `TODO Darwin`).
+How the Linux-only parts are handled on Darwin:
 
-It does **not build for Darwin yet**. A configure against the PD 26.5 sysroot gets 208 of 214 build steps far, and the compile errors left
-are all Linux-only code that needs a Darwin counterpart:
+| Area | Darwin |
+|---|---|
+| In-guest agent (`cpu/agent*.{S,cpp,h}`) | off: `agent_supported()` is false; `platform/agent_darwin.cpp` maps the `agent::` calls to the emulated ptrace of the Mach backend (`raven_ptrace`), `waitpid` and signals, with empty placeholders for the agent's blobs |
+| Threaded host | off (`threaded_host()` false): guest threads run as coroutines of the runtime, as before; `RAVEN_PARALLEL` is not set automatically |
+| NT system call numbers | the service number is the entry address on the service page (`0x7ffe1000 + 16*(1+i)`); XNU raises `EXC_SYSCALL` with the whole `eax` for an unknown class (`eax >> 24` = 0x7f), so the Mach backend reads the full 32-bit number (class 1 keeps the 24-bit mask) |
+| ELF assembler (`cpu/gates.S`, `cpu/preludes.S`) | `platform/darwin_asm.py` converts them at build time: `_` prefixes, labels as `L` locals plus `.set` aliases at the end (named labels start atoms and need relocations the Mach-O assembler cannot write), `{load}` as bytes, `{disp32}` on jumps to global labels. The gates assemble byte-identical to the ELF build |
+| futex / `futex_waitv` | `raven_futex_wait`/`raven_futex_wake` in `platform/futex_darwin.h` on `__ulock_wait`/`__ulock_wake` (private and shared) |
+| epoll, signalfd | headers in `platform/include/sys/`: epoll on kqueue, signalfd as a self-pipe with an `SA_SIGINFO` handler |
+| Warm host | off (`eligible()` false) |
+| Landlock, `PR_SET_PDEATHSIG` | off (`confine()` returns false) |
+| pidfd | `/dev/null` placeholder descriptors; the child is waited for by pid |
+| Descriptor passing (`receive_descriptor`) | the guest has no socket to the runtime: the guest opens `/proc/<runtime pid>/fd/<n>` itself (the Mach backend's own `/proc`) |
+| Executable shared memory | XNU refuses `mprotect(PROT_EXEC)` on `shm_open` pages; the service page is copied into private guest pages when it becomes executable |
+| `/proc/self/exe` | `raven_self_exe`, plus `readlink`/`read_symlink` wrappers for `/proc/self/exe` and `/proc/<pid>/exe` (`platform/darwin_compat.h`) |
+| MSIX | `renamex_np(RENAME_EXCL)` instead of `renameat2` |
+| Rust crates | cargo builds `--target x86_64-apple-darwin` with `MACOSX_DEPLOYMENT_TARGET=11.0` (`rustup target add x86_64-apple-darwin` on an arm64 Mac) |
 
-| Area | Files | What Darwin needs |
-|---|---|---|
-| In-guest agent | `cpu/agent_context.h`, `cpu/agent_tasks.cpp`, `cpu/linux_reach.cpp`, `cpu/agent.S` | `ucontext` `gregs`/`REG_*` -> `__darwin_mcontext64->__ss`; Syscall User Dispatch has no Darwin equivalent, so the agent stays off and `agent::request` falls back to the Mach-exception path |
-| ELF assembler | `cpu/gates.S`, `cpu/preludes.S` | `.section` names and the `{load}` prefix in Mach-O syntax |
-| Warm host | `nt/warm_host.cpp` | `signalfd` -> kqueue `EVFILT_SIGNAL` (or no warm host on Darwin) |
-| Confinement | `nt/confine.cpp` | Landlock has no Darwin equivalent: off |
-| Children | `nt/child_process.cpp` | `pidfd_open` -> kqueue `EVFILT_PROC` |
-| Shared waits | `nt/link_service.cpp`, `nt/shared_file.h` | `linux/futex.h`/`futex_waitv` -> `__ulock_wait`/`__ulock_wake` (single words) |
-| MSIX | `nt/msix.cpp` | `linux/fs.h` (`FICLONE`) -> `clonefile` |
-| PE parser | `native/peparse` (Rust) | cargo has to build for `x86_64-apple-darwin` (`rustup target add x86_64-apple-darwin`), linked with the PD 26.5 libSystem |
-| Prefix layout | `nt/apps.cpp`, `nt/prefix.cpp` | upstream assumes `drive_c`; ClokeOS's `NT/` layout is kept by the migration block in `prefix.cpp`, `apps.cpp` still has to follow it |
+A fix that is not Darwin-specific: `NtWriteFile`/`NtReadFile` on an inherited standard handle (terminal, pipe or file of the host) failed
+with `STATUS_INVALID_HANDLE`, because those handles are plain host descriptors in the handle table that only `WriteFile`/`GetFileType`
+knew. Programs that write through ntdll (Rust's standard library: `rg.exe`) printed nothing. They now go to the same descriptor.
 
-Until that is done the image keeps Raven 387c718 with `raven/raven-darwin.patch`, which is what `cloke doctor` reports against. To go on:
-clone upstream, check out 013f61b, `git apply raven/raven-darwin-013f61b.wip.patch`, commit, then work through the table above with
-`RAVEN_BASE_IMG=<pd-26.5 image>` builds (the configure line is the one in `raven/build.sh`).
+The sandbox of 013f61b lets a program see only its prefix, its own folder and the host paths on its command line. `/usr/bin/raven` grants
+the current folder for writing and makes it the program's working directory (`Z:\...`), so `7z a out.7z file` and `rg word file` work
+from the shell as in a Windows console.
+
+Checked in the PD 26.5 VM (x86_64, 2 CPUs): `hostname.exe` (1.8 s), `hallo64.exe` and `hallo32.exe` (exit code 7 as written),
+`cmd /c "echo & ver & hostname"` (a child process), the GDI window `win.exe` on the Wayland desktop, `rg.exe` to a terminal, into a pipe
+and from a pipe, `7z.exe a`, and `cloke install 7zip --from winget -y`. Steam's bootstrapper stops at the same point as with 387c718
+(after "Downloading manifest", see above). Not checked yet: the arm64 image (still 387c718), Inno/MSI installers with the new runtime,
+`raven --install-menu` with upstream's newer Start Menu code.
 
 ## Status (2026-11-06): a Windows console program runs
 

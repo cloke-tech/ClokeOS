@@ -40,7 +40,14 @@ case "$program" in
 esac
 # a program that was started without a shortcut gets an app (the Dock shows it while it runs)
 case "$program" in *.exe|*.EXE) "$dir/raven" --add-app "$program" >/dev/null 2>&1 ;; esac
-"$dir/raven" --run-process --execution=native --timeout-ms=3600000 --stdio=inherit --desktop="$RAVEN_DESKTOP" "$program" -- "$@"
+# Raven ab 013f61b (mit raven-runtime) sperrt Programme in den Prefix: der aktuelle Ordner wird ihr Arbeitsordner (Z:\...) und
+# darf beschrieben werden, wie in einer Windows-Konsole
+if [ -x "$dir/raven-runtime" ]; then
+  "$dir/raven" --run-process --execution=native --timeout-ms=3600000 --stdio=inherit --desktop="$RAVEN_DESKTOP" --grant-write="$PWD" \
+    --directory="Z:$(printf '%s' "$PWD" | tr / '\\')" "$program" -- "$@"
+else
+  "$dir/raven" --run-process --execution=native --timeout-ms=3600000 --stdio=inherit --desktop="$RAVEN_DESKTOP" "$program" -- "$@"
+fi
 status=$?
 # was something installed? Start Menu shortcuts of the prefix become programs in ~/Applications (the application menu)
 "$dir/raven" --install-menu >/dev/null 2>&1

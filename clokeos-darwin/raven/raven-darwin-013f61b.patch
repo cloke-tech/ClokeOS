@@ -14,10 +14,35 @@ index a52e8aa6..f1b2ddc0 100644
  
  set(CMAKE_CXX_STANDARD 20)
 diff --git a/native/CMakeLists.txt b/native/CMakeLists.txt
-index afd3ddba..c7a24970 100644
+index afd3ddba..151e877f 100644
 --- a/native/CMakeLists.txt
 +++ b/native/CMakeLists.txt
-@@ -12,6 +12,10 @@ add_library(raven_peparse STATIC IMPORTED)
+@@ -1,10 +1,22 @@
+ # The PE reader (native/peparse), in Rust: cargo builds the static library raven_pe reads files through.
+ find_program(RAVEN_CARGO cargo REQUIRED)
++# Darwin (ClokeOS): cargo baut ausdrücklich für die Architektur des Ziels, auch wenn der Mac eine andere hat (x86_64 auf Apple Silicon)
++set(RAVEN_CARGO_TARGET_ARGS)
++set(RAVEN_CARGO_OUT release)
++if(APPLE)
++    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$" OR CMAKE_OSX_ARCHITECTURES STREQUAL "x86_64")
++        set(RAVEN_CARGO_TRIPLE x86_64-apple-darwin)
++    else()
++        set(RAVEN_CARGO_TRIPLE aarch64-apple-darwin)
++    endif()
++    set(RAVEN_CARGO_TARGET_ARGS --target ${RAVEN_CARGO_TRIPLE})
++    set(RAVEN_CARGO_OUT ${RAVEN_CARGO_TRIPLE}/release)
++endif()
+ file(GLOB RAVEN_PEPARSE_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/peparse/src/*.rs)
+-set(RAVEN_PEPARSE_LIBRARY ${CMAKE_CURRENT_BINARY_DIR}/peparse/release/libraven_peparse.a)
++set(RAVEN_PEPARSE_LIBRARY ${CMAKE_CURRENT_BINARY_DIR}/peparse/${RAVEN_CARGO_OUT}/libraven_peparse.a)
+ add_custom_command(OUTPUT ${RAVEN_PEPARSE_LIBRARY}
+     COMMAND ${CMAKE_COMMAND} -E env CARGO_TARGET_DIR=${CMAKE_CURRENT_BINARY_DIR}/peparse
+-        ${RAVEN_CARGO} build --locked --release --lib --manifest-path ${CMAKE_CURRENT_SOURCE_DIR}/peparse/Cargo.toml
++        MACOSX_DEPLOYMENT_TARGET=11.0 ${RAVEN_CARGO} build --locked --release --lib ${RAVEN_CARGO_TARGET_ARGS} --manifest-path ${CMAKE_CURRENT_SOURCE_DIR}/peparse/Cargo.toml
+     DEPENDS ${RAVEN_PEPARSE_SOURCES} ${CMAKE_CURRENT_SOURCE_DIR}/peparse/Cargo.toml ${CMAKE_CURRENT_SOURCE_DIR}/peparse/Cargo.lock
+     VERBATIM)
+ add_custom_target(raven_peparse_library DEPENDS ${RAVEN_PEPARSE_LIBRARY})
+@@ -12,6 +24,10 @@ add_library(raven_peparse STATIC IMPORTED)
  set_target_properties(raven_peparse PROPERTIES IMPORTED_LOCATION ${RAVEN_PEPARSE_LIBRARY} INTERFACE_LINK_LIBRARIES "pthread;dl;m")
  add_dependencies(raven_peparse raven_peparse_library)
  
@@ -28,7 +53,7 @@ index afd3ddba..c7a24970 100644
  add_library(raven_pe STATIC pe/pe.cpp pe/loaded_image.cpp pe/module_set.cpp pe/resources.cpp)
  target_include_directories(raven_pe PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
  target_compile_options(raven_pe PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
-@@ -77,7 +81,7 @@ endif()
+@@ -77,7 +93,7 @@ endif()
  
  # The runtime, and the raven command that runs it: a launcher with nothing but the C library, which asks a warm host for a start before
  # the runtime and the system libraries it links are loaded (nt/warm_host.h).
@@ -37,7 +62,7 @@ index afd3ddba..c7a24970 100644
  target_link_libraries(raven-runtime PRIVATE raven_pe)
  add_executable(raven launcher.cpp nt/warm_client.cpp)
  # Linked statically where the toolchain can, as loading the C++ library is a share of a warm start; the sanitizers need it shared.
-@@ -85,7 +89,7 @@ include(CheckCXXSourceCompiles)
+@@ -85,7 +101,7 @@ include(CheckCXXSourceCompiles)
  set(CMAKE_REQUIRED_LINK_OPTIONS -static)
  check_cxx_source_compiles("#include <string>\nint main(int count, char **) { return int(std::to_string(count).size()); }" RAVEN_STATIC_LAUNCHER)
  unset(CMAKE_REQUIRED_LINK_OPTIONS)
@@ -46,7 +71,7 @@ index afd3ddba..c7a24970 100644
      target_link_options(raven PRIVATE -static)
  endif()
  add_dependencies(raven raven-runtime)
-@@ -104,9 +108,19 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+@@ -104,9 +120,27 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
      enable_language(ASM)
      add_executable(raven-bootstrap cpu/bootstrap.S cpu/bootstrap_gate.S)
      target_compile_options(raven-bootstrap PRIVATE -fno-sanitize=all)
@@ -59,15 +84,36 @@ index afd3ddba..c7a24970 100644
 +    endif()
 +    if(APPLE)
 +        # Darwin: kein Agent im Gast (Syscall User Dispatch gibt es nur unter Linux), der Gast läuft über Mach-Ausnahmen
-+        set(RAVEN_CPU_PLATFORM platform/mach_guest.cpp platform/context_darwin.cpp)
++        set(RAVEN_CPU_PLATFORM platform/mach_guest.cpp platform/context_darwin.cpp platform/agent_darwin.cpp cpu/linux_reach.cpp)
++        # die Gate- und Prelude-Seiten als Mach-O-Quelle (Unterstrich vor den Symbolen, andere Abschnitte)
++        foreach(asm gates preludes)
++            add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${asm}_darwin.S
++                COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/platform/darwin_asm.py ${CMAKE_CURRENT_SOURCE_DIR}/cpu/${asm}.S ${CMAKE_CURRENT_BINARY_DIR}/${asm}_darwin.S
++                DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/cpu/${asm}.S ${CMAKE_CURRENT_SOURCE_DIR}/platform/darwin_asm.py)
++        endforeach()
++        set(RAVEN_CPU_ASM ${CMAKE_CURRENT_BINARY_DIR}/gates_darwin.S ${CMAKE_CURRENT_BINARY_DIR}/preludes_darwin.S)
 +    else()
 +        set(RAVEN_CPU_PLATFORM cpu/linux_reach.cpp cpu/agent.S cpu/agent_tasks.cpp)
++        set(RAVEN_CPU_ASM cpu/gates.S cpu/preludes.S)
 +    endif()
-+    add_library(raven_cpu STATIC cpu/native_cpu.cpp ${RAVEN_CPU_PLATFORM} cpu/gates.S cpu/preludes.S nt/normalization.cpp nt/environment.cpp nt/system.cpp nt/firmware.cpp nt/interfaces.cpp nt/providers.cpp nt/audio_engine.cpp nt/audio_service.cpp nt/link_service.cpp nt/wma_decoder.cpp nt/wma_service.cpp nt/warm_host.cpp nt/warm_client.cpp nt/event_pulse.cpp nt/api.cpp nt/unwind.cpp nt/seh.cpp nt/apiset.cpp nt/system_exports.cpp nt/text.cpp nt/paths.cpp nt/file_api.cpp nt/ansi_api.cpp nt/shlwapi_api.cpp nt/registry_api.cpp nt/shell_api.cpp nt/platform_api.cpp nt/hash.cpp nt/version_api.cpp nt/system_api.cpp nt/process_api.cpp nt/actctx.cpp nt/security_api.cpp nt/access_token.cpp nt/event.cpp nt/guest_events.cpp nt/mutex.cpp nt/child_api.cpp nt/child_process.cpp nt/winsock_api.cpp nt/host_api.cpp nt/pipe.cpp nt/job_api.cpp nt/wave_api.cpp nt/mmio_api.cpp nt/inherit.cpp nt/handle_channel.cpp nt/elevation.cpp nt/snapshot.cpp nt/apps.cpp nt/sandbox.cpp nt/sandbox_api.cpp nt/confine.cpp nt/restart.cpp nt/service_api.cpp nt/crypt32_api.cpp nt/bcrypt_api.cpp nt/authenticode.cpp nt/process_info_api.cpp nt/font_service.cpp nt/shader_service.cpp nt/canvas_service.cpp nt/sync_api.cpp nt/threads.cpp nt/vulkan_inprocess.cpp nt/gpu_share.cpp nt/d3dkmt_api.cpp nt/thread_api.cpp nt/text_api.cpp nt/console.cpp nt/console_api.cpp nt/memory_api.cpp nt/guest_allocator.cpp nt/unload_trace.cpp nt/module_api.cpp nt/loader.cpp nt/tls.cpp nt/exceptions.cpp nt/resources.cpp nt/memory.cpp nt/objects.cpp nt/object_api.cpp nt/heap.cpp desktop/objects.cpp desktop/nonclient.cpp desktop/api.cpp desktop/surface.cpp desktop/windows.cpp desktop/system.cpp desktop/user_api.cpp desktop/window_manager.cpp desktop/window_ansi.cpp desktop/menu_manager.cpp desktop/shared_pixels.cpp desktop/foreign_surface.cpp desktop/user_ext.cpp desktop/send_input.cpp desktop/scrollbar.cpp desktop/window_long.cpp desktop/child_frame.cpp desktop/gdi.cpp desktop/gdi_api.cpp desktop/gdi_text.cpp desktop/theme.cpp nt/alpc_api.cpp)
++    add_library(raven_cpu STATIC cpu/native_cpu.cpp ${RAVEN_CPU_PLATFORM} ${RAVEN_CPU_ASM} nt/normalization.cpp nt/environment.cpp nt/system.cpp nt/firmware.cpp nt/interfaces.cpp nt/providers.cpp nt/audio_engine.cpp nt/audio_service.cpp nt/link_service.cpp nt/wma_decoder.cpp nt/wma_service.cpp nt/warm_host.cpp nt/warm_client.cpp nt/event_pulse.cpp nt/api.cpp nt/unwind.cpp nt/seh.cpp nt/apiset.cpp nt/system_exports.cpp nt/text.cpp nt/paths.cpp nt/file_api.cpp nt/ansi_api.cpp nt/shlwapi_api.cpp nt/registry_api.cpp nt/shell_api.cpp nt/platform_api.cpp nt/hash.cpp nt/version_api.cpp nt/system_api.cpp nt/process_api.cpp nt/actctx.cpp nt/security_api.cpp nt/access_token.cpp nt/event.cpp nt/guest_events.cpp nt/mutex.cpp nt/child_api.cpp nt/child_process.cpp nt/winsock_api.cpp nt/host_api.cpp nt/pipe.cpp nt/job_api.cpp nt/wave_api.cpp nt/mmio_api.cpp nt/inherit.cpp nt/handle_channel.cpp nt/elevation.cpp nt/snapshot.cpp nt/apps.cpp nt/sandbox.cpp nt/sandbox_api.cpp nt/confine.cpp nt/restart.cpp nt/service_api.cpp nt/crypt32_api.cpp nt/bcrypt_api.cpp nt/authenticode.cpp nt/process_info_api.cpp nt/font_service.cpp nt/shader_service.cpp nt/canvas_service.cpp nt/sync_api.cpp nt/threads.cpp nt/vulkan_inprocess.cpp nt/gpu_share.cpp nt/d3dkmt_api.cpp nt/thread_api.cpp nt/text_api.cpp nt/console.cpp nt/console_api.cpp nt/memory_api.cpp nt/guest_allocator.cpp nt/unload_trace.cpp nt/module_api.cpp nt/loader.cpp nt/tls.cpp nt/exceptions.cpp nt/resources.cpp nt/memory.cpp nt/objects.cpp nt/object_api.cpp nt/heap.cpp desktop/objects.cpp desktop/nonclient.cpp desktop/api.cpp desktop/surface.cpp desktop/windows.cpp desktop/system.cpp desktop/user_api.cpp desktop/window_manager.cpp desktop/window_ansi.cpp desktop/menu_manager.cpp desktop/shared_pixels.cpp desktop/foreign_surface.cpp desktop/user_ext.cpp desktop/send_input.cpp desktop/scrollbar.cpp desktop/window_long.cpp desktop/child_frame.cpp desktop/gdi.cpp desktop/gdi_api.cpp desktop/gdi_text.cpp desktop/theme.cpp nt/alpc_api.cpp)
      target_sources(raven_cpu PRIVATE nt/msix.cpp)
      target_include_directories(raven_cpu PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
      set(NLS_SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/upstream/windows-codepages)
-@@ -251,7 +265,9 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+@@ -219,10 +253,10 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+     target_link_libraries(raven_cpu PUBLIC raven_pe raven_pixels raven_shader)
+     # The waits on kernel objects (native/waits), in Rust: cargo builds the static library the host links.
+     file(GLOB RAVEN_WAITS_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/waits/src/*.rs)
+-    set(RAVEN_WAITS_LIBRARY ${CMAKE_CURRENT_BINARY_DIR}/waits/release/libraven_waits.a)
++    set(RAVEN_WAITS_LIBRARY ${CMAKE_CURRENT_BINARY_DIR}/waits/${RAVEN_CARGO_OUT}/libraven_waits.a)
+     add_custom_command(OUTPUT ${RAVEN_WAITS_LIBRARY}
+         COMMAND ${CMAKE_COMMAND} -E env CARGO_TARGET_DIR=${CMAKE_CURRENT_BINARY_DIR}/waits
+-            ${RAVEN_CARGO} build --locked --release --lib --manifest-path ${CMAKE_CURRENT_SOURCE_DIR}/waits/Cargo.toml
++            MACOSX_DEPLOYMENT_TARGET=11.0 ${RAVEN_CARGO} build --locked --release --lib ${RAVEN_CARGO_TARGET_ARGS} --manifest-path ${CMAKE_CURRENT_SOURCE_DIR}/waits/Cargo.toml
+         DEPENDS ${RAVEN_WAITS_SOURCES} ${CMAKE_CURRENT_SOURCE_DIR}/waits/Cargo.toml ${CMAKE_CURRENT_SOURCE_DIR}/waits/Cargo.lock
+         VERBATIM)
+     add_custom_target(raven_waits_library DEPENDS ${RAVEN_WAITS_LIBRARY})
+@@ -251,7 +285,9 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
      if(FREETYPE_FOUND)
          target_link_libraries(raven_cpu PUBLIC Freetype::Freetype)
          # The Skia library that some programs link after it needs FreeType too; keep the library whatever the link order drops.
@@ -78,6 +124,42 @@ index afd3ddba..c7a24970 100644
          target_compile_definitions(raven_cpu PRIVATE RAVEN_FREETYPE=1)
      endif()
      set(RAVEN_SKIA_SOURCE "" CACHE PATH "Pinned Skia source directory")
+diff --git a/native/cpu/agent_context.h b/native/cpu/agent_context.h
+index 724f8ef6..1e24ec61 100644
+--- a/native/cpu/agent_context.h
++++ b/native/cpu/agent_context.h
+@@ -15,6 +15,8 @@ struct Segments {
+ 	uint64_t fs_base = 0, gs_base = 0, ds = 0, es = 0, fs = 0, gs = 0;
+ };
+ 
++#ifndef __APPLE__
++// (Darwin: kein Agent, die Register kommen über Mach aus dem angehaltenen Thread)
+ // The selectors the frame packs into one word: CS, GS, FS and then SS, which the kernel saves when UC_SIGCONTEXT_SS is set (GS and FS
+ // it writes as 0).
+ inline uint16_t selector(const ucontext_t &context, unsigned index)
+@@ -90,4 +92,6 @@ inline bool set_registers(ucontext_t &context, const user_regs_struct &r, const
+ 	return true;
+ }
+ 
++#endif
++
+ }
+diff --git a/native/cpu/agent_tasks.h b/native/cpu/agent_tasks.h
+index 4a247b89..bc233111 100644
+--- a/native/cpu/agent_tasks.h
++++ b/native/cpu/agent_tasks.h
+@@ -4,7 +4,11 @@
+ 
+ #include <cstddef>
+ #include <cstdint>
++#ifdef __APPLE__
++#include "platform/mach_guest.h"
++#else
+ #include <sys/ptrace.h>
++#endif
+ #include <sys/types.h>
+ 
+ // Guest tasks handed to the agent: they run untraced, and what used to stop them for ptrace stops them in the agent's handler
 diff --git a/native/cpu/bootstrap.S b/native/cpu/bootstrap.S
 index 1ac7fe1d..fd16330e 100644
 --- a/native/cpu/bootstrap.S
@@ -116,10 +198,10 @@ index c42ab881..b819df58 100644
  .section .note.GNU-stack,"",@progbits
 +#endif
 diff --git a/native/cpu/native_cpu.cpp b/native/cpu/native_cpu.cpp
-index 2fc3898f..2244df31 100644
+index 2fc3898f..99aece8f 100644
 --- a/native/cpu/native_cpu.cpp
 +++ b/native/cpu/native_cpu.cpp
-@@ -19,7 +19,9 @@
+@@ -19,12 +19,18 @@
  #include <cstring>
  #include <iostream>
  #include <sstream>
@@ -129,7 +211,16 @@ index 2fc3898f..2244df31 100644
  #include <fcntl.h>
  #include <functional>
  #include <csignal>
-@@ -37,6 +39,9 @@
+ #include <ctime>
++#ifdef __APPLE__
++#include "platform/futex_darwin.h"
++#else
+ #include <linux/futex.h>
++#endif
+ #include <mutex>
+ #include <condition_variable>
+ #include <deque>
+@@ -37,6 +43,9 @@
  #include <sys/mman.h>
  #include <sys/eventfd.h>
  #include <sys/socket.h>
@@ -139,7 +230,7 @@ index 2fc3898f..2244df31 100644
  #include <linux/audit.h>
  #include <linux/filter.h>
  #include <linux/seccomp.h>
-@@ -44,6 +49,8 @@
+@@ -44,6 +53,8 @@
  #include <sys/ptrace.h>
  #include <sys/syscall.h>
  #include <sys/user.h>
@@ -148,7 +239,20 @@ index 2fc3898f..2244df31 100644
  #include <sys/uio.h>
  #include <sys/wait.h>
  #include <thread>
-@@ -142,6 +149,7 @@ static void trace(enum __ptrace_request operation, pid_t child, void *data = nul
+@@ -56,7 +67,12 @@ namespace raven {
+ // host, where one thread serves every task and switches between coroutines.
+ bool threaded_host()
+ {
++#ifdef __APPLE__
++	// ClokeOS: ein Mach-Task je Gast, dessen Ausnahmen ein Port empfängt; Host-Threads mit je eigener Aufgabe (ptrace-Seize) gibt es nicht
++	static const bool threaded = false;
++#else
+ 	static const bool threaded = !std::getenv("RAVEN_COROUTINE_HOST");
++#endif
+ 	return threaded;
+ }
+ 
+@@ -142,6 +158,7 @@ static void trace(enum __ptrace_request operation, pid_t child, void *data = nul
  	}
  }
  
@@ -156,15 +260,53 @@ index 2fc3898f..2244df31 100644
  class NativeChild {
  public:
  	NativeChild(std::span<const int> image_fds, const std::string &bootstrap, std::chrono::milliseconds timeout);
-@@ -759,6 +767,7 @@ std::vector<uint64_t> NativeChild::syscalls(std::span<const std::array<uint64_t,
+@@ -759,6 +776,11 @@ std::vector<uint64_t> NativeChild::syscalls(std::span<const std::array<uint64_t,
  	}
  	return results;
  }
 +#endif // !__APPLE__
++#ifdef __APPLE__
++// ClokeOS: kein /proc/<pid>/stat; ein Gast, den der Kern in einem Befehl hält, wird wie jeder andere unterbrochen
++static bool held_in_kernel(pid_t) { return false; }
++#endif
  
  struct NativeProcess::State {
  	std::unique_ptr<NativeChild> child;
-@@ -1139,6 +1148,13 @@ NativeProcess::~NativeProcess()
+@@ -963,8 +985,13 @@ void NativeProcess::State::require_stopped() const
+ 
+ void NativeProcess::State::require_memory() const
+ {
+-	if (!child || child->pid() == -1)
++	if (!child || child->pid() == -1) {
++		if (std::getenv("RAVEN_BACKTRACE")) {
++			void *frames[32];
++			backtrace_symbols_fd(frames, backtrace(frames, 32), 2);
++		}
+ 		throw std::runtime_error("native guest process is gone");
++	}
+ 	if (child->execution_descriptor() < 0)
+ 		require_stopped();
+ }
+@@ -1114,6 +1141,10 @@ bool NativeProcess::agent_holds_tasks()
+ // Whether the kernel has what the agent needs: Syscall User Dispatch (Linux 5.11) and pidfd_open (5.3), asked once.
+ bool NativeProcess::agent_supported()
+ {
++#ifdef __APPLE__
++	// Darwin: kein Syscall User Dispatch, die Aufgaben bleiben beim nachgebildeten ptrace (Mach-Ausnahmen)
++	return false;
++#else
+ 	static const bool supported = [] {
+ 		if (prctl(PR_SET_SYSCALL_USER_DISPATCH, PR_SYS_DISPATCH_OFF, 0, 0, 0) != 0)
+ 			return false;
+@@ -1124,6 +1155,7 @@ bool NativeProcess::agent_supported()
+ 		return true;
+ 	}();
+ 	return supported;
++#endif
+ }
+ 
+ NativeProcess::~NativeProcess()
+@@ -1139,6 +1171,13 @@ NativeProcess::~NativeProcess()
  	forget_registers();
  }
  
@@ -178,7 +320,7 @@ index 2fc3898f..2244df31 100644
  void NativeProcess::install_seccomp()
  {
  	auto &child = *state->child;
-@@ -1183,6 +1199,8 @@ void NativeProcess::install_seccomp()
+@@ -1183,6 +1222,8 @@ void NativeProcess::install_seccomp()
  	state->seccomp = true;
  }
  
@@ -187,7 +329,95 @@ index 2fc3898f..2244df31 100644
  NativeContext NativeProcess::context() const
  {
  	state->require_stopped();
-@@ -1821,6 +1839,10 @@ uint64_t NativeProcess::owned_call(uint64_t entry, uint64_t trap, uint64_t numbe
+@@ -1503,6 +1544,12 @@ uint64_t NativeProcess::memory_syscall(uint64_t number, uint64_t a1, uint64_t a2
+ 	return owned_call(0, 0, number, a1, a2, a3, a4, a5, a6);
+ }
+ 
++#ifdef __APPLE__
++void NativeProcess::start_agent()
++{
++	throw std::runtime_error("the agent does not run on ClokeOS");
++}
++#else
+ void NativeProcess::start_agent()
+ {
+ 	if (state->agent_task)
+@@ -1539,7 +1586,14 @@ void NativeProcess::start_agent()
+ 	state->agent_service = static_cast<uint64_t *>([&] { std::lock_guard memory(state->memory_lock); return state->shared_views.at(block)->host; }());
+ 	state->agent_task = pid_t(task);
+ }
++#endif
+ 
++#ifdef __APPLE__
++NativeProcess::AgentRoom NativeProcess::agent_room()
++{
++	throw std::runtime_error("the agent does not run on ClokeOS");
++}
++#else
+ NativeProcess::AgentRoom NativeProcess::agent_room()
+ {
+ 	// Rooms come in slabs, one shared mapping each, and a room whose task has ended serves the next one: a block and a stack mapped
+@@ -1616,7 +1670,14 @@ NativeProcess::AgentRoom NativeProcess::agent_room()
+ 	block[agent::born_range + 1] = agent::code().size();
+ 	return room;
+ }
++#endif
+ 
++#ifdef __APPLE__
++pid_t NativeProcess::agent_thread(uint64_t)
++{
++	throw std::runtime_error("the agent does not run on ClokeOS");
++}
++#else
+ pid_t NativeProcess::agent_thread(uint64_t stack_top)
+ {
+ 	if (!state->agent_xstate)
+@@ -1656,7 +1717,14 @@ pid_t NativeProcess::agent_thread(uint64_t stack_top)
+ 	forget_registers();
+ 	return task;
+ }
++#endif
+ 
++#ifdef __APPLE__
++void NativeProcess::hand_to_agent()
++{
++	throw std::runtime_error("the agent does not run on ClokeOS");
++}
++#else
+ void NativeProcess::hand_to_agent()
+ {
+ 	// Tasks a single thread reaps for every host thread report their ends there, which the agent does not watch.
+@@ -1719,6 +1787,7 @@ void NativeProcess::hand_to_agent()
+ 	}
+ 	trace(PTRACE_SETREGS, task, &held);
+ }
++#endif
+ 
+ uint64_t NativeProcess::linux_side() const
+ {
+@@ -1774,13 +1843,21 @@ uint64_t NativeProcess::agent_syscall(uint64_t number, uint64_t a1, uint64_t a2,
+ 	const uint64_t arguments[] = {a1, a2, a3, a4, a5, a6};
+ 	std::memcpy(&service[word::arguments], arguments, sizeof arguments);
+ 	__atomic_store_n(progress, word::waiting, __ATOMIC_RELEASE);
++#ifdef __APPLE__
++	raven_futex_wake(progress, false);
++#else
+ 	::syscall(SYS_futex, progress, FUTEX_WAKE, 1, nullptr, nullptr, 0);
++#endif
+ 	const timespec slice{0, 100'000'000};
+ 	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+ 	while (__atomic_load_n(progress, __ATOMIC_ACQUIRE) != word::done) {
+ 		if (std::chrono::steady_clock::now() >= deadline)
+ 			throw std::runtime_error("the agent's service thread did not answer");
++#ifdef __APPLE__
++		raven_futex_wait(progress, word::waiting, &slice);
++#else
+ 		::syscall(SYS_futex, progress, FUTEX_WAIT, word::waiting, &slice, nullptr, 0);
++#endif
+ 	}
+ 	const uint64_t result = service[word::result];
+ 	__atomic_store_n(progress, word::idle, __ATOMIC_RELAXED);
+@@ -1821,6 +1898,10 @@ uint64_t NativeProcess::owned_call(uint64_t entry, uint64_t trap, uint64_t numbe
  	try {
  		result = child.run_owned(entry, trap, number, a1, a2, a3, a4, a5, a6);
  	} catch (...) {
@@ -198,7 +428,7 @@ index 2fc3898f..2244df31 100644
  		try {
  			user_regs_struct where{};
  			if (child.pid() != -1)
-@@ -1852,6 +1874,9 @@ static void memory_range(uint64_t address, size_t size, int protection, uint64_t
+@@ -1852,6 +1933,9 @@ static void memory_range(uint64_t address, size_t size, int protection, uint64_t
  
  // MAP_32BIT only reaches the 1 GiB window that also holds the images, so 32-bit allocations take the lowest free 64 KiB aligned gap
  // of the child's own address space and are then mapped there without replacing anything.
@@ -208,7 +438,7 @@ index 2fc3898f..2244df31 100644
  static uint64_t low_gap(pid_t pid, uint64_t size, uint64_t limit)
  {
  	std::ifstream maps("/proc/" + std::to_string(pid) + "/maps");
-@@ -1871,6 +1896,8 @@ static uint64_t low_gap(pid_t pid, uint64_t size, uint64_t limit)
+@@ -1871,6 +1955,8 @@ static uint64_t low_gap(pid_t pid, uint64_t size, uint64_t limit)
  	return candidate < limit && limit - candidate >= size ? candidate : 0;
  }
  
@@ -217,7 +447,37 @@ index 2fc3898f..2244df31 100644
  uint64_t NativeProcess::map_memory(size_t size, int protection, uint64_t address)
  {
  	std::lock_guard memory(state->memory_lock);
-@@ -2462,7 +2489,7 @@ void NativeProcess::watch_write(uint64_t address)
+@@ -1917,6 +2003,15 @@ uint64_t NativeProcess::map_descriptor(int descriptor, size_t size, uint64_t off
+ 
+ uint64_t NativeProcess::receive_descriptor(int descriptor, uint64_t scratch)
+ {
++#ifdef __APPLE__
++	// ClokeOS: kein Socket zum Gast. Der Gast und die Laufzeit teilen eine Deskriptortabelle (mach_guest.cpp): das nachgebildete openat
++	// nimmt den Namen /proc/<pid>/fd/<n> als den Deskriptor der Laufzeit selbst.
++	const auto path = "/proc/" + std::to_string(getpid()) + "/fd/" + std::to_string(descriptor);
++	std::vector<uint8_t> name(path.begin(), path.end());
++	name.push_back(0);
++	write_memory(scratch, name);
++	return memory_syscall(SYS_openat, uint64_t(AT_FDCWD), scratch, O_RDWR | O_CLOEXEC);
++#endif
+ 	// The trusted syscall gate uses the Linux x64 ABI for both PE architectures.
+ 	iovec vector{reinterpret_cast<void *>(scratch + 80), 1};
+ 	msghdr message{};
+@@ -2160,8 +2255,13 @@ void NativeProcess::discard_memory(uint64_t address, size_t size)
+ 		return;
+ 	}
+ 	// MADV_DONTNEED leaves shared pages as they are. The host's view is always writable, as MADV_REMOVE needs, whatever the guest's is.
++#ifdef __APPLE__
++	// ClokeOS: XNU kennt MADV_REMOVE nicht; die Seiten lesen sich danach als Nullen, wie nach dem Verwerfen unter Linux
++	std::memset(static_cast<uint8_t *>(view->second->host) + (address - owned->first), 0, size);
++#else
+ 	if (madvise(static_cast<uint8_t *>(view->second->host) + (address - owned->first), size, MADV_REMOVE) != 0)
+ 		throw std::runtime_error("cannot discard native shared memory");
++#endif
+ }
+ 
+ void NativeProcess::share_memory(uint64_t address, size_t size)
+@@ -2462,7 +2562,7 @@ void NativeProcess::watch_write(uint64_t address)
  	state->require_stopped();
  	const pid_t pid = state->child->pid();
  	const auto poke = [&](size_t index, uint64_t value) {
@@ -226,7 +486,87 @@ index 2fc3898f..2244df31 100644
  		if (agent::request(PTRACE_POKEUSER, pid, reinterpret_cast<void *>(offset), reinterpret_cast<void *>(value)) == -1)
  			throw std::runtime_error("cannot program the debug registers");
  	};
-@@ -3313,6 +3340,11 @@ NativeResult NativeProcess::begin_call(uint64_t address, std::span<const uint64_
+@@ -2747,6 +2847,13 @@ static std::string waited_wrong(const char *what, pid_t task)
+ 	return std::string(what) + " " + std::to_string(task) + (agent::held(task) ? " held" : " traced") + ": " + std::strerror(error);
+ }
+ 
++#ifdef __APPLE__
++// ClokeOS: nur der Host mit eigener Aufgabe je Thread wartet so (threaded_host() ist hier falsch)
++int NativeProcess::wait_task(pid_t, std::chrono::steady_clock::time_point, const std::function<bool()> &, const uint64_t *)
++{
++	throw std::runtime_error("host threads with their own task do not run on ClokeOS");
++}
++#else
+ int NativeProcess::wait_task(pid_t task, std::chrono::steady_clock::time_point deadline, const std::function<bool()> &interrupted,
+ 	const uint64_t *block)
+ {
+@@ -2825,13 +2932,26 @@ int NativeProcess::wait_task(pid_t task, std::chrono::steady_clock::time_point d
+ 		}
+ 	}
+ }
++#endif
+ 
++#ifdef __APPLE__
++// ClokeOS: kein Host-Thread mit eigener Aufgabe (threaded_host() ist falsch), nichts zu unterbrechen
++void NativeProcess::interrupt_host(pid_t)
++{
++}
++#else
+ void NativeProcess::interrupt_host(pid_t host_thread)
+ {
+ 	if (host_thread > 0)
+ 		::syscall(SYS_tgkill, ::getpid(), host_thread, SIGRTMIN + 5);
+ }
++#endif
+ 
++#ifdef __APPLE__
++void NativeProcess::hand_task(pid_t)
++{
++}
++#else
+ void NativeProcess::hand_task(pid_t task)
+ {
+ 	// A task in the agent's hands has no tracer to change.
+@@ -2862,7 +2982,13 @@ void NativeProcess::hand_task(pid_t task)
+ 		throw std::runtime_error("cannot hand a native guest task to its host thread: " + std::string(std::strerror(errno)));
+ 	forget_registers();
+ }
++#endif
+ 
++#ifdef __APPLE__
++void NativeProcess::adopt_task(pid_t)
++{
++}
++#else
+ void NativeProcess::adopt_task(pid_t task)
+ {
+ 	if (agent::held(task))
+@@ -2890,6 +3016,7 @@ void NativeProcess::adopt_task(pid_t task)
+ 	trace(PTRACE_SETREGS, task, &registers);
+ 	forget_registers();
+ }
++#endif
+ 
+ static int wait_own_task(pid_t task)
+ {
+@@ -3050,10 +3177,16 @@ void NativeProcess::set_task_xstate(pid_t task, std::span<const uint8_t> xstate)
+ 		throw std::runtime_error("host cannot set native XSTATE");
+ }
+ 
++#ifdef __APPLE__
++void NativeProcess::arm_host_thread()
++{
++}
++#else
+ void NativeProcess::arm_host_thread()
+ {
+ 	wait_timer();
+ }
++#endif
+ 
+ pid_t NativeProcess::administrative_task() const
+ {
+@@ -3313,6 +3446,11 @@ NativeResult NativeProcess::begin_call(uint64_t address, std::span<const uint64_
  		throw std::runtime_error("native call exceeds initial argument limit");
  	if (!state->covers(address, 1, PROT_EXEC))
  		throw std::runtime_error("native entry is outside executable image memory");
@@ -238,7 +578,7 @@ index 2fc3898f..2244df31 100644
  	state->child->set_timeout(timeout);
  	if (state->mode == NativeMode::x86)
  		return begin_x86_call(address, arguments, stack_ceiling, timeout);
-@@ -3779,7 +3811,7 @@ NativeResult NativeProcess::resume_task(std::chrono::milliseconds timeout)
+@@ -3779,7 +3917,7 @@ NativeResult NativeProcess::resume_task(std::chrono::milliseconds timeout)
  	state->side().debug_print_fault=signal==SIGSEGV && info.si_code==SI_KERNEL && registers.rax==1;
  	if (signal == SIGTRAP && info.si_code == TRAP_HWBKPT) {
  		// Reading the stop reason is enough; DR6 must be cleared or the next trap reports a stale cause.
@@ -887,8 +1227,43 @@ index 53cc97a3..4725412e 100644
 +		return E_OUTOFMEMORY;
 +	return query(lists[which], iid, out);
 +}
+diff --git a/native/launcher.cpp b/native/launcher.cpp
+index cab4b8d9..2bbd844b 100644
+--- a/native/launcher.cpp
++++ b/native/launcher.cpp
+@@ -14,6 +14,15 @@
+ // library loaded, and runs the host itself only when no warm host listens.
+ int main(int argc, char **argv)
+ {
++#ifdef __APPLE__
++	// ClokeOS: kein /proc; der Pfad des Programms kommt vom Kern (darwin_compat.h)
++	std::error_code error;
++	std::string host = raven_self_exe(error).string();
++	if (error || host.empty()) {
++		std::perror("raven: cannot find the runtime host");
++		return 127;
++	}
++#else
+ 	char self[4096];
+ 	const auto length = ::readlink("/proc/self/exe", self, sizeof self - 1);
+ 	if (length <= 0) {
+@@ -21,11 +30,14 @@ int main(int argc, char **argv)
+ 		return 127;
+ 	}
+ 	std::string host(self, size_t(length));
++#endif
+ 	host = host.substr(0, host.rfind('/') + 1) + "raven-runtime";
+ 	// As the runtime does (main.cpp), before the environment names the start to a warm host.
++#ifndef __APPLE__   // ClokeOS: Threads des Gasts nur auf Wunsch parallel (RAVEN_PARALLEL=1), wie vor dem Rebase
+ 	if (cpu_set_t usable; !std::getenv("RAVEN_PARALLEL") && !std::getenv("RAVEN_SERIAL") &&
+ 		(::sched_getaffinity(0, sizeof usable, &usable) != 0 || CPU_COUNT(&usable) > 1))
+ 		::setenv("RAVEN_PARALLEL", "1", 1);
++#endif
+ 	if (argc > 1 && std::strcmp(argv[1], "--run-process") == 0 && raven::warm::eligible()) {
+ 		if (const auto status = raven::run_on_warm_host(raven::warm::identity_of(host, argc, argv)))
+ 			return *status;
 diff --git a/native/main.cpp b/native/main.cpp
-index 4847358c..a2d924b5 100644
+index 4847358c..f595eff9 100644
 --- a/native/main.cpp
 +++ b/native/main.cpp
 @@ -52,8 +52,15 @@
@@ -928,7 +1303,7 @@ index 4847358c..a2d924b5 100644
  	if (std::getenv("RAVEN_BACKTRACE")) {
  		// The first backtrace loads the unwinder, which allocates; a damaged heap must not stop the one taken at the fault.
  		void *frame;
-@@ -273,6 +285,9 @@ int main(int argc, char **argv)
+@@ -273,21 +285,38 @@ int main(int argc, char **argv)
  			return 2;
  		// A file is fully buffered once opened; diagnostics are read while the process runs, a line at a time.
  		std::setvbuf(stderr, nullptr, _IOLBF, 0);
@@ -938,7 +1313,13 @@ index 4847358c..a2d924b5 100644
  	}
  	// The threads of a guest run in parallel unless RAVEN_SERIAL asks for one at a time, or the process may use only one processor: a
  	// thread waiting in a served stub would then spin away the time of the host thread that answers it.
-@@ -284,10 +299,22 @@ int main(int argc, char **argv)
++#ifndef __APPLE__   // ClokeOS: Threads des Gasts nur auf Wunsch parallel (RAVEN_PARALLEL=1), wie vor dem Rebase
+ 	if (cpu_set_t usable; !std::getenv("RAVEN_PARALLEL") && !std::getenv("RAVEN_SERIAL") &&
+ 		(::sched_getaffinity(0, sizeof usable, &usable) != 0 || CPU_COUNT(&usable) > 1))
+ 		::setenv("RAVEN_PARALLEL", "1", 1);
++#endif
+ 	const std::string mode = argc > 1 ? argv[1] : "";
+ 	if (mode == "--add-vst")
  		return add_vst(argc, argv);
  	// A restart of Windows: the moves and deletions installers left for it, then the programs that run once at the next logon.
  	if (mode == "--reboot") {
@@ -962,7 +1343,7 @@ index 4847358c..a2d924b5 100644
  	// Snapshots of the prefix: taken by hand, listed, and restored, the newest unless one is named.
  	if (mode == "--snapshot-prefix" || mode == "--restore-prefix" || mode == "--list-snapshots") {
  		const auto prefix = raven::NativePrefix::from_environment().root();
-@@ -485,7 +512,7 @@ int main(int argc, char **argv)
+@@ -485,7 +514,7 @@ int main(int argc, char **argv)
  			}
  			if (run_modules || run_process) {
  #ifdef RAVEN_NATIVE_CPU
@@ -971,7 +1352,7 @@ index 4847358c..a2d924b5 100644
  				if (run_process) {
  					// The control panel and the file dialog of the prefix's system folders run from the runtime's own folder, as a program started
  					// by another one does (start_program): the prefix's copy may have been replaced.
-@@ -498,7 +525,7 @@ int main(int argc, char **argv)
+@@ -498,7 +527,7 @@ int main(int argc, char **argv)
  						const auto prefix_root=std::filesystem::absolute(raven::NativePrefix::from_environment().root()).lexically_normal();
  						if ((name=="control.exe" || name=="raven-picker.exe") && (folder=="system32" || folder=="syswow64") &&
  							file.string().starts_with(prefix_root.string()+"/")) {
@@ -980,7 +1361,7 @@ index 4847358c..a2d924b5 100644
  							runtime_program=((folder=="syswow64" ? runtime/"x86" : runtime)/name).string();
  							argv[first_file]=runtime_program.data();
  						}
-@@ -510,7 +537,7 @@ int main(int argc, char **argv)
+@@ -510,7 +539,7 @@ int main(int argc, char **argv)
  					// its creator had.
  					// The runtime's control panel and file dialog, run from the runtime's own folder, are trusted.
  					{
@@ -989,7 +1370,7 @@ index 4847358c..a2d924b5 100644
  						std::error_code error;
  						const auto image=std::filesystem::canonical(argv[first_file],error);
  						const auto name=image.filename().string();
-@@ -539,7 +566,7 @@ int main(int argc, char **argv)
+@@ -539,7 +568,7 @@ int main(int argc, char **argv)
  					// The system's own programs, libraries and tables the runtime ships, in the system directory of each width as Windows has them; a
  					// copy that is missing or differs from the runtime's is put back.
  					{
@@ -998,7 +1379,7 @@ index 4847358c..a2d924b5 100644
  						for (const auto &[from, folder] : {std::pair{runtime, "system32"}, std::pair{runtime / "x86", "syswow64"}})
  							for (const char *program : {"cmd.exe", "msiexec.exe", "regsvr32.exe", "control.exe", "raven-picker.exe", "dism.exe", "fondue.exe", "regedit.exe", "mscoree.dll", "riched20.dll",
  									"msftedit.dll", "l_intl.nls", "find.exe", "findstr.exe", "more.com", "sort.exe", "where.exe", "xcopy.exe", "attrib.exe",
-@@ -549,7 +576,7 @@ int main(int argc, char **argv)
+@@ -549,7 +578,7 @@ int main(int argc, char **argv)
  								// The 64-bit Registry Editor lives in the Windows folder itself.
  								const bool windows_folder = std::string_view(program) == "regedit.exe" && std::string_view(folder) == "system32";
  								const auto source_file = from / program,
@@ -1007,7 +1388,7 @@ index 4847358c..a2d924b5 100644
  								if (!std::filesystem::exists(source_file, error))
  									continue;
  								if (std::filesystem::exists(target, error) && std::filesystem::file_size(target, error) == std::filesystem::file_size(source_file, error) &&
-@@ -593,9 +620,9 @@ int main(int argc, char **argv)
+@@ -593,9 +622,9 @@ int main(int argc, char **argv)
  								const auto file = from / server;
  								if (std::filesystem::exists(file, error))
  									stamp += file.string() + " " + std::to_string(std::filesystem::file_size(file, error)) + " " +
@@ -1019,7 +1400,7 @@ index 4847358c..a2d924b5 100644
  						std::string recorded;
  						if (std::ifstream input(marker); input)
  							recorded.assign(std::istreambuf_iterator<char>(input), {});
-@@ -604,7 +631,7 @@ int main(int argc, char **argv)
+@@ -604,7 +633,7 @@ int main(int argc, char **argv)
  							// The prefix counts as registered only when every registration succeeded; a failed one is tried again next time.
  							bool registered = true;
  							for (const char *folder : {"system32", "syswow64"}) {
@@ -1028,7 +1409,7 @@ index 4847358c..a2d924b5 100644
  								if (!std::filesystem::exists(program))
  									continue;
  								for (const char *server : servers) {
-@@ -614,7 +641,7 @@ int main(int argc, char **argv)
+@@ -614,7 +643,7 @@ int main(int argc, char **argv)
  										// Setup is quiet: only a failure says anything, on standard error.
  										if (const int quiet = ::open("/dev/null", O_WRONLY | O_CLOEXEC); quiet >= 0)
  											::dup2(quiet, 1);
@@ -1037,7 +1418,7 @@ index 4847358c..a2d924b5 100644
  										::execl(self.c_str(), self.c_str(), "--run-process", "--execution=native", "--timeout-ms=60000", path.c_str(), "--", "/s",
  											server, static_cast<char *>(nullptr));
  										::_exit(127);
-@@ -633,6 +660,15 @@ int main(int argc, char **argv)
+@@ -633,6 +662,15 @@ int main(int argc, char **argv)
  					// like an installer and that no other program started. The ten newest of these snapshots are kept.
  					const bool started_alone = !command_line_text && handle_channel_fd < 0;
  					const auto program_name = std::filesystem::path(argv[first_file]).filename().string();
@@ -1053,7 +1434,7 @@ index 4847358c..a2d924b5 100644
  					const bool installing = started_alone && !std::getenv("RAVEN_PREFIX_SETUP") && !std::getenv("RAVEN_NO_SNAPSHOT") &&
  						raven::installer_like(entry->image, program_name);
  					if (installing) {
-@@ -647,7 +683,7 @@ int main(int argc, char **argv)
+@@ -647,7 +685,7 @@ int main(int argc, char **argv)
  						}
  						// What the installation made belongs to the program it installed: once the installer and every program it started have
  						// ended, the prefix is compared with the snapshot. This process waits for them, and the installer runs in a child.
@@ -1062,7 +1443,7 @@ index 4847358c..a2d924b5 100644
  							const pid_t installer = ::fork();
  							// The programs the installer starts, the setup it unpacks among them, install with it.
  							if (installer == 0)
-@@ -673,7 +709,7 @@ int main(int argc, char **argv)
+@@ -673,7 +711,7 @@ int main(int argc, char **argv)
  								}
  								return code;
  							}
@@ -1071,7 +1452,7 @@ index 4847358c..a2d924b5 100644
  						}
  					}
  					// Every program takes the identity of its own executable: the program an installation recorded, or for one nothing installed
-@@ -681,7 +717,7 @@ int main(int argc, char **argv)
+@@ -681,7 +719,7 @@ int main(int argc, char **argv)
  					// own layer. An installer and the programs it starts install, the runtime's own programs and the system's serve every
  					// program, and none of them has one.
  					{
@@ -1080,7 +1461,7 @@ index 4847358c..a2d924b5 100644
  						std::error_code error;
  						const auto image = std::filesystem::canonical(argv[first_file], error);
  						const bool own = !error && (image.parent_path() == runtime || image.parent_path().parent_path() == runtime);
-@@ -696,7 +732,7 @@ int main(int argc, char **argv)
+@@ -696,7 +734,7 @@ int main(int argc, char **argv)
  						raven::warm_defer([root = std::filesystem::absolute(prefix.root()).lexically_normal(),
  							abstract = x11 || (!std::getenv("WAYLAND_DISPLAY") && std::getenv("DISPLAY"))] { raven::confine(root, abstract); });
  					// The libraries installed for every program, in the system directory of the program's width.
@@ -1089,7 +1470,7 @@ index 4847358c..a2d924b5 100644
  					// The program's own manifest names the side-by-side assemblies its libraries come from; it is read from the file, as the
  					// first libraries are found before the process exists.
  					{
-@@ -707,7 +743,7 @@ int main(int argc, char **argv)
+@@ -707,7 +745,7 @@ int main(int argc, char **argv)
  								manifest.assign(reinterpret_cast<const char *>(bytes.data()), bytes.size());
  								break;
  							}
@@ -1098,7 +1479,7 @@ index 4847358c..a2d924b5 100644
  							std::filesystem::absolute(argv[first_file]).parent_path());
  					}
  					// A library of the other width is passed over, as the Windows loader goes on searching past it.
-@@ -782,7 +818,7 @@ int main(int argc, char **argv)
+@@ -782,7 +820,7 @@ int main(int argc, char **argv)
  					// known once the program's launch is (below), before its libraries are loaded.
  					std::vector<std::filesystem::path> later_folders;
  					// The components for 32-bit programs are the same libraries built for 32 bits, in a directory beside the runtime.
@@ -1107,7 +1488,7 @@ index 4847358c..a2d924b5 100644
  					// An app of a package looks for its libraries in its package graph first: its own package, then the packages it depends on.
  					std::vector<std::filesystem::path> package_graph;
  					if (app_user_model_id)
-@@ -815,7 +851,7 @@ int main(int argc, char **argv)
+@@ -815,7 +853,7 @@ int main(int argc, char **argv)
  						// A 64-bit program built against msvcrt.dll gets the C runtime component as that library too: a runtime of its own, as
  						// msvcrt is beside ucrtbase on Windows.
  						if (!selected && name=="msvcrt.dll" && entry->image.is_64) {
@@ -1116,7 +1497,7 @@ index 4847358c..a2d924b5 100644
  							if (std::filesystem::exists(component))
  								return read_module(component.c_str());
  						}
-@@ -827,7 +863,7 @@ int main(int argc, char **argv)
+@@ -827,7 +865,7 @@ int main(int argc, char **argv)
  								return read_module(component.c_str());
  						if (!selected && name=="ucrtbase.dll") {
  							// A 32-bit program gets the 32-bit build of the component.
@@ -1125,7 +1506,7 @@ index 4847358c..a2d924b5 100644
  							if (std::filesystem::exists(component))
  								return read_module(component.c_str());
  						}
-@@ -860,7 +896,7 @@ int main(int argc, char **argv)
+@@ -860,7 +898,7 @@ int main(int argc, char **argv)
  					};
  					// The guest heap component ships beside the runtime when the build provisioned it.
  					if (entry->image.is_64 && !modules.all().contains("raven-rtl.dll")) {
@@ -1134,7 +1515,7 @@ index 4847358c..a2d924b5 100644
  						if (std::filesystem::exists(component))
  							modules.add("raven-rtl.dll", read_file(component.c_str()));
  					}
-@@ -1108,7 +1144,7 @@ int main(int argc, char **argv)
+@@ -1108,7 +1146,7 @@ int main(int argc, char **argv)
  		if (run_entry) {
  #ifdef RAVEN_NATIVE_CPU
  			raven::LoadedImage loaded(image, image.image_base);
@@ -1656,7 +2037,7 @@ index 3084fd0b..3d27913b 100644
  
  EVP_PKEY *rsa_key(const std::vector<uint8_t> &blob, bool private_key)
 diff --git a/native/nt/child_process.cpp b/native/nt/child_process.cpp
-index 2960d043..a9e1cbfe 100644
+index 2960d043..e10986dd 100644
 --- a/native/nt/child_process.cpp
 +++ b/native/nt/child_process.cpp
 @@ -29,6 +29,23 @@
@@ -1683,7 +2064,21 @@ index 2960d043..a9e1cbfe 100644
  extern char **environ;
  
  namespace raven {
-@@ -102,6 +119,12 @@ bool runtime_process_alive(pid_t pid)
+@@ -60,7 +77,13 @@ ProcessObject::~ProcessObject()
+ bool describe_process(pid_t pid, int &descriptor, InheritedHandle &record)
+ {
+ 	if (descriptor < 0)
++#ifdef __APPLE__
++		// ClokeOS: kein pidfd. Der Empfänger nennt den Prozess bei seiner Id und schließt den Deskriptor gleich (inherit.cpp); ein
++		// Platzhalter genügt, solange kein Vermittler (confine, nur Linux) auf das Ende des Prozesses daran wartet.
++		descriptor = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
++#else
+ 		descriptor = int(::syscall(SYS_pidfd_open, pid, 0));
++#endif
+ 	if (descriptor < 0)
+ 		return false;
+ 	::fcntl(descriptor, F_SETFD, FD_CLOEXEC);
+@@ -102,6 +125,12 @@ bool runtime_process_alive(pid_t pid)
  {
  	if (pid <= 0)
  		return false;
@@ -1696,7 +2091,7 @@ index 2960d043..a9e1cbfe 100644
  	std::ifstream stat("/proc/" + std::to_string(pid) + "/stat");
  	std::string text;
  	std::getline(stat, text);
-@@ -116,6 +139,7 @@ bool runtime_process_alive(pid_t pid)
+@@ -116,6 +145,7 @@ bool runtime_process_alive(pid_t pid)
  	if (theirs_length < 0 && errno == EACCES)
  		return process_requests_bound(pid);
  	return mine_length > 0 && mine_length == theirs_length && std::equal(mine, mine + mine_length, theirs);
@@ -1704,7 +2099,7 @@ index 2960d043..a9e1cbfe 100644
  }
  
  void ProcessObject::adopt(int process)
-@@ -184,7 +208,13 @@ std::shared_ptr<ProcessObject> spawn_child(const ChildLaunch &launch, uint32_t &
+@@ -184,7 +214,13 @@ std::shared_ptr<ProcessObject> spawn_child(const ChildLaunch &launch, uint32_t &
  	// The child may write to the terminal too, moving the cursor where this process cannot follow it.
  	TerminalConsole::instance().mark_stale();
  	char self[4096];
@@ -1718,7 +2113,7 @@ index 2960d043..a9e1cbfe 100644
  	if (length <= 0) {
  		error = 5;
  		return nullptr;
-@@ -226,7 +256,7 @@ std::shared_ptr<ProcessObject> spawn_child(const ChildLaunch &launch, uint32_t &
+@@ -226,7 +262,7 @@ std::shared_ptr<ProcessObject> spawn_child(const ChildLaunch &launch, uint32_t &
  	};
  	if (!launch.environment.empty()) {
  		// The block travels in an anonymous file the child reads once and closes.
@@ -1727,7 +2122,7 @@ index 2960d043..a9e1cbfe 100644
  		if (file < 0) {
  			error = 8;
  			return nullptr;
-@@ -265,7 +295,7 @@ std::shared_ptr<ProcessObject> spawn_child(const ChildLaunch &launch, uint32_t &
+@@ -265,7 +301,7 @@ std::shared_ptr<ProcessObject> spawn_child(const ChildLaunch &launch, uint32_t &
  		records.push_back(std::move(record));
  	}
  	if (!records.empty()) {
@@ -1736,7 +2131,7 @@ index 2960d043..a9e1cbfe 100644
  		const auto bytes = serialize_inherited(records);
  		if (file < 0 || ::write(file, bytes.data(), bytes.size()) != ssize_t(bytes.size())) {
  			if (file >= 0)
-@@ -283,7 +313,7 @@ std::shared_ptr<ProcessObject> spawn_child(const ChildLaunch &launch, uint32_t &
+@@ -283,7 +319,7 @@ std::shared_ptr<ProcessObject> spawn_child(const ChildLaunch &launch, uint32_t &
  	// The runtime's messages in the child go where this runtime writes its own, apart from the program's standard error.
  	arguments.push_back("--diagnostics-fd=" + std::to_string(pass(2)));
  	// The child writes its exit code into a file both share.
@@ -1745,7 +2140,7 @@ index 2960d043..a9e1cbfe 100644
  	const int exit_kept = exit_file < 0 ? -1 : ::fcntl(exit_file, F_DUPFD_CLOEXEC, 0);
  	if (exit_kept >= 0) {
  		owned.push_back(exit_file);
-@@ -375,6 +405,11 @@ std::shared_ptr<ProcessObject> spawn_child(const ChildLaunch &launch, uint32_t &
+@@ -375,6 +411,11 @@ std::shared_ptr<ProcessObject> spawn_child(const ChildLaunch &launch, uint32_t &
  	release();
  	}
  	if (status) {
@@ -1757,6 +2152,121 @@ index 2960d043..a9e1cbfe 100644
  		if (gate_pair[1] >= 0)
  			::close(gate_pair[1]);
  		if (channel_pair[0] >= 0)
+diff --git a/native/nt/confine.cpp b/native/nt/confine.cpp
+index a7c2aa56..89ee5f40 100644
+--- a/native/nt/confine.cpp
++++ b/native/nt/confine.cpp
+@@ -10,11 +10,15 @@
+ #include <cstdlib>
+ #include <cstring>
+ #include <fcntl.h>
++#ifndef __APPLE__
+ #include <linux/landlock.h>
++#endif
+ #include <mutex>
+ #include <poll.h>
+ #include <spawn.h>
++#ifndef __APPLE__
+ #include <sys/prctl.h>
++#endif
+ #include <sys/socket.h>
+ #include <sys/stat.h>
+ #include <sys/syscall.h>
+@@ -44,6 +48,13 @@ std::mutex &outer_lock()
+ 	return lock;
+ }
+ 
++#ifdef __APPLE__
++// die Rechte, wie Linux' Landlock sie zählt (nur für die Konstanten unten; Darwin beschränkt nichts)
++#define LANDLOCK_ACCESS_FS_EXECUTE (1ull << 0)
++#define LANDLOCK_ACCESS_FS_WRITE_FILE (1ull << 1)
++#define LANDLOCK_ACCESS_FS_READ_FILE (1ull << 2)
++#define LANDLOCK_ACCESS_FS_READ_DIR (1ull << 3)
++#endif
+ // Landlock's ruleset attribute as the newest kernels take it; older headers lack the scopes.
+ struct RulesetAttributes {
+ 	uint64_t handled_access_fs = 0, handled_access_net = 0, scoped = 0;
+@@ -278,7 +289,11 @@ void spawn_for(int socket, const std::string &bytes, std::vector<int> &descripto
+ 		send_message(socket, answer(-1, status), {});
+ 		return;
+ 	}
++#ifdef __APPLE__
++	const int process = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
++#else
+ 	const int process = int(::syscall(SYS_pidfd_open, child, 0));
++#endif
+ 	send_message(socket, answer(child, 0), process >= 0 ? std::vector<int>{process} : std::vector<int>{});
+ 	if (process >= 0)
+ 		::close(process);
+@@ -299,7 +314,9 @@ void link_for(int socket)
+ 	if (server == 0) {
+ 		::close(pair[0]);
+ 		::close(socket);
++#ifndef __APPLE__
+ 		::prctl(PR_SET_PDEATHSIG, SIGKILL);
++#endif
+ 		serve(pair[1], true);
+ 	}
+ 	::close(pair[1]);
+@@ -364,6 +381,7 @@ void link_for(int socket)
+ 	}
+ }
+ 
++#ifndef __APPLE__
+ void allow(int ruleset, const std::filesystem::path &path, uint64_t rights, uint64_t handled)
+ {
+ 	if (path.empty())
+@@ -380,6 +398,7 @@ void allow(int ruleset, const std::filesystem::path &path, uint64_t rights, uint
+ 	::syscall(SYS_landlock_add_rule, ruleset, LANDLOCK_RULE_PATH_BENEATH, &rule, 0);
+ 	::close(folder);
+ }
++#endif
+ 
+ std::filesystem::path environment_path(const char *name)
+ {
+@@ -392,7 +411,11 @@ std::filesystem::path environment_path(const char *name)
+ bool trusted_image(const std::filesystem::path &image)
+ {
+ 	std::error_code error;
++#ifdef __APPLE__
++	const auto runtime = raven_self_exe(error).parent_path();
++#else
+ 	const auto runtime = std::filesystem::read_symlink("/proc/self/exe", error).parent_path();
++#endif
+ 	const auto file = std::filesystem::canonical(image, error);
+ 	if (error)
+ 		return false;
+@@ -409,6 +432,12 @@ bool confine(const std::filesystem::path &prefix, bool abstract_sockets)
+ {
+ 	if (const char *off = std::getenv("RAVEN_NO_CONFINE"); off && *off == '1')
+ 		return false;
++#ifdef __APPLE__
++	// ClokeOS: XNU hat kein Landlock; das Programm läuft unbeschränkt wie mit RAVEN_NO_CONFINE=1
++	(void)prefix;
++	(void)abstract_sockets;
++	return false;
++#else
+ 	const long abi = ::syscall(SYS_landlock_create_ruleset, nullptr, 0, LANDLOCK_CREATE_RULESET_VERSION);
+ 	if (abi < 1)
+ 		return false;
+@@ -490,7 +519,9 @@ bool confine(const std::filesystem::path &prefix, bool abstract_sockets)
+ 	if (broker == 0) {
+ 		::close(pair[0]);
+ 		::close(ruleset);
++#ifndef __APPLE__
+ 		::prctl(PR_SET_PDEATHSIG, SIGKILL);
++#endif
+ 		serve(pair[1], false);
+ 	}
+ 	::close(pair[1]);
+@@ -514,6 +545,7 @@ bool confine(const std::filesystem::path &prefix, bool abstract_sockets)
+ 		std::fprintf(stderr, "raven: confined, %zu thread(s) running\n", threads);
+ 	}
+ 	return true;
++#endif
+ }
+ 
+ namespace {
 diff --git a/native/nt/desktop_lock.h b/native/nt/desktop_lock.h
 index 296ac85e..e87719d7 100644
 --- a/native/nt/desktop_lock.h
@@ -1784,6 +2294,39 @@ index 784c6efe..e656e91a 100644
  			throw std::runtime_error("invalid event storage");
  		void *mapped = ::mmap(nullptr, sizeof(Shared), PROT_READ | PROT_WRITE, MAP_SHARED, descriptor, 0);
  		if (mapped == MAP_FAILED)
+diff --git a/native/nt/file_api.cpp b/native/nt/file_api.cpp
+index 214fc120..c7608006 100644
+--- a/native/nt/file_api.cpp
++++ b/native/nt/file_api.cpp
+@@ -970,6 +970,28 @@ void register_file_api(ApiRegistry &registry, KernelContext &context)
+ 	const auto native_transfer = [&registry, &context, file_of](ApiCall &call, bool reading) {
+ 		if (native_pipe_transfer(context, call, reading))
+ 			return;
++		// A standard handle the runtime inherited from its creator (terminal, pipe, file) is a plain host descriptor of the handle table,
++		// which only the Win32 calls served beside the registry know: the native call reads and writes it the same way.
++		if (call[4] && !file_of(call[0]) && context.objects.descriptor(call[0]) >= 0) {
++			const uint32_t size = call.u32(6);
++			NativeObjectResult result;
++			if (reading) {
++				std::vector<uint8_t> bytes(std::min<uint32_t>(size, 1U << 20));
++				result = context.objects.read_file(call[0], bytes);
++				if (!result.status)
++					call.write(call[5], std::span<const uint8_t>(bytes.data(), size_t(result.value)));
++				else if (result.status == 0xc0000001U)
++					result.status = 0xc0000011U;
++			} else {
++				result = context.objects.write_file(call[0], call.read(call[5], size));
++			}
++			if (reading && !result.status && result.value == 0 && size)
++				result.status = 0xc0000011U;
++			call.store_pointer(call[4], result.status);
++			call.store_pointer(call[4] + call.pointer_width(), result.status ? 0 : result.value);
++			call.ret(result.status);
++			return;
++		}
+ 		const auto write = registry.find(reading ? "ReadFile" : "WriteFile");
+ 		if (!write || !call[4]) {
+ 			call.ret(0xc000000dU);
 diff --git a/native/nt/font_service.cpp b/native/nt/font_service.cpp
 index 0b79ee8b..4b118e1a 100644
 --- a/native/nt/font_service.cpp
@@ -1820,6 +2363,61 @@ index 0d0c557c..108f79a3 100644
  			::close(probe);
  		}
  		interfaces.push_back(std::move(interface));
+diff --git a/native/nt/link_service.cpp b/native/nt/link_service.cpp
+index 7e55300a..c7646ca8 100644
+--- a/native/nt/link_service.cpp
++++ b/native/nt/link_service.cpp
+@@ -4,7 +4,11 @@
+ #include "shared_file.h"
+ #include "threads.h"
+ 
++#ifdef __APPLE__
++#include "platform/futex_darwin.h"
++#else
+ #include <linux/futex.h>
++#endif
+ #include <sys/mman.h>
+ #include <sys/stat.h>
+ #include <sys/syscall.h>
+@@ -184,7 +188,11 @@ void register_link_service(ApiRegistry &registry, KernelContext &context)
+ 			call.ret(0);
+ 			return;
+ 		}
++#ifdef __APPLE__
++		raven_futex_wake(const_cast<void *>(static_cast<const volatile void *>(word)), true, true);
++#else
+ 		::syscall(SYS_futex, word, FUTEX_WAKE, INT_MAX, nullptr, nullptr, 0);
++#endif
+ 		call.ret(1);
+ 	});
+ }
+diff --git a/native/nt/msix.cpp b/native/nt/msix.cpp
+index 3a3dc8d5..3fe62795 100644
+--- a/native/nt/msix.cpp
++++ b/native/nt/msix.cpp
+@@ -10,7 +10,9 @@
+ #include <fcntl.h>
+ #include <fstream>
+ #include <variant>
++#ifndef __APPLE__
+ #include <linux/fs.h>
++#endif
+ #include <map>
+ #include <memory>
+ #include <mutex>
+@@ -506,7 +508,12 @@ uint32_t publish_package(KernelContext &context, std::u16string_view stage, std:
+ 	return 0x800b0100U;
+ #endif
+ 	const auto target = store / name;
++#ifdef __APPLE__
++	// Darwin: renamex_np mit RENAME_EXCL ist das Gegenstück zu renameat2(RENAME_NOREPLACE)
++	if (::renamex_np(pending.c_str(), target.c_str(), RENAME_EXCL) < 0)
++#else
+ 	if (::syscall(SYS_renameat2, AT_FDCWD, pending.c_str(), AT_FDCWD, target.c_str(), RENAME_NOREPLACE) < 0)
++#endif
+ 		return errno == EEXIST ? 0x800700b7U : 0x80070005U;
+ 	cleanup.path.clear();
+ 	return 0;
 diff --git a/native/nt/mutex.cpp b/native/nt/mutex.cpp
 index 4a46152e..fa277866 100644
 --- a/native/nt/mutex.cpp
@@ -2045,7 +2643,7 @@ index 0de14888..99dc9f99 100644
  				call.ret(0);
  			} catch (const ApiFault &) {
 diff --git a/native/nt/providers.cpp b/native/nt/providers.cpp
-index d1daa04b..ed54d1c4 100644
+index d1daa04b..e2c44b46 100644
 --- a/native/nt/providers.cpp
 +++ b/native/nt/providers.cpp
 @@ -1835,6 +1835,17 @@ std::vector<uint8_t> moved_provider(std::vector<uint8_t> bytes, uint64_t base)
@@ -2091,21 +2689,16 @@ index d1daa04b..ed54d1c4 100644
  	for (size_t index = 0; index < exports.size(); ++index) {
  		size_t code = 0x200 + index * 16;
  		const uint32_t service = x86 ? 0 : nt_service_number(name, exports[index]);
-@@ -2015,7 +2033,13 @@ std::vector<uint8_t> runtime_provider(std::string_view name, uint64_t base,
+@@ -2015,6 +2033,8 @@ std::vector<uint8_t> runtime_provider(std::string_view name, uint64_t base,
  			code = services_next;
  			services_next += service_room;
  			std::copy(raven_nt_syscall, raven_nt_syscall_end, bytes.begin() + ptrdiff_t(code));
-+#ifdef __APPLE__
-+			// XNU meldet EXC_SYSCALL nur für eine Mach-Trap-Nummer, die es nicht kennt; eine reine Nummer liefe als BSD-Systemaufruf.
-+			// TODO Darwin: der Weg über die Service-Seite (Flag gesetzt, jmp rax) trägt dieselbe Nummer und muss auf Darwin aus bleiben
-+			put(code + size_t(raven_nt_syscall_service - raven_nt_syscall) - 4, service | 0x1000000);
-+#else
++			// Darwin: die Nummer ist die Adresse des Eintrags (0x7ffe1000 + ...), ihre Klasse 0x7f kennt XNU nicht und meldet sie als
++			// EXC_SYSCALL (mach_guest.cpp); dieselbe Nummer trägt auch der Weg über die Service-Seite.
  			put(code + size_t(raven_nt_syscall_service - raven_nt_syscall) - 4, service);
-+#endif
  			put(code + size_t(raven_nt_syscall_flag - raven_nt_syscall) - 4, service_page);
  			if (calls) {
- 				const size_t stub = code + service_stub;
-@@ -2095,6 +2119,11 @@ std::vector<uint8_t> runtime_provider(std::string_view name, uint64_t base,
+@@ -2095,6 +2115,11 @@ std::vector<uint8_t> runtime_provider(std::string_view name, uint64_t base,
  			const auto prelude = queued_prelude(int32_t(served) - int32_t(code), *call);
  			std::copy(prelude.begin(), prelude.end(), bytes.begin() + ptrdiff_t(code));
  		}
@@ -2207,10 +2800,34 @@ index 5e35c635..1a86c88f 100644
  					const uint64_t one = 1;
  					[[maybe_unused]] const auto written = ::write(descriptor, &one, sizeof one);
 diff --git a/native/nt/threads.cpp b/native/nt/threads.cpp
-index 649d1a7d..9767b824 100644
+index 649d1a7d..b9b5f6e8 100644
 --- a/native/nt/threads.cpp
 +++ b/native/nt/threads.cpp
-@@ -1471,8 +1471,12 @@ uint32_t NativeThreads::sleep_on_words(GuestThread &me, const std::vector<std::s
+@@ -1159,7 +1159,11 @@ bool NativeThreads::hand_over_to(const std::vector<Waiter> &waited)
+ 		if ((any && settled) || none || now - started >= std::chrono::milliseconds(100))
+ 			break;
+ 		const timespec nap{0, 100000};
++#ifdef __APPLE__
++		raven_futex_wait(&moves, seen, &nap);
++#else
+ 		::syscall(SYS_futex, &moves, FUTEX_WAIT_PRIVATE, seen, &nap, nullptr, 0);
++#endif
+ 	}
+ 	handing.fetch_sub(1, std::memory_order_acq_rel);
+ 	{
+@@ -1304,7 +1308,11 @@ void NativeThreads::moved()
+ {
+ 	moves.fetch_add(1, std::memory_order_release);
+ 	if (handing.load(std::memory_order_acquire))
++#ifdef __APPLE__
++		raven_futex_wake(&moves, true);
++#else
+ 		::syscall(SYS_futex, &moves, FUTEX_WAKE_PRIVATE, INT32_MAX, nullptr, nullptr, 0);
++#endif
+ }
+ 
+ void NativeThreads::install(GuestThread &me)
+@@ -1471,8 +1479,12 @@ uint32_t NativeThreads::sleep_on_words(GuestThread &me, const std::vector<std::s
  // Whether the kernel can sleep on several words at once (futex_waitv, Linux 5.16): an empty list is refused as invalid where it can.
  bool NativeThreads::can_wait_words()
  {
@@ -2223,6 +2840,18 @@ index 649d1a7d..9767b824 100644
  }
  
  std::optional<uint32_t> NativeThreads::wait_shared_beside(const std::vector<std::shared_ptr<KernelObject>> &held,
+@@ -2279,7 +2291,11 @@ uint32_t NativeThreads::wait_in_line(const std::vector<uint32_t> &table, bool al
+ static void signal_calls(GuestThread &thread)
+ {
+ 	thread.calls.fetch_add(1);
++#ifdef __APPLE__
++	raven_futex_wake(&thread.calls, false);
++#else
+ 	::syscall(SYS_futex, &thread.calls, FUTEX_WAKE_PRIVATE, 1, nullptr, nullptr, 0);
++#endif
+ 	if (const int signal = thread.calls_signal.load(); signal >= 0) {
+ 		const uint64_t one = 1;
+ 		[[maybe_unused]] const auto written = ::write(signal, &one, sizeof one);
 diff --git a/native/nt/threads.h b/native/nt/threads.h
 index d7b5f665..0e3b65e9 100644
 --- a/native/nt/threads.h
@@ -2264,6 +2893,21 @@ index d7b5f665..0e3b65e9 100644
  // Cooperative scheduler over one traced process: guest threads switch only inside API calls.
  // RAVEN_TRACE_TIMEOUTS: the shortest time-out, in milliseconds, of the waits the runtime names when they end (a second when it holds no
  // number), and the event sets beside them; nothing without it.
+diff --git a/native/nt/warm_client.cpp b/native/nt/warm_client.cpp
+index 28388790..8df5c4d4 100644
+--- a/native/nt/warm_client.cpp
++++ b/native/nt/warm_client.cpp
+@@ -51,6 +51,10 @@ static void append_stamp(std::string &text, const Stamp &stamp)
+ 
+ bool eligible()
+ {
++#ifdef __APPLE__
++	// ClokeOS: kein warmer Host. Er gabelt die Laufzeit mit ihren Threads und Mach-Ports ab, und /proc/self/fd gibt es nicht.
++	return false;
++#endif
+ 	if (const char *warm = std::getenv("RAVEN_WARM"); warm && std::strcmp(warm, "0") == 0)
+ 		return false;
+ 	if (std::getenv("RAVEN_TRACE_FILE") || std::getenv("RAVEN_BACKTRACE"))
 diff --git a/native/nt/x86_loader.cpp b/native/nt/x86_loader.cpp
 index 387ae4a1..b9efd093 100644
 --- a/native/nt/x86_loader.cpp
@@ -2383,6 +3027,65 @@ index ca1dc762..dc9dd36e 100644
  					written = pwrite(copy, storage + done, size_t(hole - done), done);
  				if (written < 0 && errno == EINTR)
  					continue;
+diff --git a/native/platform/agent_darwin.cpp b/native/platform/agent_darwin.cpp
+new file mode 100644
+index 00000000..bd4a8e43
+--- /dev/null
++++ b/native/platform/agent_darwin.cpp
+@@ -0,0 +1,53 @@
++// Darwin: der Agent im Gast (Syscall User Dispatch) fehlt, keine Aufgabe ist je in seiner Hand. Jede Anfrage geht deshalb den Weg,
++// den Raven unter Linux mit RAVEN_PTRACE nimmt: an das nachgebildete ptrace (mach_guest.cpp), waitpid und Signale.
++#include "cpu/agent.h"
++#include "cpu/agent_tasks.h"
++
++#include <cerrno>
++#include <csignal>
++#include <sys/wait.h>
++
++namespace raven::agent {
++
++void hold(const Task &) {}
++void release_group(pid_t) {}
++bool held(pid_t) { return false; }
++uint64_t *block_of(pid_t) { return nullptr; }
++GuestSelector guest_selector(pid_t) { return {}; }
++void set_guest_selector(pid_t, GuestSelector) {}
++
++long request(enum __ptrace_request operation, pid_t task, void *address, void *data)
++{
++	return ptrace(operation, task, address, data);
++}
++
++pid_t wait(pid_t task, int *status, int options, uint32_t *)
++{
++	return ::waitpid(task, status, options);
++}
++
++bool bells() { return false; }
++uint64_t ring(pid_t) { return 0; }
++int interrupt(pid_t task) { return kill(task, SIGSTOP); }
++int end(pid_t task) { return kill(task, SIGKILL); }
++bool stopped(pid_t) { return false; }
++bool stop_read(pid_t) { return false; }
++const uint32_t *stop_word(pid_t) { return nullptr; }
++
++}
++
++// Die Marken des Agenten (agent.S) gibt es auf Darwin nicht: Platzhalter, damit der nie genommene Weg dorthin bindet.
++extern "C" {
++const uint8_t raven_agent[1] = {0};
++const uint8_t raven_agent_end[1] = {0};
++const uint8_t raven_agent_handler[1] = {0};
++const uint8_t raven_agent_restorer[1] = {0};
++const uint8_t raven_agent_service[1] = {0};
++const uint8_t raven_agent_spawn[1] = {0};
++const uint8_t raven_agent_spawned[1] = {0};
++const uint8_t raven_agent_park[1] = {0};
++const uint8_t raven_agent_born[1] = {0};
++const uint8_t raven_agent_kernel[1] = {0};
++const uint8_t raven_agent_ring[1] = {0};
++const uint8_t raven_agent_exit[1] = {0};
++}
 diff --git a/native/platform/context_darwin.cpp b/native/platform/context_darwin.cpp
 new file mode 100644
 index 00000000..ef22819f
@@ -2482,12 +3185,59 @@ index 00000000..79b5b260
 +}
 +}
 +#endif
+diff --git a/native/platform/darwin_asm.py b/native/platform/darwin_asm.py
+new file mode 100644
+index 00000000..4a299ef6
+--- /dev/null
++++ b/native/platform/darwin_asm.py
+@@ -0,0 +1,41 @@
++#!/usr/bin/env python3
++# Macht aus einer ELF-Assemblerdatei von Raven (gates.S, preludes.S) eine für Mach-O. C-Symbole tragen dort einen Unterstrich: jede
++# Marke raven_x heißt im Code Lraven_x (temporär, wie .L unter ELF), und die globale _raven_x wird ihr erst am Ende gleichgesetzt. So
++# bleiben Abstände (.byte a - b) und Sprünge zwischen Marken Konstanten des Assemblers; eine benannte Marke mitten im Code beginnt unter
++# Mach-O ein neues Atom, und Abstände über Atome brauchen Relocations, die es für ein Byte nicht kennt. Dazu: andere Abschnitte, und das Präfix {load} kennt der Assembler von Apple nicht.
++import re
++import sys
++
++source, target = sys.argv[1], sys.argv[2]
++out = []
++aliases = []
++for line in open(source).read().split('\n'):
++    m = re.match(r'^(\s*)\.(global|globl)\s+(.*)$', line)
++    if m:
++        names = [n.strip() for n in m.group(3).split(',') if n.strip()]
++        out.append(m.group(1) + '.globl ' + ', '.join('_' + n for n in names))
++        continue
++    m = re.match(r'^(raven_[\w\\()]*):(.*)$', line)
++    if m:
++        out.append('L' + m.group(1) + ':' + m.group(2))
++        if '\\' in m.group(1):
++            # in einem Makro: die Gleichsetzung gehört in dasselbe Makro
++            out.append('\t.set _' + m.group(1) + ', L' + m.group(1))
++        else:
++            aliases.append(m.group(1))
++        continue
++    if re.match(r'^\s*\.section\s+\.note\.GNU-stack', line):
++        continue
++    if re.match(r'^\s*\.section\s+\.rodata\s*,\s*"a"\s*$', line):
++        out.append('\t.section __TEXT,__const')
++        continue
++    # {load} mov r10, rcx: die Ladeform 4c 8b d1, wie sie im Stub von Windows' ntdll steht
++    line = re.sub(r'\{load\}\s*mov\s+r10\s*,\s*rcx', '.byte 0x4c, 0x8b, 0xd1', line)
++    # Sprünge zu globalen Marken sind unter ELF Relocations und darum immer rel32: hier ebenso, damit die Bytes gleich bleiben
++    line = re.sub(r'^(\s*)(j[a-z]+\s+raven_)', r'\1{disp32} \2', line)
++    line = re.sub(r'(?<![\w.$])raven_', 'Lraven_', line)
++    # .L-Marken (unter ELF temporär) heißen unter Mach-O L…: mit dem Punkt wären sie benannte Marken und begännen Atome
++    line = re.sub(r'(?<![\w.$])\.L(?=[\w\\])', 'LL_', line)
++    out.append(line)
++out += ['\t.set _%s, L%s' % (name, name) for name in aliases]
++open(target, 'w').write('\n'.join(out) + '\n')
 diff --git a/native/platform/darwin_compat.h b/native/platform/darwin_compat.h
 new file mode 100644
-index 00000000..68bfd4df
+index 00000000..952c97ff
 --- /dev/null
 +++ b/native/platform/darwin_compat.h
-@@ -0,0 +1,273 @@
+@@ -0,0 +1,340 @@
 +// ClokeOS: the Linux interfaces Raven uses that XNU does not have. Included into every source file on Darwin
 +// (CMake adds -include). Keep this file free of logic that belongs in the Mach backend (cpu/native_cpu_mach.cpp).
 +#pragma once
@@ -2680,6 +3430,14 @@ index 00000000..68bfd4df
 +	return 0;
 +}
 +static inline int sched_getcpu() { return -1; }
++// Linux' Thread-Id: auf Darwin die 64-Bit-Id des Threads, auf 32 Bit gekürzt (nur zum Wiedererkennen benutzt)
++#include <pthread.h>
++static inline pid_t gettid()
++{
++	uint64_t id = 0;
++	pthread_threadid_np(nullptr, &id);
++	return pid_t(id);
++}
 +
 +static inline int ppoll(struct pollfd *descriptors, nfds_t count, const struct timespec *timeout, const void *)
 +{
@@ -2705,6 +3463,8 @@ index 00000000..68bfd4df
 +	return ssize_t(length);
 +}
 +#include <filesystem>
++#include <cstring>
++#include <string>
 +#include <mach-o/dyld.h>
 +// /proc/self/exe
 +static inline std::filesystem::path raven_self_exe(std::error_code &error)
@@ -2748,6 +3508,63 @@ index 00000000..68bfd4df
 +	const int length = proc_pidpath(pid, path, sizeof path);
 +	return length > 0 ? std::string(path, size_t(length)) : std::string();
 +}
++// readlink("/proc/self/exe") und "/proc/<pid>/exe": Upstream fragt den Pfad eines Programms an vielen Stellen so. Darwin hat kein
++// /proc; die Aufrufe gehen über diese Fassungen, die den Pfad vom Kern holen (eigener: _NSGetExecutablePath, fremder: proc_pidpath).
++static inline bool raven_proc_exe(const char *path, std::string &target)
++{
++	if (std::strncmp(path, "/proc/", 6) != 0)
++		return false;
++	const char *rest = path + 6;
++	const char *slash = std::strchr(rest, '/');
++	if (!slash || std::strcmp(slash, "/exe") != 0)
++		return false;
++	const std::string who(rest, size_t(slash - rest));
++	if (who == "self") {
++		std::error_code error;
++		target = raven_self_exe(error).string();
++		return !error;
++	}
++	if (who.empty() || who.find_first_not_of("0123456789") != std::string::npos)
++		return false;
++	target = raven_process_path(pid_t(std::stol(who)));
++	return true;
++}
++static inline ssize_t raven_readlink(const char *path, char *buffer, size_t size)
++{
++	std::string target;
++	if (!raven_proc_exe(path, target))
++		return ::readlink(path, buffer, size);
++	if (target.empty()) {
++		errno = ENOENT;
++		return -1;
++	}
++	const size_t length = target.size() < size ? target.size() : size;
++	std::memcpy(buffer, target.data(), length);
++	return ssize_t(length);
++}
++namespace std::filesystem {
++inline path raven_read_symlink(const path &link, std::error_code &error)
++{
++	std::string target;
++	if (!raven_proc_exe(link.c_str(), target))
++		return read_symlink(link, error);
++	error.clear();
++	if (target.empty())
++		error = std::make_error_code(std::errc::no_such_file_or_directory);
++	return target;
++}
++inline path raven_read_symlink(const path &link)
++{
++	std::error_code error;
++	auto target = raven_read_symlink(link, error);
++	if (error)
++		throw filesystem_error("read_symlink", link, error);
++	return target;
++}
++}
++#define readlink raven_readlink
++#define read_symlink raven_read_symlink
++
 +// fcntl: sealing is not available; sealed objects are only a safety net, so the requests succeed
 +template <class... Arguments> static inline int raven_fcntl(int descriptor, int command, Arguments... arguments)
 +{
@@ -2763,10 +3580,10 @@ index 00000000..68bfd4df
 +#endif
 diff --git a/native/platform/futex_darwin.h b/native/platform/futex_darwin.h
 new file mode 100644
-index 00000000..63bc2be7
+index 00000000..e1dd69d2
 --- /dev/null
 +++ b/native/platform/futex_darwin.h
-@@ -0,0 +1,9 @@
+@@ -0,0 +1,26 @@
 +// ClokeOS: futex on a word in shared memory (every process of the prefix maps it) through the ulock calls of libsystem_kernel
 +#pragma once
 +#include <cstdint>
@@ -2776,6 +3593,101 @@ index 00000000..63bc2be7
 +#define RAVEN_ULF_WAKE_ALL 0x100u
 +#define RAVEN_FUTEX_WAKE_ALL(word) __ulock_wake(RAVEN_UL_COMPARE_AND_WAIT_SHARED | RAVEN_ULF_WAKE_ALL, (word), 0)
 +#define RAVEN_FUTEX_WAIT(word, seen) __ulock_wait(RAVEN_UL_COMPARE_AND_WAIT_SHARED, (word), (seen), 0)
++
++// Die Gegenstücke zu futex(FUTEX_WAIT/FUTEX_WAKE) für die Stellen, die Linux' Aufruf direkt machen. `shared`: das Wort liegt in Speicher,
++// den mehrere Prozesse abbilden. Die Wartezeit ist eine relative (wie bei FUTEX_WAIT), nullptr wartet ohne Ende.
++#include <ctime>
++inline int raven_futex_wait(void *word, uint32_t seen, const timespec *slice, bool shared = false)
++{
++	uint32_t micro = 0;
++	if (slice) {
++		const uint64_t total = uint64_t(slice->tv_sec) * 1000000u + uint64_t(slice->tv_nsec) / 1000u;
++		micro = total == 0 ? 1 : total > 0xffffffffu ? 0xffffffffu : uint32_t(total);
++	}
++	return __ulock_wait(shared ? RAVEN_UL_COMPARE_AND_WAIT_SHARED : 1u, word, seen, micro);
++}
++inline int raven_futex_wake(void *word, bool all, bool shared = false)
++{
++	return __ulock_wake((shared ? RAVEN_UL_COMPARE_AND_WAIT_SHARED : 1u) | (all ? RAVEN_ULF_WAKE_ALL : 0u), word, 0);
++}
+diff --git a/native/platform/include/sys/epoll.h b/native/platform/include/sys/epoll.h
+new file mode 100644
+index 00000000..dfafcb8f
+--- /dev/null
++++ b/native/platform/include/sys/epoll.h
+@@ -0,0 +1,72 @@
++// ClokeOS: epoll über kqueue, so weit Raven es braucht (Lesen/Schreiben auf Deskriptoren, Warten mit Zeitgrenze).
++#pragma once
++#include <cerrno>
++#include <cstdint>
++#include <sys/event.h>
++#include <sys/time.h>
++#include <fcntl.h>
++#include <unistd.h>
++
++#define EPOLLIN 0x001u
++#define EPOLLPRI 0x002u
++#define EPOLLOUT 0x004u
++#define EPOLLERR 0x008u
++#define EPOLLHUP 0x010u
++#define EPOLLRDHUP 0x2000u
++#define EPOLLET (1u << 31)
++#define EPOLL_CLOEXEC 02000000
++#define EPOLL_CTL_ADD 1
++#define EPOLL_CTL_DEL 2
++#define EPOLL_CTL_MOD 3
++
++typedef union epoll_data { void *ptr; int fd; uint32_t u32; uint64_t u64; } epoll_data_t;
++struct epoll_event { uint32_t events; epoll_data_t data; };
++
++static inline int epoll_create1(int flags)
++{
++	const int queue = kqueue();
++	if (queue >= 0 && (flags & EPOLL_CLOEXEC))
++		::fcntl(queue, F_SETFD, FD_CLOEXEC);
++	return queue;
++}
++static inline int epoll_create(int) { return epoll_create1(0); }
++
++static inline int epoll_ctl(int queue, int operation, int descriptor, struct epoll_event *event)
++{
++	struct kevent changes[2];
++	int count = 0;
++	void *const cookie = event ? reinterpret_cast<void *>(event->data.u64) : nullptr;
++	if (operation == EPOLL_CTL_DEL || operation == EPOLL_CTL_MOD) {
++		EV_SET(&changes[0], descriptor, EVFILT_READ, EV_DELETE, 0, 0, nullptr);
++		EV_SET(&changes[1], descriptor, EVFILT_WRITE, EV_DELETE, 0, 0, nullptr);
++		for (auto &change : changes)
++			kevent(queue, &change, 1, nullptr, 0, nullptr);   // was nicht da ist, gibt ENOENT: egal
++		if (operation == EPOLL_CTL_DEL)
++			return 0;
++	}
++	const unsigned short clear = (event && (event->events & EPOLLET)) ? EV_CLEAR : 0;
++	if (event && (event->events & (EPOLLIN | EPOLLPRI | EPOLLRDHUP)))
++		EV_SET(&changes[count++], descriptor, EVFILT_READ, EV_ADD | clear, 0, 0, cookie);
++	if (event && (event->events & EPOLLOUT))
++		EV_SET(&changes[count++], descriptor, EVFILT_WRITE, EV_ADD | clear, 0, 0, cookie);
++	return count ? kevent(queue, changes, count, nullptr, 0, nullptr) : 0;
++}
++
++static inline int epoll_wait(int queue, struct epoll_event *events, int most, int milliseconds)
++{
++	struct kevent ready[64];
++	if (most > 64)
++		most = 64;
++	timespec until{milliseconds / 1000, long(milliseconds % 1000) * 1000000};
++	const int count = kevent(queue, nullptr, 0, ready, most, milliseconds < 0 ? nullptr : &until);
++	for (int at = 0; at < count; ++at) {
++		uint32_t what = ready[at].filter == EVFILT_WRITE ? EPOLLOUT : EPOLLIN;
++		if (ready[at].flags & EV_EOF)
++			what |= EPOLLHUP;
++		if (ready[at].flags & EV_ERROR)
++			what |= EPOLLERR;
++		events[at].events = what;
++		events[at].data.u64 = reinterpret_cast<uint64_t>(ready[at].udata);
++	}
++	return count;
++}
 diff --git a/native/platform/include/sys/eventfd.h b/native/platform/include/sys/eventfd.h
 new file mode 100644
 index 00000000..41367434
@@ -2856,6 +3768,70 @@ index 00000000..51347f2d
 +static inline int inotify_init1(int) { errno = ENOSYS; return -1; }
 +static inline int inotify_add_watch(int, const char *, uint32_t) { errno = ENOSYS; return -1; }
 +static inline int inotify_rm_watch(int, int) { errno = ENOSYS; return -1; }
+diff --git a/native/platform/include/sys/signalfd.h b/native/platform/include/sys/signalfd.h
+new file mode 100644
+index 00000000..b5b23b38
+--- /dev/null
++++ b/native/platform/include/sys/signalfd.h
+@@ -0,0 +1,58 @@
++// ClokeOS: signalfd über eine Pipe, in die eine Signalbehandlung je Signal einen Datensatz schreibt. Die Signale der Maske werden dafür
++// wieder zugelassen (unter Linux bleiben sie gesperrt und kommen nur über den Deskriptor); nur ein signalfd je Prozess.
++#pragma once
++#include <cstdint>
++#include <cstring>
++#include <csignal>
++#include <fcntl.h>
++#include <unistd.h>
++
++#define SFD_CLOEXEC 02000000
++#define SFD_NONBLOCK 04000
++
++struct signalfd_siginfo {
++	uint32_t ssi_signo;
++	int32_t ssi_errno, ssi_code;
++	uint32_t ssi_pid, ssi_uid;
++	int32_t ssi_fd;
++	uint32_t ssi_tid, ssi_band, ssi_overrun, ssi_trapno;
++	int32_t ssi_status, ssi_int;
++	uint64_t ssi_ptr, ssi_utime, ssi_stime, ssi_addr;
++	uint8_t pad[48];
++};
++
++inline int raven_signalfd_pipe[2] = {-1, -1};
++static inline void raven_signalfd_handler(int signal, siginfo_t *information, void *)
++{
++	const int saved = errno;
++	signalfd_siginfo record{};
++	record.ssi_signo = uint32_t(signal);
++	record.ssi_code = information ? information->si_code : 0;
++	record.ssi_pid = information ? uint32_t(information->si_pid) : 0;
++	[[maybe_unused]] const auto written = ::write(raven_signalfd_pipe[1], &record, sizeof record);
++	errno = saved;
++}
++static inline int signalfd(int descriptor, const sigset_t *mask, int flags)
++{
++	if (descriptor != -1 || raven_signalfd_pipe[0] >= 0) {
++		errno = EINVAL;
++		return -1;
++	}
++	if (::pipe(raven_signalfd_pipe) != 0)
++		return -1;
++	::fcntl(raven_signalfd_pipe[1], F_SETFL, O_NONBLOCK);
++	::fcntl(raven_signalfd_pipe[1], F_SETFD, FD_CLOEXEC);
++	if (flags & SFD_NONBLOCK)
++		::fcntl(raven_signalfd_pipe[0], F_SETFL, O_NONBLOCK);
++	if (flags & SFD_CLOEXEC)
++		::fcntl(raven_signalfd_pipe[0], F_SETFD, FD_CLOEXEC);
++	struct sigaction action{};
++	action.sa_sigaction = raven_signalfd_handler;
++	action.sa_flags = SA_SIGINFO | SA_RESTART;
++	sigemptyset(&action.sa_mask);
++	for (int signal = 1; signal < NSIG; ++signal)
++		if (sigismember(mask, signal) == 1)
++			::sigaction(signal, &action, nullptr);
++	::sigprocmask(SIG_UNBLOCK, mask, nullptr);
++	return raven_signalfd_pipe[0];
++}
 diff --git a/native/platform/include/sys/sysinfo.h b/native/platform/include/sys/sysinfo.h
 new file mode 100644
 index 00000000..dc34388b
@@ -2891,10 +3867,10 @@ index 00000000..dc34388b
 +}
 diff --git a/native/platform/mach_guest.cpp b/native/platform/mach_guest.cpp
 new file mode 100644
-index 00000000..46ced211
+index 00000000..fe57843c
 --- /dev/null
 +++ b/native/platform/mach_guest.cpp
-@@ -0,0 +1,834 @@
+@@ -0,0 +1,870 @@
 +// ClokeOS: guest-process control on XNU, see mach_guest.h
 +#ifdef __APPLE__
 +#include "platform/mach_guest.h"
@@ -2965,7 +3941,22 @@ index 00000000..46ced211
 +	if (protection & PROT_READ) rights |= VM_PROT_READ;
 +	if (protection & PROT_WRITE) rights |= VM_PROT_WRITE;
 +	if (protection & PROT_EXEC) rights |= VM_PROT_EXECUTE;
-+	const auto result = mach_vm_protect(task, address, size, FALSE, rights);
++	auto result = mach_vm_protect(task, address, size, FALSE, rights);
++	if (result == KERN_PROTECTION_FAILURE && (rights & VM_PROT_EXECUTE)) {
++		// Geteilter Speicher (shm_open) lässt sich unter XNU nicht ausführbar abbilden; was ausgeführt werden soll (die Seite der
++		// NT-Dienste), wird eine eigene Kopie im Gast. Die Laufzeit schreibt danach nur noch über mach_vm_write hinein.
++		std::vector<uint8_t> bytes(size);
++		mach_vm_size_t got = 0;
++		if (mach_vm_read_overwrite(task, address, size, reinterpret_cast<mach_vm_address_t>(bytes.data()), &got) == KERN_SUCCESS && got == size) {
++			mach_vm_address_t where = address;
++			if (mach_vm_allocate(task, &where, size, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE) == KERN_SUCCESS && where == address &&
++				mach_vm_write(task, address, reinterpret_cast<vm_offset_t>(bytes.data()), mach_msg_type_number_t(size)) == KERN_SUCCESS)
++				result = mach_vm_protect(task, address, size, FALSE, rights);
++			if (std::getenv("RAVEN_TRACE_API"))
++				std::fprintf(stderr, "raven: mprotect %llx+%llx: shared pages copied for execution (%d)\n", (unsigned long long)address,
++					(unsigned long long)size, int(result));
++		}
++	}
 +	if (result != KERN_SUCCESS) {
 +		if (std::getenv("RAVEN_TRACE_API")) {
 +			vm_region_basic_info_data_64_t info;
@@ -3060,18 +4051,18 @@ index 00000000..46ced211
 +	posix_spawnattr_setflags(&attributes, POSIX_SPAWN_START_SUSPENDED | POSIX_SPAWN_SETPGROUP);
 +	posix_spawnattr_setpgroup(&attributes, 0);
 +	char *arguments[] = {const_cast<char *>(bootstrap.c_str()), nullptr};
-+	const int spawned = posix_spawn(&pid, bootstrap.c_str(), nullptr, &attributes, arguments, environ);
++	const int spawned = posix_spawn(&task_pid, bootstrap.c_str(), nullptr, &attributes, arguments, environ);
 +	posix_spawnattr_destroy(&attributes);
 +	if (spawned != 0) {
-+		pid = -1;
++		task_pid = -1;
 +		throw std::runtime_error("cannot start native guest: " + std::string(std::strerror(spawned)));
 +	}
 +	mach_port_t guest_task = MACH_PORT_NULL;
-+	kern_return_t result = task_for_pid(mach_task_self(), pid, &guest_task);
++	kern_return_t result = task_for_pid(mach_task_self(), task_pid, &guest_task);
 +	if (result != KERN_SUCCESS) {
-+		kill(pid, SIGKILL);
-+		waitpid(pid, nullptr, 0);
-+		pid = -1;
++		kill(task_pid, SIGKILL);
++		waitpid(task_pid, nullptr, 0);
++		task_pid = -1;
 +		fail("task_for_pid (run as root)", result);
 +	}
 +	task = guest_task;
@@ -3085,7 +4076,7 @@ index 00000000..46ced211
 +	}
 +	{
 +		std::lock_guard lock(children_lock);
-+		children[pid] = this;
++		children[task_pid] = this;
 +	}
 +	listener = std::thread([this] { listen(); });
 +	try {
@@ -3130,19 +4121,19 @@ index 00000000..46ced211
 +void NativeChild::stop()
 +{
 +	closing = true;
-+	if (pid != -1) {
++	if (task_pid != -1) {
 +		{
 +			std::lock_guard lock(children_lock);
-+			children.erase(pid);
++			children.erase(task_pid);
 +		}
-+		kill(pid, SIGKILL);
++		kill(task_pid, SIGKILL);
 +	}
 +	if (listener.joinable())
 +		listener.join();
-+	if (pid != -1) {
++	if (task_pid != -1) {
 +		int status = 0;
-+		while (waitpid(pid, &status, 0) == -1 && errno == EINTR) {}
-+		pid = -1;
++		while (waitpid(task_pid, &status, 0) == -1 && errno == EINTR) {}
++		task_pid = -1;
 +	}
 +	if (thread != MACH_PORT_NULL) {
 +		mach_port_deallocate(mach_task_self(), thread);
@@ -3207,7 +4198,9 @@ index 00000000..46ced211
 +			case EXC_MACH_SYSCALL:
 +				event.signal = SIGTRAP | 0x80;
 +				event.code = 0;
-+				event.address = uint64_t(code0) & 0xffffff;
++				// Klasse 1 (Mach-Trap): die Nummer in den unteren 24 Bit. Jede andere Klasse, die XNU nicht kennt, meldet EAX ganz: so die
++				// NT-Dienste, deren Nummer die Adresse ihres Eintrags auf der Service-Seite ist (0x7ffe1000 + ..., Klasse 0x7f).
++				event.address = (uint64_t(code0) >> 24 & 0xff) == 1 ? uint64_t(code0) & 0xffffff : uint64_t(code0) & 0xffffffff;
 +				break;
 +			case EXC_ARITHMETIC:
 +				event.signal = SIGFPE;
@@ -3228,8 +4221,8 @@ index 00000000..46ced211
 +			continue;
 +		}
 +		int status = 0;
-+		const pid_t exited = waitpid(pid, &status, WNOHANG);
-+		if (exited == pid && (WIFEXITED(status) || WIFSIGNALED(status))) {
++		const pid_t exited = waitpid(task_pid, &status, WNOHANG);
++		if (exited == task_pid && (WIFEXITED(status) || WIFSIGNALED(status))) {
 +			{
 +				std::lock_guard lock(mutex);
 +				events.push_back(Event{Event::exited, status, 0, 0, 0, 0, {}});
@@ -3248,7 +4241,9 @@ index 00000000..46ced211
 +	Event event = std::move(events.front());
 +	events.pop_front();
 +	if (event.kind == Event::exited) {
-+		pid = -1;
++		if (std::getenv("RAVEN_TRACE_STOPS"))
++			std::fprintf(stderr, "raven: guest %d ended, status %#x\n", int(task_pid), event.status);
++		task_pid = -1;
 +		return event.status;
 +	}
 +	if (thread != MACH_PORT_NULL && thread != event.thread)
@@ -3517,7 +4512,8 @@ index 00000000..46ced211
 +		info->si_addr = reinterpret_cast<void *>(last_address);
 +		return 0;
 +	}
-+	case PTRACE_GETFPREGS: {
++	case PTRACE_GETFPREGS:
++	case PTRACE_SETFPREGS: {
 +		if (!pending) { errno = ESRCH; return -1; }
 +		x86_float_state64_t plain;
 +		mach_msg_type_number_t count = x86_FLOAT_STATE64_COUNT;
@@ -3525,7 +4521,23 @@ index 00000000..46ced211
 +			errno = EIO;
 +			return -1;
 +		}
-+		std::memcpy(data, &plain.__fpu_fcw, 512);
++		if (operation == PTRACE_GETFPREGS) {
++			std::memcpy(data, &plain.__fpu_fcw, 512);
++			return 0;
++		}
++		// FXSAVE-Bild zurück; der Rest des AVX-Zustands (obere Hälften) bleibt, wie er ist
++		std::memcpy(&plain.__fpu_fcw, data, 512);
++		if (thread_set_state(thread, x86_FLOAT_STATE64, reinterpret_cast<thread_state_t>(&plain), x86_FLOAT_STATE64_COUNT) != KERN_SUCCESS) {
++			errno = EIO;
++			return -1;
++		}
++		return 0;
++	}
++	case PTRACE_SETSIGINFO: {
++		const auto *info = static_cast<const siginfo_t *>(data);
++		last_signal = info->si_signo;
++		last_code = info->si_code;
++		last_address = reinterpret_cast<uint64_t>(info->si_addr);
 +		return 0;
 +	}
 +	case PTRACE_GETREGSET:
@@ -3731,16 +4743,19 @@ index 00000000..46ced211
 +#endif
 diff --git a/native/platform/mach_guest.h b/native/platform/mach_guest.h
 new file mode 100644
-index 00000000..b602bcf7
+index 00000000..2f53e398
 --- /dev/null
 +++ b/native/platform/mach_guest.h
-@@ -0,0 +1,167 @@
+@@ -0,0 +1,200 @@
 +// ClokeOS: the guest-process control of cpu/native_cpu.cpp on XNU. Raven drives its x86-64 guest with ptrace (stops, registers,
 +// memory, injected system calls); here the same operations are made from a Mach task port and exception messages, and
 +// ptrace() and the wait statuses are emulated on top of them so that native_cpu.cpp stays as it is.
 +#pragma once
 +#ifdef __APPLE__
++#include <array>
++#include <atomic>
 +#include <chrono>
++#include <vector>
 +#include <condition_variable>
 +#include <cstdint>
 +#include <deque>
@@ -3748,6 +4763,7 @@ index 00000000..b602bcf7
 +#include <map>
 +#include <mutex>
 +#include <optional>
++#include <stdexcept>
 +#include <span>
 +#include <string>
 +#include <thread>
@@ -3796,6 +4812,7 @@ index 00000000..b602bcf7
 +	PTRACE_TRACEME = 0, PTRACE_PEEKTEXT = 1, PTRACE_PEEKDATA = 2, PTRACE_PEEKUSER = 3, PTRACE_POKEUSER = 6, PTRACE_CONT = 7,
 +	PTRACE_SINGLESTEP = 9, PTRACE_GETREGS = 12, PTRACE_SETREGS = 13, PTRACE_GETFPREGS = 14, PTRACE_SYSEMU = 31, PTRACE_SETOPTIONS = 0x4200,
 +	PTRACE_GETEVENTMSG = 0x4201, PTRACE_GETSIGINFO = 0x4202, PTRACE_GETREGSET = 0x4204, PTRACE_SETREGSET = 0x4205,
++	PTRACE_SETFPREGS = 15, PTRACE_DETACH = 17, PTRACE_SYSCALL = 24, PTRACE_SETSIGINFO = 0x4203, PTRACE_SEIZE = 0x4206, PTRACE_INTERRUPT = 0x4207,
 +};
 +#define PTRACE_O_EXITKILL 0
 +#define PTRACE_O_TRACESYSGOOD 0
@@ -3803,6 +4820,7 @@ index 00000000..b602bcf7
 +#define PTRACE_O_TRACESECCOMP 0
 +#define PTRACE_EVENT_CLONE 3
 +#define PTRACE_EVENT_SECCOMP 7
++#define PTRACE_EVENT_STOP 128
 +#define NT_X86_XSTATE 0x202
 +#ifndef TRAP_BRKPT
 +#define TRAP_BRKPT 1
@@ -3837,10 +4855,35 @@ index 00000000..b602bcf7
 +	~NativeChild();
 +	NativeChild(const NativeChild &) = delete;
 +	NativeChild &operator=(const NativeChild &) = delete;
-+	pid_t pid = -1;
-+	uint64_t gate = 0;
++	// Ein Gast hat auf Darwin genau eine Aufgabe (den Mach-Task); pid() ist sie, -1 sobald der Prozess fort ist.
++	pid_t pid() const { return ended ? -1 : task_pid; }
++	void set_pid(pid_t task) { task_pid = task; }
++	void end() { ended = true; }
++	uint64_t owner = 0;
++	uint64_t gate = 0, batch_gate = 0;
++	// kein Gast mit der C-Bibliothek des Wirts (bootstrap_linux.c) auf Darwin
++	uint64_t linux_side = 0;
 +	int wait(const std::function<bool()> *served = nullptr);
 +	uint64_t syscall(uint64_t number, uint64_t a1 = 0, uint64_t a2 = 0, uint64_t a3 = 0, uint64_t a4 = 0, uint64_t a5 = 0, uint64_t a6 = 0);
++	// Eigener Code der Laufzeit im Gast: auf Darwin nur das Gate des Bootstraps, dessen Systemaufruf syscall() über Mach erledigt.
++	uint64_t run_owned(uint64_t entry, uint64_t, uint64_t number, uint64_t a1 = 0, uint64_t a2 = 0, uint64_t a3 = 0,
++		uint64_t a4 = 0, uint64_t a5 = 0, uint64_t a6 = 0)
++	{
++		if (entry != gate + 1)
++			throw std::runtime_error("native guest: owned code other than the gate does not run on ClokeOS");
++		return syscall(number, a1, a2, a3, a4, a5, a6);
++	}
++	// die Aufrufe nacheinander, jeder für sich eingespritzt (Darwin hat kein Batch-Gate im Bootstrap)
++	std::vector<uint64_t> syscalls(std::span<const std::array<uint64_t, 7>> calls)
++	{
++		std::vector<uint64_t> results;
++		for (const auto &call : calls)
++			results.push_back(syscall(call[0], call[1], call[2], call[3], call[4], call[5], call[6]));
++		return results;
++	}
++	pid_t process_group() const { return task_pid; }
++	void set_deadline(std::chrono::steady_clock::time_point end) { deadline = end; }
++	bool stops_queued() const { return false; }
 +	void stop();
 +	void send_descriptor(int) {}
 +	int descriptor_socket() const { return -1; }
@@ -3898,6 +4941,8 @@ index 00000000..b602bcf7
 +	uint64_t last_address = 0;
 +	uint64_t gs_base = 0;
 +	std::map<uint64_t, uint64_t> host_views;
++	pid_t task_pid = -1;
++	std::atomic<bool> ended{false};
 +};
 +
 +}

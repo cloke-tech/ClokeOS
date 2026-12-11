@@ -23,7 +23,15 @@ stage="$1"
 # (Wayland, kein X11: Raven zeigt seine Fenster dann über den Wayland-Desktop, Sysroot und libc++ kommen aus diesem Image)
 PD_IMG="${RAVEN_BASE_IMG:-$PD_IMG}"
 pd26=0; case "$(basename "$PD_IMG")" in *-26.*|*wayland-2[6-9]*) pd26=1 ;; esac
-REV=387c718393777983d38a43d269df1ff13bfb5c04
+# x86_64: Upstream 013f61b mit raven-darwin-013f61b.patch (raven startet raven-runtime; Agent, Landlock und Warm-Host sind Linux-only und
+# unter Darwin aus, Rust-Crates für x86_64-apple-darwin). arm64 bleibt bei 387c718, weil raven-arm64.patch (Unicorn) nur dort passt.
+if [ "$CLOKE_ARCH" = x86_64 ]; then
+  REV=013f61b876db94746fc8bb5d0c4150d6331ef047; patches="raven-darwin-013f61b.patch"
+  command -v cargo >/dev/null || { echo "cargo fehlt (Raven baut Rust-Crates): rustup installieren" >&2; exit 1; }
+  rustup target list --installed 2>/dev/null | grep -qx x86_64-apple-darwin || { echo "Rust-Ziel fehlt: rustup target add x86_64-apple-darwin" >&2; exit 1; }
+else
+  REV=387c718393777983d38a43d269df1ff13bfb5c04; patches="raven-darwin.patch raven-arm64.patch"
+fi
 src="$R/src"
 build="$R/build"
 mkdir -p "$R"
@@ -44,12 +52,13 @@ fi
 if [ ! -d "$src/.git" ]; then
   git clone -q https://github.com/mirkobrombin/raven.git "$src"
 fi
-want=$(cat "$HERE/raven/raven-darwin.patch" "$HERE/raven/raven-arm64.patch" | shasum | cut -d' ' -f1)$CLOKE_ARCH
+want=$(cd "$HERE/raven" && cat $patches | shasum | cut -d' ' -f1)$CLOKE_ARCH
 if [ "$(cat "$src/.clokeos-patch" 2>/dev/null)" != "$want" ]; then
+  # ein älterer Klon kennt den Stand noch nicht
+  git -C "$src" cat-file -e "$REV^{commit}" 2>/dev/null || git -C "$src" fetch -q origin
   git -C "$src" checkout -q -f "$REV"
   git -C "$src" clean -fdq -- native scripts CMakeLists.txt
-  git -C "$src" apply --whitespace=nowarn "$HERE/raven/raven-darwin.patch"
-  [ "$CLOKE_ARCH" != arm64 ] || git -C "$src" apply --whitespace=nowarn "$HERE/raven/raven-arm64.patch"
+  for p in $patches; do git -C "$src" apply --whitespace=nowarn "$HERE/raven/$p"; done
   echo "$want" > "$src/.clokeos-patch"
 fi
 # Sysroot für den X11-Desktop: Header und Bibliotheken (xcb, xkbcommon, freetype, png) kommen aus dem PureDarwin-Image, pixman
@@ -197,7 +206,9 @@ if [ ! -f "$text/fonts/RavenSans-Regular.ttf" ]; then
   "$R/dl/mv/bin/pip" -q install fonttools >/dev/null 2>&1
   PATH="$text/shim:$PATH" "$R/dl/mv/bin/python" "$src/scripts/provision-text.py" --output "$text" --fonts-only >/dev/null
 fi
-# die Gast-Komponenten (RTL, ucrtbase, Controls) baut Raven mit MinGW aus den eigenen Quellen
+# die Gast-Komponenten (RTL, ucrtbase, Controls) baut Raven mit MinGW aus den eigenen Quellen; ein anderer Upstream-Stand baut sie neu
+# (die Laufzeit verlangt Komponenten ihres Stands, z. B. raven-picker.exe ab 013f61b). Die Installer-Komponenten (ReactOS) bleiben.
+[ "$(cat "$R/components/.rev" 2>/dev/null)" = "$REV" ] || { rm -rf "$R/components/rtl" "$R/components/controls" "$R/components/controls32"; mkdir -p "$R/components"; echo "$REV" > "$R/components/.rev"; }
 [ -f "$R/components/rtl/raven-rtl.dll" ] || python3 "$src/scripts/provision-rtl.py" --output "$R/components/rtl" >/dev/null
 [ -f "$R/components/controls/ucrtbase.dll" ] && grep -aq SHGetImageList "$R/components/controls/raven-shell.dll" || python3 "$src/scripts/provision-controls.py" --output "$R/components/controls" >/dev/null
 # 32-Bit-Komponenten (MinGW i686): Controls und ucrtbase32 (die CMake-Regel dafür hängt an Bedingungen, die hier nicht gelten)
@@ -212,9 +223,12 @@ for a in x86_64:x64:installer i686:x86:installer32; do
   [ -f "$R/components/$dir/msi.dll" ] || PATH="$R/shim-$arch:$bisonbin:$PATH" python3 "$src/scripts/provision-installer.py" --arch "$arch" --output "$R/components/$dir" >/dev/null
 done
 crt="$src/native/upstream/raven-crt"
+# ucrtbase32.dll: ab 013f61b baut CMake sie selbst (native/guest/raven-crt)
+[ ! -f "$crt/ucrtbase.c" ] || {
 i686-w64-mingw32-gcc -c -O2 -w -ffreestanding -fno-builtin "$crt/ucrtbase.c" -o "$R/ucrtbase32.o"
 i686-w64-mingw32-gcc -shared -nostdlib -Wl,--entry,_DllMain@12,--image-base,0x1fc00000,--no-insert-timestamp -o "$R/ucrtbase32.dll" \
   "$R/ucrtbase32.o" "$crt/ucrtbase32.def" -lkernel32 -lgcc
+}
 rm -f "$build/CMakeCache.txt"
 toolchain_args="-DCMAKE_TOOLCHAIN_FILE=$HERE/raven/toolchain-$CLOKE_ARCH.cmake"
 unicorn_args=-DCMAKE_ASM_COMPILER_TARGET=x86_64-apple-macos11.0
@@ -241,7 +255,11 @@ cmake -G Ninja -S "$src" -B "$build" $toolchain_args -DCMAKE_BUILD_TYPE=Release 
   $unicorn_args ${link_args[@]+"${link_args[@]}"} -DRAVEN_RTL_COMPONENT_PATH="$R/components/rtl/raven-rtl.dll" \
   -DRAVEN_CONTROLS_COMPONENT_DIR="$R/components/controls" -DRAVEN_CONTROLS32_COMPONENT_DIR="$R/components/controls32" \
   -DRAVEN_INSTALLER_COMPONENT_DIR="$R/components/installer" -DRAVEN_INSTALLER32_COMPONENT_DIR="$R/components/installer32" >/dev/null
-ninja -C "$build" raven raven-bootstrap installer_components_64 installer_components_32 >/dev/null
+runtime=; [ "$CLOKE_ARCH" = x86_64 ] && runtime=raven-runtime
+# ab 013f61b hat jede Gast-DLL (winmm, d3d11, icu, mscoree, ucrtbase32 ...) ihr eigenes *_component-Ziel; "all" baute dazu ~700 Testprogramme
+components=$(ninja -C "$build" -t targets all 2>/dev/null | sed -n 's#^\(native/\)\{0,1\}\([A-Za-z0-9_]*\): phony$#\2#p' |
+  grep -E '_components?$|_components?_(32|64)$|^intl_nls$|^windows_winmd$|^raven_cmd$' | sort -u)
+ninja -C "$build" raven $runtime raven-bootstrap installer_components_64 installer_components_32 $components >/dev/null
 
 # PureDarwins libc++ (20.5) bricht bei std::uncaught_exceptions ab: die Bibliothek wird im Image ersetzt. Die von PD 26.5 ruft
 # __cxa_uncaught_exceptions der libc++abi und bleibt, wie sie ist.
@@ -256,14 +274,23 @@ fi
 
 mkdir -p "$stage/usr/libexec/raven" "$stage/usr/lib"
 cp "$build/native/raven" "$build/native/raven-bootstrap" "$stage/usr/libexec/raven/"
+[ ! -f "$build/native/raven-runtime" ] || { cp "$build/native/raven-runtime" "$stage/usr/libexec/raven/"; chmod 755 "$stage/usr/libexec/raven/raven-runtime"; }
 cp -R "$text/fonts" "$stage/usr/libexec/raven/fonts"
 # Stand für "raven --version" und die Upstream-Prüfung von cloke (cloke doctor / cloke update)
 { echo "upstream=$REV"; echo "upstream_date=$(git -C "$src" show -s --format=%cI "$REV")"
-  echo "patch=$(shasum "$HERE/raven/raven-darwin.patch" | cut -c1-12)"; echo "repo=mirkobrombin/raven"; } > "$stage/usr/libexec/raven/VERSION"
-cp "$R/ucrtbase32.dll" "$stage/usr/libexec/raven/"
+  echo "patch=$(cd "$HERE/raven" && cat $patches | shasum | cut -c1-12)"; echo "repo=mirkobrombin/raven"; } > "$stage/usr/libexec/raven/VERSION"
+[ ! -f "$crt/ucrtbase.c" ] || cp "$R/ucrtbase32.dll" "$stage/usr/libexec/raven/"
 [ ! -d "$build/native/x86" ] || cp -R "$build/native/x86" "$stage/usr/libexec/raven/x86"
+[ ! -d "$build/native/WinMetadata" ] || cp -R "$build/native/WinMetadata" "$stage/usr/libexec/raven/WinMetadata"
 # die Komponenten liegen neben dem Programm: Raven sucht sie dort
-for f in "$build"/native/*.dll "$build"/native/*.exe; do [ -f "$f" ] && cp "$f" "$stage/usr/libexec/raven/"; done
+# (ab 013f61b liegen dort auch ~700 Testprogramme und Test-DLLs: Programme nur, wenn es sie auch für 32 Bit in x86/ gibt, also mitgeliefert)
+for f in "$build"/native/*.dll "$build"/native/*.exe "$build"/native/*.com "$build"/native/*.nls "$build"/native/*.ocx; do
+  [ -f "$f" ] || continue
+  n=$(basename "$f")
+  case "$n" in class-module.dll|module-path-library.dll|rundll32-fixture.dll|x64-missing-import.dll|x86-missing-import.dll) continue ;; esac
+  case "$n" in *.dll) ;; *) [ ! -d "$build/native/x86" ] || [ -f "$build/native/x86/$n" ] || continue ;; esac
+  cp "$f" "$stage/usr/libexec/raven/"
+done
 chmod 755 "$stage/usr/libexec/raven/raven" "$stage/usr/libexec/raven/raven-bootstrap"
 if [ "$pd26" = 0 ]; then
   cp "$WORK/tmp/raven/libc++.1.dylib.patched" "$stage/usr/lib/libc++.1.dylib"
