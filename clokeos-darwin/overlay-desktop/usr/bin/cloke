@@ -242,7 +242,8 @@ def have(backend):
 def search_brew(q):
     out = []
     for kind, flag in (("formula", "--formula"), ("cask", "--cask")):
-        for line in run(["brew", "search", flag, q]).splitlines():
+        # das erste brew search lädt den Formel- und Cask-Index (ClokeOS-VM: über 60 s), danach geht es schnell
+        for line in run(["brew", "search", flag, q], 240).splitlines():
             line = line.strip()
             if line and not line.startswith("==>"):
                 out.append(Pkg("brew", ("cask:" if kind == "cask" else "") + line, line.split("/")[-1], kind="cask" if kind == "cask" else "",
