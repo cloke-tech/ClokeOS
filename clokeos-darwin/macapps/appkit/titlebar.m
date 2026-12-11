@@ -24,9 +24,19 @@
  * CloakServer; ein Doppelklick zoomt wie bei macOS. */
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
+#ifdef CLOKE_WS
+/* PureDarwin 26.5 (ws/): kein Fenstermanager zeichnet die Titelleiste; WSWindow zeichnet sie selbst aus denselben Werten
+ * (-clokeSetTitlebar:) und verschiebt das Fenster über libWindowServer (-clokeBeginMove). */
+@interface NSObject (ClokeWSTitlebar)
+- (void) clokeSetTitlebar: (const long *) v;
+- (void) clokeBeginMove;
+- (int) clokeOwnTitlebarHeight;
+@end
+#else
 #import "X11Display.h"
 #import "X11Window.h"
 #include <X11/Xatom.h>
+#endif
 #include <stdlib.h>
 #include <dlfcn.h>
 
@@ -111,15 +121,14 @@ static id ck_standardWindowButton(NSWindow *self, SEL _cmd, NSInteger which) {
 static const void *const kAlert = &kAlert;
 static BOOL ck_is_alert(NSWindow *w) { return objc_getAssociatedObject(w, kAlert) != nil; }
 
-/* aus X11Window initWithDelegate: (patches/…/X11Window.m.sed), bevor das Fenster gezeigt wird */
-void ClokeTitlebarPublishX(NSWindow *w, Display *dpy, Window xw) {
-    if (!w || !dpy || !xw || !([w styleMask] & CK_TITLED)) return;
+/* Die sechs Werte von _CLOKE_TITLEBAR (oben) für ein Fenster mit Titelleiste */
+static void ck_values(NSWindow *w, long v[6]) {
 
     BOOL full = ([w styleMask] & CK_FULLSIZE) != 0, transparent = ck_get(w, kTransparent) != 0,
          hidden = ck_get(w, kTitleHidden) == 1; /* NSWindowTitleHidden */
     NSInteger style = ck_get(w, kToolbarStyle); /* 0 automatic, 1 expanded, 2 preference, 3 unified, 4 unifiedCompact */
     int tbh = ck_toolbar_h(w);
-    long v[6] = {0, 0, 0, 0, 0, 0};
+    for (int i = 0; i < 6; i++) v[i] = 0;
     /* 16: NSUnifiedTitleAndToolbarWindowMask, Titelzeile und Werkzeugleiste eine Fläche ohne Trennlinie */
     v[2] = (full ? 1 : 0) | (transparent ? 2 : 0) | (hidden ? 4 : 0) | (tbh ? 8 : 0) | ([w styleMask] & 0x1000 ? 16 : 0);
     /* Das Programm zeichnet die Fläche oben selbst: Inhalt bis an die Oberkante, oder eine Werkzeugleiste in der Titelleiste
@@ -145,11 +154,16 @@ void ClokeTitlebarPublishX(NSWindow *w, Display *dpy, Window xw) {
         if (r.origin.y != 9) v[5] = (long)((v[1] ? v[1] : CK_DEFAULT_H) - NSMidY(r) + 0.5);
     }
     if (ck_is_alert(w)) v[0] = 2;
+}
+
+/* nach dem Veröffentlichen: Höhe merken (Klicks zum Verschieben, Rand der Werkzeugleiste) und die Werkzeugleiste neu anordnen */
+static void ck_published(NSWindow *w, const long v[6]) {
+    BOOL full = ([w styleMask] & CK_FULLSIZE) != 0, transparent = ck_get(w, kTransparent) != 0,
+         hidden = ck_get(w, kTitleHidden) == 1;
+    NSInteger style = ck_get(w, kToolbarStyle);
+    int tbh = ck_toolbar_h(w);
     NSInteger was = ck_get(w, kPublished);
     objc_setAssociatedObject(w, kPublished, [NSNumber numberWithInteger: v[0] == 1 ? v[1] : 0], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    Atom a = XInternAtom(dpy, "_CLOKE_TITLEBAR", False);
-    XChangeProperty(dpy, xw, a, XA_CARDINAL, 32, PropModeReplace, (unsigned char *)v, 6);
-    XFlush(dpy);
     /* Werkzeugleiste neu anordnen, wenn sich ihr linker Rand (Platz für die Ampelknöpfe) ändert */
     NSView *tv = tbh && [[w toolbar] respondsToSelector: @selector(_view)] ? [[w toolbar] performSelector: @selector(_view)] : nil;
     if (tv && (was > 0) != (v[0] == 1) && [tv respondsToSelector: @selector(layoutViews)]) {
@@ -162,17 +176,41 @@ void ClokeTitlebarPublishX(NSWindow *w, Display *dpy, Window xw) {
                 v[4], v[5]);
 }
 
+#ifdef CLOKE_WS
+void ClokeTitlebarPublish(NSWindow *w) {
+    if (!w || !([w styleMask] & CK_TITLED)) return;
+    id pw = [w respondsToSelector: @selector(platformWindow)] ? [w performSelector: @selector(platformWindow)] : nil;
+    if (![pw respondsToSelector: @selector(clokeSetTitlebar:)]) return;
+    long v[6];
+    ck_values(w, v);
+    [pw clokeSetTitlebar: v];
+    ck_published(w, v);
+}
+#else
+/* aus X11Window initWithDelegate: (patches/…/X11Window.m.sed), bevor das Fenster gezeigt wird */
+void ClokeTitlebarPublishX(NSWindow *w, Display *dpy, Window xw) {
+    if (!w || !dpy || !xw || !([w styleMask] & CK_TITLED)) return;
+    long v[6];
+    ck_values(w, v);
+    Atom a = XInternAtom(dpy, "_CLOKE_TITLEBAR", False);
+    XChangeProperty(dpy, xw, a, XA_CARDINAL, 32, PropModeReplace, (unsigned char *)v, 6);
+    XFlush(dpy);
+    ck_published(w, v);
+}
+
 void ClokeTitlebarPublish(NSWindow *w) {
     id pw = [w respondsToSelector: @selector(platformWindow)] ? [w performSelector: @selector(platformWindow)] : nil;
     if (![pw isKindOfClass: [X11Window class]]) return;
     ClokeTitlebarPublishX(w, [(X11Display *)[NSDisplay currentDisplay] display], [(X11Window *)pw windowHandle]);
 }
+#endif
 
 /* Apple: eine Ansicht, die nicht deckend ist, lässt einen Klick zum Verschieben durch; Bedienelemente nicht.
  * (Cocotrons NSView meldete hier "nicht umgesetzt".) */
 static BOOL ck_canMove(id self, SEL _cmd) { return ![self isOpaque]; }
 static BOOL ck_cannotMove(id self, SEL _cmd) { return NO; }
 
+#ifndef CLOKE_WS
 /* EWMH _NET_WM_MOVERESIZE an CloakServer: verschieben ab der Lage des Zeigers */
 static void ck_move(NSWindow *w, Display *dpy, Window xw) {
     Window root = DefaultRootWindow(dpy), rr, cw;
@@ -193,10 +231,17 @@ static void ck_move(NSWindow *w, Display *dpy, Window xw) {
     XSendEvent(dpy, root, False, SubstructureRedirectMask | SubstructureNotifyMask, &ev);
     XFlush(dpy);
 }
+#endif
 
 static IMP orig_sendEvent;
 static void ck_sendEvent(NSWindow *self, SEL _cmd, NSEvent *ev) {
     NSInteger h = [ev type] == NSLeftMouseDown ? ck_get(self, kPublished) : 0;
+#ifdef CLOKE_WS
+    /* eine Titelleiste, die WSWindow selbst zeichnet, verschiebt ebenso */
+    id wsw = [self respondsToSelector: @selector(platformWindow)] ? [self performSelector: @selector(platformWindow)] : nil;
+    if (h == 0 && [ev type] == NSLeftMouseDown && [wsw respondsToSelector: @selector(clokeOwnTitlebarHeight)])
+        h = [wsw clokeOwnTitlebarHeight];
+#endif
     if (h > 0) {
         NSPoint p = [ev locationInWindow];
         CGFloat top = [self frame].size.height - p.y;
@@ -208,11 +253,19 @@ static void ck_sendEvent(NSWindow *self, SEL _cmd, NSEvent *ev) {
             if (![x mouseDownCanMoveWindow]) move = NO;
         }
         id pw = [self respondsToSelector: @selector(platformWindow)] ? [self performSelector: @selector(platformWindow)] : nil;
+#ifdef CLOKE_WS
+        if (move && [pw respondsToSelector: @selector(clokeBeginMove)]) {
+            if ([ev clickCount] == 2) [self performZoom: nil];
+            else [pw clokeBeginMove];
+            return;
+        }
+#else
         if (move && [pw isKindOfClass: [X11Window class]]) {
             if ([ev clickCount] == 2) [self performZoom: nil];
             else ck_move(self, [(X11Display *)[NSDisplay currentDisplay] display], [(X11Window *)pw windowHandle]);
             return;
         }
+#endif
     }
     ((void (*)(id, SEL, NSEvent *))orig_sendEvent)(self, _cmd, ev);
 }

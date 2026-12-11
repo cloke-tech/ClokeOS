@@ -1,0 +1,416 @@
+/* WSWindow: Fenster über PureDarwins libWindowServer (WSWindow.h). */
+#import <AppKit/AppKit.h>
+#import <AppKit/NSDisplay.h>
+#import <AppKit/NSMenuWindow.h>
+#import <AppKit/NSPopUpWindow.h>
+#import <Onyx2D/O2Context_builtin_FT.h>
+#import <Onyx2D/O2Surface.h>
+#import <WindowServer/rpc.h>
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+#import "WSDisplay.h"
+#import "WSWindow.h"
+
+void ClokeTitlebarPublish(NSWindow *w);
+
+#define WS_CK_FULLSIZE 0x8000 /* NSWindowStyleMaskFullSizeContentView */
+
+CGFloat WSTitlebarHeightForStyle(NSUInteger m) {
+    /* Inhalt bis an die Oberkante: das Programm zeichnet die Fläche selbst, WSWindow legt nur die Ampel darüber */
+    return (m & NSTitledWindowMask) && !(m & WS_CK_FULLSIZE) ? WS_TITLEBAR_H : 0;
+}
+
+static int nextWindowID = 1;
+
+/* Werte für kWSWindowCreate/kWSWindowModifyState */
+static void wsFill(struct wsRPCWindow *d, int code, int windowID, O2Rect f, NSUInteger style, int state, NSString *title, int level) {
+    memset(d, 0, sizeof(*d));
+    d->base.code = code;
+    d->base.len = sizeof(*d) - sizeof(struct wsRPCBase);
+    d->windowID = windowID;
+    d->x = f.origin.x;
+    d->y = f.origin.y;
+    d->w = f.size.width;
+    d->h = f.size.height;
+    d->style = (unsigned)style;
+    d->state = state;
+    if (title) strlcpy(d->title, [title UTF8String] ?: "", sizeof(d->title));
+    d->level = level;
+}
+
+@implementation WSWindow
+
+- (instancetype) initWithDelegate: (NSWindow *) delegate {
+    if (!(self = [super init])) return nil;
+    _delegate = delegate;
+    _level = (int)[delegate level];
+    _styleMask = [delegate styleMask];
+    _frame = [delegate frame];
+    if (_frame.size.width < 1) _frame.size.width = 1;
+    if (_frame.size.height < 1) _frame.size.height = 1;
+    _windowID = nextWindowID++;
+    /* Menüs und Aufklappmenüs ohne Fensterknöpfe, als Ebene über allem (libWindowServer: layer shell) */
+    if ([delegate isKindOfClass: [NSMenuWindow class]] || [delegate isKindOfClass: [NSPopUpWindow class]])
+        if (_level < NSPopUpMenuWindowLevel) _level = NSPopUpMenuWindowLevel;
+
+    struct wsRPCWindow d;
+    wsFill(&d, kWSWindowCreate, _windowID, _frame, _styleMask, HIDDEN, nil, _level);
+    struct wsRPCSimple reply = {0};
+    int len = sizeof(reply);
+    if (_windowServerRPC(&d, sizeof(d), &reply, &len) != KERN_SUCCESS) {
+        [self release];
+        return nil;
+    }
+    _created = YES;
+    [(WSDisplay *)[NSDisplay currentDisplay] setWindow: self forID: _windowID];
+    return self;
+}
+
+- (void) dealloc {
+    [self invalidate];
+    [_title release];
+    [super dealloc];
+}
+
+- (int) windowID { return _windowID; }
+- (NSWindow *) delegate { return _delegate; }
+- (void) setDelegate: delegate { _delegate = delegate; }
+- (NSUInteger) styleMask { return _styleMask; }
+- (O2Rect) frame { return _frame; }
+
+/* Zustand und Rahmen an libWindowServer; ein neues Format legt dort einen neuen Puffer an */
+- (void) sendStateWithTitle: (BOOL) withTitle {
+    if (!_created) return;
+    int state = _miniaturized ? MINIMIZED : (_visible ? NORMAL : HIDDEN);
+    struct wsRPCWindow d;
+    wsFill(&d, kWSWindowModifyState, _windowID, _frame, _styleMask, state, withTitle ? _title : nil, _level);
+    struct wsRPCWindow reply;
+    int len = sizeof(reply);
+    _windowServerRPC(&d, sizeof(d), &reply, &len);
+}
+
+- (void) unmapPixels {
+    if (_pixels) munmap(_pixels, _pixelsSize);
+    _pixels = NULL;
+    _pixelsSize = 0;
+}
+
+- (void) invalidate {
+    [_context release];
+    _context = nil;
+    [self unmapPixels];
+    [_delegate platformWindowDidInvalidateCGContext: self];
+    _delegate = nil;
+    if (_created) {
+        struct wsRPCWindow d;
+        wsFill(&d, kWSWindowDestroy, _windowID, _frame, _styleMask, HIDDEN, nil, _level);
+        _windowServerRPC(&d, sizeof(d), NULL, NULL);
+        [(WSDisplay *)[NSDisplay currentDisplay] setWindow: nil forID: _windowID];
+        _created = NO;
+    }
+}
+
+/* den Puffer von libWindowServer einblenden; er entsteht mit dem Fenster und bei jeder Größenänderung neu */
+- (BOOL) mapPixels {
+    int w = (int)_frame.size.width, h = (int)_frame.size.height;
+    if (_pixels && _pixelsW == w && _pixelsH == h) return YES;
+    [self unmapPixels];
+    NSString *bid = [[NSBundle mainBundle] bundleIdentifier];
+    char path[64];
+    wsWindowShmPath(bid ? [bid UTF8String] : [[NSString stringWithFormat: @"unix.%u", (unsigned)getpid()] UTF8String],
+                    (unsigned)getpid(), (unsigned)_windowID, path, sizeof(path));
+    int fd = shm_open(path, O_RDWR, 0600);
+    if (fd < 0) {
+        NSLog(@"WSWindow: shm_open(%s) fehlgeschlagen", path);
+        return NO;
+    }
+    size_t size = (size_t)w * 4 * (size_t)h;
+    void *p = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    close(fd);
+    if (p == MAP_FAILED) return NO;
+    _pixels = p;
+    _pixelsSize = size;
+    _pixelsW = w;
+    _pixelsH = h;
+    return YES;
+}
+
+- (O2Context *) createCGContextIfNeeded {
+    if (_context == nil && [self mapPixels]) {
+        O2ColorSpaceRef cs = O2ColorSpaceCreateDeviceRGB();
+        O2Surface *surface = [[O2Surface alloc] initWithBytes: _pixels
+                                                        width: _pixelsW
+                                                       height: _pixelsH
+                                             bitsPerComponent: 8
+                                                  bytesPerRow: 4 * _pixelsW
+                                                   colorSpace: cs
+                                                   bitmapInfo: kO2BitmapByteOrder32Little | kO2ImageAlphaPremultipliedFirst];
+        O2ColorSpaceRelease(cs);
+        _context = [[O2Context_builtin_FT alloc] initWithSurface: surface flipped: NO];
+        [surface release];
+    }
+    return _context;
+}
+
+- (O2Context *) cgContext {
+    return [self createCGContextIfNeeded];
+}
+
+- (CGLContextObj) cglContext { return NULL; }
+
+/* neue Größe: libWindowServer legt den Puffer neu an, also neu einblenden und AppKit neu zeichnen lassen */
+- (void) applyFrame: (O2Rect) frame {
+    if (frame.size.width < 1) frame.size.width = 1;
+    if (frame.size.height < 1) frame.size.height = 1;
+    BOOL sized = !NSEqualSizes(frame.size, _frame.size);
+    _frame = frame;
+    [self sendStateWithTitle: NO];
+    if (sized) {
+        [_context release];
+        _context = nil;
+        [self unmapPixels];
+        [_delegate platformWindowDidInvalidateCGContext: self];
+    }
+}
+
+- (void) setFrame: (O2Rect) frame {
+    [self applyFrame: frame];
+}
+
+- (void) setTitle: (NSString *) title {
+    [_title release];
+    _title = [title copy];
+    [self sendStateWithTitle: YES];
+}
+
+- (void) setLevel: (int) value {
+    if (_level == value) return;
+    _level = value;
+    [self sendStateWithTitle: NO];
+}
+
+- (void) setStyleMask: (NSUInteger) mask {
+    _styleMask = mask;
+    [self sendStateWithTitle: NO];
+}
+
+- (void) setOpaque: (BOOL) value {}
+- (void) setAlphaValue: (CGFloat) value {}
+- (void) setHasShadow: (BOOL) value {}
+- (void) syncDelegateProperties {}
+- (void) captureEvents {}
+- (void) makeMain {}
+- (void) addEntriesToDeviceDictionary: (NSDictionary *) entries {}
+
+- (void) showWindowWithoutActivation {
+    if (_visible && !_miniaturized) return;
+    _visible = YES;
+    _miniaturized = NO;
+    ClokeTitlebarPublish(_delegate);
+    [self sendStateWithTitle: YES];
+    /* libWindowServer zeigt das Fenster erst mit dem nächsten Bild */
+    if (_context) [self flushBuffer];
+}
+
+- (void) showWindowForAppActivation: (O2Rect) frame { [self showWindowWithoutActivation]; }
+- (void) hideWindowForAppDeactivation: (O2Rect) frame {}
+
+- (void) hideWindow {
+    _visible = NO;
+    [self sendStateWithTitle: NO];
+}
+
+- (void) placeAboveWindow: (NSInteger) other { [self showWindowWithoutActivation]; }
+- (void) placeBelowWindow: (NSInteger) other { [self showWindowWithoutActivation]; }
+
+- (void) makeKey {
+    if (_visible) _windowServerActivateWindow(_windowID);
+}
+
+- (void) sheetOrderFrontFromFrame: (NSRect) frame aboveWindow: (CGWindow *) aboveWindow {
+    [self applyFrame: frame];
+    [self showWindowWithoutActivation];
+}
+
+- (void) sheetOrderOutToFrame: (NSRect) frame { [self hideWindow]; }
+
+- (void) miniaturize {
+    _miniaturized = YES;
+    [self sendStateWithTitle: NO];
+    [_delegate platformWindowMiniaturized: self];
+}
+
+- (void) deminiaturize {
+    _miniaturized = NO;
+    [self sendStateWithTitle: NO];
+    [_delegate platformWindowDeminiaturized: self];
+}
+
+- (BOOL) isMiniaturized { return _miniaturized; }
+
+/* --- Titelleiste ---------------------------------------------------------------------------------------------------------- */
+
+- (void) clokeSetTitlebar: (const long *) v {
+    memcpy(_titlebar, v, sizeof(_titlebar));
+    _hasTitlebarValues = YES;
+}
+
+- (int) clokeOwnTitlebarHeight { return (int)WSTitlebarHeightForStyle(_styleMask); }
+
+- (void) clokeBeginMove {
+    struct wsRPCSimple d = {{kWSWindowMove, sizeof(struct wsRPCSimple) - sizeof(struct wsRPCBase)}, _windowID, 0, 0, 0};
+    _windowServerRPC(&d, sizeof(d), NULL, NULL);
+}
+
+/* Höhe der Fläche oben, in der die Ampel senkrecht mittig steht, und Mitte des ersten Knopfs */
+- (CGFloat) buttonsAreaHeight {
+    CGFloat own = WSTitlebarHeightForStyle(_styleMask);
+    if (own > 0) return own;
+    return _hasTitlebarValues && _titlebar[1] > 0 ? _titlebar[1] : WS_TITLEBAR_H;
+}
+
+- (NSPoint) buttonCenter: (int) i {
+    CGFloat area = [self buttonsAreaHeight];
+    CGFloat x0 = _hasTitlebarValues && _titlebar[3] > 0 ? _titlebar[3] : 16;
+    CGFloat fromTop = _hasTitlebarValues && _titlebar[5] > 0 ? _titlebar[5] : area / 2;
+    return NSMakePoint(x0 + 23 * i, _frame.size.height - fromTop);
+}
+
+- (BOOL) drawsButtons {
+    if (!(_styleMask & NSTitledWindowMask)) return NO;
+    return !(_hasTitlebarValues && _titlebar[0] == 2);   /* NSAlert: keine Ampel */
+}
+
+static void wsSetRGB(CGContextRef c, int rgb, CGFloat a) {
+    CGContextSetRGBFillColor(c, ((rgb >> 16) & 255) / 255.0, ((rgb >> 8) & 255) / 255.0, (rgb & 255) / 255.0, a);
+}
+
+- (void) drawTitlebar {
+    CGContextRef c = (CGContextRef)_context;
+    CGFloat W = _frame.size.width, H = _frame.size.height, own = WSTitlebarHeightForStyle(_styleMask);
+    BOOL key = [_delegate isKeyWindow];
+    CGContextSaveGState(c);
+    /* Grundzustand: Einheitsmatrix, ganze Fläche (AppKit lässt hier seinen Zustand zurück) */
+    CGAffineTransform t = CGContextGetCTM(c);
+    CGContextConcatCTM(c, CGAffineTransformInvert(t));
+    CGContextClipToRect(c, CGRectMake(0, 0, W, H));
+    if (own > 0) {
+        wsSetRGB(c, key ? 0xE8E8E8 : 0xF4F4F4, 1);
+        CGContextFillRect(c, CGRectMake(0, H - own, W, own));
+        wsSetRGB(c, 0xC8C8C8, 1);
+        CGContextFillRect(c, CGRectMake(0, H - own, W, 1));
+        NSString *title = [_delegate title];
+        if ([title length] && !(_hasTitlebarValues && (_titlebar[2] & 4))) {
+            NSGraphicsContext *g = [NSGraphicsContext graphicsContextWithGraphicsPort: c flipped: NO];
+            [NSGraphicsContext saveGraphicsState];
+            [NSGraphicsContext setCurrentContext: g];
+            NSDictionary *attr = @{NSFontAttributeName: [NSFont boldSystemFontOfSize: 13],
+                                   NSForegroundColorAttributeName: [NSColor colorWithCalibratedWhite: key ? 0.15 : 0.55 alpha: 1]};
+            NSSize s = [title sizeWithAttributes: attr];
+            CGFloat x = floor((W - s.width) / 2);
+            if (x < 80) x = 80;
+            [title drawAtPoint: NSMakePoint(x, floor(H - own + (own - s.height) / 2)) withAttributes: attr];
+            [NSGraphicsContext restoreGraphicsState];
+        }
+    }
+    if ([self drawsButtons]) {
+        static const int colors[3] = {0xFF5F57, 0xFEBC2E, 0x28C840}, rims[3] = {0xE14640, 0xDEA123, 0x1AAB29};
+        long hide = _hasTitlebarValues ? _titlebar[4] : 0;
+        NSUInteger m = _styleMask;
+        if (!(m & NSClosableWindowMask)) hide |= 8;
+        if (!(m & NSMiniaturizableWindowMask)) hide |= 16;
+        if (!(m & NSResizableWindowMask)) hide |= 32;
+        for (int i = 0; i < 3; i++) {
+            if (hide & (1 << i)) continue;
+            NSPoint p = [self buttonCenter: i];
+            BOOL grey = !key || (hide & (8 << i));
+            wsSetRGB(c, grey ? 0xC9C9C9 : rims[i], 1);
+            CGContextFillEllipseInRect(c, CGRectMake(p.x - 7, p.y - 7, 14, 14));
+            wsSetRGB(c, grey ? 0xDCDCDC : colors[i], 1);
+            CGContextFillEllipseInRect(c, CGRectMake(p.x - 6.5, p.y - 6.5, 13, 13));
+        }
+    }
+    CGContextRestoreGState(c);
+}
+
+/* Linksklick (Fensterkoordinaten): Ampel, Ränder zum Ziehen der Größe */
+- (BOOL) handleTitlebarMouseDown: (NSPoint) p clickCount: (NSInteger) clicks {
+    if (!(_styleMask & NSTitledWindowMask)) return NO;
+    if ([self drawsButtons]) {
+        long hide = _hasTitlebarValues ? _titlebar[4] : 0;
+        for (int i = 0; i < 3; i++) {
+            NSPoint c = [self buttonCenter: i];
+            if ((hide & (1 << i)) || (p.x - c.x) * (p.x - c.x) + (p.y - c.y) * (p.y - c.y) > 64) continue;
+            if (i == 0 && (_styleMask & NSClosableWindowMask)) [_delegate performClose: nil];
+            if (i == 1 && (_styleMask & NSMiniaturizableWindowMask)) [_delegate performMiniaturize: nil];
+            if (i == 2 && (_styleMask & NSResizableWindowMask)) [_delegate performZoom: nil];
+            return YES;
+        }
+    }
+    if (_styleMask & NSResizableWindowMask) {
+        const CGFloat b = 5;
+        int edges = 0;
+        if (p.y >= _frame.size.height - b) edges |= kWSResizeTop;
+        if (p.y < b) edges |= kWSResizeBottom;
+        if (p.x < b) edges |= kWSResizeLeft;
+        if (p.x >= _frame.size.width - b) edges |= kWSResizeRight;
+        if (edges) {
+            struct wsRPCSimple d = {{kWSWindowResize, sizeof(struct wsRPCSimple) - sizeof(struct wsRPCBase)}, _windowID, edges, 0, 0};
+            _windowServerRPC(&d, sizeof(d), NULL, NULL);
+            return YES;
+        }
+    }
+    return NO;
+}
+
+/* --- Bild ----------------------------------------------------------------------------------------------------------------- */
+
+- (void) flushBuffer {
+    if (_context == nil || !_visible) return;
+    O2ContextFlush(_context);
+    if (_styleMask & NSTitledWindowMask) {
+        [self drawTitlebar];
+        O2ContextFlush(_context);
+    }
+    struct wsRPCWindow d;
+    wsFill(&d, kWSWindowFlush, _windowID, _frame, _styleMask, NORMAL, nil, _level);
+    _windowServerRPC(&d, sizeof(d), NULL, NULL);
+}
+
+/* --- Ereignisse des Compositors ------------------------------------------------------------------------------------------- */
+
+- (void) serverConfiguredSize: (NSSize) size {
+    O2Rect f = _frame;
+    f.origin.y += f.size.height - size.height;   /* Oberkante bleibt */
+    f.size = size;
+    [self applyFrame: f];
+    [_delegate platformWindow: self frameChanged: _frame didSize: YES];
+    [_delegate displayIfNeeded];
+}
+
+- (void) serverMovedToTopLeft: (NSPoint) p {
+    CGFloat screenH = [(WSDisplay *)[NSDisplay currentDisplay] screenHeight];
+    _frame.origin = NSMakePoint(p.x, screenH - p.y - _frame.size.height);
+    [_delegate platformWindow: self frameChanged: _frame didSize: NO];
+}
+
+- (void) serverFocus: (BOOL) gained {
+    if (gained) {
+        if ([_delegate attachedSheet]) {
+            [[_delegate attachedSheet] makeKeyAndOrderFront: _delegate];
+            return;
+        }
+        [_delegate platformWindowActivated: self displayIfNeeded: YES];
+    } else {
+        [_delegate platformWindowDeactivated: self checkForAppDeactivation: NO];
+    }
+    /* Ampel grau oder farbig */
+    if (_styleMask & NSTitledWindowMask) [self flushBuffer];
+}
+
+- (void) setLastKnownCursorPosition: (CGPoint) point { _lastMotionPos = point; }
+- (NSPoint) mouseLocationOutsideOfEventStream { return _lastMotionPos; }
+
+@end

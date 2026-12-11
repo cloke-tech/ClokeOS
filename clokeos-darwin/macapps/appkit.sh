@@ -18,6 +18,12 @@
 #   AppKit            Versions/C, compat 45, re-exportiert Foundation und ApplicationServices,
 #                     + Resources/Backends/X11.backend (X11Display, X11Window …)
 #   Cocoa             re-exportiert AppKit und CoreData
+#   AppKit …/Backends/WS.backend   PureDarwin 26.5: Fenster über PDs libWindowServer (Wayland) statt X11 (appkit/ws/)
+#
+# Beide Backends liegen im selben AppKit: Darlings NSDisplay lädt alle und nimmt das erste, das sich verbindet. Unter
+# CloakServer (PD 20.5) fehlt libWindowServer, das WS-Backend lädt nicht; unter PD 26.5 fehlt Xlib, das X11-Backend lädt
+# nicht. Für das WS-Backend braucht der Bau ein PD-26.5-Image (CLOKEOS_PD26_BASE, sonst das neueste unter
+# ~/ClokeOS-work/download/pd-26.5/); ohne eines bleibt es weg.
 #
 # PureDarwins eigenes Onyx2D und CoreGraphics bleiben im System. Programme bekommen diese
 # Fassungen nur über DYLD_FRAMEWORK_PATH=/Library/ClokeOS/MacFrameworks.
@@ -68,8 +74,9 @@ done
 [ -f "$sysroot/include/X11/Xlib.h" ] || { echo "Fehlt: $sysroot (zuerst cloakserver/build.sh)" >&2; exit 1; }
 
 # --- Bibliotheken aus dem Image ----------------------------------------------------------------
-read -r root_start _ < <(gpt_part "$PD_IMG" "$GUID_LINUX_FS")
-fs="$PD_IMG?offset=$((root_start * 512))"
+# Das Image wird nur gelesen, wenn noch eine Bibliothek fehlt (der Ordner pdlibs bleibt zwischen Bauten stehen)
+fs=""
+pd_fs() { [ -n "$fs" ] && return; read -r root_start _ < <(gpt_part "$PD_IMG" "$GUID_LINUX_FS"); fs="$PD_IMG?offset=$((root_start * 512))"; }
 mkdir -p "$pd/usr/lib/system" "$pd/lib" "$obj"
 xlibs=(/lib/libX11.6.dylib /lib/libXext.6.dylib /lib/libXrandr.2.dylib /lib/libXcursor.1.dylib)
 [ "$CLOKE_ARCH" = arm64 ] && xlibs=(/lib/libXcursor.a /lib/libXrandr.a /lib/libXrender.a /lib/libXfixes.a /lib/libXext.a
@@ -77,7 +84,7 @@ xlibs=(/lib/libX11.6.dylib /lib/libXext.6.dylib /lib/libXrandr.2.dylib /lib/libX
 for p in /usr/lib/libSystem.B.dylib /usr/lib/system/libdyld.dylib /usr/lib/libobjc.A.dylib /usr/lib/libz.1.dylib \
          "${xlibs[@]}" \
          /lib/libfontconfig.1.dylib /lib/libfreetype.6.20.6.dylib /lib/libpng16.a /lib/libjpeg.a; do  # libfreetype.6.dylib ist ein Symlink
-  [ -s "$pd$p" ] || "$DEBUGFS" -R "dump $p $pd$p" "$fs" >/dev/null 2>&1 || true
+  [ -s "$pd$p" ] || { pd_fs; "$DEBUGFS" -R "dump $p $pd$p" "$fs" >/dev/null 2>&1 || true; }
   [ -s "$pd$p" ] || { echo "Nicht aus dem Image geholt: $p" >&2; exit 1; }
 done
 sys=("$pd/usr/lib/libSystem.B.dylib" "$pd/usr/lib/system/libdyld.dylib" "$pd/usr/lib/libobjc.A.dylib")
@@ -162,7 +169,8 @@ compile_all() {
   keep="$(sed -E 's#.*/##; s#$#.o#' "$list")"
   for f in "$objdir"/*.o; do
     [ -e "$f" ] || continue
-    grep -qxF "$(basename "$f")" <<< "$keep" || rm -f "$f" "$f.log"
+    # ohne Groß-/Kleinschreibung wie APFS: appkit/cggradient.m schreibt in ein altes CGGradient.m.o (Darlings Fassung)
+    grep -qixF "$(basename "$f")" <<< "$keep" || rm -f "$f" "$f.log"
   done
 }
 
@@ -218,19 +226,23 @@ framework() {
 
 # backend <Framework> <Version> <objdir> <ld-Argumente…>: Resources/Backends/X11.backend, das
 # Darlings NSDisplay (AppKit) und CGS (CoreGraphics) beim Start mit NSBundle laden.
+# Mit BK=WS (Umgebung) entsteht stattdessen WS.backend mit der Hauptklasse WSDisplay.
 backend() {
   local name="$1" ver="$2" o="$3"; shift 3
-  local d="$fw/$name.framework/Versions/$ver/Resources/Backends/X11.backend/Contents"
+  local bk="${BK:-X11}"
+  local d="$fw/$name.framework/Versions/$ver/Resources/Backends/$bk.backend/Contents"
   local principal=X11Display; [ "$name" = CoreGraphics ] && principal=CGSConnectionX11
-  echo "Linke $name X11.backend"
-  rm -f "$obj/X11-$name"
-  "${LD[@]}" -o "$obj/X11-$name" "$o"/*.o \
-    -install_name "/System/Library/Frameworks/$name.framework/Versions/$ver/Resources/Backends/X11.backend/Contents/MacOS/X11" \
+  [ "$bk" = WS ] && principal=WSDisplay
+  local bid="org.darlinghq.backends.X11"; [ "$bk" = WS ] && bid="org.clokeos.backends.WS"
+  echo "Linke $name $bk.backend"
+  rm -f "$obj/$bk-$name"
+  "${LD[@]}" -o "$obj/$bk-$name" "$o"/*.o \
+    -install_name "/System/Library/Frameworks/$name.framework/Versions/$ver/Resources/Backends/$bk.backend/Contents/MacOS/$bk" \
     "$@" 2>&1 | grep -v '^ld: warning' || true
-  [ -f "$obj/X11-$name" ] || exit 1
+  [ -f "$obj/$bk-$name" ] || exit 1
   mkdir -p "$d/MacOS"
-  cp "$obj/X11-$name" "$d/MacOS/X11"
-  plist X11 "org.darlinghq.backends.X11" 1.0 BNDL "$d/Info.plist" "$principal"
+  cp "$obj/$bk-$name" "$d/MacOS/$bk"
+  plist "$bk" "$bid" 1.0 BNDL "$d/Info.plist" "$principal"
 }
 
 fwlib() { echo "$obj/$1"; }   # frisch gelinktes Framework zum Linken der nächsten
@@ -247,7 +259,7 @@ framework Onyx2D A 1 1 "$obj/o2" "$cf" "$fnd" "${sys[@]}" "$pd/usr/lib/libz.1.dy
 echo "Baue CoreGraphics"
 # CGGradient.m ist ein Platzhalter (NULL); appkit/cggradient.m setzt CGGradient und die Verlaufs-/Kachelfunktionen um
 sources CoreGraphics CoreGraphics_sources | grep -vE '(^|/)CGGradient\.m$' > "$obj/cg.list"
-printf "%s\n" "$M/appkit/sysstubs.c" "$M/appkit/cgsprivate.c" "$M/appkit/cggradient.m" >> "$obj/cg.list"
+printf "%s\n" "$M/appkit/sysstubs.c" "$M/appkit/cgsprivate.c" "$M/appkit/cggradient.m" "$M/appkit/cgdirect_pd.c" >> "$obj/cg.list"
 compile_all "$obj/cg" "$src/CoreGraphics" "$obj/cg.list" -I"$src/CoreGraphics" -I"$src/CoreText"
 framework CoreGraphics A 64 1070.22 "$obj/cg" "$(fwlib Onyx2D)" "$cf" "$fnd" "${sys[@]}"
 
@@ -334,6 +346,33 @@ sed -n '/^add_backend(X11/,/INFO_PLIST/p' "$src/CoreGraphics/X11.backend/CMakeLi
 echo "$M/appkit/xkbrules.c" >> "$obj/cgx.list"
 compile_all "$obj/cgx" "$src/CoreGraphics" "$obj/cgx.list" -I"$src/CoreGraphics" -I"$src/CoreGraphics/X11.backend"
 backend CoreGraphics A "$obj/cgx" "$(fwlib CoreGraphics)" "$fnd" "$cf" "${sys[@]}" "${x11[@]}"
+
+# --- WS-Backend (PureDarwin 26.5) ----------------------------------------------------------------
+# PDs libWindowServer (Wayland-Client im Prozess, MPL-2.0 OR BSD-2-Clause) kommt als Kopie ins Backend: in der Kopie zeigt
+# der Verweis auf /usr/lib/libCoreFoundation.dylib (PDs eigene CF, eine zweite im Prozess) auf Darlings CoreFoundation;
+# CoreGraphics ist schon Darlings (gleicher Installationsname, die vier CGDirectDisplaySet…-Funktionen aus
+# appkit/cgdirect_pd.c). libwayland-client/-cursor findet sie über @rpath in /usr/lib.
+pd26="${CLOKEOS_PD26_BASE:-}"
+[ -n "$pd26" ] || pd26="$(ls -t "$WORK"/download/pd-26.5/puredarwin-wayland-*-"$CLOKE_ARCH".img 2>/dev/null | head -1 || true)"
+if [ -n "$pd26" ] && [ -f "$pd26" ]; then
+  echo "Baue WS-Backend (libWindowServer aus $(basename "$pd26"))"
+  read -r ws_start _ < <(gpt_part "$pd26" "$GUID_LINUX_FS")
+  wsl="$obj/ws-libWindowServer.dylib"
+  rm -f "$wsl"
+  "$DEBUGFS" -R "dump /usr/lib/libWindowServer.dylib $wsl" "$pd26?offset=$((ws_start * 512))" >/dev/null 2>&1 || true
+  [ -s "$wsl" ] || { echo "Nicht aus $pd26 geholt: /usr/lib/libWindowServer.dylib" >&2; exit 1; }
+  install_name_tool -id @loader_path/libWindowServer.dylib \
+    -change /usr/lib/libCoreFoundation.dylib /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation "$wsl" 2>/dev/null
+  printf '%s\n' "$M/appkit/ws/WSDisplay.m" "$M/appkit/ws/WSWindow.m" "$M/appkit/titlebar.m" "$M/appkit/nsbundle_images.m" \
+    "$M/appkit/lenient.m" "$M/appkit/layout.m" "$M/appkit/softlayers.m" "$M/appkit/appearance.m" "$M/appkit/accessibility.m" \
+    "$M/appkit/scrollinsets.m" "$M/appkit/overlayscrollers.m" "$M/appkit/recttrace.m" "$M/appkit/sysstubs.c" > "$obj/akw.list"
+  compile_all "$obj/akw" "$src/AppKit" "$obj/akw.list" "${ak[@]}" -I"$M/appkit/ws" -DCLOKE_WS=1
+  BK=WS backend AppKit C "$obj/akw" "$(fwlib AppKit)" "$(fwlib Onyx2D)" "$(fwlib CoreGraphics)" "$(fwlib QuartzCore)" \
+    "$fnd" "$cf" "${sys[@]}" "$pd/lib/libfontconfig.1.dylib" "$wsl" -Wl,-rpath,/usr/lib -Wl,-not_for_dyld_shared_cache
+  cp "$wsl" "$fw/AppKit.framework/Versions/C/Resources/Backends/WS.backend/Contents/MacOS/libWindowServer.dylib"
+else
+  echo "Kein PD-26.5-Image (CLOKEOS_PD26_BASE): WS-Backend übersprungen"
+fi
 
 echo "Fertig: $fw"
 for n in Onyx2D CoreGraphics CoreText ImageIO ApplicationServices CoreImage QuartzCore CoreData AppKit Cocoa; do
