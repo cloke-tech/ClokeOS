@@ -39,6 +39,13 @@ cc() { xcrun clang -arch x86_64 -mmacosx-version-min=10.15 -O2 "$@"; }
 cc -dynamiclib -install_name /usr/lib/clokeos/libscproxy.dylib -framework CoreFoundation \
   -o "$st/libscproxy.dylib" "$here/macsys/scproxy.c"
 cc -o "$st/flock" "$here/macsys/flock.c"
+# CoreFoundation.framework neu: PDs Datei leitet nur an libFoundation und libCoreFoundation weiter; dazu kommt
+# ___NSDictionary0__struct, damit Programme mit Mindestsystem 11 und neuer laden (pd26/macsys/cfdict0.c)
+cf=/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
+for f in /usr/lib/libFoundation.dylib /usr/lib/libCoreFoundation.dylib; do "$DEBUGFS" -R "dump $f $st/$(basename "$f")" "$bfs" >/dev/null 2>&1; done
+cc -dynamiclib -install_name "$cf" -compatibility_version 150 -current_version 1338 -lobjc \
+  -Wl,-reexport_library,"$st/libFoundation.dylib" -Wl,-reexport_library,"$st/libCoreFoundation.dylib" \
+  -o "$st/CoreFoundation" "$here/macsys/cfdict0.c" 2>&1 | grep -v -E "warning|^ld: " || true
 cat > "$st/git-remote-http" <<'SH'
 #!/bin/sh
 # ClokeOS: PureDarwin 26.5 fehlt SCDynamicStoreCopyProxies, libscproxy liefert es (pd26/macsys.sh).
@@ -78,7 +85,7 @@ r="$st/root/usr/lib"
   "$st/libscproxy.dylib=/usr/lib/clokeos/libscproxy.dylib" \
   "$st/git-remote-http=/usr/libexec/git-core/git-remote-http" \
   "$st/flock=/usr/bin/flock" "$here/macsys/codesign=/usr/bin/codesign" \
-  "$here/macsys/clokeos-macapp=/usr/libexec/clokeos-macapp" | tail -1
+  "$here/macsys/clokeos-macapp=/usr/libexec/clokeos-macapp" "$st/CoreFoundation=$cf" | tail -1
 
 echo "macOS-Pfade"
 names() { "$DEBUGFS" -R "ls -p $1" "$ifs" 2>/dev/null | awk -F/ 'NF > 5 && $6 != "." && $6 != ".." { print $6 }' | sort -u; }
