@@ -12,6 +12,7 @@
 #include <signal.h>
 #include <errno.h>
 #include <dispatch/dispatch.h>
+#include <notify.h>
 
 @interface RavenMenuClient : NSObject <PDMenuClient> {
 @public
@@ -170,7 +171,7 @@ static void parseKey(NSString *key, NSString **equivalent, NSUInteger *mask)
 
 - (oneway void)activateApplicationFromDock
 {
-    if (_focus) say([NSString stringWithFormat:@"F %@", _focus]);
+    say([NSString stringWithFormat:@"F %@", _focus ?: @0]);
 }
 
 - (void)input:(NSData *)data
@@ -203,9 +204,18 @@ static void parseKey(NSString *key, NSString **equivalent, NSUInteger *mask)
 int main(int argc, char **argv)
 {
     @autoreleasepool {
+        // Ohne Argument ist der Helfer die ausführbare Datei eines Raven-Bündels, gestartet vom Dock, Finder oder open:
+        // dann startet er das Programm über das Startskript daneben.
+        if (argc < 2) {
+            NSString *me = [[NSBundle mainBundle] executablePath] ?: [NSString stringWithUTF8String:argv[0]];
+            NSString *script = [[me stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"launch"];
+            execl("/bin/sh", "sh", [script fileSystemRepresentation], (char *)NULL);
+            perror("raven-menubar: launch");
+            return 1;
+        }
         signal(SIGPIPE, SIG_IGN);
         RavenMenuClient *client = [[RavenMenuClient alloc] init];
-        pid_t owner = argc > 1 ? (pid_t)atoi(argv[1]) : getppid();
+        pid_t owner = (pid_t)atoi(argv[1]);
         client->_name = [NSString stringWithFormat:PDMenuClientNameFormat, owner];
         client->_app = @"Windows";
         client->_paths = [NSMutableDictionary dictionary];
@@ -227,6 +237,16 @@ int main(int argc, char **argv)
                 if (got <= 0) exit(0);   // raven-runtime ist weg
                 NSData *data = [NSData dataWithBytes:chunk length:(NSUInteger)got];
                 dispatch_async(dispatch_get_main_queue(), ^{ [client input:data]; });
+            }
+        });
+        // Das Dock holt ein laufendes Programm mit "org.puredarwin.appkit.reopen" (Zustand = PID des Prozesses aus dem Bündel) nach vorn:
+        // läuft der Helfer aus dem Bündel des Programms, ist das seine eigene PID.
+        int token = 0;
+        notify_register_dispatch("org.puredarwin.appkit.reopen", &token, dispatch_get_main_queue(), ^(int t) {
+            uint64_t pid = 0;
+            if (notify_get_state(t, &pid) == NOTIFY_STATUS_OK && (pid_t)pid == getpid()) {
+                if (getenv("RAVEN_MENUBAR_TRACE")) NSLog(@"raven-menubar: Dock holt Fenster %@", client->_focus);
+                say([NSString stringWithFormat:@"F %@", client->_focus ?: @0]);
             }
         });
         [[NSRunLoop currentRunLoop] run];

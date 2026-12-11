@@ -943,7 +943,7 @@ index 4b4aca27..63b9cb81 100644
  	if (!bitmap) return 0;
  	try {
 diff --git a/native/desktop/wayland.cpp b/native/desktop/wayland.cpp
-index a5b8621a..73e01f74 100644
+index a5b8621a..adf9b505 100644
 --- a/native/desktop/wayland.cpp
 +++ b/native/desktop/wayland.cpp
 @@ -25,6 +25,9 @@
@@ -970,7 +970,7 @@ index a5b8621a..73e01f74 100644
  namespace raven {
  
  #ifdef RAVEN_WAYLAND_CURSOR_SHAPE
-@@ -176,6 +186,91 @@ struct WaylandPresentation::State {
+@@ -176,6 +186,124 @@ struct WaylandPresentation::State {
  	uint64_t pending_move=0;
  	const char *input_error="unsupported native input event or input queue exhaustion";
  	std::vector<DesktopEvent> pending;
@@ -984,8 +984,30 @@ index a5b8621a..73e01f74 100644
 +	std::map<uint64_t,std::string> menus_sent;
 +	static std::string menubar_program() {
 +		if (const char *path=std::getenv("RAVEN_MENUBAR")) return *path && std::strcmp(path,"0")!=0 ? path : "";
++		// Aus dem Bündel des Programms gestartet (raven --install-menu/--add-app legen eine Kopie hinein) erkennt das Dock den Helfer
++		// als dieses Programm: es zeigt seine Kachel mit Symbol und Punkt und holt es mit einem Klick nach vorn.
++		if (const char *inside=std::getenv("RAVEN_APP_HELPER"); inside && *inside && ::access(inside,X_OK)==0) return inside;
 +		const char *path="/usr/libexec/raven/raven-menubar";
 +		return ::access(path,X_OK)==0 ? path : "";
++	}
++	// Das Dock will das Programm vorn sehen: ein minimiertes Fenster kommt wieder (PDs Compositor zeigt ein verstecktes Fenster bei
++	// unset_maximized wieder an und gibt ihm den Fokus), das Programm erfährt es als SC_RESTORE wie bei Windows.
++	void bring_forward(uint64_t wanted) {
++		auto found=surfaces.find(wanted);
++		if (found==surfaces.end() || found->second->is_popup) {
++			found=surfaces.end();
++			for (auto it=surfaces.begin();it!=surfaces.end();++it)
++				if (!it->second->is_popup && it->second->role && menus_sent.count(it->first)) { found=it; break; }
++			if (found==surfaces.end())
++				for (auto it=surfaces.begin();it!=surfaces.end();++it) if (!it->second->is_popup && it->second->role) { found=it; break; }
++		}
++		if (found==surfaces.end() || !found->second->role) return;
++		auto &window=*found->second;
++		xdg_toplevel_unset_maximized(window.role);
++		if (window.maximized) xdg_toplevel_set_maximized(window.role);
++		wl_display_flush(display);
++		if (window.iconic) { window.iconic=false; pending.push_back({found->first,0x112,0xf120,0}); }
++		menubar_focus(found->first);
 +	}
 +	bool menubar_start() {
 +		if (menubar_pid>0) return true;
@@ -1026,6 +1048,16 @@ index a5b8621a..73e01f74 100644
 +		if (!menu_provider) return;
 +		auto text=menu_provider(handle);
 +		auto found=menus_sent.find(handle);
++		// Ein Programm aus einem Bündel bekommt den Helfer auch ohne Menü, für seine Dock-Kachel.
++		if (text.empty() && found==menus_sent.end() && std::getenv("RAVEN_APP_HELPER") && menubar_pid<=0 && !menubar_failed) {
++			if (menubar_start() && !menubar_named) {
++				std::string name(title);
++				if (const auto dash=name.rfind(" - "); dash!=name.npos) name=name.substr(dash+3);
++				if (const char *app=std::getenv("RAVEN_APP_NAME")) name=app;
++				if (!name.empty()) { menubar_write("N "+name+"\n"); menubar_named=true; }
++			}
++			return;
++		}
 +		if (found==menus_sent.end() ? text.empty() : found->second==text) return;
 +		if (!menubar_start()) return;
 +		if (!menubar_named) {
@@ -1057,12 +1089,13 @@ index a5b8621a..73e01f74 100644
 +			unsigned long long window=0; unsigned number=0;
 +			if (std::sscanf(line.c_str(),"C %llu %u",&window,&number)==2 && surfaces.count(window)) pending.push_back({window,0x111,uint64_t(number & 0xffff),0});
 +			else if (std::sscanf(line.c_str(),"Q %llu",&window)==1 && surfaces.count(window)) pending.push_back({window,0x10,0,0});
++			else if (std::sscanf(line.c_str(),"F %llu",&window)==1) bring_forward(window);
 +		}
 +	}
  	// Host selection: text offered by other clients is fetched on demand, text from the guest is served to whoever asks.
  	wl_data_device_manager *data_manager=nullptr;
  	wl_data_device *data_device=nullptr;
-@@ -410,6 +505,9 @@ struct WaylandPresentation::State {
+@@ -410,6 +538,9 @@ struct WaylandPresentation::State {
  					auto &state=*static_cast<State *>(data);
  					state.last_serial=serial;
  					if (pressed) state.press_serial=serial;
@@ -1072,7 +1105,7 @@ index a5b8621a..73e01f74 100644
  					state.buttons_down=pressed ? state.buttons_down+1 : state.buttons_down ? state.buttons_down-1 : 0;
  					if (pressed && state.pending_move) {
  						const auto found=state.surfaces.find(state.pending_move);
-@@ -467,6 +565,11 @@ struct WaylandPresentation::State {
+@@ -467,6 +598,11 @@ struct WaylandPresentation::State {
  					state.keyboard_window=0;
  					for (const auto &[handle,window] : state.surfaces) if (window->proxy==surface) state.keyboard_window=handle;
  					if (std::getenv("RAVEN_TRACE_KEYS")) fprintf(stderr,"keyboard enter %p -> %llx\n",(void *)surface,(unsigned long long)state.keyboard_window);
@@ -1084,7 +1117,7 @@ index a5b8621a..73e01f74 100644
  					// Focus sent to a surface just destroyed, as a popup menu made again or closed, was on its way before the compositor heard: nothing has focus.
  					if (!state.keyboard_window) { state.keyboard_event({0,0,0,0,DesktopEventKind::keyboard_focus}); return; }
  					// Wayland does not say when a minimized window comes back; the window getting the keyboard is the sign, and the program is
-@@ -475,6 +578,7 @@ struct WaylandPresentation::State {
+@@ -475,6 +611,7 @@ struct WaylandPresentation::State {
  						shown.iconic=false;
  						state.keyboard_event({state.keyboard_window,0x112,0xf120,0});
  					}
@@ -1092,7 +1125,7 @@ index a5b8621a..73e01f74 100644
  					DesktopEvent event{state.keyboard_window,0,0,0,DesktopEventKind::keyboard_focus};
  					try {
  						event.held_keys.resize(keys->size/sizeof(uint32_t));
-@@ -548,10 +652,25 @@ struct WaylandPresentation::State {
+@@ -548,10 +685,25 @@ struct WaylandPresentation::State {
  				auto &state=*static_cast<State *>(data);
  				if (state.selection_offer && state.selection_offer!=offer) { state.offer_mimes.erase(state.selection_offer); wl_data_offer_destroy(state.selection_offer); }
  				state.selection_offer=offer; ++state.selection_counter;
@@ -1118,7 +1151,7 @@ index a5b8621a..73e01f74 100644
  	void publish_text(std::string_view text) {
  		if (!data_device || !data_manager) return;
  		if (data_source) { wl_data_source_destroy(data_source); data_source=nullptr; }
-@@ -576,11 +695,14 @@ struct WaylandPresentation::State {
+@@ -576,11 +728,14 @@ struct WaylandPresentation::State {
  			},[](void *,wl_data_source *) {},[](void *,wl_data_source *) {},[](void *,wl_data_source *,uint32_t) {}};
  		wl_data_source_add_listener(data_source,&listener,this);
  		for (const auto *mime : text_mimes) wl_data_source_offer(data_source,mime);
@@ -1133,7 +1166,7 @@ index a5b8621a..73e01f74 100644
  		if (!data_device || !selection_offer || data_source) return std::nullopt;
  		const auto known=offer_mimes.find(selection_offer);
  		if (known==offer_mimes.end()) return std::nullopt;
-@@ -605,6 +727,7 @@ struct WaylandPresentation::State {
+@@ -605,6 +760,7 @@ struct WaylandPresentation::State {
  			if (text.size()>(16U<<20)) break;
  		}
  		close(pipes[0]);
@@ -1141,7 +1174,7 @@ index a5b8621a..73e01f74 100644
  		return std::make_pair(selection_counter,std::move(text));
  	}
  
-@@ -701,8 +824,10 @@ struct WaylandPresentation::State {
+@@ -701,8 +857,10 @@ struct WaylandPresentation::State {
  		while (wl_display_prepare_read(display)!=0)
  			if (wl_display_dispatch_pending(display)<0) throw std::runtime_error("Wayland pending events failed");
  		const auto flushed=wl_display_flush(display);
@@ -1154,7 +1187,7 @@ index a5b8621a..73e01f74 100644
  		const auto polling_error=ready<0 ? errno : 0;
  		if (ready<=0 || !(socket.revents & POLLIN)) wl_display_cancel_read(display);
  		else if (wl_display_read_events(display)<0) throw std::runtime_error("Wayland socket read failed");
-@@ -836,7 +961,7 @@ struct WaylandPresentation::State {
+@@ -836,7 +994,7 @@ struct WaylandPresentation::State {
  			if (other(*buffer) && buffer->capacity>=pixels.size() && used-buffer->size+pixels.size()<=memory_limit) {
  				// The pages past the new frame go back to the system: a buffer holds only what its frame uses.
  				const size_t kept=(pixels.size()+4095)&~size_t(4095);
@@ -1163,7 +1196,7 @@ index a5b8621a..73e01f74 100644
  				used=used-buffer->size+pixels.size();
  				wl_buffer_destroy(buffer->proxy);
  				buffer->proxy=wl_shm_pool_create_buffer(buffer->pool,0,int32_t(width),int32_t(height),int32_t(width*4),format);
-@@ -861,7 +986,7 @@ struct WaylandPresentation::State {
+@@ -861,7 +1019,7 @@ struct WaylandPresentation::State {
  			buffer->stale={0,0,int32_t(width),int32_t(height)}; buffer->alpha=window.alpha;
  			// Twice the frame: the file is sparse, so the room costs nothing until a larger frame fills it.
  			buffer->capacity=(buffer->size*2+4095)&~size_t(4095);
@@ -1172,7 +1205,7 @@ index a5b8621a..73e01f74 100644
  			if (descriptor<0) throw std::runtime_error("Wayland frame descriptor failed");
  			if (ftruncate(descriptor,off_t(buffer->capacity))<0) { close(descriptor); throw std::runtime_error("Wayland frame sizing failed"); }
  			buffer->pixels=mmap(nullptr,buffer->capacity,PROT_READ|PROT_WRITE,MAP_SHARED,descriptor,0);
-@@ -1126,7 +1251,7 @@ struct WaylandPresentation::State {
+@@ -1126,7 +1284,7 @@ struct WaylandPresentation::State {
  		if (!target) {
  			if (entry->buffers.size()>=3) return;
  			auto buffer=std::make_unique<Buffer>(); buffer->size=buffer->capacity=size_t(width)*height*4; buffer->width=width; buffer->height=height;
@@ -1181,7 +1214,7 @@ index a5b8621a..73e01f74 100644
  			if (descriptor<0) return;
  			if (ftruncate(descriptor,off_t(buffer->size))<0) { close(descriptor); return; }
  			buffer->pixels=mmap(nullptr,buffer->size,PROT_READ|PROT_WRITE,MAP_SHARED,descriptor,0);
-@@ -1324,6 +1449,7 @@ DesktopPresentation WaylandPresentation::callbacks()
+@@ -1324,6 +1482,7 @@ DesktopPresentation WaylandPresentation::callbacks()
  {
  	DesktopPresentation result{[this](uint64_t handle,std::string_view title,uint32_t width,uint32_t height,std::span<const uint8_t> pixels) {
  		state->present(handle,title,width,height,pixels);
@@ -1189,7 +1222,7 @@ index a5b8621a..73e01f74 100644
  	},[this](uint64_t handle) {
  		state->maximized.erase(handle);
  		state->full_screens.erase(handle);
-@@ -1336,6 +1462,7 @@ DesktopPresentation WaylandPresentation::callbacks()
+@@ -1336,6 +1495,7 @@ DesktopPresentation WaylandPresentation::callbacks()
  		std::erase_if(state->pending,[&](const DesktopEvent &event) { return event.window==handle; });
  		if (state->constrained_window==handle) state->release_constraint();
  		std::erase_if(state->overlays,[&](const auto &entry) { return entry.second->root==handle; });
@@ -1197,7 +1230,7 @@ index a5b8621a..73e01f74 100644
  		if (state->surfaces.erase(handle) && state->display) state->sync();
  	},
  	[this](std::chrono::milliseconds budget) {
-@@ -1406,6 +1533,9 @@ DesktopPresentation WaylandPresentation::callbacks()
+@@ -1406,6 +1566,9 @@ DesktopPresentation WaylandPresentation::callbacks()
  	result.quiet=[this] { return state->quiet(); };
  	result.minimize=[this](uint64_t handle) { state->minimize(handle); };
  	result.changed_within=[this](uint64_t handle,std::array<int32_t,4> area) { state->within[handle]=area; };
@@ -1895,10 +1928,10 @@ index 4847358c..f595eff9 100644
  			throw std::runtime_error("native execution requires an x86-64 Linux host");
 diff --git a/native/menu.h b/native/menu.h
 new file mode 100644
-index 00000000..70226bb6
+index 00000000..1cd4b27a
 --- /dev/null
 +++ b/native/menu.h
-@@ -0,0 +1,446 @@
+@@ -0,0 +1,491 @@
 +// ClokeOS: installed Windows programs in the application menu.
 +// `raven --install-menu [Applications folder]` reads the shortcuts (.lnk) the installers left in the Start Menu folders of the prefix
 +// and writes one Name.app bundle per program: a start script, an Info.plist and the program's icon as PNG. CloakServer lists bundles
@@ -2196,8 +2229,37 @@ index 00000000..70226bb6
 +	for (auto &c : s) c = char(std::tolower((unsigned char)c));
 +	return s;
 +}
++// ClokeOS: der Menü-Helfer als ausführbare Datei des Bündels (CFBundleExecutable), unter dem Namen des Programms. Das Dock erkennt
++// laufende Programme am Prozessnamen und am Pfad im Bündel: läuft der Helfer, hat das Programm seine Kachel mit Punkt, und ein Klick
++// darauf holt es nach vorn. Ohne Argument gestartet (Dock, Finder, open) führt der Helfer das Startskript "launch" aus.
++inline std::string dock_executable(const std::string &clean)
++{
++	std::string name;
++	for (const char c : clean) name += (c == ' ' || c == '\'' || c == '"' || c == '$' || c == '`') ? '_' : c;
++	return name.empty() ? std::string("program") : name;
++}
++inline bool copy_dock_helper(const fs::path &bundle, const std::string &executable)
++{
++	std::error_code ec;
++	const fs::path helper = "/usr/libexec/raven/raven-menubar";
++	if (!fs::exists(helper, ec)) return false;
++	fs::remove(bundle / "Contents/MacOS/raven-menubar", ec);
++	const fs::path target = bundle / "Contents/MacOS" / executable, fresh = bundle / "Contents/MacOS/.helper.new";
++	// Ein laufender Helfer behält seine Datei: neu geschrieben wird nur bei anderem Inhalt, über eine neue Datei und rename.
++	if (fs::exists(target, ec) && read_file(target) == read_file(helper)) return true;
++	fs::copy_file(helper, fresh, fs::copy_options::overwrite_existing, ec);
++	if (ec) return false;
++	::chmod(fresh.c_str(), 0755);
++	fs::rename(fresh, target, ec);
++	return !ec;
++}
++// Die Zeilen im Startskript, die Raven das eigene Bündel und den Helfer darin nennen.
++inline std::string bundle_lines(const std::string &executable)
++{
++	return "RAVEN_APP_BUNDLE=\"$(cd \"$(dirname \"$0\")/../..\" && pwd)\"; export RAVEN_APP_BUNDLE\n"
++		"RAVEN_APP_HELPER=\"$RAVEN_APP_BUNDLE/Contents/MacOS/" + executable + "\"; export RAVEN_APP_HELPER\n";
++}
 +
-+// Returns how many bundles were written.
 +inline int install(const NativePrefix &prefix, const fs::path &applications)
 +{
 +	std::vector<fs::path> links;
@@ -2257,7 +2319,9 @@ index 00000000..70226bb6
 +		item("CFBundleName", clean);
 +		item("CFBundleDisplayName", clean);
 +		item("CFBundleIdentifier", identifier);
-+		item("CFBundleExecutable", "launch");
++		const std::string executable = dock_executable(clean);
++		const bool helper = fs::exists("/usr/libexec/raven/raven-menubar", ec);
++		item("CFBundleExecutable", helper ? executable : "launch");
 +		if (has_icon) item("CFBundleIconFile", "icon");
 +		item("CFBundlePackageType", "APPL");
 +		{
@@ -2274,12 +2338,14 @@ index 00000000..70226bb6
 +			std::ofstream out(script);
 +			const std::string directory = link->directory.empty() ? std::string() : prefix.resolve(link->directory).value_or(fs::path()).string();
 +			out << "#!/bin/sh\n# written by `raven --install-menu` from a Start Menu shortcut\n";
++			out << bundle_lines(executable);
 +			if (!directory.empty()) out << "cd " << sh_quote(directory) << " 2>/dev/null\n";
 +			out << "exec raven " << sh_quote(host->string());
 +			if (!link->arguments.empty()) out << " " << link->arguments;   // the shortcut's arguments are a command line already
 +			out << "\n";
 +		}
 +		::chmod(script.c_str(), 0755);
++		if (helper) copy_dock_helper(bundle, executable);
 +		++written;
 +	}
 +	// A bundle whose shortcut is gone (the program was uninstalled) goes with it.
@@ -2291,6 +2357,7 @@ index 00000000..70226bb6
 +	}
 +	return written;
 +}
++
 +
 +
 +// `raven --add-app <program.exe> [Applications folder]`: a program started without a shortcut (a double click on its file) gets an app bundle too,
@@ -2310,6 +2377,13 @@ index 00000000..70226bb6
 +	const fs::path bundle = applications / (clean + ".app");
 +	if (clean.empty() || fs::exists(bundle, ec))
 +		return false;
++	// Ein Programm, das schon ein Bündel aus dem Startmenü hat (anderer Name), bekommt kein zweites.
++	const std::string started = "exec raven " + sh_quote(program.string());
++	for (const auto &entry : fs::directory_iterator(applications, ec)) {
++		if (entry.path().extension() != ".app") continue;
++		const auto script = read_file(entry.path() / "Contents/MacOS/launch");
++		if (std::string(script.begin(), script.end()).find(started) != std::string::npos) return false;
++	}
 +	fs::create_directories(bundle / "Contents/MacOS", ec);
 +	fs::create_directories(bundle / "Contents/Resources", ec);
 +	const auto png = best_icon(read_file(program), false);
@@ -2326,7 +2400,9 @@ index 00000000..70226bb6
 +	item("CFBundleName", clean);
 +	item("CFBundleDisplayName", clean);
 +	item("CFBundleIdentifier", identifier);
-+	item("CFBundleExecutable", "launch");
++	const std::string executable = dock_executable(clean);
++	const bool helper = fs::exists("/usr/libexec/raven/raven-menubar", ec);
++	item("CFBundleExecutable", helper ? executable : "launch");
 +	if (!png.empty()) item("CFBundleIconFile", "icon");
 +	item("CFBundlePackageType", "APPL");
 +	item("CLWindowClasses", window_class);
@@ -2337,9 +2413,11 @@ index 00000000..70226bb6
 +	{
 +		std::ofstream out(script);
 +		out << "#!/bin/sh\n# written by `raven --add-app` for a program that was started without a shortcut\n";
++		out << bundle_lines(executable);
 +		out << "cd " << sh_quote(program.parent_path().string()) << " 2>/dev/null\nexec raven " << sh_quote(program.string()) << "\n";
 +	}
 +	::chmod(script.c_str(), 0755);
++	if (helper) copy_dock_helper(bundle, executable);
 +	(void)prefix;
 +	return true;
 +}
