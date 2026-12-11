@@ -332,6 +332,7 @@ static void cp_entry_begin(struct cp *c) {      /* Name steht in c->name, Modus 
   size_t pl = strlen(prefix) + 1 + strlen(c->name) + 1;
   c->path = xmalloc(pl);
   snprintf(c->path, pl, "%s%s%s", prefix, c->name[0] ? "/" : "", c->name);
+  if (!c->path[0]) strcpy(c->path, "/");   /* Wurzeleintrag "." bei Ziel / und Installationsort / (pkgbuild --root) */
   if (fmt == S_IFDIR) {
     struct stat st;
     if (stat(c->path, &st) == 0 && S_ISDIR(st.st_mode)) { c->skipent = 1; return; }   /* bleibt wie es ist */
