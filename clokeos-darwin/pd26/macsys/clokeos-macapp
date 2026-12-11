@@ -30,17 +30,21 @@ def T(en, de):
     return de if DE else en
 
 
+def plist(app):
+    """Info.plist eines Bundles als dict (auch binär); {} ohne Bundle oder bei Fehlern"""
+    try:
+        with open(os.path.join(app, "Contents", "Info.plist"), "rb") as f:
+            d = plistlib.load(f)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
 def executable(app):
     """Pfad der ausführbaren Datei eines Bundles (Info.plist, auch binär) oder die Datei selbst"""
     if os.path.isfile(app):
         return app
-    info = os.path.join(app, "Contents", "Info.plist")
-    name = None
-    try:
-        with open(info, "rb") as f:
-            name = plistlib.load(f).get("CFBundleExecutable")
-    except Exception:
-        pass
+    name = plist(app).get("CFBundleExecutable")
     macos = os.path.join(app, "Contents", "MacOS")
     if not name:
         try:
@@ -126,6 +130,11 @@ def check(app):
                                f"„{name}“ gibt es nicht für diesen Prozessor ({os.uname().machine})."), exe
         return "other", "", exe
     libs = dylibs(m)
+    # ClokeOS' eigene Programme für PureDarwin (Dock, Launchpad, App Store, Fundus …) sind auch mit Apples SDK gebaut und
+    # verweisen auf Versions/C, laufen aber mit PDs AppKit (Versions/C ist dort ein Link auf A). Sie liegen unter /System;
+    # Mac-Programme nie. Info.plist-Schlüssel ClokeOSNative nimmt ein Programm anderswo ebenfalls aus.
+    if os.path.realpath(exe).startswith("/System/") or plist(app).get("ClokeOSNative"):
+        return "other", "", exe
     if not is_mac(libs):
         return "other", "", exe
     if not os.path.isdir(os.path.join(MACFW, "AppKit.framework")):
