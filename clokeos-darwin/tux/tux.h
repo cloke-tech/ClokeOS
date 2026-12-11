@@ -75,6 +75,10 @@ extern __thread struct tux_vfork *tux_pending_vf;
 long tux_exec_argv(const char *path, char **argv, char **nargv, int max, char *canon);
 uint64_t tux_cur_tls(void);
 const char *tux_map_find(uint64_t a, uint64_t *off);
+// gs.c: GS-Basis des Gastes (ARCH_SET_GS)
+long tux_arch_gs(long code, uint64_t addr);
+void tux_gs_guest_call(void (*fn)(void *), void *arg);
+void tux_gs_thread_gone(void);
 extern int tux_fork_child;   // gesetzt im Kind nach fork(), bis der Handler zurückkehrt
 extern uint64_t tux_stack_lo;   // unteres Ende des Hauptstapels
 void tux_thread_exit(int code) __attribute__((noreturn));

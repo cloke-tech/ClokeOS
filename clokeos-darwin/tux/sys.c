@@ -1491,6 +1491,9 @@ void tux_tls_free(void)
 long tux_arch_prctl(tux_regs *r, long code, uint64_t addr)
 {
 	if (code == 0x1003) { *(uint64_t *)addr = tux_cur()->ldt_cur; return 0; }
+	if (code == 0x1001 || code == 0x1004) {   // GS: gs.c
+		return tux_arch_gs(code, addr);
+	}
 	if (code != 0x1002) return -tux_errno(EINVAL);
 	if (addr >> 32) { if (tux_trace) fprintf(stderr, "tux: TLS-Adresse %llx über 4 GiB\n", (unsigned long long)addr); return -tux_errno(ENOMEM); }
 	int n;

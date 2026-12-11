@@ -150,7 +150,7 @@ __asm__(".text\n.globl _tux_resume_fork\n_tux_resume_fork:\n"
 	"	popfq\n	ret $128\n");
 extern void tux_resume_fork(void *state, void *fx) __attribute__((noreturn));
 
-static void on_trap(int sig, siginfo_t *si, void *ucv)
+__attribute__((used)) void tux_on_trap(int sig, siginfo_t *si, void *ucv)
 {
 	ucontext_t *uc = ucv;
 	_STRUCT_X86_THREAD_STATE64 *ss = &uc->uc_mcontext->__ss;
@@ -220,7 +220,7 @@ void tux_patch_range(void *addr, size_t len)
 	__builtin___clear_cache((char *)addr, (char *)addr + len);
 }
 
-static void on_trap(int sig, siginfo_t *si, void *ucv)
+__attribute__((used)) void tux_on_trap(int sig, siginfo_t *si, void *ucv)
 {
 	ucontext_t *uc = ucv;
 	_STRUCT_ARM_THREAD_STATE64 *ss = &uc->uc_mcontext->__ss;
@@ -362,7 +362,12 @@ static void install_trap(void)
 {
 	struct sigaction sa;
 	memset(&sa, 0, sizeof sa);
-	sa.sa_sigaction = on_trap;
+#ifdef TUX_X86_64
+	extern void tux_gs_on_trap(int, siginfo_t *, void *);
+	sa.sa_sigaction = tux_gs_on_trap;   // Vorbau für die GS-Basis (gs.c)
+#else
+	sa.sa_sigaction = tux_on_trap;
+#endif
 	// Haltepunkte kommen auch innerhalb eines anderen Handlers vor: nichts sperren
 	// SA_ONSTACK: nur vfork-Kinder haben einen eigenen Signalstapel (vfork.c), alle anderen bleiben auf dem Gaststapel
 	sa.sa_flags = SA_SIGINFO | SA_NODEFER | SA_ONSTACK;

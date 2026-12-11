@@ -93,6 +93,7 @@ void tux_thread_exit(int code)
 	int left = --nthreads;
 	pthread_mutex_unlock(&tl);
 	if (left <= 0) _exit(code);
+	tux_gs_thread_gone();
 	if (t->host_sp) tux_on_stack(thread_finish, t, t->host_sp);
 	thread_finish(t);
 	__builtin_unreachable();

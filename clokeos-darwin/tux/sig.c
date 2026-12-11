@@ -89,7 +89,15 @@ static struct gact acts[65];
 #define L_SA_RESETHAND 0x80000000UL
 #define L_SA_NOCLDSTOP 1
 
-static void tramp(int dsig, siginfo_t *si, void *uc)
+struct gcall { uint64_t h; int info, ls; void *lsi, *luc; };
+static void guest_handler(void *p)
+{
+	struct gcall *c = p;
+	if (c->info) ((void (*)(int, void *, void *))c->h)(c->ls, c->lsi, c->luc);
+	else ((void (*)(int))c->h)(c->ls);
+}
+
+__attribute__((used)) void tux_tramp(int dsig, siginfo_t *si, void *uc)
 {
 	int ls = tux_sig_d2l(dsig);
 	struct gact g = acts[ls];
@@ -131,12 +139,12 @@ static void tramp(int dsig, siginfo_t *si, void *uc)
 		tux_where(pc);
 	}
 	if (g.handler > 1) {
-		if (g.flags & L_SA_SIGINFO) ((void (*)(int, void *, void *))g.handler)(ls, &lsi, luc);
-		else ((void (*)(int))g.handler)(ls);
+		struct gcall c = {g.handler, g.flags & L_SA_SIGINFO, ls, &lsi, luc};
+		tux_gs_guest_call(guest_handler, &c);   // mit der GS-Basis des Gastes (gs.c)
 	}
 }
 
-static void crash(int sig, siginfo_t *si, void *uc)
+__attribute__((used)) void tux_crash(int sig, siginfo_t *si, void *uc)
 {
 	ucontext_t *u = uc;
 #ifdef TUX_ARM64
@@ -155,7 +163,12 @@ void tux_signals_init(void)
 {
 	struct sigaction sa;
 	memset(&sa, 0, sizeof sa);
-	sa.sa_sigaction = crash;
+#ifdef TUX_X86_64
+	extern void tux_gs_crash(int, siginfo_t *, void *);
+	sa.sa_sigaction = tux_gs_crash;
+#else
+	sa.sa_sigaction = tux_crash;
+#endif
 	sa.sa_flags = SA_SIGINFO | SA_NODEFER;
 	sigaction(SIGSEGV, &sa, NULL);
 	sigaction(SIGBUS, &sa, NULL);
@@ -195,7 +208,12 @@ long tux_sigaction(long sig, const void *actp, void *oldp, size_t size)
 	if (n.handler == 0) sa.sa_handler = SIG_DFL;
 	else if (n.handler == 1) sa.sa_handler = SIG_IGN;
 	else {
-		sa.sa_sigaction = tramp;
+#ifdef TUX_X86_64
+		extern void tux_gs_tramp(int, siginfo_t *, void *);
+		sa.sa_sigaction = tux_gs_tramp;
+#else
+		sa.sa_sigaction = tux_tramp;
+#endif
 		sa.sa_flags = SA_SIGINFO;
 		if (n.flags & L_SA_RESTART) sa.sa_flags |= SA_RESTART;
 		if (n.flags & L_SA_NODEFER) sa.sa_flags |= SA_NODEFER;
