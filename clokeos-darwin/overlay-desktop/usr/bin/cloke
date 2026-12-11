@@ -467,15 +467,38 @@ def _probe(cmd, timeout=20):
 def probe_caps():
     res = {}
     fw = "/System/Library/Frameworks"
-    res["mac-gui"] = (os.path.isdir(fw + "/AppKit.framework"), "AppKit present" if os.path.isdir(fw + "/AppKit.framework") else "no AppKit.framework")
-    # Metal: nicht nur die Datei, sondern ob es ein Gerät gibt (PureDarwin bringt Metal.framework ohne GPU-Treiber mit)
+    # Mac-Programme aus Apples SDK laufen mit Darlings AppKit (WS-Backend) aus /Library/ClokeOS/MacFrameworks, gestartet über
+    # /usr/libexec/clokeos-macapp. PureDarwins eigenes AppKit unter /System zählt nicht: es führt Apple-SDK-Programme nicht aus.
+    macapp, macfw = "/usr/libexec/clokeos-macapp", "/Library/ClokeOS/MacFrameworks"
+    if not os.path.isdir(macfw + "/AppKit.framework/Resources/Backends/WS.backend"):
+        res["mac-gui"] = (False, "no ClokeOS Mac frameworks with the Wayland backend (" + macfw + ")")
+    elif not os.access(macapp, os.X_OK):
+        res["mac-gui"] = (False, macapp + " missing (starts Mac apps with the Mac frameworks)")
+    elif os.path.isdir("/Applications/Hallo.app"):
+        ok, why = _probe([macapp, "--check", "/Applications/Hallo.app"])
+        res["mac-gui"] = (ok, "Darling AppKit (Wayland backend), Hallo.app resolves" if ok else why)
+    else:
+        res["mac-gui"] = (True, "Darling AppKit (Wayland backend) present")
+    # Metal: PureDarwins Metal.framework (airjitd) hat immer ein Gerät, rechnet ohne GPU-Treiber aber auf der CPU
+    # ("AIRJITD: cpu backend"); für Spiele zählt nur ein GPU-Backend (Vulkan/OpenGL auf echter Hardware)
     if not os.path.isdir(fw + "/Metal.framework"):
         res["mac-metal"] = (False, "no Metal.framework (no GPU API for Mac apps)")
     else:
         code = ("import ctypes,sys;m=ctypes.CDLL('/System/Library/Frameworks/Metal.framework/Metal');"
-                "f=m.MTLCreateSystemDefaultDevice;f.restype=ctypes.c_void_p;d=f();"
-                "print('Metal device found' if d else 'Metal.framework has no device (no GPU driver)');sys.exit(0 if d else 1)")
-        res["mac-metal"] = _probe([sys.executable, "-c", code])
+                "f=m.MTLCreateSystemDefaultDevice;f.restype=ctypes.c_void_p;d=f();sys.exit(0 if d else 1)")
+        try:
+            r = subprocess.run([sys.executable, "-c", code], capture_output=True, timeout=60)
+            log = (r.stdout + r.stderr).decode(errors="replace")
+            backend = next((l.split("AIRJITD:", 1)[1].strip() for l in log.splitlines()
+                            if l.startswith("AIRJITD:") and l.strip().endswith("backend")), "")
+            if r.returncode != 0:
+                res["mac-metal"] = (False, "Metal.framework has no device")
+            elif backend.startswith("cpu"):
+                res["mac-metal"] = (False, "Metal runs on the CPU only (airjitd cpu backend, no GPU driver)")
+            else:
+                res["mac-metal"] = (True, "Metal device" + (f" ({backend})" if backend else ""))
+        except (OSError, subprocess.TimeoutExpired) as e:
+            res["mac-metal"] = (False, f"Metal probe failed: {e}")
     lc = layer_command("linux")
     if not lc:
         why = "no Linux layer: neither tux with an Alpine root (/TUX) nor CLOKE_LINUX_LAYER"
@@ -580,6 +603,11 @@ def cmd_doctor(a):
         print(f"{'yes' if v.get('ok') else 'no ':3s}  {desc}\n      {v.get('why', '')}")
     if up:
         print(f"      {raven_upstream_text(up)}")
+    # Paketmanager, die eine Quelle braucht (fehlt einer, ist die Quelle nicht installierbar)
+    for b, desc in TOOLS.items():
+        ok = have(b)
+        where = (shutil.which("brew") if b == "brew" else tux_root()) if ok else ""
+        print(f"{'yes' if ok else 'no ':3s}  {desc}\n      {('set up: ' + where) if ok else 'missing'}")
     return 0
 
 
@@ -592,11 +620,6 @@ RAVEN_VERSION_FILE = os.environ.get("CLOKE_RAVEN_VERSION", "/usr/libexec/raven/V
 def raven_base():
     try:
         with open(RAVEN_VERSION_FILE) as f:
-    # Paketmanager, die eine Quelle braucht (fehlt einer, ist die Quelle nicht installierbar)
-    for b, desc in TOOLS.items():
-        ok = have(b)
-        where = (shutil.which("brew") if b == "brew" else tux_root()) if ok else ""
-        print(f"{'yes' if ok else 'no ':3s}  {desc}\n      {('set up: ' + where) if ok else 'missing'}")
             d = dict(line.strip().split("=", 1) for line in f if "=" in line)
         return d if d.get("upstream") else None
     except OSError:
@@ -912,18 +935,6 @@ def cached_search(b, q):
     return res
 
 
-def fill_brew_versions(picks):
-    def one(p):
-        key = "brewinfo-" + p.id
-        try:
-            d = cached_json(key, 86400, lambda: json.loads(run(["brew", "info", "--json=v2"] + (["--cask"] if p.id.startswith("cask:") else []) +
-                                                                [p.id.replace("cask:", "")], 120) or "null"), "brew info")
-        except Exception:  # noqa: BLE001
-            return
-        try:
-            if p.id.startswith("cask:"):
-                c = d["casks"][0]
-                p.version, p.desc = str(c.get("version", "")), c.get("desc") or ""
 # Homebrews Bottle-Namen je macOS-Version; brew nimmt die neueste, die nicht neuer als das System ist
 MAC_BOTTLE_TAGS = [(26, "tahoe"), (15, "sequoia"), (14, "sonoma"), (13, "ventura"), (12, "monterey"), (11, "big_sur")]
 
@@ -942,6 +953,18 @@ def bottle_tags():
     return [pre + t for v, t in MAC_BOTTLE_TAGS if v <= macos_major()]
 
 
+def fill_brew_versions(picks):
+    def one(p):
+        key = "brewinfo-" + p.id
+        try:
+            d = cached_json(key, 86400, lambda: json.loads(run(["brew", "info", "--json=v2"] + (["--cask"] if p.id.startswith("cask:") else []) +
+                                                                [p.id.replace("cask:", "")], 120) or "null"), "brew info")
+        except Exception:  # noqa: BLE001
+            return
+        try:
+            if p.id.startswith("cask:"):
+                c = d["casks"][0]
+                p.version, p.desc = str(c.get("version", "")), c.get("desc") or ""
             else:
                 f = d["formulae"][0]
                 p.version, p.desc = f["versions"]["stable"], f.get("desc") or ""
