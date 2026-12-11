@@ -16,10 +16,17 @@ mkdir -p "$out"
 
 # Gelinkt wird gegen die libSystem aus dem PureDarwin-Image (wie tools/build.sh), damit jedes Symbol, das
 # tux braucht, im Gast auch da ist; ohne -no_fixup_chains fände dyld im Gast die Bindungen nicht.
-libs="$WORK/sysroot/tools-$CLOKE_ARCH-${PD_SHA256:0:12}"
+# TUX_PD_IMG wählt ein anderes Basis-Image (PureDarwin 26.5: pd26/tux.sh), sonst das aus config.sh.
+img="${TUX_PD_IMG:-$PD_IMG}"
+if [ -n "${TUX_PD_IMG:-}" ]; then
+  libs="$WORK/sysroot/tools-$CLOKE_ARCH-$(basename "$img" .img)"
+  out="$WORK/out/tux-$arch-$(basename "$img" .img | cut -d- -f1-3)"; mkdir -p "$out"
+else
+  libs="$WORK/sysroot/tools-$CLOKE_ARCH-${PD_SHA256:0:12}"
+fi
 if [ ! -f "$libs/.fertig" ]; then
-  read -r root_start _ < <(gpt_part "$PD_IMG" "$GUID_LINUX_FS")
-  fs="$PD_IMG?offset=$((root_start * 512))"
+  read -r root_start _ < <(gpt_part "$img" "$GUID_LINUX_FS")
+  fs="$img?offset=$((root_start * 512))"
   rm -rf "$libs"
   mkdir -p "$libs"
   for f in /usr/lib/libSystem.B.dylib /usr/lib/libIOKitCF.dylib /usr/lib/libCoreFoundation.dylib; do
@@ -41,3 +48,4 @@ strip -x "$out/tux" 2>/dev/null || true
 nm -u "$out/tux" | sort > "$out/tux.undefined"
 file "$out/tux"
 echo "Undefinierte Symbole: $(wc -l < "$out/tux.undefined") ($out/tux.undefined)"
+echo "$out/tux"

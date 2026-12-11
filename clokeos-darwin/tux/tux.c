@@ -18,6 +18,7 @@
 #include <sys/stat.h>
 #include <sys/sysctl.h>
 #include <unistd.h>
+#include <dlfcn.h>
 #include "x86dec.h"
 
 size_t tux_page;
@@ -26,6 +27,7 @@ char tux_cwd[PATH_MAX] = "/";
 char tux_exe[PATH_MAX];
 char tux_self[PATH_MAX];
 int tux_trace;
+int tux_fork_child;
 
 #define AT_NULL 0
 #define AT_PHDR 3
@@ -137,6 +139,16 @@ void tux_patch_range(void *addr, size_t len)
 	}
 }
 
+// Register laden und weiterlaufen: rdi = Threadzustand (Darwin-Reihenfolge rax rbx rcx rdx rdi rsi rbp rsp r8-r15 rip rflags),
+// rsi = FXSAVE-Bereich; dazu der FS-Selektor (LDT-Eintrag des Gast-TLS, den nur sigreturn sonst zurückholt). rip und rflags liegen kurz unter der Rotzone (128 Byte) des Gaststapels, ret $128 räumt sie weg.
+__asm__(".text\n.globl _tux_resume_fork\n_tux_resume_fork:\n"
+	"	fxrstor (%rsi)\n	mov 152(%rdi), %rax\n	mov %ax, %fs\n	mov 56(%rdi), %rsp\n	lea -128(%rsp), %rsp\n	push 128(%rdi)\n	push 136(%rdi)\n"
+	"	mov 0(%rdi), %rax\n	mov 8(%rdi), %rbx\n	mov 16(%rdi), %rcx\n	mov 24(%rdi), %rdx\n	mov 40(%rdi), %rsi\n"
+	"	mov 48(%rdi), %rbp\n	mov 64(%rdi), %r8\n	mov 72(%rdi), %r9\n	mov 80(%rdi), %r10\n	mov 88(%rdi), %r11\n"
+	"	mov 96(%rdi), %r12\n	mov 104(%rdi), %r13\n	mov 112(%rdi), %r14\n	mov 120(%rdi), %r15\n	mov 32(%rdi), %rdi\n"
+	"	popfq\n	ret $128\n");
+extern void tux_resume_fork(void *state, void *fx) __attribute__((noreturn));
+
 static void on_trap(int sig, siginfo_t *si, void *ucv)
 {
 	ucontext_t *uc = ucv;
@@ -144,7 +156,12 @@ static void on_trap(int sig, siginfo_t *si, void *ucv)
 	uint8_t *ip = (uint8_t *)ss->__rip;
 	// nach int3 zeigt rip auf das Füll-Nop dahinter
 	if (sig != SIGTRAP || ip[-1] != 0xcc || ip[0] != 0x90) {
-		fprintf(stderr, "tux: Signal %d bei rip=%llx\n", sig, ss->__rip);
+		Dl_info di;
+		if (dladdr(ip, &di) && di.dli_fname)   // Absturz in einer Darwin-Bibliothek (z. B. nach fork): wo genau
+			fprintf(stderr, "tux: Signal %d bei rip=%llx (%s, %s+%#lx)\n", sig, ss->__rip, di.dli_fname,
+				di.dli_sname ? di.dli_sname : "?", (unsigned long)(ip - (uint8_t *)(di.dli_saddr ? di.dli_saddr : di.dli_fbase)));
+		else
+			fprintf(stderr, "tux: Signal %d bei rip=%llx\n", sig, ss->__rip);
 		_exit(128 + sig);
 	}
 	tux_regs r;
@@ -162,6 +179,18 @@ static void on_trap(int sig, siginfo_t *si, void *ucv)
 	ss->__rcx = ss->__rip + 1;   // wie der echte Befehl
 	ss->__r11 = ss->__rflags;
 	ss->__rip += 1;
+	if (tux_fork_child) {
+		// Im Kind nach fork() geht die Rückkehr über sigreturn nicht: XNU 12377 prüft dabei ein Token, das im Kind nicht
+		// mehr zum Signalrahmen des Elternprozesses passt (_sigtramp endet mit ud2, SIGILL). Darum Maske und Register
+		// selbst laden und direkt ins Programm springen; der Rahmen des Handlers bleibt unbenutzt unter dem Stapel.
+		tux_fork_child = 0;
+		static _STRUCT_X86_THREAD_STATE64 st;
+		static uint8_t fx[512] __attribute__((aligned(16)));
+		st = *ss;
+		memcpy(fx, &uc->uc_mcontext->__fs.__fpu_fcw, sizeof fx);
+		sigprocmask(SIG_SETMASK, &uc->uc_sigmask, NULL);
+		tux_resume_fork(&st, fx);
+	}
 }
 
 #define ENTER_ASM \

@@ -167,6 +167,9 @@ long tux_sigaction(long sig, const void *actp, void *oldp, size_t size)
 	if (n.flags & L_SA_NOCLDSTOP) sa.sa_flags |= SA_NOCLDSTOP;
 	// SIGSEGV/SIGBUS behalten ihre eigene Behandlung, wenn das Programm nur SIG_DFL will
 	if (ds == SIGSEGV || ds == SIGBUS) { if (n.handler == 0) { tux_signals_init(); return 0; } }
+	// SIGTRAP und SIGILL gehören tux (Systemaufrufe als Haltepunkte): nur merken. Programme wie foot setzen beim Start
+	// alle Signale auf SIG_DFL zurück; das löschte sonst tux' Handler und der nächste Systemaufruf endete als "trace trap".
+	if (ds == SIGTRAP || ds == SIGILL) return 0;
 	if (sigaction(ds, &sa, NULL)) return -tux_errno(EINVAL);
 	return 0;
 }

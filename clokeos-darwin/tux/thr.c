@@ -39,6 +39,7 @@ void tux_threads_init(void)
 // Im Kind nach fork(): nur der aufrufende Thread lebt weiter
 void tux_threads_after_fork(void)
 {
+	tux_fork_child = 1;   // tux.c: Rückkehr aus dem Handler ohne sigreturn
 	pthread_mutex_init(&tl, NULL);
 	self->tid = getpid();
 	self->next = NULL;

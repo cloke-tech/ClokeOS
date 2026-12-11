@@ -113,8 +113,8 @@ const char *tux_errstr(int e)
 #define E(x) ({ long _r = (long)(x); _r == -1 ? ERR() : _r; })
 
 // ---------------------------------------------------------------------------------------------
-// Pfade: /TUX ist die Wurzel; /dev, /tmp, /Users und /Volumes sind die des Macs
-static const char *const through[] = {"/dev", "/tmp", "/Users", "/Volumes", "/private/tmp", NULL};
+// Pfade: /TUX ist die Wurzel; /dev, /tmp, /Users, /Volumes und /var/run/user (über /run/user, siehe tux_resolve) sind die des Macs
+static const char *const through[] = {"/dev", "/tmp", "/Users", "/Volumes", "/private/tmp", "/var/run/user", NULL};
 
 static int is_through(const char *g)
 {
@@ -125,6 +125,11 @@ static int is_through(const char *g)
 
 static void guest_to_host(const char *g, char *host)
 {
+	// Pseudo-Terminals: Linux /dev/pts/N, Darwin /dev/ttysNNN (dazu TIOCGPTN/TIOCSPTLCK in do_ioctl)
+	if (!strncmp(g, "/dev/pts/", 9) && g[9] >= '0' && g[9] <= '9') {
+		snprintf(host, PATH_MAX, "/dev/ttys%03d", atoi(g + 9));
+		return;
+	}
 	for (int i = 0; through[i]; i++) {
 		size_t n = strlen(through[i]);
 		if (!strncmp(g, through[i], n) && (g[n] == 0 || g[n] == '/')) {
@@ -146,7 +151,8 @@ void tux_host_to_guest(const char *h, char *g);
 static void host_to_guest(const char *h, char *g)
 {
 	size_t n = strlen(tux_root);
-	if (!strncmp(h, tux_root, n) && (h[n] == '/' || h[n] == 0)) strlcpy(g, h[n] ? h + n : "/", PATH_MAX);
+	if (!strncmp(h, "/dev/ttys", 9) && h[9] >= '0' && h[9] <= '9') snprintf(g, PATH_MAX, "/dev/pts/%d", atoi(h + 9));
+	else if (!strncmp(h, tux_root, n) && (h[n] == '/' || h[n] == 0)) strlcpy(g, h[n] ? h + n : "/", PATH_MAX);
 	else strlcpy(g, h, PATH_MAX);
 }
 
@@ -201,6 +207,12 @@ int tux_resolve(int dirfd, const char *path, int follow, char *host, char *guest
 			char pr[PATH_MAX];
 			tux_proc_prepare(p, pr);
 			strlcpy(cur, pr, sizeof cur);
+			proc_hit = 1;
+		}
+		if (!strcmp(cur, "/run/user")) {
+			// Laufzeitordner der Sitzung (XDG_RUNTIME_DIR mit dem Wayland-Socket) liegt auf dem Mac in /var/run/user;
+			// /var/run des Linux-Baums zeigt auf /run, darum kommen beide Wege hier an
+			strlcpy(cur, "/var/run/user", sizeof cur);
 			proc_hit = 1;
 		}
 		if (proc_hit || is_through(cur)) {
@@ -448,8 +460,35 @@ static long do_ioctl(int fd, unsigned long req, void *arg)
 		termios_l2d(arg, &t);
 		return E(tcsetattr(fd, req == 0x5402 ? TCSANOW : req == 0x5403 ? TCSADRAIN : TCSAFLUSH, &t));
 	}
-	case 0x5413: return E(ioctl(fd, TIOCGWINSZ, arg));
-	case 0x5414: return E(ioctl(fd, TIOCSWINSZ, arg));
+	case 0x5413: case 0x5414: {   // TIOCGWINSZ, TIOCSWINSZ
+		unsigned long dr = req == 0x5413 ? TIOCGWINSZ : TIOCSWINSZ;
+		if (ioctl(fd, dr, arg) == 0) return 0;
+		// Darwin: am ptmx-Master erst, wenn das Gegenstück einmal offen war (Linux sofort). Dann über das Gegenstück.
+		char nm[128];
+		if (errno != ENOTTY || ioctl(fd, TIOCPTYGNAME, nm) < 0) return -tux_errno(ENOTTY);
+		int s = open(nm, O_RDWR | O_NOCTTY | O_NONBLOCK);
+		if (s < 0) return ERR();
+		long r = E(ioctl(s, dr, arg));
+		close(s);
+		return r;
+	}
+	case 0x80045430: {   // TIOCGPTN: Nummer des Gegenstücks (musl: ptsname -> /dev/pts/N)
+		char nm[128];
+		if (ioctl(fd, TIOCPTYGNAME, nm) < 0) return ERR();
+		const char *d = nm + strlen(nm);
+		while (d > nm && d[-1] >= '0' && d[-1] <= '9') d--;
+		*(int *)arg = atoi(d);
+		return 0;
+	}
+	case 0x40045431:   // TIOCSPTLCK: 0 = entsperren (unlockpt); Darwin will vorher grantpt
+		if (*(int *)arg == 0) { ioctl(fd, TIOCPTYGRANT); return E(ioctl(fd, TIOCPTYUNLK)); }
+		return 0;
+	case 0x5441: {   // TIOCGPTPEER: Gegenstück direkt öffnen
+		char nm[128];
+		if (ioctl(fd, TIOCPTYGNAME, nm) < 0) return ERR();
+		ioctl(fd, TIOCPTYGRANT); ioctl(fd, TIOCPTYUNLK);
+		return E(open(nm, O_RDWR | O_NOCTTY | ((long)arg & 04000 ? O_NONBLOCK : 0)));
+	}
 	case 0x540F: { pid_t p = tcgetpgrp(fd); if (p < 0) return ERR(); *(int *)arg = p; return 0; }
 	case 0x5410: return E(tcsetpgrp(fd, *(int *)arg));
 	case 0x540E: return E(ioctl(fd, TIOCSCTTY, 0));
@@ -555,6 +594,16 @@ static long do_getdents64(int fd, void *buf, size_t cnt)
 		used += rl;
 	}
 	return (long)used;
+}
+
+// open: /dev/ptmx gleich entsperren. Darwin lehnt ioctls wie TIOCSWINSZ am Master vor grantpt/unlockpt ab (ENOTTY),
+// Linux nicht (foot setzt die Fenstergröße vor unlockpt).
+static long open_host(const char *host, int flags, mode_t mode)
+{
+	int fd = open(host, flags, mode);
+	if (fd < 0) return ERR();
+	if (!strcmp(host, "/dev/ptmx")) { ioctl(fd, TIOCPTYGRANT); ioctl(fd, TIOCPTYUNLK); }
+	return fd;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -708,7 +757,7 @@ static long syscall_inner(tux_regs *r)
 		return n;
 	}
 #ifdef TUX_X86_64
-	case N_open: { PATH_(AT_FDCWD_L, a0, !(a1 & L_O_NOFOLLOW)); return E(open(host, open_flags(a1), (mode_t)a2)); }
+	case N_open: { PATH_(AT_FDCWD_L, a0, !(a1 & L_O_NOFOLLOW)); return open_host(host, open_flags(a1), (mode_t)a2); }
 	case N_creat: { PATH_(AT_FDCWD_L, a0, 1); return E(open(host, O_WRONLY | O_CREAT | O_TRUNC, (mode_t)a1)); }
 	case N_access: { PATH_(AT_FDCWD_L, a0, 1); return E(access(host, (int)a1)); }
 	case N_stat: { PATH_(AT_FDCWD_L, a0, 1); struct stat s; if (stat(host, &s)) return ERR(); conv_stat(&s, (void *)a1); return 0; }
@@ -760,7 +809,7 @@ static long syscall_inner(tux_regs *r)
 	case N_utimes: return -tux_errno(ENOSYS);
 	case N_arch_prctl: return tux_arch_prctl(r, a0, a1);
 #endif
-	case N_openat: { PATH_(a0, a1, !(a2 & L_O_NOFOLLOW)); return E(open(host, open_flags(a2), (mode_t)a3)); }
+	case N_openat: { PATH_(a0, a1, !(a2 & L_O_NOFOLLOW)); return open_host(host, open_flags(a2), (mode_t)a3); }
 	case N_faccessat: case N_faccessat2: { PATH_(a0, a1, !(a3 & 0x100)); return E(access(host, (int)a2)); }
 	case N_mkdirat: { PATH_(a0, a1, 0); return E(mkdir(host, (mode_t)a2)); }
 	case N_mknodat: {

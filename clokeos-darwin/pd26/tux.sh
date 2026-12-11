@@ -1,0 +1,32 @@
+#!/bin/bash
+# tux (Linux-Programme) für PureDarwin 26.5: baut tux gegen die libSystem des Images und legt das Alpine-Wurzelverzeichnis
+# an, das als /TUX ins Image kommt (docs/pd26.md, Abschnitt "Linux programs").
+#
+#   pd26/tux.sh <pd-image> <stage>     danach in <stage>/inject.args die Paare für pd26/inject.sh (eins pro Zeile)
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+top="$(dirname "$here")"
+img="$1" st="$2"
+export CLOKEOS_ARCH="${CLOKEOS_ARCH:-x86_64}" CLOKEOS_FLAVOR=desktop
+source "$top/config.sh" >/dev/null
+[ -f "$ALPINE_TGZ" ] || { echo "Fehlt: $ALPINE_TGZ (fetch.sh)" >&2; exit 1; }
+bin=$(TUX_PD_IMG="$img" "$top/tux/build.sh" "$CLOKE_ARCH" | tail -1)
+rm -rf "$st"; mkdir -p "$st/bin" "$st/root"
+cp "$bin" "$top/tux/tux-run" "$top/tux/tux-open" "$st/bin/"
+chmod 755 "$st/bin/"*
+# Alpine-Wurzel; die Rechte von /tmp und /root setzt tar auf dem Mac nicht immer
+tar -xzf "$ALPINE_TGZ" -C "$st/root"
+chmod 1777 "$st/root/tmp"; chmod 700 "$st/root/root"
+# Namensauflösung im Linux-Baum: tux liest /etc/resolv.conf des Gastes nicht um, darum ein fester Eintrag (QEMU-DNS und öffentliche)
+printf 'nameserver 10.0.2.3\nnameserver 1.1.1.1\n' > "$st/root/etc/resolv.conf"
+# Paketquellen: main und community (community hat foot, htop, firefox ...)
+v="v${ALPINE_VERSION%.*}"
+printf 'https://dl-cdn.alpinelinux.org/alpine/%s/main\nhttps://dl-cdn.alpinelinux.org/alpine/%s/community\n' "$v" "$v" > "$st/root/etc/apk/repositories"
+cat > "$st/inject.args" <<A
+$st/bin/tux=/usr/bin/tux
+$st/bin/tux-run=/usr/bin/tux-run
+$st/bin/tux-open=/usr/bin/tux-open
+$top/tux/tux.desktop=/share/applications/tux.desktop
+@$st/root=/TUX
+A
+echo "tux: $(du -sh "$st/root" | cut -f1) Linux-Wurzel, $(wc -l < "$st/inject.args") Einträge"

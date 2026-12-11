@@ -484,14 +484,26 @@ def probe_caps():
     else:
         res["linux"] = _probe(lc + ["/bin/true"])
         root = tux_root() or ""
+        if res["linux"][0]:
+            res["linux"] = (True, f"{' '.join(lc)} runs Linux programs")
         if not res["linux"][0]:
             for k in ("linux-glibc", "linux-i386", "linux-userns"):
                 res[k] = (False, "Linux layer does not run: " + res["linux"][1])
         else:
+            # glibc: ein echtes glibc-Programm (versionierte Symbole, __libc_start_main) aus dem Image starten;
+            # "ld-linux --version" taugt nicht, gcompats Lader ist nur ein Stummel ohne Optionen
             ld64 = next((x for x in ("/lib64/ld-linux-x86-64.so.2", "/lib/ld-linux-x86-64.so.2", "/lib/ld-linux-aarch64.so.1") if os.path.exists(root + x)), None)
-            res["linux-glibc"] = _probe(lc + [ld64, "--version"]) if ld64 else (False, "no glibc loader in the Linux root (Alpine is musl; add glibc or gcompat)")
+            gp = "/usr/lib/clokeos/glibc-probe"
+            if not ld64:
+                res["linux-glibc"] = (False, "no glibc loader in the Linux root (Alpine is musl: apk add gcompat)")
+            elif os.path.exists(root + gp):
+                res["linux-glibc"] = _probe(lc + [gp])
+            else:
+                res["linux-glibc"] = _probe(lc + [ld64, "--version"])
             ld32 = "/lib/ld-linux.so.2"
-            res["linux-i386"] = _probe(lc + [ld32, "--version"]) if os.path.exists(root + ld32) else (False, "no 32-bit glibc loader (/lib/ld-linux.so.2) in the Linux root")
+            res["linux-i386"] = _probe(lc + [ld32, "--version"]) if os.path.exists(root + ld32) else \
+                (False, "tux runs 64-bit Linux programs only (32-bit x86 code needs compat-mode segments, not done), "
+                        "and the Linux root has no 32-bit loader (/lib/ld-linux.so.2)")
             res["linux-userns"] = _probe(lc + ["bwrap", "--ro-bind", "/", "/", "/bin/true"]) if os.path.exists(root + "/usr/bin/bwrap") \
                 else (False, "no bubblewrap in the Linux root (apk add bubblewrap), user namespaces untested")
     rc = layer_command("raven")

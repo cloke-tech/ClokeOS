@@ -64,6 +64,7 @@ tux_thr *tux_thread_new(void);
 void tux_thread_attach(tux_thr *t);
 void tux_threads_init(void);
 void tux_threads_after_fork(void);
+extern int tux_fork_child;   // gesetzt im Kind nach fork(), bis der Handler zurückkehrt
 void tux_thread_exit(int code) __attribute__((noreturn));
 long tux_tgkill(long pid, long tid, long sig);
 long tux_futex(uint32_t *uaddr, int op, uint32_t val, const struct timespec *to, uint32_t *uaddr2, uint32_t val3);

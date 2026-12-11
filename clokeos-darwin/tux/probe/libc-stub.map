@@ -1,0 +1,2 @@
+GLIBC_2.2.5 { global: printf; gnu_get_libc_version; local: *; };
+GLIBC_2.34 { global: __libc_start_main; } GLIBC_2.2.5;
