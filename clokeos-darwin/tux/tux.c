@@ -572,6 +572,7 @@ int tux_exec(const char *guest_path, char **argv, char **envp, int depth)
 	}
 	strlcpy(tux_exe, canon, sizeof tux_exe);
 	tux_proc_setargs(argv, envp);
+	tux_seq_scan();   // geerbte SEQPACKET-Sockets wiedererkennen (sock.c)
 	uint64_t sp = build_stack(&prog, ip, canon, argv, envp);
 	if (tux_trace) fprintf(stderr, "tux: starte %s entry=%llx sp=%llx base=%llx\n", canon, (unsigned long long)entry,
 	    (unsigned long long)sp, (unsigned long long)prog.base);
@@ -619,6 +620,16 @@ int main(int argc, char **argv)
 		else usage();
 	}
 	if (i >= argc) usage();
+	if (tux_trace > 1 && getenv("TUX_TRACE_ARG")) {
+		// volle Ablaufverfolgung nur für Prozesse, in deren Argumenten der Text vorkommt (sonst Stufe 1)
+		// mehrere Texte mit | getrennt
+		int hit = 0;
+		char pat[512];
+		strlcpy(pat, getenv("TUX_TRACE_ARG"), sizeof pat);
+		for (char *sv = NULL, *t = strtok_r(pat, "|", &sv); t && !hit; t = strtok_r(NULL, "|", &sv))
+			for (int k = i; k < argc && !hit; k++) hit = strstr(argv[k], t) != NULL;
+		if (!hit) tux_trace = 1;
+	}
 	size_t rl = strlen(tux_root);
 	while (rl > 1 && tux_root[rl - 1] == '/') tux_root[--rl] = 0;
 	// Pfad dieses Programms für execve des Gastes
@@ -658,8 +669,8 @@ int main(int argc, char **argv)
 	char *genv[4096];
 	int ne = 0, have_path = 0;
 	for (char **e = environ; *e && ne < 4090; e++) {
-		// TUX_TRACE und TUX_LOG bleiben: Kinder des Programms (über execve) sollen ebenso protokollieren
-		if (!strncmp(*e, "TUX_", 4) && strncmp(*e, "TUX_TRACE=", 10) && strncmp(*e, "TUX_LOG=", 8)) continue;
+		// TUX_TRACE, TUX_TRACE_ARG und TUX_LOG bleiben: Kinder des Programms (über execve) sollen ebenso protokollieren
+		if (!strncmp(*e, "TUX_", 4) && strncmp(*e, "TUX_TRACE", 9) && strncmp(*e, "TUX_LOG=", 8)) continue;
 		if (!strncmp(*e, "PATH=", 5)) have_path = 1;
 		genv[ne++] = *e;
 	}

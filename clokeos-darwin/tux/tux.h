@@ -104,6 +104,8 @@ int tux_fdx_kind(int fd);
 void tux_fdx_mark_seqpkt(int fd);
 int tux_seq_read(int fd, void *buf, size_t n, long *ret);
 int tux_seq_write(int fd, const void *buf, size_t n, long *ret);
+void tux_seq_scan(void);
+void tux_seq_adopt(int fd);
 void tux_host_to_guest(const char *h, char *g);
 
 long tux_inotify_init(long flags);

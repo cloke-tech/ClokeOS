@@ -477,8 +477,10 @@ int tux_fdx_kind(int fd)
 	obj *o = get(fd, 0);
 	return o ? o->kind : 0;
 }
+void tux_seq_tag(int fd);
 void tux_fdx_mark_seqpkt(int fd)
 {
+	tux_seq_tag(fd);   // Kennzeichen am Kernel-Socket (sock.c), gilt dann auch in anderen Prozessen
 	obj *o = calloc(1, sizeof *o);
 	o->kind = K_SEQPKT;
 	attach(fd, o);

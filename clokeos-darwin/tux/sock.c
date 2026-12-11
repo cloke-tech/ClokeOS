@@ -221,10 +221,41 @@ int tux_fdx_kind(int fd);
 void tux_fdx_mark_seqpkt(int fd);
 #define K_SEQPKT 5
 
+// Die Art „SEQPACKET“ steht sonst nur im Speicher des Prozesses, der den Socket anlegte. Sie muss aber auch gelten,
+// wenn der Socket per SCM_RIGHTS in einen anderen Prozess wandert oder über exec vererbt wird (Firefox' Fork-Server
+// bekommt so seinen Exec-Socket). Darum trägt der Kernel-Socket selbst ein Kennzeichen: SO_LINGER mit l_onoff = 0
+// und einem Kennwert in l_linger. Ohne l_onoff wirkt der Wert nicht (close wartet nicht), ist aber in jedem
+// Prozess abfragbar, der den Socket hält.
+#define SEQ_MARK 0x5E9A
+void tux_seq_tag(int fd)
+{
+	struct linger l = {0, SEQ_MARK};
+	setsockopt(fd, SOL_SOCKET, SO_LINGER, &l, sizeof l);
+}
+static int seq_tagged(int fd)
+{
+	struct linger l;
+	socklen_t n = sizeof l;
+	return !getsockopt(fd, SOL_SOCKET, SO_LINGER, &l, &n) && !l.l_onoff && l.l_linger == SEQ_MARK;
+}
+// Deskriptor kam von außen (SCM_RIGHTS, exec): Art aus dem Kennzeichen übernehmen
+void tux_seq_adopt(int fd)
+{
+	if (tux_fdx_kind(fd) == 0 && seq_tagged(fd)) tux_fdx_mark_seqpkt(fd);
+}
+// Beim Start: alle geerbten Deskriptoren prüfen
+void tux_seq_scan(void)
+{
+	struct stat st;
+	for (int fd = 0; fd < 1024; fd++)
+		if (!fstat(fd, &st) && S_ISSOCK(st.st_mode)) tux_seq_adopt(fd);
+}
+
 long tux_setsockopt(int fd, long level, long name, const void *val, socklen_t len)
 {
 	if (level == 1 && (name == 16 || name == 12 || name == 38 || name == 35)) return 0;   // PASSCRED & Co. gibt es nicht
 	if (level == 6 && (name == 3 || name == 12 || name == 13 || name == 18)) return 0;     // CORK, QUICKACK, ...
+	if (level == 1 && name == 13 && tux_fdx_kind(fd) == K_SEQPKT) return 0;   // SO_LINGER: trägt das Kennzeichen
 	int dl, dn;
 	if (opt_l2d((int)level, (int)name, &dl, &dn) < 0) return -tux_errno(ENOPROTOOPT);
 	if (level == 1 && (name == 20 || name == 21)) {   // timeval: bei Linux 2 x 64 Bit
@@ -248,6 +279,12 @@ long tux_getsockopt(int fd, long level, long name, void *val, socklen_t *len)
 		socklen_t n = *len < 12 ? *len : 12;
 		memcpy(val, c, n);
 		*len = 12;
+		return 0;
+	}
+	if (level == 1 && name == 13 && tux_fdx_kind(fd) == K_SEQPKT) {   // SO_LINGER: Kennzeichen verbergen
+		socklen_t n = *len < 8 ? *len : 8;
+		memset(val, 0, n);
+		*len = 8;
 		return 0;
 	}
 	int dl, dn;
@@ -459,7 +496,11 @@ static uint64_t ctl_d2l(const void *dc, socklen_t dl, void *lc, uint64_t lcap, i
 		h->level = 1;
 		h->type = 1;
 		memcpy((uint8_t *)lc + o + sizeof *h, CMSG_DATA(c), n);
-		if (cloexec) for (size_t i = 0; i < n / 4; i++) fcntl(((int *)CMSG_DATA(c))[i], F_SETFD, FD_CLOEXEC);
+		for (size_t i = 0; i < n / 4; i++) {
+			int nfd = ((int *)CMSG_DATA(c))[i];
+			if (cloexec) fcntl(nfd, F_SETFD, FD_CLOEXEC);
+			tux_seq_adopt(nfd);
+		}
 		o += (need + 7) & ~7UL;
 	}
 	return o;
@@ -616,6 +657,15 @@ static void nl_answer(int fd, const uint8_t *req, size_t rn)
 }
 
 // --- Sockets ---------------------------------------------------------------------------------
+// Unix-Sockets: Darwin gibt 8 KiB Puffer (Linux rund 200 KiB). Programme, die eine Nachricht samt fds in einem
+// Stück erwarten (Firefox' Fork-Server), bekämen sie sonst zerstückelt.
+static void unix_bufs(int fd)
+{
+	int sz = 256 << 10;
+	setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sz, sizeof sz);
+	setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &sz, sizeof sz);
+}
+
 long tux_socket(long domain, long type, long proto)
 {
 	if (domain == 17) return -tux_errno(EPERM);   // AF_PACKET: Linux verlangt dafür Rechte, hier gibt es keine
@@ -647,6 +697,7 @@ long tux_socket(long domain, long type, long proto)
 	if (type & L_O_NONBLOCK) fcntl(fd, F_SETFL, O_NONBLOCK);
 	if (type & L_SOCK_CLOEXEC) fcntl(fd, F_SETFD, FD_CLOEXEC);
 	if (seq) tux_fdx_mark_seqpkt(fd);
+	if (d == AF_UNIX) unix_bufs(fd);
 	return fd;
 }
 
@@ -663,6 +714,7 @@ long tux_socketpair(long domain, long type, long proto, int *sv)
 		if (type & L_O_NONBLOCK) fcntl(fds[i], F_SETFL, O_NONBLOCK);
 		if (type & L_SOCK_CLOEXEC) fcntl(fds[i], F_SETFD, FD_CLOEXEC);
 		if (seq) tux_fdx_mark_seqpkt(fds[i]);
+		unix_bufs(fds[i]);
 	}
 	sv[0] = fds[0];
 	sv[1] = fds[1];
