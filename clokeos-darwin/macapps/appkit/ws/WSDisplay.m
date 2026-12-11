@@ -137,14 +137,23 @@ static void wsWakeCallback(CFSocketRef s, CFSocketCallBackType type, CFDataRef a
     CGRect b = ClokePDDisplayBounds();
     if (b.size.width <= 0 || b.size.height <= 0) b = CGRectMake(0, 0, 1024, 768);
     NSRect visible = b;
+    BOOL known = NO;
     struct wsRPCSimple q = {{kWSGetUsableArea, sizeof(struct wsRPCSimple) - sizeof(struct wsRPCBase)}, 0, 0, 0, 0}, r = {0};
     int len = sizeof(r);
     if (_windowServerRPC(&q, sizeof(q), &r, &len) == KERN_SUCCESS && r.val3 > 0 && r.val4 > 0)
-        visible = NSMakeRect(r.val1, r.val2, r.val3, r.val4);
+        visible = NSMakeRect(r.val1, r.val2, r.val3, r.val4), known = YES;
+    // PD 26.5s Compositor schickt usable_area nicht (getestet 2026-12-11): dann Menüleiste (26 px) und Dock (75 px) von PD abziehen,
+    // sonst legt AppKit Dialoge unter das Dock
+    if (!known) visible = NSMakeRect(b.origin.x, b.origin.y + 75, b.size.width, b.size.height - 75 - 26);
     NSScreen *s = [[[NSScreen alloc] initWithFrame: b visibleFrame: visible] autorelease];
     if ([s respondsToSelector: @selector(setCgDirectDisplayID:)]) [s setCgDirectDisplayID: 1];
-    _screens = [[NSArray arrayWithObject: s] retain];
-    return _screens;
+    NSArray *a = [NSArray arrayWithObject: s];
+    if (getenv("CLOKE_WS_TRACE"))
+        fprintf(stderr, "[clokeos-ws] Bildschirm %.0fx%.0f, frei %.0f,%.0f %.0fx%.0f%s\n", b.size.width, b.size.height, visible.origin.x,
+                visible.origin.y, visible.size.width, visible.size.height, known ? "" : " (geschätzt, Compositor meldet nichts)");
+    // Den freien Bereich meldet der Compositor erst nach dem Verbinden; bis dahin jedes Mal neu fragen statt den ganzen Bildschirm zu merken
+    if (known) _screens = [a retain];
+    return a;
 }
 
 - (NSArray *) modesForScreen: (int) screenIndex { return [NSArray array]; }

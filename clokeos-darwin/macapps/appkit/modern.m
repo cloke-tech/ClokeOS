@@ -193,6 +193,10 @@ static id c_named_bundle(Class cls, SEL s, NSString *name, NSBundle *bundle) {
 }
 static id c_named_main(Class cls, SEL s, NSString *name) { return c_named_bundle(cls, s, name, nil); }
 
+/* animator (NSAnimatablePropertyContainer): ohne Core Animation wirken Änderungen sofort, der Stellvertreter ist das Objekt selbst
+ * (StuffIt Expander ruft [window animator] in applicationDidFinishLaunching:) */
+static id obj_animator(id self, SEL s) { return self; }
+
 static id font_copyname(NSFont *self, SEL s) { return [[self fontName] copy]; }
 static NSRect font_bounds(NSFont *self, SEL s) { return [self boundingRectForFont]; }
 
@@ -606,6 +610,8 @@ __attribute__((constructor)) static void clk_modern_appkit(void) {
     class_addMethod([NSColor class], sel_registerName("type"), (IMP)c_type, "q@:");
     class_addMethod(cm, sel_registerName("colorNamed:bundle:"), (IMP)c_named_bundle, "@@:@@");
     class_addMethod(cm, sel_registerName("colorNamed:"), (IMP)c_named_main, "@@:@");
+    class_addMethod([NSWindow class], sel_registerName("animator"), (IMP)obj_animator, "@@:");
+    class_addMethod([NSView class], sel_registerName("animator"), (IMP)obj_animator, "@@:");
     class_addMethod(cm, sel_registerName("colorWithCGColor:"), (IMP)c_with_cgcolor, "@@:^v");
     class_addMethod([NSImage class], sel_registerName("_clkTintedWithColor:"), (IMP)img_tinted, "@@:@");
     class_addMethod([NSImage class], sel_registerName("CGImageForProposedRect:context:hints:"), (IMP)img_cgimage, "^v@:^{CGRect={CGPoint=dd}{CGSize=dd}}@@");

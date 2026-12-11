@@ -56,13 +56,14 @@ pd="$out/pdlibs"
 JOBS="$(sysctl -n hw.ncpu)"
 
 # --- Bibliotheken und Header aus dem Image -----------------------------------------------------
-read -r root_start _ < <(gpt_part "$PD_IMG" "$GUID_LINUX_FS")
-fs="$PD_IMG?offset=$((root_start * 512))"
+# Das Image wird nur gelesen, wenn noch eine Bibliothek fehlt (der Ordner pdlibs bleibt zwischen Bauten stehen)
+fs=""
+pd_fs() { [ -n "$fs" ] && return; read -r root_start _ < <(gpt_part "$PD_IMG" "$GUID_LINUX_FS"); fs="$PD_IMG?offset=$((root_start * 512))"; }
 mkdir -p "$pd/usr/lib/system" "$pd/lib" "$obj"
 for p in /usr/lib/libSystem.B.dylib /usr/lib/system/libdyld.dylib /usr/lib/libobjc.A.dylib /usr/lib/libicucore.A.dylib \
          /usr/lib/libicuuc.76.1.dylib /usr/lib/libicui18n.76.1.dylib /usr/lib/libicudata.76.1.dylib \
          /usr/lib/libz.1.dylib /lib/libxml2.a; do
-  [ -s "$pd$p" ] || "$DEBUGFS" -R "dump $p $pd$p" "$fs" >/dev/null 2>&1 || true
+  [ -s "$pd$p" ] || { pd_fs; "$DEBUGFS" -R "dump $p $pd$p" "$fs" >/dev/null 2>&1 || true; }
   [ -s "$pd$p" ] || { echo "Nicht aus dem Image geholt: $p" >&2; exit 1; }
 done
 [ -d "$sysroot/include/unicode" ] || { echo "Fehlt: $sysroot (zuerst cloakserver/build.sh)" >&2; exit 1; }

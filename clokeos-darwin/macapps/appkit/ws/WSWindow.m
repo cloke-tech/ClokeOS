@@ -203,6 +203,10 @@ static void wsFill(struct wsRPCWindow *d, int code, int windowID, O2Rect f, NSUI
 - (void) captureEvents {}
 - (void) makeMain {}
 - (void) addEntriesToDeviceDictionary: (NSDictionary *) entries {}
+/* in CGWindow abstrakt; eine Ausnahme daraus verschluckt NSApp, und das Fenster käme nie (StuffIt, Logic Pro) */
+- (void) flashWindow {}
+- (void) sendEvent: (CGEvent *) event {}
+- (CGSubWindow *) createSubWindowWithFrame: (CGRect) frame { return nil; }
 
 - (void) showWindowWithoutActivation {
     if (_visible && !_miniaturized) return;
@@ -373,6 +377,13 @@ static void wsSetRGB(CGContextRef c, int rgb, CGFloat a) {
     if (_styleMask & NSTitledWindowMask) {
         [self drawTitlebar];
         O2ContextFlush(_context);
+    }
+    if (getenv("CLOKE_WS_TRACE") && _pixels) {
+        const uint32_t *px = _pixels;
+        size_t n = (size_t)_pixelsW * _pixelsH, set = 0, opaque = 0;
+        for (size_t i = 0; i < n; i++) { if (px[i]) set++; if ((px[i] >> 24) == 0xff) opaque++; }
+        fprintf(stderr, "[clokeos-ws] Fenster %d %dx%d style 0x%lx opaque=%d: %zu/%zu Pixel gesetzt, %zu deckend, Mitte 0x%08x\n", _windowID,
+                _pixelsW, _pixelsH, (unsigned long)_styleMask, [_delegate isOpaque], set, n, opaque, px[n / 2 + _pixelsW / 2]);
     }
     struct wsRPCWindow d;
     wsFill(&d, kWSWindowFlush, _windowID, _frame, _styleMask, NORMAL, nil, _level);

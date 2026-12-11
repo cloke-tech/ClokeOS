@@ -12,7 +12,10 @@
  *    CFNetwork; Laden über http(s) meldet deshalb einen Fehler, file:-URLs gehen an NSData vorbei.
  * 4. NSNumberFormatter: minimum, maximum, attributedStringForZero/Nil/NotANumber (gespeicherte Werte; nur eingetragen, wo Darling sie
  *    nicht hat). Logic Pros Transportanzeige (TransportTempoFormatter, TransportDisplayClockFormatter) fragt sie ab; ohne sie bekam sie
- *    nil und zeigte statt Position und Tempo nur Striche. Anders als bei Apple prüft getObjectValue: die Grenzen nicht. */
+ *    nil und zeigte statt Position und Tempo nur Striche. Anders als bei Apple prüft getObjectValue: die Grenzen nicht.
+ * 5. Sandbox-Reste, die Darling nicht hat: -[NSURL startAccessingSecurityScopedResource] (YES, ohne Sandbox ist jede Datei
+ *    erreichbar) und stopAccessing…; NSProcessInfo disable/enableSuddenTermination und …AutomaticTermination (leer, ClokeOS
+ *    beendet Programme nicht von sich aus). StuffIt Expander aus dem App Store ruft beides vor dem Entpacken auf und brach ab. */
 #import <Foundation/Foundation.h>
 #import <Foundation/NSURLConnection.h>
 #import <Foundation/NSURLRequest.h>
@@ -214,4 +217,23 @@ __attribute__((constructor)) static void clk_numberformatter_init(void) {
         class_addMethod(C, sel_registerName(names[i]), (IMP) nf_get, "@@:");
         class_addMethod(C, sel_registerName(setters[i]), (IMP) nf_set, "v@:@");
     }
+}
+
+/* 5. Sandbox-Reste (siehe oben) */
+static BOOL url_start_access(id self, SEL s) { return YES; }
+static void clk_noop(id self, SEL s) {}
+static void clk_noop_obj(id self, SEL s, id reason) {}
+static BOOL clk_no(id self, SEL s) { return NO; }
+static void clk_set_bool(id self, SEL s, BOOL v) {}
+
+__attribute__((constructor)) static void clk_sandbox_init(void) {
+    Class u = objc_getClass("NSURL"), pi = objc_getClass("NSProcessInfo");
+    class_addMethod(u, sel_registerName("startAccessingSecurityScopedResource"), (IMP) url_start_access, "c@:");
+    class_addMethod(u, sel_registerName("stopAccessingSecurityScopedResource"), (IMP) clk_noop, "v@:");
+    class_addMethod(pi, sel_registerName("disableSuddenTermination"), (IMP) clk_noop, "v@:");
+    class_addMethod(pi, sel_registerName("enableSuddenTermination"), (IMP) clk_noop, "v@:");
+    class_addMethod(pi, sel_registerName("disableAutomaticTermination:"), (IMP) clk_noop_obj, "v@:@");
+    class_addMethod(pi, sel_registerName("enableAutomaticTermination:"), (IMP) clk_noop_obj, "v@:@");
+    class_addMethod(pi, sel_registerName("automaticTerminationSupportEnabled"), (IMP) clk_no, "c@:");
+    class_addMethod(pi, sel_registerName("setAutomaticTerminationSupportEnabled:"), (IMP) clk_set_bool, "v@:c");
 }
