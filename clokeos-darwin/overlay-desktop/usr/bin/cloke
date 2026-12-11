@@ -119,6 +119,7 @@ CATALOG = {
     "audacity": {"brew": "cask:audacity", "dnf": "audacity", "flatpak": "org.audacityteam.Audacity", "winget": "Audacity.Audacity", "choco": "audacity"},
     "krita": {"brew": "cask:krita", "dnf": "krita", "flatpak": "org.kde.krita", "winget": "KDE.Krita", "choco": "krita"},
     "ripgrep": {"brew": "ripgrep", "dnf": "ripgrep", "apt": "ripgrep", "pacman": "ripgrep", "winget": "BurntSushi.ripgrep.MSVC", "choco": "ripgrep"},
+    "notepad++": {"winget": "Notepad++.Notepad++", "choco": "notepadplusplus"},
 }
 # Die beste Quelle für bekannte Programme, wo die allgemeine Regel in recommended() danebenliegt.
 # Steam und die anderen Spiele-Launcher: der Windows-Client über Raven. Der Mac-Client braucht Cocoa und Metal,
@@ -127,7 +128,8 @@ CATALOG = {
 BEST = {"steam": "winget", "epicgames": "winget", "goggalaxy": "winget", "battlenet": "winget"}
 ALIASES = {"epic": "epicgames", "epicgameslauncher": "epicgames", "gog": "goggalaxy", "battle.net": "battlenet",
            "googlechrome": "chrome", "google-chrome": "chrome", "node": "nodejs", "code": "vscode", "visual-studio-code": "vscode", "libre-office": "libreoffice",
-           "p7zip": "7zip", "sevenzip": "7zip", "nvim": "neovim", "rg": "ripgrep", "obs-studio": "obs"}
+           "p7zip": "7zip", "sevenzip": "7zip", "nvim": "neovim", "rg": "ripgrep", "obs-studio": "obs",
+           "notepadplusplus": "notepad++", "npp": "notepad++"}
 
 
 class Pkg:
