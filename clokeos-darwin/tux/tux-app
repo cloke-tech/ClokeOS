@@ -1,0 +1,225 @@
+#!/usr/bin/env python3
+# tux-app: Linux-Programme aus /TUX bekommen eine Mac-App in /Applications, damit sie in Launchpad stehen und im Dock
+# eine Kachel mit Symbol und Punkt haben (docs/pd26.md, Abschnitt "Linux programs").
+#
+#   tux-app sync              für jede sichtbare .desktop-Datei in /TUX/usr/share/applications eine App anlegen,
+#                             Apps entfernen, deren .desktop-Datei es nicht mehr gibt
+#   tux-app add <name|datei>  eine App für diese .desktop-Datei (Name ohne .desktop oder voller Pfad im Linux-Baum)
+#   tux-app list              angelegte Apps
+#
+# Die App enthält eine Kopie von tux unter Contents/MacOS: tux erkennt daran, dass es aus
+# einer App gestartet wurde, und liest die Linux-Befehlszeile aus Contents/Resources/tux-command.
+import json
+import os
+import plistlib
+import re
+import shlex
+import shutil
+import sys
+
+ROOT = os.environ.get("TUX_ROOT", "/TUX")
+DEST = os.environ.get("TUX_APP_DIR", "/Applications")
+TUX = os.environ.get("TUX_BIN", "/usr/bin/tux")
+DESKTOP_DIRS = ["/usr/share/applications", "/usr/local/share/applications"]
+MARK = "ClokeLinuxDesktop"   # Schlüssel in Info.plist: welche .desktop-Datei die App beschreibt
+
+
+def parse_desktop(path):
+    entry, section = {}, None
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            line = line.strip()
+            if line.startswith("["):
+                section = line
+                continue
+            if section != "[Desktop Entry]" or "=" not in line or line.startswith("#"):
+                continue
+            k, v = line.split("=", 1)
+            entry.setdefault(k.strip(), v.strip())
+    return entry
+
+
+def wanted(e):
+    return (e.get("Type") == "Application" and e.get("Exec") and e.get("NoDisplay", "false") != "true"
+            and e.get("Hidden", "false") != "true" and e.get("Terminal", "false") != "true")
+
+
+def command(e):
+    # Feldcodes (%f %U ...) fallen weg, Dateien hängt tux beim Start an
+    args = [a for a in shlex.split(e["Exec"]) if not re.fullmatch(r"%[a-zA-Z]", a)]
+    if args and args[0] == "env":   # env VAR=wert programm
+        args = args[1:]
+        while args and "=" in args[0]:
+            args = args[1:]
+    if args and not args[0].startswith("/"):
+        for d in ("/usr/bin", "/bin", "/usr/local/bin", "/usr/sbin"):
+            if os.path.exists(ROOT + d + "/" + args[0]):
+                args[0] = d + "/" + args[0]
+                break
+    return args
+
+
+def find_icon(name):
+    if not name:
+        return None
+    if name.startswith("/"):
+        p = ROOT + name
+        return p if os.path.exists(p) and p.endswith(".png") else None
+    best, size = None, 0
+    base = ROOT + "/usr/share/icons/hicolor"
+    if os.path.isdir(base):
+        for d in os.listdir(base):
+            m = re.match(r"(\d+)x\d+$", d)
+            p = os.path.join(base, d, "apps", name + ".png")
+            if m and os.path.exists(p) and int(m.group(1)) > size and int(m.group(1)) <= 512:
+                best, size = p, int(m.group(1))
+    if not best and os.path.exists(ROOT + "/usr/share/pixmaps/" + name + ".png"):
+        best = ROOT + "/usr/share/pixmaps/" + name + ".png"
+    return best
+
+
+def app_path(e):
+    name = re.sub(r'[/:]', "-", e.get("Name", "Linux Program"))
+    return os.path.join(DEST, name + ".app")
+
+
+def ours(app):
+    try:
+        with open(os.path.join(app, "Contents/Info.plist"), "rb") as f:
+            return plistlib.load(f).get(MARK)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def make(desktop):
+    e = parse_desktop(ROOT + desktop)
+    if not wanted(e):
+        return None
+    args = command(e)
+    if not args:
+        return None
+    app = app_path(e)
+    if os.path.exists(app) and ours(app) != desktop:
+        print(f"tux-app: {app} gibt es schon (keine Linux-App), übersprungen", file=sys.stderr)
+        return None
+    exe = re.sub(r"[^A-Za-z0-9._-]", "", os.path.basename(args[0])) or "linux"
+    macos, res = os.path.join(app, "Contents/MacOS"), os.path.join(app, "Contents/Resources")
+    if os.path.exists(app):
+        shutil.rmtree(app)
+    os.makedirs(macos)
+    os.makedirs(res)
+    # eine echte Kopie, kein fester Link: bei mehreren Namen meldet der Kernel als Prozesspfad womöglich /usr/bin/tux,
+    # und der Dock erkennt die App nicht
+    shutil.copy2(TUX, os.path.join(macos, exe))
+    with open(os.path.join(res, "tux-command"), "w") as f:
+        f.write("\n".join(args) + "\n")
+    info = {"CFBundleName": e.get("Name"), "CFBundleDisplayName": e.get("Name"), "CFBundleExecutable": exe,
+            "CFBundleIdentifier": "org.clokeos.linux." + re.sub(r"[^A-Za-z0-9.-]", "-", os.path.basename(desktop)[:-8]),
+            "CFBundlePackageType": "APPL", "CFBundleInfoDictionaryVersion": "6.0", MARK: desktop}
+    if e.get("Comment"):
+        info["CFBundleGetInfoString"] = e["Comment"]
+    icon = find_icon(e.get("Icon"))
+    if icon:
+        shutil.copy2(icon, os.path.join(res, "AppIcon.png"))
+        info["CFBundleIconFile"] = "AppIcon.png"
+    with open(os.path.join(app, "Contents/Info.plist"), "wb") as f:
+        plistlib.dump(info, f)
+    return app
+
+
+# Anpassungen einzelner Programme an ClokeOS, bei jedem Abgleich (nach apk add/upgrade) neu geschrieben.
+# Firefox zeichnet seine Fensterknöpfe selbst, mit Symbolen aus dem GTK-Symbolthema (die GTK hier nicht lädt). Über
+# autoconfig bekommt jedes Profil ein Stylesheet, das sie als ClokeOS-Ampel zeichnet; links stehen sie durch
+# gtk-decoration-layout in /etc/gtk-3.0/settings.ini.
+FIREFOX_CSS = """@-moz-document url("chrome://browser/content/browser.xhtml") {
+.titlebar-buttonbox { margin-inline: 8px 4px !important; align-items: center !important; }
+.titlebar-button { appearance: none !important; padding: 0 !important; margin: 0 4px !important; background: none !important; }
+.titlebar-button > .toolbarbutton-icon { list-style-image: none !important; width: 12px !important; height: 12px !important;
+  padding: 0 !important; border-radius: 50% !important; background: #ff5f57 !important; box-shadow: inset 0 0 0 0.5px rgba(0,0,0,.2) !important; }
+.titlebar-min > .toolbarbutton-icon { background: #febc2e !important; }
+.titlebar-max > .toolbarbutton-icon, .titlebar-restore > .toolbarbutton-icon { background: #28c840 !important; }
+:root:-moz-window-inactive .titlebar-button > .toolbarbutton-icon { background: #d9d6e0 !important; }
+}"""
+FIREFOX_CFG = """// ClokeOS (tux-app): Fensterknöpfe als Ampel
+try {
+  const sss = Components.classes["@mozilla.org/content/style-sheet-service;1"].getService(Components.interfaces.nsIStyleSheetService);
+  const io = Components.classes["@mozilla.org/network/io-service;1"].getService(Components.interfaces.nsIIOService);
+  sss.loadAndRegisterSheet(io.newURI("data:text/css;charset=utf-8," + encodeURIComponent(%s)), sss.USER_SHEET);
+} catch (e) {}
+""" % json.dumps(FIREFOX_CSS)
+# (Programmordner, Datei, Inhalt): nur geschrieben, solange der Programmordner existiert
+TWEAKS = [
+    ("/usr/lib/firefox", "/usr/lib/firefox/defaults/pref/clokeos.js",
+     'pref("general.config.filename", "clokeos.cfg");\npref("general.config.obscure_value", 0);\n'
+     'pref("general.config.sandbox_enabled", false);\n'),
+    ("/usr/lib/firefox", "/usr/lib/firefox/clokeos.cfg", FIREFOX_CFG),
+]
+
+
+def tweak():
+    for appdir, path, text in TWEAKS:
+        if os.path.isdir(ROOT + appdir):
+            os.makedirs(os.path.dirname(ROOT + path), exist_ok=True)
+            with open(ROOT + path, "w") as f:
+                f.write(text)
+
+
+def desktops():
+    for d in DESKTOP_DIRS:
+        if os.path.isdir(ROOT + d):
+            for n in sorted(os.listdir(ROOT + d)):
+                if n.endswith(".desktop"):
+                    yield d + "/" + n
+
+
+def existing():
+    if not os.path.isdir(DEST):
+        return {}
+    out = {}
+    for n in os.listdir(DEST):
+        if n.endswith(".app"):
+            d = ours(os.path.join(DEST, n))
+            if d:
+                out[os.path.join(DEST, n)] = d
+    return out
+
+
+def main(argv):
+    cmd = argv[1] if len(argv) > 1 else "sync"
+    if cmd == "sync":
+        tweak()
+        made = set()
+        for d in desktops():
+            try:
+                a = make(d)
+            except Exception as x:  # noqa: BLE001
+                print(f"tux-app: {d}: {x}", file=sys.stderr)
+                a = None
+            if a:
+                made.add(a)
+                print(a)
+        for app, d in existing().items():
+            if app not in made and not os.path.exists(ROOT + d):
+                shutil.rmtree(app)
+                print("entfernt", app)
+        return 0
+    if cmd == "add" and len(argv) > 2:
+        d = argv[2]
+        if not d.startswith("/"):
+            d = next((x for x in desktops() if os.path.basename(x) in (d, d + ".desktop")), None)
+        a = make(d) if d else None
+        if not a:
+            print("tux-app: keine passende sichtbare .desktop-Datei", file=sys.stderr)
+            return 1
+        print(a)
+        return 0
+    if cmd == "list":
+        for app, d in sorted(existing().items()):
+            print(f"{app}\t{d}")
+        return 0
+    print("Aufruf: tux-app sync | add <name> | list", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

@@ -602,9 +602,56 @@ static void usage(void)
 
 extern char **environ;
 
+// Linux-Programm als Mac-App (tux-app legt sie an): eine Kopie von tux liegt in X.app/Contents/MacOS, die Befehlszeile
+// steht in Contents/Resources/tux-command (ein Argument je Zeile). Dock und Launchpad erkennen das Programm so am
+// Prozesspfad wie jede App. Kinder des Programms kommen mit -r usw. zurück und laufen normal.
+static void bundle_mode(int *argcp, char ***argvp)
+{
+	char exe[PATH_MAX], real[PATH_MAX];
+	uint32_t sz = sizeof exe;
+	extern int _NSGetExecutablePath(char *, uint32_t *);
+	if (*argcp > 1 && (*argvp)[1][0] == '-' && strncmp((*argvp)[1], "-psn", 4)) return;
+	if (_NSGetExecutablePath(exe, &sz) || !realpath(exe, real)) return;
+	char *m = strstr(real, ".app/Contents/MacOS/");
+	if (!m) return;
+	char cf[PATH_MAX];
+	snprintf(cf, sizeof cf, "%.*s.app/Contents/Resources/tux-command", (int)(m - real), real);
+	FILE *f = fopen(cf, "r");
+	if (!f) return;
+	char **nv = calloc((size_t)*argcp + 66, sizeof *nv);
+	int n = 0;
+	nv[n++] = (*argvp)[0];
+	nv[n++] = "--";
+	char line[4096];
+	while (n < 64 && fgets(line, sizeof line, f)) {
+		line[strcspn(line, "\n")] = 0;
+		if (line[0]) nv[n++] = strdup(line);
+	}
+	fclose(f);
+	for (int k = 1; k < *argcp; k++) if (strncmp((*argvp)[k], "-psn", 4)) nv[n++] = (*argvp)[k];   // Dateien zum Öffnen
+	nv[n] = NULL;
+	// Umgebung wie tux-run; aus Launchpad oder Dock gestartet fehlt sonst die Wayland-Sitzung
+	const char *h = getenv("HOME");
+	if (!h || (strncmp(h, "/Users/", 7) && strncmp(h, "/tmp", 4))) setenv("HOME", "/root", 1);
+	if (!getenv("TERM")) setenv("TERM", "xterm", 1);
+	setenv("SHELL", "/bin/sh", 1);
+	if (!getenv("WAYLAND_DISPLAY")) {
+		char rt[64], sock[128];
+		snprintf(rt, sizeof rt, "/var/run/user/%d", (int)getuid());
+		snprintf(sock, sizeof sock, "%s/wayland-0", getenv("XDG_RUNTIME_DIR") ? getenv("XDG_RUNTIME_DIR") : rt);
+		if (!access(sock, F_OK)) {
+			if (!getenv("XDG_RUNTIME_DIR")) setenv("XDG_RUNTIME_DIR", rt, 1);
+			setenv("WAYLAND_DISPLAY", "wayland-0", 1);
+		}
+	}
+	*argcp = n;
+	*argvp = nv;
+}
+
 int main(int argc, char **argv)
 {
 	tux_page = (size_t)sysconf(_SC_PAGESIZE);
+	bundle_mode(&argc, &argv);
 	int i = 1;
 	const char *argv0 = NULL, *cwd = NULL;
 	if (getenv("TUX_ROOT")) strlcpy(tux_root, getenv("TUX_ROOT"), sizeof tux_root);

@@ -786,7 +786,8 @@ long tux_syscall(tux_regs *r)
 {
 	long v;
 	if (tux_cur()->vf && tux_vfork_syscall(r, &v)) {
-		if (tux_trace > 1) fprintf(stderr, "tux[%d]: vfork-Kind %ld(%llx, %llx, %llx) -> %ld\n", getpid(), (long)r->nr,
+		if (tux_trace > 1 || (tux_trace_nr_on && r->nr < 512 && tux_trace_nr[r->nr]))
+			fprintf(stderr, "tux[%d]: vfork-Kind %ld(%llx, %llx, %llx) -> %ld\n", getpid(), (long)r->nr,
 			    (unsigned long long)r->a[0], (unsigned long long)r->a[1], (unsigned long long)r->a[2], v);
 		return v;
 	}

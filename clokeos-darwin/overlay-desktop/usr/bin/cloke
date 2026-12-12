@@ -1160,6 +1160,15 @@ def search_apk(q):
     return out
 
 
+def linux_apps_sync():
+    """Nach apk add/del: Linux-Programme mit .desktop-Datei bekommen eine App in /Applications (Launchpad, Dock), tux-app."""
+    if os.path.exists("/usr/bin/tux-app"):
+        try:
+            call(elevate(["/usr/bin/tux-app", "sync"], "Adding Linux apps to Launchpad"))
+        except NeedRoot as e:
+            err(str(e))
+
+
 def linux_cmd(args, needs_root):
     lc = layer_command("linux")
     if not lc:
@@ -1260,7 +1269,10 @@ def do_install(p):
             if p.backend == "apk":
                 cmd = linux_cmd(native_cmd(p, "install"), True)
                 print("Running:", " ".join(cmd))
-                return call(cmd), p.version, ""
+                rc = call(cmd)
+                if rc == 0:
+                    linux_apps_sync()
+                return rc, p.version, ""
             cmd = native_cmd(p, "install")
             print("Running in the Linux layer:", " ".join(cmd))
             return (call(lc + cmd) if cmd else 1), p.version, ""
@@ -1431,6 +1443,8 @@ def cmd_remove(a):
                 cmd = linux_cmd(native_cmd(p, "remove"), True)
                 print("Running:", " ".join(cmd))
                 rc1 = call(cmd)
+                if rc1 == 0:
+                    linux_apps_sync()
             else:
                 cmd = native_cmd(p, "remove")
                 lc = layer_command(p.layer()) if p.layer() else []

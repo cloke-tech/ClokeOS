@@ -12,7 +12,7 @@ source "$top/config.sh" >/dev/null
 [ -f "$ALPINE_TGZ" ] || { echo "Fehlt: $ALPINE_TGZ (fetch.sh)" >&2; exit 1; }
 bin=$(TUX_PD_IMG="$img" "$top/tux/build.sh" "$CLOKE_ARCH" | tail -1)
 rm -rf "$st"; mkdir -p "$st/bin" "$st/root"
-cp "$bin" "$top/tux/tux-run" "$top/tux/tux-open" "$st/bin/"
+cp "$bin" "$top/tux/tux-run" "$top/tux/tux-open" "$top/tux/tux-app" "$st/bin/"
 chmod 755 "$st/bin/"*
 # Alpine-Wurzel; die Rechte von /tmp und /root setzt tar auf dem Mac nicht immer
 tar -xzf "$ALPINE_TGZ" -C "$st/root"
@@ -28,12 +28,18 @@ printf 'https://dl-cdn.alpinelinux.org/alpine/%s/main\nhttps://dl-cdn.alpinelinu
 # dazu die glibc-Probe für cloke doctor
 apkarch=x86_64; [ "$CLOKE_ARCH" = arm64 ] && apkarch=aarch64
 python3 "$top/tux/apkroot.py" "$st/root" "$apkarch" "$WORK/download/apk-cache" gcompat bubblewrap
+# GTK-Programme im ClokeOS-Look: Thema mit Ampel-Knöpfen, die Knöpfe links (Firefox' Ampel schreibt tux-app)
+mkdir -p "$st/root/usr/share/themes" "$st/root/etc/gtk-3.0" "$st/root/etc/gtk-4.0"
+cp -R "$top/overlay-desktop/share/themes/ClokeOS" "$st/root/usr/share/themes/"
+printf '[Settings]\ngtk-theme-name=ClokeOS\ngtk-decoration-layout=close,minimize,maximize:\n' > "$st/root/etc/gtk-3.0/settings.ini"
+printf '[Settings]\ngtk-decoration-layout=close,minimize,maximize:\n' > "$st/root/etc/gtk-4.0/settings.ini"
 mkdir -p "$st/root/usr/lib/clokeos"
 "$top/tux/probe/build.sh" "$CLOKE_ARCH" "$st/root/usr/lib/clokeos/glibc-probe"
 cat > "$st/inject.args" <<A
 $st/bin/tux=/usr/bin/tux
 $st/bin/tux-run=/usr/bin/tux-run
 $st/bin/tux-open=/usr/bin/tux-open
+$st/bin/tux-app=/usr/bin/tux-app
 $top/tux/tux.desktop=/share/applications/tux.desktop
 @$st/root=/TUX
 A
