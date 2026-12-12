@@ -793,6 +793,9 @@ long tux_syscall(tux_regs *r)
 	v = syscall_inner(r);
 	if (tux_cur()->vf) tux_vfork_after(r, v);
 	if (tux_trace > 1) fprintf(stderr, "tux[%d.%ld]:   -> %ld\n", getpid(), (long)tux_cur()->tid, v);
+	else if (tux_trace_nr_on && r->nr < 512 && tux_trace_nr[r->nr])   // TUX_TRACE_NR: nur ausgewählte Aufrufe, eine Zeile
+		fprintf(stderr, "tux[%d.%ld]: syscall %ld(%llx, %llx, %llx) -> %ld\n", getpid(), (long)tux_cur()->tid, (long)r->nr,
+		    (unsigned long long)r->a[0], (unsigned long long)r->a[1], (unsigned long long)r->a[2], v);
 	return v;
 }
 

@@ -880,6 +880,17 @@ long tux_sendmsg(int fd, void *lm, long flags)
 	ssize_t r = sendmsg(fd, &m, mflags_l2d((int)flags));
 	ret = r < 0 ? err() : r;
 	nosig_off(&ns);
+	if (r < 0 && ctl && (tux_trace || tux_trace_nr_on)) {   // welche mitgeschickten Deskriptoren lehnt Darwin ab?
+		int e = errno;
+		for (struct cmsghdr *c = CMSG_FIRSTHDR(&m); c; c = CMSG_NXTHDR(&m, c))
+			for (size_t i = 0; i < (c->cmsg_len - sizeof *c) / 4; i++) {
+				int x = ((int *)CMSG_DATA(c))[i];
+				struct stat st;
+				int ok = !fstat(x, &st);
+				fprintf(stderr, "tux[%d]: sendmsg(%d) Fehler %d: fd %d Art %o Kennung %d\n", getpid(), fd, e, x,
+				    ok ? (st.st_mode & S_IFMT) : 0, tux_fdx_kind(x));
+			}
+	}
 	free(ctl);
 	return ret;
 }

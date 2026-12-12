@@ -27,6 +27,8 @@ char tux_cwd[PATH_MAX] = "/";
 char tux_exe[PATH_MAX];
 char tux_self[PATH_MAX];
 int tux_trace;
+int tux_trace_nr_on;
+uint8_t tux_trace_nr[512];   // TUX_TRACE_NR=46,47,...: nur diese Aufrufe protokollieren
 int tux_fork_child;
 uint64_t tux_stack_lo;   // unteres Ende des Hauptstapels (mremap in sys.c)
 
@@ -597,7 +599,16 @@ int main(int argc, char **argv)
 	const char *argv0 = NULL, *cwd = NULL;
 	if (getenv("TUX_ROOT")) strlcpy(tux_root, getenv("TUX_ROOT"), sizeof tux_root);
 	if (getenv("TUX_TRACE")) tux_trace = atoi(getenv("TUX_TRACE"));
-	if (tux_trace) {
+	if (getenv("TUX_TRACE_NR")) {
+		char *e = getenv("TUX_TRACE_NR");
+		while (*e) {
+			long n = strtol(e, &e, 10);
+			if (n >= 0 && n < 512) tux_trace_nr[n] = 1;
+			if (*e) e++;
+		}
+		tux_trace_nr_on = 1;
+	}
+	if (tux_trace || tux_trace_nr_on || getenv("TUX_LOG")) {
 		// Meldungen von tux auf eine eigene Kopie von stderr: Programme leiten fd 2 oft nach /dev/null um (gfxtest)
 		// TUX_LOG=<Ordner>: je Prozess eine Datei tux-<pid>.log (auch für Kinder, deren stderr umgeleitet ist)
 		char lp[PATH_MAX];
