@@ -105,6 +105,7 @@ void tux_fdx_mark_seqpkt(int fd);
 int tux_seq_read(int fd, void *buf, size_t n, long *ret);
 int tux_seq_write(int fd, const void *buf, size_t n, long *ret);
 void tux_seq_scan(void);
+void tux_sock_after_fork(void);
 extern int tux_trace_nr_on;
 extern uint8_t tux_trace_nr[512];
 void tux_seq_adopt(int fd);

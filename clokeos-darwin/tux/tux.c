@@ -6,6 +6,7 @@
 // ersetzt (binäres Umschreiben, Wege dafür siehe README); der Signal-Handler übersetzt den Aufruf
 // in einen Darwin-Aufruf (sys.c) und setzt das Programm hinter dem Befehl fort.
 #include "tux.h"
+#include <sys/resource.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -575,6 +576,15 @@ int tux_exec(const char *guest_path, char **argv, char **envp, int depth)
 	strlcpy(tux_exe, canon, sizeof tux_exe);
 	tux_proc_setargs(argv, envp);
 	tux_seq_scan();   // geerbte SEQPACKET-Sockets wiedererkennen (sock.c)
+	{
+		// Linux startet Programme mit 1024 offenen Dateien, Darwin mit 256; tux legt eigene Deskriptoren oberhalb
+		// der Gastnummern ab (eventfd-Pipes, festgehaltene Sockets) und braucht den Platz
+		struct rlimit rl;
+		if (!getrlimit(RLIMIT_NOFILE, &rl) && rl.rlim_cur < 1024 && rl.rlim_max >= 1024) {
+			rl.rlim_cur = 1024;
+			setrlimit(RLIMIT_NOFILE, &rl);
+		}
+	}
 	uint64_t sp = build_stack(&prog, ip, canon, argv, envp);
 	if (tux_trace) fprintf(stderr, "tux: starte %s entry=%llx sp=%llx base=%llx\n", canon, (unsigned long long)entry,
 	    (unsigned long long)sp, (unsigned long long)prog.base);

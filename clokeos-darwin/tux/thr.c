@@ -40,6 +40,7 @@ void tux_threads_init(void)
 void tux_threads_after_fork(void)
 {
 	tux_fork_child = 1;   // tux.c: Rückkehr aus dem Handler ohne sigreturn
+	tux_sock_after_fork();   // sock.c: festgehaltene Socket-Kopien
 	pthread_mutex_init(&tl, NULL);
 	self->tid = getpid();
 	self->next = NULL;

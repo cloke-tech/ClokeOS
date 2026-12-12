@@ -108,8 +108,26 @@ void tux_fdx_close(int fd)
 }
 
 // --- eventfd ---------------------------------------------------------------------------------
+// PureDarwins Kernel-Erweiterung PDEventFD (/dev/eventfd, auch von PDs elftrans benutzt) bietet eventfd im Kernel:
+// ein echter Deskriptor, der SCM_RIGHTS, fork und exec übersteht und den poll/kqueue direkt sehen. Nur ohne sie
+// nimmt tux die Pipe unten (die gilt nur im eigenen Prozess).
+typedef struct { uint64_t initial; uint32_t flags, pad; } pd_efd_setup;
+#define PD_EVENTFD_SETUP _IOW('E', 1, pd_efd_setup)
+static int pd_eventfd(unsigned initval, long flags)
+{
+	static int missing;
+	if (missing || getenv("TUX_NO_PDEVENTFD")) return -1;
+	int fd = open("/dev/eventfd", O_RDWR | (flags & L_O_NONBLOCK ? O_NONBLOCK : 0) | (flags & L_CLOEXEC ? O_CLOEXEC : 0));
+	if (fd < 0) { if (errno == ENOENT) missing = 1; return -1; }
+	pd_efd_setup su = {initval, (uint32_t)(flags & 1), 0};   // EFD_SEMAPHORE
+	if (ioctl(fd, PD_EVENTFD_SETUP, &su)) { close(fd); missing = 1; return -1; }
+	return fd;
+}
+
 long tux_eventfd(unsigned initval, long flags)
 {
+	int pd = pd_eventfd(initval, flags);
+	if (pd >= 0) return pd;
 	int p[2];
 	if (pipe(p)) return err();
 	// weit weg von den Nummern, die das Programm vergibt (soweit das Limit für offene Dateien es zulässt)

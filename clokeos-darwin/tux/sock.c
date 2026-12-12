@@ -444,6 +444,82 @@ int tux_seq_write(int fd, const void *buf, size_t n, long *ret)
 	return 1;
 }
 
+// --- Verschickte Unix-Sockets eine Weile festhalten ---------------------------------------------
+// Darwin-Kernel (auch macOS, ohne tux nachgestellt): Ein Unix-Socket, der gerade nur als SCM_RIGHTS-Fracht
+// unterwegs ist, verliert gelegentlich die Daten in seiner Warteschlange, der Empfänger liest dann EOF
+// (Firefox' Fork-Server: „SubprocessExecInfo receive error“, ~1-6 % der Starts). Linux kennt das nicht.
+// Hält der Absender eine Kopie, bis der Empfänger den Socket hat, tritt es nicht auf. Wann das ist, sieht der
+// Absender nicht; darum hält tux die Kopie HOLD_NS lang (das Ende-der-Datei der Gegenseite kommt so viel später).
+#define HOLD_MAX 256
+#define HOLD_NS 10000000000ULL
+static struct { int fd; ino_t ino; uint64_t t; } hold[HOLD_MAX];
+static int nhold, hold_thr;
+static pthread_mutex_t hold_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t hold_cv = PTHREAD_COND_INITIALIZER;
+static uint64_t now_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ULL + t.tv_nsec; }
+// Kopie nur schließen, wenn hinter der Nummer noch derselbe Socket steckt (der Gast könnte sie überschrieben haben)
+static void hold_drop(int i)
+{
+	struct stat st;
+	if (!fstat(hold[i].fd, &st) && st.st_ino == hold[i].ino) close(hold[i].fd);
+	hold[i] = hold[--nhold];
+}
+static void *hold_reaper(void *arg)
+{
+	(void)arg;
+	pthread_mutex_lock(&hold_lock);
+	for (;;) {
+		while (!nhold) pthread_cond_wait(&hold_cv, &hold_lock);
+		uint64_t n = now_ns();
+		for (int i = 0; i < nhold;) if (n - hold[i].t >= HOLD_NS) hold_drop(i); else i++;
+		struct timespec w = {0, 200000000};
+		pthread_mutex_unlock(&hold_lock);
+		nanosleep(&w, NULL);
+		pthread_mutex_lock(&hold_lock);
+	}
+	return NULL;
+}
+static void hold_sent(const void *ctl, socklen_t cl)
+{
+	if (!ctl) return;
+	struct msghdr m;
+	memset(&m, 0, sizeof m);
+	m.msg_control = (void *)ctl;
+	m.msg_controllen = cl;
+	pthread_mutex_lock(&hold_lock);
+	for (struct cmsghdr *c = CMSG_FIRSTHDR(&m); c; c = CMSG_NXTHDR(&m, c)) {
+		if (c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS) continue;
+		for (size_t i = 0; i < (c->cmsg_len - sizeof *c) / 4 && nhold < HOLD_MAX; i++) {
+			int x = ((int *)CMSG_DATA(c))[i];
+			struct stat st;
+			if (fstat(x, &st) || !S_ISSOCK(st.st_mode)) continue;
+			// möglichst weit oben; das Limit offener Dateien liegt unter Darwin oft bei 256
+			int d = fcntl(x, F_DUPFD_CLOEXEC, 300);
+			if (d < 0) d = fcntl(x, F_DUPFD_CLOEXEC, 100);
+			if (d < 0) d = fcntl(x, F_DUPFD_CLOEXEC, 0);
+			if (d < 0) continue;
+			hold[nhold].fd = d;
+			hold[nhold].ino = st.st_ino;
+			hold[nhold].t = now_ns();
+			nhold++;
+		}
+	}
+	if (nhold && !hold_thr) {
+		pthread_t t;
+		if (!pthread_create(&t, NULL, hold_reaper, NULL)) { pthread_detach(t); hold_thr = 1; }
+	}
+	pthread_cond_signal(&hold_cv);
+	pthread_mutex_unlock(&hold_lock);
+}
+// Im Kind nach fork(): der Aufräum-Thread fehlt dort, die Kopien gleich schließen
+void tux_sock_after_fork(void)
+{
+	pthread_mutex_init(&hold_lock, NULL);
+	pthread_cond_init(&hold_cv, NULL);
+	while (nhold) hold_drop(0);
+	hold_thr = 0;
+}
+
 // --- msghdr und Steuerdaten --------------------------------------------------------------------
 struct l_msghdr { void *name; uint32_t namelen; int pad; struct iovec *iov; uint64_t iovlen; void *control; uint64_t controllen; int flags; int pad2; };
 struct l_cmsghdr { uint64_t len; int level; int type; };
@@ -858,6 +934,7 @@ long tux_sendmsg(int fd, void *lm, long flags)
 	long ret;
 	if (tux_fdx_kind(fd) == K_SEQPKT) {
 		ret = seq_send(fd, l->iov, (int)l->iovlen, ctl, cl);
+		if (ret >= 0) hold_sent(ctl, cl);
 		free(ctl);
 		return ret;
 	}
@@ -880,6 +957,7 @@ long tux_sendmsg(int fd, void *lm, long flags)
 	ssize_t r = sendmsg(fd, &m, mflags_l2d((int)flags));
 	ret = r < 0 ? err() : r;
 	nosig_off(&ns);
+	if (r >= 0) hold_sent(ctl, cl);
 	if (r < 0 && ctl && (tux_trace || tux_trace_nr_on)) {   // welche mitgeschickten Deskriptoren lehnt Darwin ab?
 		int e = errno;
 		for (struct cmsghdr *c = CMSG_FIRSTHDR(&m); c; c = CMSG_NXTHDR(&m, c))
