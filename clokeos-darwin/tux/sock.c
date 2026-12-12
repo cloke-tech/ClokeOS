@@ -196,6 +196,7 @@ static int opt_l2d(int level, int name, int *dl, int *dn)
 		case 4: *dn = 0x10; return 0;     // TCP_KEEPALIVE (Leerlaufzeit)
 		case 5: *dn = 0x101; return 0;    // TCP_KEEPINTVL
 		case 6: *dn = 0x102; return 0;    // TCP_KEEPCNT
+		case 25: *dn = 0x201; return 0;   // TCP_NOTSENT_LOWAT (Firefox' HTTP-Stack)
 		}
 		return -1;
 	case 0:
