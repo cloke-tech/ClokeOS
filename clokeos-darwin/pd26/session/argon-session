@@ -39,7 +39,8 @@ export WAYLAND_DISPLAY
 
 # with local accounts the screen asks who is there, the compositor stays up across logins
 loginwindow=/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow
-if [ -x "$loginwindow" ] && [ ! -f /var/db/.ClokeOSRootSession ]; then
+# ClokeOS: auf dem Installationsmedium kein Anmeldefenster, sondern Schreibtisch mit „ClokeOS installieren“
+if [ -x "$loginwindow" ] && [ ! -f /var/db/.ClokeOSRootSession ] && [ ! -f /.pd-install-media ]; then
     while kill -0 $compositor 2>/dev/null; do
         "$loginwindow"
         echo "argon-session: loginwindow exited with status $?" >&2
@@ -73,7 +74,7 @@ fi
 "$@" &
 
 # the install drive opens the installer too
-installer="/Applications/Install PureDarwin.app/Contents/MacOS/Installer"
+installer="/Applications/Install ClokeOS.app/Contents/MacOS/Installer"
 if [ -f /.pd-install-media ] && [ -x "$installer" ]; then
     "$installer" &
 fi
