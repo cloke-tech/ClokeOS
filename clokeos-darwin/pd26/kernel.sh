@@ -8,10 +8,10 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 top="$(dirname "$here")"
 source "$top/config.sh" >/dev/null
-img="${CLOKEOS_PD26_BASE:-$HOME/ClokeOS-work/download/pd-26.5/puredarwin-wayland-26.5.20261202.1956.4edd63a-x86_64.img}"
+img="${CLOKEOS_PD26_BASE:-$HOME/ClokeOS-work/download/pd-2026.12/puredarwin-wayland-2026.12.20261212.1945.24f0058-x86_64.img}"
 pd="${CLOKEOS_PD26_SRC:-$HOME/ClokeOS-work/pd26/pd}"
-# Quellenstand des Basis-Images (…4edd63a): Treiber und Header müssen zum Kernel darin passen
-ref="${CLOKEOS_PD26_REF:-4edd63a20f65ca941233ee7cd4da01fe5e4f0953}"
+# Quellenstand des Basis-Images (v2026.12): Treiber und Header müssen zum Kernel darin passen
+ref="${CLOKEOS_PD26_REF:-24f00589e84cc911d6961633c03e34043744c4e5}"
 out="${1:-$HOME/ClokeOS-work/out/pd26/kernel}"
 b="$HOME/ClokeOS-work/sysroot/kc-pd26-$(basename "$img" .img | tail -c 20)"
 if [ ! -f "$b/.fertig" ]; then
@@ -31,18 +31,18 @@ fi
 tmp="$HOME/ClokeOS-work/tmp/pd26-kernel"; rm -rf "$tmp"; mkdir -p "$tmp" "$(dirname "$out")"
 sdk=$(xcrun --show-sdk-path)
 cflags=(-target x86_64-apple-macos11 -mkernel -fno-builtin -fno-common -nostdinc -I"$b/headers/Headers" -idirafter "$b/avail"
-        -isystem "$(clang -print-resource-dir)/include" -DKERNEL -DKERNEL_PRIVATE -DPRIVATE -O2 -Wno-everything)
+        -isystem "$(clang -print-resource-dir)/include" -DKERNEL -DKERNEL_PRIVATE -fno-stack-protector -O2 -Wno-everything)
 
 # PDACPIPlatform mit Patch; interne IOKit-Header (IOCPU.h) aus PDs xnu, alles aus dem festen Stand $ref
 git -C "$pd" cat-file -e "$ref^{commit}" 2>/dev/null || git -C "$pd" fetch -q --depth 1 origin "$ref"
 git -C "$pd" archive "$ref" src/Kernel/Extensions/PDACPIPlatform src/Kernel/Extensions/IOACPIFamily/include \
-  src/Kernel/Extensions/AppleAPIC | (mkdir -p "$tmp/pd" && tar -x -C "$tmp/pd")
+  src/Kernel/Extensions/AppleAPIC src/Kernel/Extensions/PDSPIFamily/include | (mkdir -p "$tmp/pd" && tar -x -C "$tmp/pd")
 mkdir -p "$tmp/inc/IOKit" "$tmp/inc/i386"
 for h in iokit/IOKit/IOCPU.h iokit/IOKit/IOPlatformActions.h osfmk/i386/pal_routines.h; do
   git -C "$pd" show "$ref:src/Kernel/xnu/$h" > "$tmp/inc/${h#*/}"; done
 src="$tmp/PDACPIPlatform"; cp -R "$tmp/pd/src/Kernel/Extensions/PDACPIPlatform" "$src"
 patch -s -p1 -d "$src" < "$here/kernel/pdacpi-i2c-pci.patch"
-pf=("${cflags[@]}" -I"$src/uacpi/include" -I"$tmp/pd/src/Kernel/Extensions/IOACPIFamily/include" -I"$tmp/pd/src/Kernel/Extensions/AppleAPIC" -I"$tmp/inc" -include "$top/kext/pdacpi/ipi_handler_t.h")
+pf=("${cflags[@]}" -I"$src/uacpi/include" -I"$tmp/pd/src/Kernel/Extensions/IOACPIFamily/include" -I"$tmp/pd/src/Kernel/Extensions/AppleAPIC" -I"$tmp/pd/src/Kernel/Extensions/PDSPIFamily/include" -I"$tmp/inc" -include "$top/kext/pdacpi/ipi_handler_t.h")
 objs=()
 for c in "$src"/*.cpp; do o="$tmp/$(basename "$c" .cpp).o"
   clang++ "${pf[@]}" -fapple-kext -std=gnu++17 -fno-exceptions -fno-rtti -nostdinc++ -c "$c" -o "$o"; objs+=("$o"); done

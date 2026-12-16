@@ -1,4 +1,5 @@
 #!/bin/sh
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 # ClokeOS: PureDarwins pdinstall mit ClokeOS als Name (Partition, Volume, EFI-Ordner, Boot-Eintrag); Rest unverändert
 # pdinstall: installs ClokeOS from the running system onto another disk
 # the app reads its stdout, one line each: "step <name>", "progress <0-100>", "run <command>", "error <text>", "done <text>"
@@ -37,6 +38,11 @@ EOF
 	exit 2
 }
 
+# ClokeOS: ab PD 2026.12 hängt das System EFI-Partitionen selbst ein (/Volumes/EFI), ein zweites mount scheitert dann
+release() {
+	mount | awk -v d="$1" '$1 == d' | sed 's/^[^ ]* on \(.*\) (.*$/\1/' | while read -r m; do umount "$m"; done
+}
+
 # the disk holding the running root filesystem, e.g. disk1
 boot_disk() {
 	root=$(stat -c %D /)
@@ -53,6 +59,7 @@ boot_disk() {
 	mkdir -p "$probe"
 	for n in /dev/disk*s*; do
 		[ -b "$n" ] || continue
+		release "$n"
 		mount -t msdos -o rdonly "$n" "$probe" 2>/dev/null || continue
 		found=""
 		[ -f "$probe/ramdisk.img" ] && found=1
@@ -137,6 +144,19 @@ copy_system() {
 	[ -L /tmp ] && ln -s "$(readlink /tmp)" "$TARGET/tmp" || mkdir -p "$TARGET/tmp"
 	mkdir -p "$TARGET/dev" "$TARGET/Volumes" "$TARGET/private/tmp" "$TARGET/private/var/run"
 	chmod 1777 "$TARGET/private/tmp"
+	# ClokeOS: das Konto "user" gehört dem Installationsmedium. Auf der Platte legt der Einrichtungsassistent
+	# beim ersten Start ein eigenes an (ab PD 2026.12 bringt die Basis das Konto mit)
+	if [ -e /.pd-install-media ]; then
+		db="$TARGET/private/var/db"
+		rm -rf "$db/dslocal/nodes/Default/users/user.plist" "$TARGET/Users/user"
+		for f in "$db"/dslocal/nodes/Default/groups/*.plist; do
+			[ -f "$f" ] && sed '/<string>user<\/string>/d' "$f" > "$f.new" && cat "$f.new" > "$f" && rm "$f.new"
+		done
+		f="$db/dslocal/nodes/Default/users.passwd"
+		[ -f "$f" ] && sed '/^user:/d' "$f" > "$f.new" && cat "$f.new" > "$f" && rm "$f.new"
+		rm -f "$db/.AppleSetupDone"
+		: > "$db/.RunClokeOSSetup"
+	fi
 	# the installed system starts the desktop on its own, not the installer
 	rm -f "$TARGET/.pd-install-media"
 	say "progress 85"
@@ -148,6 +168,7 @@ install_loader() {
 	disk=$1 esp=$2 root=$3 removable=$4
 	say "step Installing the loader"
 	mkdir -p "$ESP"
+	release "/dev/${disk}s${esp}"
 	run mount -t msdos "/dev/${disk}s${esp}" "$ESP"
 	# the system tree carries its own loader and kernel, a live CD's ESP is not a partition we can mount
 	if [ -f "$STANDALONE/kernel" ]; then
@@ -155,6 +176,7 @@ install_loader() {
 	else
 		boot=$(boot_disk)
 		mkdir -p "$BOOTESP"
+		release "/dev/${boot}s1"
 		run mount -t msdos "/dev/${boot}s1" "$BOOTESP"
 		src="$BOOTESP/EFI/BOOT"
 		[ -f "$BOOTESP/EFI/ClokeOS/kernel" ] && src="$BOOTESP/EFI/ClokeOS"
@@ -218,6 +240,8 @@ cmd_erase() {
 
 	say "step Preparing the disk"
 	say "progress 2"
+	# ClokeOS: eingehängte Partitionen der Zielplatte zuerst lösen, sonst kommt gpt nicht an sie heran
+	for n in /dev/"$disk"s*; do [ -b "$n" ] && release "$n"; done
 	gpt destroy "$disk" >> "$LOG" 2>&1
 	run gpt create -f "$disk"
 	run gpt add -t efi -s 200m -l EFI "$disk"

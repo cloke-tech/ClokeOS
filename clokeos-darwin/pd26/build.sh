@@ -66,9 +66,10 @@ echo "Anmeldung"
 # Anmeldefenster mit Einrichtungsassistent (pd26/loginwindow, Fork von PDs loginwindow, ohne ARC wie das Original)
 lw="$stage/loginwindow.app/Contents"; rm -rf "$stage/loginwindow.app"; mkdir -p "$lw/MacOS"
 xcrun clang -arch $A -mmacosx-version-min=$MINV -c "$here/loginwindow/pdaccounts.c" -o "$stage/pdaccounts.o"
+for c in pdaccounts_client fp_client; do xcrun clang -arch $A -mmacosx-version-min=$MINV -c "$here/loginwindow/$c.c" -o "$stage/$c.o"; done
 xcrun clang -arch $A -mmacosx-version-min=$MINV -fno-objc-arc -fblocks -Wno-deprecated-declarations -Wno-unguarded-availability-new \
-  -Wno-objc-method-access -I"$here/include" -include "$here/include/pdprivate.h" "$here"/loginwindow/{main,setup,l10n}.m "$stage/pdaccounts.o" \
-  -framework AppKit -framework Foundation -o "$lw/MacOS/loginwindow"
+  -Wno-objc-method-access -I"$here/include" -include "$here/include/pdprivate.h" "$here"/loginwindow/{main,setup,l10n}.m "$stage/pdaccounts.o" "$stage/pdaccounts_client.o" "$stage/fp_client.o" \
+  -framework AppKit -framework Foundation -framework SystemConfiguration -framework IOKit -o "$lw/MacOS/loginwindow"
 cp "$here/loginwindow/Info.plist" "$lw/"
 
 # Installer (pdinstall, e2fsprogs, Release-Image) gibt es bisher nur für x86_64

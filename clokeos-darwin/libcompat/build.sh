@@ -45,10 +45,16 @@ PY
 [ -n "$off" ] && dflags=("-DBARRIER_DETACHED_OFFSET=$off")
 [ "$CLOKE_ARCH" = x86_64 ] && dflags+=(-mcx16)
 srcs=("$HERE/libcompat/compat.c" "$HERE/libcompat/chkstk.S" "$HERE/libcompat/system.c" "$HERE/libcompat/wide.c" "$HERE/libcompat/misc.c" "$HERE/libcompat/mathx.c" "$HERE/libcompat/dispatch.c" "$HERE/libcompat/workgroup.c" "$HERE/libcompat/version.c")
+# Ab PD 2026.12 reicht libSystem die Blocks-Laufzeit nicht mehr weiter (__Block_copy steht in libdyld)
+blocks=()
+if ! nm -gU "$out/libSystem.B.dylib" | grep -q ' __Block_copy'; then
+  "$DEBUGFS" -R "dump /usr/lib/system/libdyld.dylib $out/libdyld-blocks.dylib" "$fs" >/dev/null 2>&1
+  blocks=("$out/libdyld-blocks.dylib")
+fi
 clang -target "$target" -dynamiclib -nostdlib -O2 -fno-stack-check -D_FORTIFY_SOURCE=0 -std=gnu11 -Wall \
   -Wno-unused-function ${dflags[@]+"${dflags[@]}"} -Wl,-no_fixup_chains -Wl,-platform_version,macos,11.0,11.5 \
   -install_name /usr/lib/libclokeos_compat.dylib -o "$out/libclokeos_compat.dylib" \
-  "${srcs[@]}" "$out/libSystem.B.dylib"
+  "${srcs[@]}" "$out/libSystem.B.dylib" ${blocks[@]+"${blocks[@]}"}
 # Der Linker des Macs (x86_64) sucht bei einem Install-Namen unter /usr/lib/system die Teilbibliotheken von
 # libSystem ("library 'system_pthread' not found"); deshalb erst ein anderer Name, dann umsetzen
 install_name_tool -id "$inst" "$out/libclokeos_compat.dylib"

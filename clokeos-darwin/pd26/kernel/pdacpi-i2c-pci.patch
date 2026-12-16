@@ -78,7 +78,7 @@ index d888ef23..73fbe2bd 100644
 +        uint32_t resets = r[0x204 / 4];
 +        if (resets != 0xffffffffu) {
 +            if (release) {
-+                r[0x204 / 4] = 0x7;
++                r[0x204 / 4] = 0; r[0x204 / 4] = 0x7; r[0x240 / 4] = (uint32_t)phys; r[0x244 / 4] = (uint32_t)(phys >> 32);
 +                IODelay(100);
 +            }
 +            uint32_t type = r[0xfc / 4];

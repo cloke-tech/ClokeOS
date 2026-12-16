@@ -734,7 +734,8 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
           @"under the APSL 2.0. You may use, study, change and share them. If you share a changed version, its source has "
           @"to be available too.", @"") },
         { NSLocalizedString(@"Other components", @""), NSLocalizedString(@"Parts of the system come from other projects under their own licences, among them BSD, "
-          @"MIT, LGPL and GPL. Each component's licence ships with it.", @"") },
+          @"MIT, LGPL and GPL. Every component and its licence text is listed in /usr/share/licenses. The complete source for "
+          @"the GPL and LGPL components is published with each release as puredarwin-<version>-sources.tar.zst.", @"") },
         { NSLocalizedString(@"Vendor firmware", @""), NSLocalizedString(@"Some devices only work with firmware supplied by their vendor. ClokeOS includes it only "
           @"where the vendor allows it to be shared, under the vendor's own terms.", @"") },
         { NSLocalizedString(@"No warranty", @""), NSLocalizedString(@"ClokeOS comes as is, without warranty of any kind. Back up anything you care about before "
