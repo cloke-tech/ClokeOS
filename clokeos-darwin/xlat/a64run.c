@@ -59,7 +59,8 @@ static char self_exe[1024];
 // --- Gastspeicher: Host-Speicher, in jede Unicorn-Maschine (ein Gast-Thread = eine Maschine) per uc_mem_map_ptr eingeblendet ---
 typedef struct { uint64_t g, n; uint8_t *h; } Reg;
 static Reg regs[2048]; static int nregs;
-static uc_engine *engs[64]; static int neng;
+#define NTH 512   // gleichzeitig lebende Gast-Threads
+static uc_engine *engs[NTH]; static int neng;
 static pthread_mutex_t big = PTHREAD_MUTEX_INITIALIZER;
 static void unmap_locked(uint64_t g, uint64_t n) {
 	uint64_t ue = g + n;
@@ -74,7 +75,38 @@ static void unmap_locked(uint64_t g, uint64_t n) {
 	}
 	int k = 0; for (int i = 0; i < nregs; i++) if (regs[i].n) regs[k++] = regs[i]; nregs = k;
 }
-static void unmap_range(uint64_t g, uint64_t n) { pthread_mutex_lock(&big); unmap_locked(g, n); pthread_mutex_unlock(&big); }
+// Freigegebene Adressbereiche werden wieder vergeben (sonst läuft mmap_next bei vielen kurzlebigen Threads aus dem Gastfenster)
+#define NFREE 4096
+static struct { uint64_t g, n; } freed[NFREE]; static int nfreed;
+static void free_add(uint64_t g, uint64_t n) {
+	for (int i = 0; i < nfreed; i++)  // mit Nachbarn verschmelzen (auch Überlappungen: doppelt freigegeben)
+		if (g <= freed[i].g + freed[i].n && freed[i].g <= g + n) {
+			uint64_t e = g + n > freed[i].g + freed[i].n ? g + n : freed[i].g + freed[i].n;
+			g = g < freed[i].g ? g : freed[i].g; n = e - g; freed[i] = freed[--nfreed]; i = -1;
+		}
+	if (nfreed < NFREE) { freed[nfreed].g = g; freed[nfreed].n = n; nfreed++; }
+}
+static void free_remove(uint64_t g, uint64_t n) {  // der Bereich ist wieder belegt
+	for (int i = 0; i < nfreed; i++) {
+		uint64_t b = freed[i].g, e = b + freed[i].n;
+		if (b >= g + n || e <= g) continue;
+		freed[i] = freed[--nfreed]; i--;
+		if (b < g) free_add(b, g - b);
+		if (e > g + n) free_add(g + n, e - (g + n));
+	}
+}
+static uint64_t free_take(uint64_t n, uint64_t align) {
+	for (int i = 0; i < nfreed; i++) {
+		uint64_t s = (freed[i].g + align - 1) & ~(align - 1);
+		if (s + n <= freed[i].g + freed[i].n) { free_remove(s, n); return s; }
+	}
+	return 0;
+}
+static void unmap_range(uint64_t g, uint64_t n) {
+	pthread_mutex_lock(&big); unmap_locked(g, n);
+	if (n && g >= MMAP_BASE && g + n <= mmap_next) free_add(g, n);
+	pthread_mutex_unlock(&big);
+}
 static uc_err map_range(uint64_t g, uint64_t n) {
 	pthread_mutex_lock(&big);
 	unmap_locked(g, n);
@@ -95,13 +127,17 @@ static uint32_t *g2h32(uint64_t a) {
 	for (int i = nregs - 1; i >= 0; i--) if (a >= regs[i].g && a + 4 <= regs[i].g + regs[i].n) { p = (uint32_t *)(regs[i].h + (a - regs[i].g)); break; }
 	pthread_mutex_unlock(&big); return p;
 }
-static uint64_t gmap(uint64_t addr, uint64_t len, int fixed) {
+static uint64_t gmap_align(uint64_t addr, uint64_t len, int fixed, uint64_t align) {
 	len = (len + PAGE - 1) & ~(PAGE - 1);
-	if (!fixed || !addr) { addr = mmap_next; mmap_next += len + PAGE; }
-	else addr &= ~(PAGE - 1);
+	if (align < PAGE) align = PAGE;
+	if (!fixed || !addr) {
+		pthread_mutex_lock(&big); addr = free_take(len, align); pthread_mutex_unlock(&big);
+		if (!addr) { addr = (mmap_next + align - 1) & ~(align - 1); mmap_next = addr + len + PAGE; }
+	} else { addr &= ~(PAGE - 1); pthread_mutex_lock(&big); free_remove(addr, len); pthread_mutex_unlock(&big); }
 	if (map_range(addr, len)) return 0;
 	return addr;
 }
+static uint64_t gmap(uint64_t addr, uint64_t len, int fixed) { return gmap_align(addr, len, fixed, PAGE); }
 static int gstr(uint64_t a, char *b, size_t n) {
 	for (size_t i = 0; i < n; i++) { if (uc_mem_read(uc, a + i, b + i, 1)) return -1; if (!b[i]) return 0; }
 	return -1;
@@ -257,7 +293,7 @@ typedef struct Th {
 	Saved *ss; int sd; uint64_t tid;
 } Th;
 static __thread Th *cth;
-static Th *eth[64];
+static Th *eth[NTH];
 static Th main_th;
 static pthread_mutex_t gm = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t gc = PTHREAD_COND_INITIALIZER; static unsigned g_next, g_serving;
 static void gil_lock(void) { pthread_mutex_lock(&gm); unsigned my = g_next++; while (g_serving != my) pthread_cond_wait(&gc, &gm); pthread_mutex_unlock(&gm); }
@@ -279,12 +315,13 @@ static uc_engine *new_engine(void) {
 	uint64_t cpacr = 3 << 20; uc_reg_write(e, UC_ARM64_REG_CPACR_EL1, &cpacr);  // Gleitkomma/NEON im EL0 freigeben
 	pthread_mutex_lock(&big);
 	for (int i = 0; i < nregs; i++) uc_mem_map_ptr(e, regs[i].g, regs[i].n, UC_PROT_ALL, regs[i].h);
+	if (neng == NTH) { pthread_mutex_unlock(&big); fprintf(stderr, "a64run: mehr als %d Gast-Threads gleichzeitig\n", NTH); exit(4); }
 	engs[neng++] = e;
 	pthread_mutex_unlock(&big);
 	uc_hook h1, h2, h3; uc_hook_add(e, &h3, UC_HOOK_BLOCK, on_block, 0, 1, 0); uc_hook_add(e, &h1, UC_HOOK_INTR, do_syscall, 0, 1, 0); uc_hook_add(e, &h2, UC_HOOK_MEM_UNMAPPED, on_fault, 0, 1, 0);
 	return e;
 }
-static Th *th_of(uc_engine *u) { for (int i = 0; i < 64; i++) if (eth[i] && eth[i]->u == u) return eth[i]; return 0; }
+static Th *th_of(uc_engine *u) { for (int i = 0; i < NTH; i++) if (eth[i] && eth[i]->u == u) return eth[i]; return 0; }
 
 // --- Signale ---
 // Echte Signale fängt ein Host-Handler ab und merkt sie vor; zugestellt wird zwischen zwei Zeitscheiben im Gast-Thread: der Zustand wird
@@ -699,12 +736,18 @@ out:
 static void *thread_main(void *p) {
 	Th *t = p;
 	gil_lock(); t->u = new_engine(); uc = t->u; cth = t;
-	for (int q = 0; q < 64; q++) if (!eth[q]) { eth[q] = t; break; }
+	for (int q = 0; q < NTH - 1; q++) if (!eth[q]) { eth[q] = t; break; }
 	uc_reg_write(t->u, UC_ARM64_REG_TPIDRRO_EL0, &t->tpidr); uc_reg_write(t->u, UC_ARM64_REG_SP, &t->sp);
 	for (int i = 0; i < 6; i++) uc_reg_write(t->u, UC_ARM64_REG_X0 + i, &t->x[i]);
 	gil_unlock();
 	uc_err e = run_engine(t);
 	if (e) { uint64_t pc; uc_reg_read(t->u, UC_ARM64_REG_PC, &pc); fprintf(stderr, "a64run: Thread: %s bei pc %#llx\n", uc_strerror(e), (unsigned long long)pc); exit(4); }
+	// Thread beendet: Engine und Plätze freigeben (bei vielen kurzlebigen Threads liefen die Listen sonst über)
+	gil_lock(); pthread_mutex_lock(&big);
+	for (int i = 0; i < neng; i++) if (engs[i] == t->u) { engs[i] = engs[--neng]; break; }
+	pthread_mutex_unlock(&big);
+	for (int q = 0; q < NTH; q++) if (eth[q] == t) eth[q] = 0;
+	uc_close(t->u); cth = 0; gil_unlock();
 	return 0;
 }
 
@@ -749,8 +792,7 @@ static void do_syscall(uc_engine *u, uint32_t intno, void *ud) {
 			uc_mem_write(uc, a[1], &g, 8); break; }
 		case 89: { uint32_t tb[2] = {1, 1}; uc_mem_write(uc, a[0], tb, 8); break; }  // mach_timebase_info_trap
 		case 15: {                     // _kernelrpc_mach_vm_map_trap(task, *addr, size, mask, flags, prot)
-			uint64_t al = a[3] + 1; if (al > 1) mmap_next = (mmap_next + al - 1) & ~(al - 1);
-			uint64_t g = gmap(0, a[2], 0);
+			uint64_t g = gmap_align(0, a[2], 0, a[3] + 1);
 			if (!g) { res = 3; break; }
 			uc_mem_write(uc, a[1], &g, 8); break; }
 		case 16: { uint32_t nm = 0x1003; uc_mem_write(uc, a[2], &nm, 4); break; }  // mach_port_allocate_trap(task, right, *name)
@@ -786,7 +828,10 @@ static void do_syscall(uc_engine *u, uint32_t intno, void *ud) {
 				pthread_mutex_lock(&wmx); if (nsems < 256) { port = 0x5003 + 4 * nsems; sems[nsems].port = port; sems[nsems].value = val; nsems++; } pthread_mutex_unlock(&wmx);
 				mig_reply_port(a[0], 3518, port);
 			} else if (id == 3419) { mig_reply(a[0], 3519, 0, 0, 0);  // semaphore_destroy
-			} else if (id == 206) { mig_reply_port(a[0], 306, 0x1004); // host_get_clock_service
+			} else if (id == 206) { mig_reply_port(a[0], 306, *(uint32_t *)(m + 32) == 1 ? 0x1005 : 0x1004); // host_get_clock_service (0 = System-, 1 = Kalenderuhr)
+			} else if (id == 1000) {  // clock_get_time(clock): mach_timespec_t; Port 0x1005 = Kalenderuhr (Echtzeit), sonst monoton
+				struct timespec ts; clock_gettime(*(uint32_t *)(m + 8) == 0x1005 ? CLOCK_REALTIME : CLOCK_MONOTONIC, &ts);
+				uint32_t mts[2] = {(uint32_t)ts.tv_sec, (uint32_t)ts.tv_nsec}; mig_reply(a[0], 1100, 0, mts, 8);
 			} else { if (trace || warn) fprintf(stderr, "a64run: mach_msg id %u nicht umgesetzt\n", id); mig_reply(a[0], id + 100, 5, 0, 0); }
 			break; }
 		default: if (trace || warn) fprintf(stderr, "a64run: Mach-Falle %lld nicht umgesetzt\n", (long long)tn); res = 5;
@@ -839,6 +884,7 @@ static void do_syscall(uc_engine *u, uint32_t intno, void *ud) {
 	}
 	if (nr == 361) {  // bsdthread_terminate(stackaddr, freesize, port, joinsem): Gast-Thread endet, pthread_join wird über ulock geweckt
 		pthread_mutex_lock(&wmx); if (ndead < 256) dead[ndead++] = (uint32_t)a[2]; pthread_mutex_unlock(&wmx); ulock_wake_all_waiters();
+		if (a[1]) unmap_range(a[0] & ~(PAGE - 1), a[1] & ~(PAGE - 1));  // wie der Kern: den freigegebenen Teil des Thread-Stapels entfernen
 		if (cth) cth->done = 1; uc_emu_stop(uc); res = 0; goto done;
 	}
 	if (nr == 515 || nr == 544) {  // __ulock_wait(op, addr, value, timeout_us) / __ulock_wait2(op, addr, value, timeout_ns, value2)
@@ -1101,7 +1147,7 @@ int main(int argc, char **argv) {
 	sp -= np * 8; sp &= ~15ULL; uc_mem_write(uc, sp, ptrs, np * 8);
 	uc_reg_write(uc, UC_ARM64_REG_SP, &sp);
 	t0 = now();
-	main_th.u = uc; main_th.tid = 1; main_th.pc = entry; cth = &main_th; eth[63] = &main_th;
+	main_th.u = uc; main_th.tid = 1; main_th.pc = entry; cth = &main_th; eth[NTH - 1] = &main_th;
 	e = run_engine(&main_th);
 	uint64_t pc; uc_reg_read(uc, UC_ARM64_REG_PC, &pc);
 	fprintf(stderr, "a64run: %s bei pc %#llx\n", uc_strerror(e), (unsigned long long)pc);

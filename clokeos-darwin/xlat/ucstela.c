@@ -173,6 +173,7 @@ uc_err uc_open(int arch, int mode, uc_engine **out) {
 	}
 	uc_engine *u = calloc(1, sizeof *u); u->s.unreachable = 1ULL << 62; *out = u; return UC_ERR_OK;
 }
+uc_err uc_close(uc_engine *u) { free(u); return UC_ERR_OK; }
 static void *regp(uc_engine *u, int reg, size_t *n) {
 	*n = 8;
 	if (reg >= UC_ARM64_REG_Q0) { *n = 16; return u->s.v[reg - UC_ARM64_REG_Q0]; }
@@ -268,7 +269,9 @@ static int emulate(uc_engine *u) {
 	else if ((w & 0xffe0fc00) == 0x9ac03000) wr(u, rt, 0);                                         // pacga
 	else if ((w & 0xfedff800) == 0xd61f0800) {                                                     // braa/brab/blraa/blrab (auch ...z)
 		uint64_t t = rd(u, (w >> 5) & 31); if (w & 0x00200000) u->s.x[30] = pc + 4; u->pc = t; return 0; }
-	else { int f = stela_numeric(&u->s, w); if (f) { nemu--; return -1; } }               // Gleitkomma/NEON, das der Block an die Laufzeit meldet
+	else { int f = stela_numeric(&u->s, w);                                                // Gleitkomma/NEON, das der Block an die Laufzeit meldet
+		if (f == 1) { u->intr(u, 1, 0); return 1; }                                        // eingeschaltete FPCR-Ausnahme: SIGILL wie macOS auf arm64
+		if (f) { nemu--; return -1; } }
 	u->pc = pc + 4; return 0;
 }
 

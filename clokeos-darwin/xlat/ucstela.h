@@ -27,6 +27,7 @@ enum {
 };
 
 uc_err uc_open(int arch, int mode, uc_engine **out);
+uc_err uc_close(uc_engine *u);
 static inline uc_err uc_ctl_set_cpu_model(uc_engine *u, int m) { (void)u; (void)m; return UC_ERR_OK; }
 uc_err uc_reg_read(uc_engine *u, int reg, void *value);
 uc_err uc_reg_write(uc_engine *u, int reg, const void *value);
