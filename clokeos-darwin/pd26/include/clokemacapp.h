@@ -13,6 +13,11 @@
  * höchstens eine Übersetzungseinheit je Programm darf ihn einbinden (ClokeAlertStopper ist eine Klasse). */
 #pragma once
 #import <AppKit/AppKit.h>
+#include <crt_externs.h>
+#include <errno.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 // Die Knöpfe beenden die Sitzung selbst mit ihrer Nummer (NSAlertFirstButtonReturn + i) und wecken die Schleife
 @interface ClokeAlertStopper : NSObject
@@ -68,16 +73,41 @@ static inline BOOL ClokeOpenMacApp(NSString *app, NSArray<NSString *> *files)
     static NSString *const tool = @"/usr/libexec/clokeos-macapp";
     if (![[NSFileManager defaultManager] isExecutableFileAtPath:tool])
         return NO;
-    NSTask *t = [[NSTask alloc] init];
-    NSPipe *out = [NSPipe pipe];
-    [t setLaunchPath:tool];
-    [t setArguments:[@[ app ] arrayByAddingObjectsFromArray:files ?: @[]]];
-    [t setStandardOutput:out];
-    @try { [t launch]; }
-    @catch (NSException *e) { return NO; }
-    NSData *d = [[out fileHandleForReading] readDataToEndOfFile];
-    [t waitUntilExit];
-    int rc = [t terminationStatus];
+    // posix_spawn und waitpid statt NSTask: auf PureDarwin arm64 kehrt -[NSTask waitUntilExit] nicht zurück,
+    // obwohl das Werkzeug beendet ist, und der Klick im Dock bliebe ohne Wirkung
+    int fds[2];
+    if (pipe(fds) != 0)
+        return NO;
+    NSArray<NSString *> *args = [@[ tool, app ] arrayByAddingObjectsFromArray:files ?: @[]];
+    char **argv = calloc([args count] + 1, sizeof(char *));
+    for (NSUInteger i = 0; i < [args count]; i++)
+        argv[i] = (char *)[args[i] fileSystemRepresentation];
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_adddup2(&fa, fds[1], 1);
+    posix_spawn_file_actions_addclose(&fa, fds[0]);
+    posix_spawn_file_actions_addclose(&fa, fds[1]);
+    pid_t pid = 0;
+    int err = posix_spawn(&pid, argv[0], &fa, NULL, argv, *_NSGetEnviron());
+    posix_spawn_file_actions_destroy(&fa);
+    free(argv);
+    close(fds[1]);
+    if (err != 0) {
+        close(fds[0]);
+        return NO;
+    }
+    NSMutableData *d = [NSMutableData data];
+    char buf[512];
+    ssize_t n;
+    while ((n = read(fds[0], buf, sizeof(buf))) > 0 || (n < 0 && errno == EINTR))
+        if (n > 0)
+            [d appendBytes:buf length:(NSUInteger)n];
+    close(fds[0]);
+    int st = 0;
+    pid_t w;
+    while ((w = waitpid(pid, &st, 0)) < 0 && errno == EINTR)
+        ;
+    int rc = w == pid && WIFEXITED(st) ? WEXITSTATUS(st) : -1;
     if (rc == 0)
         return YES;   // gestartet
     if (rc != 3)
