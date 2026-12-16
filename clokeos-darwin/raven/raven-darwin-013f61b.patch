@@ -942,6 +942,34 @@ index 4b4aca27..63b9cb81 100644
  	const auto bitmap=allocate_dib(uint32_t(width),uint32_t(height<0 ? -height : height),bits,height<0,std::move(palette),args[4],uint32_t(args[5]));
  	if (!bitmap) return 0;
  	try {
+diff --git a/native/desktop/system.cpp b/native/desktop/system.cpp
+index 4b7c789e..3c50b5db 100644
+--- a/native/desktop/system.cpp
++++ b/native/desktop/system.cpp
+@@ -374,19 +374,17 @@ bool NativeWindows::system_dispatch(std::string_view name)
+ 			if (args[0] && !std::as_const(objects).window(args[0]))
+ 				throw uint32_t(1400);
+ 			uint64_t id = args[1];
+-			if (!args[0]) {
+-				// A thread timer without a window gets a fresh system identifier.
++			// A thread timer without a window gets a fresh system identifier. A window timer may have the identifier 0: Windows keeps it
++			// and answers 1, and Steam's bootstrapper drives its main thread's work with such a timer.
++			if (!args[0])
+ 				id = next_timer_id++;
+-			} else if (!id) {
+-				throw uint32_t(87);
+-			}
+ 			if (timers.size() >= 1024)
+ 				throw uint32_t(8);
+ 			std::erase_if(timers, [&](const Timer &timer) { return timer.window == args[0] && timer.id == id; });
+ 			timers.push_back({args[0], id, args[3], interval, std::chrono::steady_clock::now() + std::chrono::milliseconds(interval), false, environment.thread_id()});
+ 			if (std::getenv("RAVEN_TRACE_TIMERS"))
+ 				std::cerr << "timer set " << std::hex << args[0] << ' ' << id << std::dec << " every " << interval << " ms on thread " << environment.thread_id() << '\n';
+-			result = id;
++			result = id ? id : 1;
+ 		} else if (name == "KillTimer") {
+ 			const auto args = process.api_arguments(2);
+ 			const auto before = timers.size();
 diff --git a/native/desktop/wayland.cpp b/native/desktop/wayland.cpp
 index a5b8621a..d5faaede 100644
 --- a/native/desktop/wayland.cpp
@@ -3505,6 +3533,35 @@ index 28388790..8df5c4d4 100644
  	if (const char *warm = std::getenv("RAVEN_WARM"); warm && std::strcmp(warm, "0") == 0)
  		return false;
  	if (std::getenv("RAVEN_TRACE_FILE") || std::getenv("RAVEN_BACKTRACE"))
+diff --git a/native/nt/winsock_api.cpp b/native/nt/winsock_api.cpp
+index fbef49da..e884ad4e 100644
+--- a/native/nt/winsock_api.cpp
++++ b/native/nt/winsock_api.cpp
+@@ -2787,15 +2787,21 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
+ 	registry.add("GetAddrInfoW", 4, [resolve_names](ApiCall &call) { resolve_names(call, true); });
+ 	// GetAddrInfoEx resolves at once even when the caller passes an OVERLAPPED: the answer is the result, which the caller handles as a
+ 	// call that completed without waiting, and OVERLAPPED.Internal holds it for GetAddrInfoExOverlappedResult. No lookup stays pending,
+-	// so the cancel handle is null and nothing is left to cancel.
+-	const auto resolve_extended = [resolve_names](ApiCall &call, bool wide) {
++	// so the cancel handle is null and nothing is left to cancel. Its event is set all the same: programs that wait on it whatever the
++	// call returned would otherwise wait for ever.
++	const auto resolve_extended = [resolve_names, &context](ApiCall &call, bool wide) {
+ 		if (!call[5]) {
+ 			call.fail(wsaeinval, wsaeinval);
+ 			return;
+ 		}
+ 		resolve_names(call, wide, true);
+-		if (call[7])
++		if (call[7]) {
+ 			call.store<uint32_t>(call[7], uint32_t(call.result));
++			const size_t width = call.pointer_width();
++			const uint64_t event = width == 4 ? call.load<uint32_t>(call[7] + 2 * width + 8) : call.load<uint64_t>(call[7] + 2 * width + 8);
++			if (event)
++				context.objects.set_event(event, true);
++		}
+ 		if (call[9])
+ 			call.store_pointer(call[9], 0);
+ 	};
 diff --git a/native/nt/x86_loader.cpp b/native/nt/x86_loader.cpp
 index 387ae4a1..b9efd093 100644
 --- a/native/nt/x86_loader.cpp
