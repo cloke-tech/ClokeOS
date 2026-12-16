@@ -943,7 +943,7 @@ index 4b4aca27..63b9cb81 100644
  	if (!bitmap) return 0;
  	try {
 diff --git a/native/desktop/wayland.cpp b/native/desktop/wayland.cpp
-index a5b8621a..adf9b505 100644
+index a5b8621a..d5faaede 100644
 --- a/native/desktop/wayland.cpp
 +++ b/native/desktop/wayland.cpp
 @@ -25,6 +25,9 @@
@@ -970,7 +970,7 @@ index a5b8621a..adf9b505 100644
  namespace raven {
  
  #ifdef RAVEN_WAYLAND_CURSOR_SHAPE
-@@ -176,6 +186,124 @@ struct WaylandPresentation::State {
+@@ -176,6 +186,146 @@ struct WaylandPresentation::State {
  	uint64_t pending_move=0;
  	const char *input_error="unsupported native input event or input queue exhaustion";
  	std::vector<DesktopEvent> pending;
@@ -1044,6 +1044,33 @@ index a5b8621a..adf9b505 100644
 +			done+=size_t(wrote);
 +		}
 +	}
++	// Der Name des Programms für die Menüleiste: RAVEN_APP_NAME, sonst der Name des Bündels (RAVEN_APP_BUNDLE), sonst der Teil des
++	// Titels nach dem ersten Strich (" - ", " – ", " — ") bis zum nächsten ("*notiz.txt - Notepad++" -> "Notepad++",
++	// "Untitled – Inno Setup Compiler 6.7.4 – Non-commercial use only" -> "Inno Setup Compiler 6.7.4"), sonst der Titel.
++	static std::string app_name(std::string_view title) {
++		if (const char *app=std::getenv("RAVEN_APP_NAME"); app && *app) return app;
++		if (const char *bundle=std::getenv("RAVEN_APP_BUNDLE"); bundle && *bundle) {
++			std::string path(bundle);
++			while (!path.empty() && path.back()=='/') path.pop_back();
++			auto name=path.substr(path.rfind('/')==path.npos ? 0 : path.rfind('/')+1);
++			if (name.size()>4 && name.compare(name.size()-4,4,".app")==0) name.resize(name.size()-4);
++			if (!name.empty()) return name;
++		}
++		std::string name(title);
++		static const std::string_view dashes[]={" - "," \xe2\x80\x93 "," \xe2\x80\x94 "};
++		const auto first=[&](size_t from,size_t &length) {
++			size_t best=std::string::npos;
++			for (const auto dash:dashes) if (const auto at=name.find(dash,from); at<best) { best=at; length=dash.size(); }
++			return best;
++		};
++		size_t length=0;
++		if (const auto at=first(0,length); at!=std::string::npos) {
++			name=name.substr(at+length);
++			if (const auto next=first(0,length); next!=std::string::npos) name.resize(next);
++		}
++		std::replace(name.begin(),name.end(),'\n',' ');
++		return name;
++	}
 +	void publish_menu(uint64_t handle,std::string_view title) {
 +		if (!menu_provider) return;
 +		auto text=menu_provider(handle);
@@ -1051,9 +1078,7 @@ index a5b8621a..adf9b505 100644
 +		// Ein Programm aus einem Bündel bekommt den Helfer auch ohne Menü, für seine Dock-Kachel.
 +		if (text.empty() && found==menus_sent.end() && std::getenv("RAVEN_APP_HELPER") && menubar_pid<=0 && !menubar_failed) {
 +			if (menubar_start() && !menubar_named) {
-+				std::string name(title);
-+				if (const auto dash=name.rfind(" - "); dash!=name.npos) name=name.substr(dash+3);
-+				if (const char *app=std::getenv("RAVEN_APP_NAME")) name=app;
++				const auto name=app_name(title);
 +				if (!name.empty()) { menubar_write("N "+name+"\n"); menubar_named=true; }
 +			}
 +			return;
@@ -1061,10 +1086,7 @@ index a5b8621a..adf9b505 100644
 +		if (found==menus_sent.end() ? text.empty() : found->second==text) return;
 +		if (!menubar_start()) return;
 +		if (!menubar_named) {
-+			// Der Name des Programms: RAVEN_APP_NAME, sonst der Teil des Titels nach dem letzten " - " (Notepad++), sonst der Titel.
-+			std::string name=std::getenv("RAVEN_APP_NAME") ? std::getenv("RAVEN_APP_NAME") : std::string(title);
-+			if (!std::getenv("RAVEN_APP_NAME")) if (const auto dash=name.rfind(" - "); dash!=name.npos) name=name.substr(dash+3);
-+			std::replace(name.begin(),name.end(),'\n',' ');
++			const auto name=app_name(title);
 +			if (!name.empty()) { menubar_write("N "+name+"\n"); menubar_named=true; }
 +		}
 +		menubar_write("M "+std::to_string(handle)+" "+std::to_string(text.size())+"\n"+text);
@@ -1095,7 +1117,7 @@ index a5b8621a..adf9b505 100644
  	// Host selection: text offered by other clients is fetched on demand, text from the guest is served to whoever asks.
  	wl_data_device_manager *data_manager=nullptr;
  	wl_data_device *data_device=nullptr;
-@@ -410,6 +538,9 @@ struct WaylandPresentation::State {
+@@ -410,6 +560,9 @@ struct WaylandPresentation::State {
  					auto &state=*static_cast<State *>(data);
  					state.last_serial=serial;
  					if (pressed) state.press_serial=serial;
@@ -1105,7 +1127,7 @@ index a5b8621a..adf9b505 100644
  					state.buttons_down=pressed ? state.buttons_down+1 : state.buttons_down ? state.buttons_down-1 : 0;
  					if (pressed && state.pending_move) {
  						const auto found=state.surfaces.find(state.pending_move);
-@@ -467,6 +598,11 @@ struct WaylandPresentation::State {
+@@ -467,6 +620,11 @@ struct WaylandPresentation::State {
  					state.keyboard_window=0;
  					for (const auto &[handle,window] : state.surfaces) if (window->proxy==surface) state.keyboard_window=handle;
  					if (std::getenv("RAVEN_TRACE_KEYS")) fprintf(stderr,"keyboard enter %p -> %llx\n",(void *)surface,(unsigned long long)state.keyboard_window);
@@ -1117,7 +1139,7 @@ index a5b8621a..adf9b505 100644
  					// Focus sent to a surface just destroyed, as a popup menu made again or closed, was on its way before the compositor heard: nothing has focus.
  					if (!state.keyboard_window) { state.keyboard_event({0,0,0,0,DesktopEventKind::keyboard_focus}); return; }
  					// Wayland does not say when a minimized window comes back; the window getting the keyboard is the sign, and the program is
-@@ -475,6 +611,7 @@ struct WaylandPresentation::State {
+@@ -475,6 +633,7 @@ struct WaylandPresentation::State {
  						shown.iconic=false;
  						state.keyboard_event({state.keyboard_window,0x112,0xf120,0});
  					}
@@ -1125,7 +1147,7 @@ index a5b8621a..adf9b505 100644
  					DesktopEvent event{state.keyboard_window,0,0,0,DesktopEventKind::keyboard_focus};
  					try {
  						event.held_keys.resize(keys->size/sizeof(uint32_t));
-@@ -548,10 +685,25 @@ struct WaylandPresentation::State {
+@@ -548,10 +707,25 @@ struct WaylandPresentation::State {
  				auto &state=*static_cast<State *>(data);
  				if (state.selection_offer && state.selection_offer!=offer) { state.offer_mimes.erase(state.selection_offer); wl_data_offer_destroy(state.selection_offer); }
  				state.selection_offer=offer; ++state.selection_counter;
@@ -1151,7 +1173,7 @@ index a5b8621a..adf9b505 100644
  	void publish_text(std::string_view text) {
  		if (!data_device || !data_manager) return;
  		if (data_source) { wl_data_source_destroy(data_source); data_source=nullptr; }
-@@ -576,11 +728,14 @@ struct WaylandPresentation::State {
+@@ -576,11 +750,14 @@ struct WaylandPresentation::State {
  			},[](void *,wl_data_source *) {},[](void *,wl_data_source *) {},[](void *,wl_data_source *,uint32_t) {}};
  		wl_data_source_add_listener(data_source,&listener,this);
  		for (const auto *mime : text_mimes) wl_data_source_offer(data_source,mime);
@@ -1166,7 +1188,7 @@ index a5b8621a..adf9b505 100644
  		if (!data_device || !selection_offer || data_source) return std::nullopt;
  		const auto known=offer_mimes.find(selection_offer);
  		if (known==offer_mimes.end()) return std::nullopt;
-@@ -605,6 +760,7 @@ struct WaylandPresentation::State {
+@@ -605,6 +782,7 @@ struct WaylandPresentation::State {
  			if (text.size()>(16U<<20)) break;
  		}
  		close(pipes[0]);
@@ -1174,7 +1196,7 @@ index a5b8621a..adf9b505 100644
  		return std::make_pair(selection_counter,std::move(text));
  	}
  
-@@ -701,8 +857,10 @@ struct WaylandPresentation::State {
+@@ -701,8 +879,10 @@ struct WaylandPresentation::State {
  		while (wl_display_prepare_read(display)!=0)
  			if (wl_display_dispatch_pending(display)<0) throw std::runtime_error("Wayland pending events failed");
  		const auto flushed=wl_display_flush(display);
@@ -1187,7 +1209,7 @@ index a5b8621a..adf9b505 100644
  		const auto polling_error=ready<0 ? errno : 0;
  		if (ready<=0 || !(socket.revents & POLLIN)) wl_display_cancel_read(display);
  		else if (wl_display_read_events(display)<0) throw std::runtime_error("Wayland socket read failed");
-@@ -836,7 +994,7 @@ struct WaylandPresentation::State {
+@@ -836,7 +1016,7 @@ struct WaylandPresentation::State {
  			if (other(*buffer) && buffer->capacity>=pixels.size() && used-buffer->size+pixels.size()<=memory_limit) {
  				// The pages past the new frame go back to the system: a buffer holds only what its frame uses.
  				const size_t kept=(pixels.size()+4095)&~size_t(4095);
@@ -1196,7 +1218,7 @@ index a5b8621a..adf9b505 100644
  				used=used-buffer->size+pixels.size();
  				wl_buffer_destroy(buffer->proxy);
  				buffer->proxy=wl_shm_pool_create_buffer(buffer->pool,0,int32_t(width),int32_t(height),int32_t(width*4),format);
-@@ -861,7 +1019,7 @@ struct WaylandPresentation::State {
+@@ -861,7 +1041,7 @@ struct WaylandPresentation::State {
  			buffer->stale={0,0,int32_t(width),int32_t(height)}; buffer->alpha=window.alpha;
  			// Twice the frame: the file is sparse, so the room costs nothing until a larger frame fills it.
  			buffer->capacity=(buffer->size*2+4095)&~size_t(4095);
@@ -1205,7 +1227,7 @@ index a5b8621a..adf9b505 100644
  			if (descriptor<0) throw std::runtime_error("Wayland frame descriptor failed");
  			if (ftruncate(descriptor,off_t(buffer->capacity))<0) { close(descriptor); throw std::runtime_error("Wayland frame sizing failed"); }
  			buffer->pixels=mmap(nullptr,buffer->capacity,PROT_READ|PROT_WRITE,MAP_SHARED,descriptor,0);
-@@ -1126,7 +1284,7 @@ struct WaylandPresentation::State {
+@@ -1126,7 +1306,7 @@ struct WaylandPresentation::State {
  		if (!target) {
  			if (entry->buffers.size()>=3) return;
  			auto buffer=std::make_unique<Buffer>(); buffer->size=buffer->capacity=size_t(width)*height*4; buffer->width=width; buffer->height=height;
@@ -1214,7 +1236,7 @@ index a5b8621a..adf9b505 100644
  			if (descriptor<0) return;
  			if (ftruncate(descriptor,off_t(buffer->size))<0) { close(descriptor); return; }
  			buffer->pixels=mmap(nullptr,buffer->size,PROT_READ|PROT_WRITE,MAP_SHARED,descriptor,0);
-@@ -1324,6 +1482,7 @@ DesktopPresentation WaylandPresentation::callbacks()
+@@ -1324,6 +1504,7 @@ DesktopPresentation WaylandPresentation::callbacks()
  {
  	DesktopPresentation result{[this](uint64_t handle,std::string_view title,uint32_t width,uint32_t height,std::span<const uint8_t> pixels) {
  		state->present(handle,title,width,height,pixels);
@@ -1222,7 +1244,7 @@ index a5b8621a..adf9b505 100644
  	},[this](uint64_t handle) {
  		state->maximized.erase(handle);
  		state->full_screens.erase(handle);
-@@ -1336,6 +1495,7 @@ DesktopPresentation WaylandPresentation::callbacks()
+@@ -1336,6 +1517,7 @@ DesktopPresentation WaylandPresentation::callbacks()
  		std::erase_if(state->pending,[&](const DesktopEvent &event) { return event.window==handle; });
  		if (state->constrained_window==handle) state->release_constraint();
  		std::erase_if(state->overlays,[&](const auto &entry) { return entry.second->root==handle; });
@@ -1230,7 +1252,7 @@ index a5b8621a..adf9b505 100644
  		if (state->surfaces.erase(handle) && state->display) state->sync();
  	},
  	[this](std::chrono::milliseconds budget) {
-@@ -1406,6 +1566,9 @@ DesktopPresentation WaylandPresentation::callbacks()
+@@ -1406,6 +1588,9 @@ DesktopPresentation WaylandPresentation::callbacks()
  	result.quiet=[this] { return state->quiet(); };
  	result.minimize=[this](uint64_t handle) { state->minimize(handle); };
  	result.changed_within=[this](uint64_t handle,std::array<int32_t,4> area) { state->within[handle]=area; };
