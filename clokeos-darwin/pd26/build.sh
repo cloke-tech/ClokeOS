@@ -217,3 +217,5 @@ fi
 "$here/inject.sh" "$out" "${args[@]}"
 # Mac-Programme (Homebrew, Bottles): Compat-libSystem, git über https, macOS-Pfade, flock, codesign (pd26/macsys.sh)
 "$here/macsys.sh" "$base" "$out"
+# arm64-Mac-Programme auf x86_64 (a64run); nach macsys.sh, das /etc/profile und /etc/zshrc ändert
+if [ "$A" != arm64 ]; then echo "a64run"; "$here/a64run.sh" "$base" "$out" "$stage/a64"; fi

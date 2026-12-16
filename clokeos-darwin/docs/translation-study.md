@@ -287,4 +287,11 @@ Source: `crates/stela-compiler` (plus the floating-point module of `crates/stela
 * Stela only: no SVE/SME (Apple's M1-M3 have no SVE either); an enabled FPCR trap stops with "unknown instruction" instead of `SIGFPE`.
 * Stela only: `mmap` never reuses addresses inside a finite window, and the 192 MiB code cache is writable and executable.
 
-**Not tested:** real x86_64 hardware; `xlat/image.sh` (no arm64 PureDarwin 20.5 image here, syntax check only); a GUI program or the Mac frameworks. The PureDarwin 2026.12 image build (`pd26/build.sh`) does not call `xlat/image.sh`, so those images ship no `a64run`.
+**Not tested:** real x86_64 hardware; `xlat/image.sh` (no arm64 PureDarwin 20.5 image here, syntax check only); a GUI program or the Mac frameworks. The PureDarwin 2026.12 image build did not call `xlat/image.sh` at that point; it does now, see below.
+
+**Update: in the PD 26.5 image** (`pd26/a64run.sh`, see `pd26.md`). The arm64 libraries of PureDarwin 26.5 are newer than the ones tested above and needed three additions, which the earlier runs did not exercise:
+* pointer signing instructions (`pacia`, `autia`, `braa`, ...): the guest has no keys, `ucstela.c` leaves pointers unchanged;
+* the read-only commpage at `0xFFFFF4000` (`a64run.c` maps it beside the one at `0xFFFFFC000`);
+* Mach trap 47, `mach_msg2`: `a64run.c` writes the header fields from the registers into the message and uses the `mach_msg` path (vector messages are not handled).
+
+With these, the test programs behave as with the older libraries (on the Mac host; `hello-spawn` was not repeated, its arm64 child programs were missing). In the VM only `a64-hello-dyn` and `a64-fp` were run from the new image. The Unicorn core was not retried with the new libraries.

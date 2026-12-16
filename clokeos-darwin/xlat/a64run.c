@@ -44,6 +44,7 @@
 #define MMAP_BASE (0x280000000ULL + SHIFT)
 #define DYLD_BASE (0x1f0000000ULL + SHIFT)
 #define COMMPAGE 0xFFFFFC000ULL         // _COMM_PAGE64_BASE_ADDRESS auf arm64
+#define COMMPAGE_RO 0xFFFFF4000ULL      // _COMM_PAGE64_RO_ADDRESS (neuere libSystem, PD 26.5, liest dort die Seitengröße)
 #define CPU_ARM64 0x0100000c
 
 extern char **environ;
@@ -762,6 +763,10 @@ static void do_syscall(uc_engine *u, uint32_t intno, void *ud) {
 		case 37: sem_signal((uint32_t)a[0], 0); res = sem_wait((uint32_t)a[1], 0, 0, 0); break;  // semaphore_wait_signal_trap
 		case 38: res = sem_wait((uint32_t)a[0], 1, (int64_t)a[1], (int64_t)a[2]); break;        // semaphore_timedwait_trap
 		case 39: sem_signal((uint32_t)a[0], 0); res = sem_wait((uint32_t)a[1], 1, (int64_t)a[2], (int64_t)a[3]); break;
+		case 47:   // mach_msg2_trap (neuere libSystem): Kopffelder kommen in Registern, der Kern trägt sie in den Puffer ein
+			if ((a[1] & 0x100000000ULL) || !(a[1] & 1)) { if (trace || warn) fprintf(stderr, "a64run: mach_msg2 Optionen %#llx nicht umgesetzt\n", (unsigned long long)a[1]); res = 5; break; }
+			{ uint32_t h[6] = {(uint32_t)a[2], (uint32_t)(a[2] >> 32), (uint32_t)a[3], (uint32_t)(a[3] >> 32), (uint32_t)a[4], (uint32_t)(a[4] >> 32)}; uc_mem_write(uc, a[0], h, sizeof h); }
+			// fällt durch
 		case 31: {                     // mach_msg_trap: nur Nachrichten an den Host-Port, als kleine MIG-Server
 			uint8_t m[0x40]; uc_mem_read(uc, a[0], m, 0x40); uint32_t id = *(uint32_t *)(m + 20);
 			if (trace) fprintf(stderr, "a64run: mach_msg id %u an Port %#x flavor %u count %u\n", id, *(uint32_t *)(m + 8), *(uint32_t *)(m + 32), *(uint32_t *)(m + 36));
@@ -1070,6 +1075,7 @@ int main(int argc, char **argv) {
 		cp[0x24] = cp[0x25] = cp[0x37] = 14;  // Seitengröße 16 KiB: Benutzer-Seitenverschiebung (32/64 Bit) und Kern-Seitenverschiebung; libSystem leitet vm_page_size daraus ab
 		// +0x90 = user_timebase: 0 -> libSystem fragt den Kern (Falle -3), +0xC120.. gettimeofday-Daten bleiben 0 (Rückfall auf den Systemaufruf)
 		map_range(COMMPAGE, PAGE); uc_mem_write(uc, COMMPAGE, cp, sizeof cp);
+		map_range(COMMPAGE_RO, PAGE); uc_mem_write(uc, COMMPAGE_RO, cp, sizeof cp);  // dieselben Felder an denselben Stellen
 	}
 	map_range(STACK_TOP - STACK_SIZE, STACK_SIZE);
 	// Stapel wie der Kernel: [mach_header*], argc, argv[], 0, envp[], 0, apple[], 0, Strings

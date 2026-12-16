@@ -6,6 +6,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 export CLOKEOS_ARCH=arm64 CLOKEOS_FLAVOR=desktop
 source "$here/config.sh"
+PD_IMG="${A64_IMG:-$PD_IMG}"   # anderes arm64-Image, z. B. PureDarwin 26.5 (pd26/a64run.sh)
 root="${1:-$WORK/a64root}"
 read -r root_start _ < <(gpt_part "$PD_IMG" "$GUID_LINUX_FS")
 fs="$PD_IMG?offset=$((root_start * 512))"

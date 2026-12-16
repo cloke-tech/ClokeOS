@@ -7,7 +7,7 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 source "$here/config.sh"
 stage="$1"; cmds="$2"
 if [ "$CLOKE_ARCH" = x86_64 ]; then  # Gegenrichtung: arm64-Programme auf dem x86_64-Desktop (a64run)
-  a64img="$(dirname "$PD_IMG")/puredarwin-arm64-virt.img"
+  a64img="${A64_IMG:-$(dirname "$PD_IMG")/puredarwin-arm64-virt.img}"
   if [ "${A64_CORE:-stela}" = unicorn ]; then [ -d "$WORK/download/unicorn/src" ] && core_ok=1 || core_ok=
   else command -v rustup >/dev/null && core_ok=1 || core_ok=; fi
   if [ -z "$core_ok" ] || [ ! -f "$a64img" ]; then

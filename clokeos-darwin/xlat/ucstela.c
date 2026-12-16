@@ -56,9 +56,10 @@ static uint64_t win_hi;
 static int in_window(uint64_t a, uint64_t n) { return a >= WIN_LO && a + n <= win_hi; }
 // Die arm64-Commpage liegt fest bei 0xFFFFFC000. Ist die Adresse im Host belegt (Rosetta auf einem arm64-Mac: dort liegt die echte), steht die
 // Gast-Commpage woanders; Zugriffe aus übersetztem Code korrigiert der Fehler-Handler (Adressregister ist ein Zwischenregister).
-#define COMMPAGE 0xFFFFFC000ULL
+#define CP_LO 0xFFFFF0000ULL   // hier liegen beide Commpage-Seiten (0xFFFFF4000 nur lesbar, 0xFFFFFC000)
+#define CP_LEN 0x10000ULL
 static uint8_t *commalias;
-static uint64_t host(uint64_t a) { return commalias && a - COMMPAGE < 0x4000 ? (uint64_t)commalias + (a - COMMPAGE) : a; }
+static uint64_t host(uint64_t a) { return commalias && a - CP_LO < CP_LEN ? (uint64_t)commalias + (a - CP_LO) : a; }
 __attribute__((constructor)) static void reserve_window(void) {
 	for (uint64_t hi = WIN_HI; hi >= WIN_MIN; hi -= WIN_HI - WIN_MIN) {
 		void *p = mmap((void *)WIN_LO, hi - WIN_LO, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
@@ -71,7 +72,12 @@ void *stela_guest_map(uint64_t addr, uint64_t size) {
 	int in = in_window(addr, size);
 	void *p = mmap((void *)addr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | (in ? MAP_FIXED : 0), -1, 0);
 	if (p == MAP_FAILED) return 0;
-	if (p != (void *)addr) { if (addr == COMMPAGE && size == 0x4000) return commalias = p; munmap(p, size); return 0; }
+	if (p != (void *)addr) {
+		munmap(p, size);
+		if (addr - CP_LO >= CP_LEN || size > CP_LEN) return 0;
+		if (!commalias) { void *q = mmap(0, CP_LEN, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0); if (q == MAP_FAILED) return 0; commalias = q; }
+		return commalias + (addr - CP_LO);
+	}
 	return p;
 }
 
@@ -137,9 +143,9 @@ static __thread uint64_t fault_va, fault_pc;
 static void on_segv(int sig, siginfo_t *si, void *ctx) {
 	uint64_t rip = ((ucontext_t *)ctx)->uc_mcontext->__ss.__rip;
 	uint64_t fa = (uint64_t)si->si_addr;
-	if (commalias && fa - COMMPAGE < 0x4000) {  // nur Host-Test unter Rosetta: das Register mit der Commpage-Adresse umbiegen und wiederholen
+	if (commalias && fa - CP_LO < CP_LEN) {  // nur Host-Test unter Rosetta: das Register mit der Commpage-Adresse umbiegen und wiederholen
 		uint64_t *r = (uint64_t *)&((ucontext_t *)ctx)->uc_mcontext->__ss; int hit = 0;  // rax..r15
-		for (int i = 0; i < 16; i++) if (i != 7 && r[i] - COMMPAGE < 0x4000 && fa - r[i] < 0x1000) { r[i] = host(r[i]); hit = 1; }
+		for (int i = 0; i < 16; i++) if (i != 7 && r[i] - CP_LO < CP_LEN && fa - r[i] < 0x1000) { r[i] = host(r[i]); hit = 1; }
 		if (hit) return;
 	}
 	if (in_copy) siglongjmp(copy_jmp, 1);
@@ -186,7 +192,7 @@ uc_err uc_reg_write(uc_engine *u, int reg, const void *v) {
 }
 uc_err uc_mem_read(uc_engine *u, uint64_t a, void *b, size_t n) { (void)u; return copy(b, (void *)host(a), n) ? UC_ERR_READ_UNMAPPED : UC_ERR_OK; }
 uc_err uc_mem_write(uc_engine *u, uint64_t a, const void *b, size_t n) { (void)u; flush_range(a, n); return copy((void *)host(a), b, n) ? UC_ERR_WRITE_UNMAPPED : UC_ERR_OK; }
-uc_err uc_mem_map_ptr(uc_engine *u, uint64_t a, uint64_t n, uint32_t perms, void *p) { (void)u; (void)n; (void)perms; return (uint64_t)p == a || p == commalias ? UC_ERR_OK : UC_ERR_NOMEM; }
+uc_err uc_mem_map_ptr(uc_engine *u, uint64_t a, uint64_t n, uint32_t perms, void *p) { (void)u; (void)n; (void)perms; return (uint64_t)p == a || (commalias && (uint8_t *)p == commalias + (a - CP_LO)) ? UC_ERR_OK : UC_ERR_NOMEM; }
 uc_err uc_mem_unmap(uc_engine *u, uint64_t a, uint64_t n) {
 	(void)u; flush_range(a, n);
 	if (in_window(a, n)) mmap((void *)a, n, PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0); else munmap((void *)a, n);
@@ -257,6 +263,11 @@ static int emulate(uc_engine *u) {
 	else if ((w & 0xffffffe0) == 0xd50b7520) flush_range(rd(u, rt) & ~63ULL, 64);                  // ic ivau: nachgeladener/erzeugter Code
 	else if ((w & 0xffffffe0) == 0xd50b7b20 || (w & 0xffffffe0) == 0xd50b7e20 || (w & 0xffffffe0) == 0xd50b7a20) {}  // dc cvau/civac/cvac
 	else if ((w & 0xfffffbff) == 0xd65f0bff) { u->pc = u->s.x[30]; return 0; }                     // retaa/retab: ohne PAC
+	// Zeigersignaturen (PD 26.5: dyld signiert auch in arm64-Programmen): der Gast hat keine Schlüssel, Zeiger bleiben unverändert
+	else if ((w & 0xffff0000) == 0xdac10000 && ((w >> 10) & 63) < 18) {}                           // pac*/aut*/xpac*
+	else if ((w & 0xffe0fc00) == 0x9ac03000) wr(u, rt, 0);                                         // pacga
+	else if ((w & 0xfedff800) == 0xd61f0800) {                                                     // braa/brab/blraa/blrab (auch ...z)
+		uint64_t t = rd(u, (w >> 5) & 31); if (w & 0x00200000) u->s.x[30] = pc + 4; u->pc = t; return 0; }
 	else { int f = stela_numeric(&u->s, w); if (f) { nemu--; return -1; } }               // Gleitkomma/NEON, das der Block an die Laufzeit meldet
 	u->pc = pc + 4; return 0;
 }
