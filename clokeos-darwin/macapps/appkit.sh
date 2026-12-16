@@ -101,7 +101,10 @@ x11+=("$pd/lib/libfontconfig.1.dylib")
 # Korrekturen aus patches/darling-cocotron/ und patches/arm64/darling-cocotron/ (gibt es für eine
 # Datei beide, gelten beide).
 src="$obj/src"
-[ -d "$src" ] || cp -cR "$COC" "$src"
+# $COC kann ein Symlink sein (eigene WORK-Ordner verweisen auf die gemeinsamen Quellen): -H kopiert den Inhalt, sonst
+# würden die Korrekturen in die gemeinsamen Quellen geschrieben
+[ -L "$src" ] && rm "$src"
+[ -d "$src" ] || cp -cRH "$COC" "$src"
 touch "$obj/patched.list"
 P1="$M/patches/darling-cocotron" P2="$M/patches/arm64/darling-cocotron"
 # Ändert eine Korrektur einen Header, werden alle Objekte neu übersetzt (compile_all vergleicht sonst nur mit der eigenen Quelle)

@@ -1,8 +1,11 @@
 #!/bin/bash
 # ClokeOS auf PureDarwin 26.5 (docs/pd26.md): baut die ClokeOS-Teile auf dem Mac und spielt sie in eine Kopie des
-# PureDarwin-Images (wayland, x86_64) ein.
+# PureDarwin-Images (wayland, x86_64 oder arm64) ein.
 #
 #   pd26/build.sh <puredarwin-wayland-...-x86_64.img> <ausgabe.img>
+#   pd26/build.sh <puredarwin-wayland-...-arm64.img> <ausgabe.img>    (arm64-Basis mit Argon, docs/pd26.md "arm64 base")
+#
+# Die Architektur kommt aus CLOKEOS_ARCH oder aus dem Namen des Basis-Images (...-arm64.img).
 #
 # Programme werden mit Apples SDK gebaut: PureDarwins AppKit führt Mac-Programme unverändert aus.
 # Was entsteht:
@@ -16,11 +19,21 @@ here="$(cd "$(dirname "$0")" && pwd)"
 top="$(dirname "$here")"
 base="$1" out="$2"
 stage="${CLOKEOS_PD26_STAGE:-$HOME/ClokeOS-work/pd26/stage}"
+A="${CLOKEOS_ARCH:-}"
+[ -n "$A" ] || case "$base" in *arm64*) A=arm64 ;; *) A=x86_64 ;; esac
+export CLOKEOS_ARCH="$A"
+# x86_64: Mindestsystem 10.15, sonst Verweise auf CF-Symbole, die PD 26.5 nicht hat; arm64 gibt es erst ab 11.0
+MINV=10.15; [ "$A" = arm64 ] && MINV=11.0
+# Raven (Windows-Programme) gibt es auf PD 26.5 erst für x86_64
+[ "$A" = arm64 ] && CLOKEOS_NO_RAVEN=1
+# eigene Ablage je Architektur, damit sich x86_64- und arm64-Bauten nicht überschreiben
+[ "$A" = arm64 ] && [ -z "${CLOKEOS_PD26_STAGE:-}" ] && stage="$stage-arm64"
+export CLOKEOS_PD26_STAGE="$stage"   # macsys.sh und tux.sh legen ihre Teile dort ab
 mkdir -p "$stage/bin"
 
-cc_mac() {   # <ausgabe> <quellen...>: Objective-C mit ARC für x86_64; Mindestsystem 10.15, sonst Verweise auf CF-Symbole, die PD 26.5 nicht hat
+cc_mac() {   # <ausgabe> <quellen...>: Objective-C mit ARC für die Architektur des Images
   local o="$1"; shift
-  xcrun clang -arch x86_64 -mmacosx-version-min=10.15 -fobjc-arc -Wno-deprecated-declarations \
+  xcrun clang -arch $A -mmacosx-version-min=$MINV -fobjc-arc -Wno-deprecated-declarations \
     -Wno-unguarded-availability-new -I"$here/include" -include "$here/include/pdprivate.h" "$@" -framework AppKit -framework Foundation -o "$o"
 }
 
@@ -30,9 +43,9 @@ cc_mac "$stage/bin/Dock" "$here/Dock/main.m"
 echo "MenuBar"
 # PureDarwins WLAN-Teile (wifiutil: PDWiFiUI.m, pdwifi.c) unverändert, wie bei PureDarwin in die Leiste gebaut; ohne ARC
 w="$here/MenuBar/wifi"
-xcrun clang -arch x86_64 -mmacosx-version-min=10.15 -fno-objc-arc -Wno-deprecated-declarations -Wno-unguarded-availability-new \
+xcrun clang -arch $A -mmacosx-version-min=$MINV -fno-objc-arc -Wno-deprecated-declarations -Wno-unguarded-availability-new \
   -I"$here/include" -I"$w" -include "$here/include/pdprivate.h" -c "$w/PDWiFiUI.m" -o "$stage/PDWiFiUI.o"
-xcrun clang -arch x86_64 -mmacosx-version-min=10.15 -I"$w" -c "$w/pdwifi.c" -o "$stage/pdwifi.o"
+xcrun clang -arch $A -mmacosx-version-min=$MINV -I"$w" -c "$w/pdwifi.c" -o "$stage/pdwifi.o"
 cc_mac "$stage/bin/MenuBar" "$here"/MenuBar/*.m "$stage/PDWiFiUI.o" "$stage/pdwifi.o" -I"$w" -framework IOKit -framework CoreAudio
 mb="$stage/menubar"; rm -rf "$mb"; mkdir -p "$mb"
 r() { swift "$here/MenuBar/art/render.swift" "$here/MenuBar/art/$1.svg" "$mb/$2" "$3"; }
@@ -52,8 +65,8 @@ cp "$here/Store/Info.plist" "$st/"
 echo "Anmeldung"
 # Anmeldefenster mit Einrichtungsassistent (pd26/loginwindow, Fork von PDs loginwindow, ohne ARC wie das Original)
 lw="$stage/loginwindow.app/Contents"; rm -rf "$stage/loginwindow.app"; mkdir -p "$lw/MacOS"
-xcrun clang -arch x86_64 -mmacosx-version-min=10.15 -c "$here/loginwindow/pdaccounts.c" -o "$stage/pdaccounts.o"
-xcrun clang -arch x86_64 -mmacosx-version-min=10.15 -fno-objc-arc -fblocks -Wno-deprecated-declarations -Wno-unguarded-availability-new \
+xcrun clang -arch $A -mmacosx-version-min=$MINV -c "$here/loginwindow/pdaccounts.c" -o "$stage/pdaccounts.o"
+xcrun clang -arch $A -mmacosx-version-min=$MINV -fno-objc-arc -fblocks -Wno-deprecated-declarations -Wno-unguarded-availability-new \
   -Wno-objc-method-access -I"$here/include" -include "$here/include/pdprivate.h" "$here"/loginwindow/{main,setup,l10n}.m "$stage/pdaccounts.o" \
   -framework AppKit -framework Foundation -o "$lw/MacOS/loginwindow"
 cp "$here/loginwindow/Info.plist" "$lw/"
@@ -69,6 +82,8 @@ for n in beak-white beak-mark beak-grey; do cp "$stage/menubar/beak-large.png" "
 
 echo "Compositor"
 # eigener neuswc (PDs neuswc + pdwm mit ClokeOS-Änderungen), gebaut gegen Header und Bibliotheken aus dem Image
+# arm64: Header/Bibliotheken einmal aus dem Basis-Image holen (x86_64 richtet sie pd26/compositor/sysroot.sh von Hand ein)
+[ "$A" != arm64 ] || [ -f "${CLOKEOS_PD26:-$HOME/ClokeOS-work/pd26-arm64}/build/cross.ini" ] || "$here/compositor/sysroot.sh" "$base" | tail -1
 "$here/compositor/build.sh" "$stage/compositor" | tail -1
 
 echo "Symbole"
@@ -87,7 +102,7 @@ for f in "$W"/art[0-9][0-9].png; do n=$(basename "$f" .png); conv "$f" "$pics/Cl
 
 echo "Fundus"
 rm -rf "$stage/fundus" && mkdir -p "$stage/fundus"
-env -u CLOKEOS_ARCH CLOKEOS_WORK="${CLOKEOS_WORK:-$HOME/ClokeOS-work/wd}" "$top/macapps/fundus.sh" "$stage/fundus" >/dev/null
+CLOKEOS_WORK="${CLOKEOS_WORK:-$HOME/ClokeOS-work/wd}" "$top/macapps/fundus.sh" "$stage/fundus" >/dev/null
 
 echo "Mac-Frameworks"
 # Darlings Foundation/AppKit mit WS-Backend (Wayland) für Mac-Programme aus Apples SDK (macapps/install.sh; das WS-Backend

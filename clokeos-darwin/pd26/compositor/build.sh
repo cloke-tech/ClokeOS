@@ -1,5 +1,6 @@
 #!/bin/bash
-# build.sh - baut ClokeOS' Compositor (PDs neuswc + pdwm, MIT) auf dem Mac für PureDarwin 26.5 x86_64.
+# build.sh - baut ClokeOS' Compositor (PDs neuswc + pdwm, MIT) auf dem Mac für PureDarwin 26.5 (x86_64 oder arm64,
+# CLOKEOS_ARCH; arm64 unter ~/ClokeOS-work/pd26-arm64, siehe sysroot.sh).
 #
 # Wie PDs nix/pkgs/wayland/neuswc.nix, aber mit Apple-clang statt PDs Cross-Toolchain: Header und Bibliotheken
 # kommen aus dem PD-Image (pd26/compositor/sysroot.sh), pixman aus dem Raven-Sysroot, wld (neuwld) und
@@ -7,6 +8,7 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 W="${CLOKEOS_PD26:-$HOME/ClokeOS-work/pd26}"
+[ "${CLOKEOS_ARCH:-x86_64}" = arm64 ] && W="${CLOKEOS_PD26:-$HOME/ClokeOS-work/pd26-arm64}"
 R="$W/sysroot"; B="$W/build"; out="${1:-$B/out}"
 MESON="${MESON:-$HOME/ClokeOS-work/raven/dl/mv/bin/meson}"
 export PKG_CONFIG_LIBDIR="$R/pkgconfig:$B/prefix/lib/pkgconfig" PKG_CONFIG_PATH="$R/pkgconfig:$B/prefix/lib/pkgconfig"

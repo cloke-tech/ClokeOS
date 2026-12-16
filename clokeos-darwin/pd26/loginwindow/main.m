@@ -1199,13 +1199,21 @@ static void mergePrefs(NSString *path, NSDictionary *values, uid_t uid, gid_t gi
 @end
 
 // a crash prints where it happened, the session log otherwise only sees loginwindow vanish
+// Register für pc und Rahmenzeiger je Architektur
+#if defined(__arm64__)
+#define CLOKE_PC __pc
+#define CLOKE_FP __fp
+#else
+#define CLOKE_PC __rip
+#define CLOKE_FP __rbp
+#endif
 static void crashed(int sig, siginfo_t *info, void *context)
 {
     void *frames[48];
     int count = backtrace(frames, 48);
 
     ucontext_t *uc = context;
-    void *pc = (void *)uc->uc_mcontext->__ss.__rip;
+    void *pc = (void *)uc->uc_mcontext->__ss.CLOKE_PC;
     Dl_info at;
 
     fprintf(stderr, "loginwindow: signal %d at %p\n", sig, info->si_addr);
@@ -1215,7 +1223,7 @@ static void crashed(int sig, siginfo_t *info, void *context)
     else
         fprintf(stderr, "  pc %p\n", pc);
     // callers from the saved frame pointers
-    void **fp = (void **)uc->uc_mcontext->__ss.__rbp;
+    void **fp = (void **)uc->uc_mcontext->__ss.CLOKE_FP;
 
     for (int i = 0; i < 16 && fp != NULL && ((uintptr_t)fp & 7) == 0; i++) {
         void *ret = fp[1];

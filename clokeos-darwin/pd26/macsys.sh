@@ -33,9 +33,10 @@ read -r s _ < <(gpt_part "$base" "$GUID_LINUX_FS"); bfs="$base?offset=$((s * 512
 read -r s _ < <(gpt_part "$img" "$GUID_LINUX_FS"); ifs="$img?offset=$((s * 512))"
 
 echo "libcompat"
-CLOKEOS_ARCH=x86_64 "$top/libcompat/build.sh" "$st/root" "$base" 2>&1 | grep -v -E "warning|^ld: " | tail -1
+A="${CLOKEOS_ARCH:-x86_64}"; MINV=10.15; [ "$A" = arm64 ] && MINV=11.0
+CLOKEOS_ARCH=$A "$top/libcompat/build.sh" "$st/root" "$base" 2>&1 | grep -v -E "warning|^ld: " | tail -1
 
-cc() { xcrun clang -arch x86_64 -mmacosx-version-min=10.15 -O2 "$@"; }
+cc() { xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 "$@"; }
 cc -dynamiclib -install_name /usr/lib/clokeos/libscproxy.dylib -framework CoreFoundation \
   -o "$st/libscproxy.dylib" "$here/macsys/scproxy.c"
 cc -o "$st/flock" "$here/macsys/flock.c"
