@@ -137,7 +137,7 @@ Darwin patch is rebased (steps below).
 PureDarwin v2026.12 (2026-12-13, see `docs/pd26.md`) ships Wine (`nix/pkgs/apps/wine.nix`, Wine of nixpkgs 26.05 with new WoW64:
 `i386,x86_64` PE parts on x86_64, `arm64ec,aarch64,i386` on arm64 with FEX 2604 as the x86 CPU backend; `winemac.drv` on PD's
 AppKit, Wayland driver, DXVK with `pd-dxvk`); `main` has a variant without Wine. Under the one-app-per-job rule (pd26.md,
-2026-12-10) Windows programs stay with **Raven**; ClokeOS builds on the variant without Wine, or drops Wine from the image.
+2026-12-10) Windows programs stay with **Raven**; Wine only as the fallback for programs Raven does not cover yet (pd26.md table).
 What Wine has that Raven lacks, and that decides a fallback: x86 programs on arm64 today (FEX; Raven's arm64 needs its Unicorn
 backend moved to 013f61b, item 6 of the plan), DXVK/Direct3D over Vulkan, and resource writing (`BeginUpdateResourceW`, which
 ISCC needs). Not compared in the VM: same programs on both (needs the v2026.12 image; the base stays 4edd63a until announced).
