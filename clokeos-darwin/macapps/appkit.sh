@@ -318,11 +318,12 @@ for d in nib.subproj NSColorPicker.subproj NSMenu.subproj NSTextView.subproj NSE
 # appkit/alsolver.c) setzen sie um. NSTableCellView.m/NSTableRowView.m ebenso; appkit/tableviews.m (ansichtsbasierte Tabellen)
 sources AppKit AppKit_sources NSGridView.m NSLayoutGuide.m NSTableCellView.m NSTableRowView.m > "$obj/ak.list"
 printf '%s\n' "$M/appkit/sysstubs.c" "$M/appkit/nibarchive.m" "$M/appkit/modern.m" "$M/appkit/autolayout.m" "$M/appkit/alsolver.c" \
-  "$M/appkit/gridview.m" "$M/appkit/tableviews.m" >> "$obj/ak.list"
+  "$M/appkit/gridview.m" "$M/appkit/tableviews.m" \
+  "$M/appkit/akcompat.m" "$M/appkit/carreader.c" "$M/appkit/lzfsedec.c" >> "$obj/ak.list"
 compile_all "$obj/ak" "$src/AppKit" "$obj/ak.list" "${ak[@]}"
 framework AppKit C 45 1499.11 "$obj/ak" -Wl,-reexport_library,"$fnd" -Wl,-reexport_library,"$(fwlib ApplicationServices)" \
   "$(fwlib Onyx2D)" "$(fwlib CoreGraphics)" "$(fwlib CoreText)" "$(fwlib ImageIO)" "$(fwlib QuartzCore)" \
-  "$(fwlib CoreData)" "$(fwlib CoreImage)" "$cf" "${sys[@]}" "$pd/lib/libfreetype.6.20.6.dylib" "$pd/lib/libfontconfig.1.dylib"
+  "$(fwlib CoreData)" "$(fwlib CoreImage)" "$cf" "${sys[@]}" "$pd/usr/lib/libz.1.dylib" "$pd/lib/libfreetype.6.20.6.dylib" "$pd/lib/libfontconfig.1.dylib"
 # Bilder, Nibs und Tastenbelegung wie in Darlings CMakeLists.txt (Ziel Quelle)
 sed -n '/^set(AppKit_resources/,/^)/p' "$src/AppKit/CMakeLists.txt" | grep -E '^[[:space:]]+[^[:space:]#]+[[:space:]]+[^[:space:]]+[[:space:]]*$' |
   while read -r dst s; do

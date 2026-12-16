@@ -12,6 +12,8 @@
 - (NSImage *)imageForResource:(NSString *)name;
 @end
 
+extern NSImage *CLKAssetImage(NSString *name, NSBundle *bundle);
+
 @implementation NSBundle (ClokeBundleImages)
 
 - (NSURL *)URLForImageResource:(NSString *)name {
@@ -43,7 +45,7 @@
 
 - (NSImage *)imageForResource:(NSString *)name {
     NSURL *url = [self URLForImageResource:name];
-    NSImage *img = url ? [[[NSImage alloc] initWithContentsOfURL:url] autorelease] : nil;
+    NSImage *img = url ? [[[NSImage alloc] initWithContentsOfURL:url] autorelease] : CLKAssetImage(name, self);
     /* Vorlagenbild aus der Assets.car (carimages.m legt <Name>.template daneben) */
     if (img && [[NSFileManager defaultManager] fileExistsAtPath:[[[url path] stringByDeletingPathExtension] stringByAppendingPathExtension:@"template"]])
         [img setTemplate:YES];

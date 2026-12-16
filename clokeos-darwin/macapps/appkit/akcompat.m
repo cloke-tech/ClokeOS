@@ -1,26 +1,10 @@
-/* Ergänzungen für Darlings AppKit auf ClokeOS: Methoden, die echte Mac-Programme aufrufen und
- * die darling-cocotron nicht hat. Gefunden mit StuffIt Expander (x86_64, 2020) in der VM.
- *
- * 1. Asset-Kataloge (Assets.car): +[NSColor colorNamed:] und +colorNamed:bundle: (seit macOS
- *    10.13), benannte Bilder für +[NSImage imageNamed:] (Darlings Methode fragt CLKAssetImageNamed,
- *    wenn keine Bilddatei passt; patches/darling-cocotron/AppKit/NSImage.m.sed) und
- *    -[NSBundle imageForResource:]. Gelesen wird mit appkit/carreader.c; Apple nimmt dafür das
- *    private CoreUI. Farben gibt es fest statt dynamisch, im Erscheinungsbild Aqua, solange
- *    Darlings AppKit nur helle Bedienelemente zeichnet (CloakServers AppleInterfaceStyle=Dark
- *    würde dunkle Flächen unter helle Knöpfe legen). Unbekannte Namen liefern nil wie bei Apple
- *    und werden einmal gemeldet; ohne colorNamed: wirft jeder Aufruf "unrecognized selector", bei
- *    StuffIt in jedem drawRect:. Dazu -[NSColor colorUsingColorSpace:], mit dem Programme solche
- *    Farben auslesen. Lokalisierte Fassungen wählt catalog_localization wie CoreUI nach der
- *    Sprache des Hauptprogramms (Abschnitt „Sprache“ unten).
- * 2. -[NSWindow animator] (NSAnimatablePropertyContainer). Darling hat es nur bei NSView, dort
- *    ebenfalls als self. Änderungen über den Animator gelten sofort, ohne Animation. StuffIt
- *    blendet sein Fenster so ein: setAlphaValue:0, makeKeyAndOrderFront:, [[w animator]
- *    setAlphaValue:1]. */
+/* Benannte Farben und Bilder aus der Assets.car eines Bundles (Leser: carreader.c).
+ * Rückfall hinter den auf dem Mac exportierten Dateien: modern.m (colorNamed:, imageNamed:) und
+ * nsbundle_images.m (-[NSBundle imageForResource:]) fragen hier erst, wenn sie selbst nichts finden. */
 #import <AppKit/NSBitmapImageRep.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSColorSpace.h>
 #import <AppKit/NSImage.h>
-#import <AppKit/NSWindow.h>
 #import <Foundation/Foundation.h>
 #include <dlfcn.h>
 #include "carreader.h"
@@ -314,7 +298,7 @@ static int apple_image_size(cloke_car *car, const char *name, const cloke_car_im
 /* Alle Fassungen eines benannten Bilds als ein NSImage, Größe in Punkten wie bei Apple. Darlings
  * NSImage nimmt bei gleicher Punktgröße die erste Fassung, deshalb @1x zuerst. nil wie bei Apple,
  * wenn der Name nur @3x- oder iPad-Fassungen hat (Apple fragt nur @1x und @2x, Idiom universal). */
-NSImage *CLKAssetImage(NSString *name, NSBundle *bundle) __attribute__((visibility("hidden")));
+NSImage *CLKAssetImage(NSString *name, NSBundle *bundle);
 NSImage *CLKAssetImage(NSString *name, NSBundle *bundle) {
     cloke_car *car = name ? catalog_for(bundle) : NULL;
     if (car == NULL)
@@ -356,66 +340,18 @@ NSImage *CLKAssetImage(NSString *name, NSBundle *bundle) {
     return image;
 }
 
-NSImage *CLKAssetImageNamed(NSString *name) __attribute__((visibility("hidden")));
-NSImage *CLKAssetImageNamed(NSString *name) {
-    NSImage *image = CLKAssetImage(name, [NSBundle mainBundle]);
-    if (image == nil && name != nil && catalog_for([NSBundle mainBundle]) != NULL)
-        report_missing(@"Bild", name);
-    return image;
-}
-
-@implementation NSColor (ClokeNamed)
-
-+ (NSColor *) colorNamed: (NSColorName) name bundle: (NSBundle *) bundle {
-    if (name == nil)
-        return nil;
-    cloke_car *car = catalog_for(bundle ? bundle : [NSBundle mainBundle]);
+/* Benannte Farbe aus der Assets.car, nil wenn es keine gibt. modern.m fragt hier erst, wenn die auf dem Mac
+ * exportierte Assets.colors.plist (carcolors.py) den Namen nicht hat. Kalibriertes RGB statt
+ * colorWithSRGBRed:, das Darling im Raum NSNamedColorSpace anlegt, aus dem colorUsingColorSpaceName: nicht
+ * umrechnen kann. Darling verwaltet Farben nicht; sRGB- und Display-P3-Werte gehen unverändert auf den Schirm. */
+NSColor *CLKAssetColor(NSString *name, NSBundle *bundle) __attribute__((visibility("hidden")));
+NSColor *CLKAssetColor(NSString *name, NSBundle *bundle) {
+    cloke_car *car = name ? catalog_for(bundle ? bundle : [NSBundle mainBundle]) : NULL;
     cloke_car_color c;
     if (car == NULL || cloke_car_find_color(car, [name UTF8String], catalog_appearance(car), &c) != 0) {
-        report_missing(@"Farbe", name);
+        if (car != NULL)
+            report_missing(@"Farbe", name);
         return nil;
     }
-    /* Kalibriertes RGB statt colorWithSRGBRed:, das Darling im Raum NSNamedColorSpace anlegt, aus
-     * dem colorUsingColorSpaceName: nicht umrechnen kann. Darling verwaltet Farben nicht; die
-     * sRGB-Werte (auch Display P3) gehen unverändert auf den Bildschirm. */
     return [NSColor colorWithCalibratedRed: c.comp[0] green: c.comp[1] blue: c.comp[2] alpha: c.comp[3]];
 }
-
-+ (NSColor *) colorNamed: (NSColorName) name {
-    return [self colorNamed: name bundle: nil];
-}
-
-/* -colorUsingColorSpace: (seit 10.4) fehlt Darling; Programme lesen benannte Farben oft so aus.
- * Nur nach Farbmodell auf colorUsingColorSpaceName: abgebildet. */
-- (NSColor *) colorUsingColorSpace: (NSColorSpace *) space {
-    switch (CGColorSpaceGetModel([space CGColorSpace])) {
-    case kCGColorSpaceModelRGB:
-        return [self colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
-    case kCGColorSpaceModelMonochrome:
-        return [self colorUsingColorSpaceName: NSCalibratedWhiteColorSpace];
-    case kCGColorSpaceModelCMYK:
-        return [self colorUsingColorSpaceName: NSDeviceCMYKColorSpace];
-    default:
-        return nil;
-    }
-}
-
-@end
-
-@implementation NSBundle (ClokeImageResource)
-
-- (NSImage *) imageForResource: (NSImageName) name {
-    NSString *path = [self pathForImageResource: name];
-    NSImage *image = path ? [[[NSImage alloc] initWithContentsOfFile: path] autorelease] : nil;
-    return image ? image : CLKAssetImage(name, self);
-}
-
-@end
-
-@implementation NSWindow (ClokeAnimator)
-
-- (id) animator {
-    return self;
-}
-
-@end

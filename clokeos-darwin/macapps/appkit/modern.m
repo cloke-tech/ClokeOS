@@ -180,11 +180,15 @@ static NSArray *lookup_color(NSDictionary *d, NSString *name) {
     if (!c) c = d[[@"Colors/" stringByAppendingString: name]];
     return [c isKindOfClass: [NSArray class]] && [c count] >= 4 ? c : nil;
 }
+extern NSColor *CLKAssetColor(NSString *name, NSBundle *bundle);
+extern NSImage *CLKAssetImage(NSString *name, NSBundle *bundle);
 static id c_named_bundle(Class cls, SEL s, NSString *name, NSBundle *bundle) {
     if (![name isKindOfClass: [NSString class]]) return nil;
     NSArray *c = lookup_color(named_colors(bundle ?: [NSBundle mainBundle]), name);
     if (!c && bundle) c = lookup_color(named_colors([NSBundle mainBundle]), name);
     if (!c) {
+        NSColor *car = CLKAssetColor(name, bundle);
+        if (car) return car;
         if (getenv("CLOKE_TRACE")) fprintf(stderr, "[clokeos-trace] colorNamed: %s bundle %s -> nil\n", [name UTF8String],
                                            [[bundle bundleIdentifier] UTF8String] ?: "main");
         return nil;
@@ -328,7 +332,7 @@ static NSImage *asset_png(NSBundle *b, NSString *name) {
 }
 static id image_named(Class c, SEL s, NSString *name) {
     id r = o_image_named ? ((id (*)(id, SEL, id)) o_image_named)(c, s, name) : nil;
-    if (r == nil && (r = asset_png([NSBundle mainBundle], name)) != nil)
+    if (r == nil && ((r = asset_png([NSBundle mainBundle], name)) != nil || (r = CLKAssetImage(name, [NSBundle mainBundle])) != nil))
         [r setName: name];   /* wie bei Apple im Namensverzeichnis, das nächste imageNamed: findet es direkt */
     return r;
 }
