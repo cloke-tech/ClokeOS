@@ -236,3 +236,30 @@ Sections 16 listed what the JIT lacked; this one records what was added and how 
 **Tests.** `jtest` (differential, oracle: Unicorn with the same Nehalem model Raven uses): integer sequences (several runs of 100,000 sequences each with different seeds, plus smaller runs after every change), `-s` adds SSE/SSE2/SSSE3/SSE4.1 sequences (eight runs of 100,000 and many smaller ones), 0 mismatches after the fixes (the early runs found, among others: a wrong frame size in the epilogue, the `rep`-prefixed `bsf/bsr` semantics of Unicorn's default CPU model, rotate flags that leave SF/ZF alone); sequences whose result depends on the sign of a generated NaN are counted separately (about 0.04 %). `-a` is the AVX check: Unicorn cannot execute VEX, so each VEX instruction is compared with the *JIT's own* legacy SSE instruction applied to the halves (itself checked against Unicorn), and `-a` also runs 27 VEX-only instructions against expectations written in C (three runs of 100,000 each for both parts, 0 mismatches; the early runs found a misaligned `ymmh` field and a test that used stale translations). `t-jit` (signals, SMC, wide `rep`), `t-avx` (cpuid/xgetbv and 256-bit arithmetic in a real x86-64 program), `bench` pass in the JIT.
 
 **Speed** (`ucrun`, as in section 16, ms, same host): sieve 57 (Rosetta 110), fib 39 (42), collatz 155 (221), crc 9 (14), matmul 4 (3), copy 11 (17), div/mod 4 (7). The SSE loop of `t-sys` that took 11-30 s with the first JIT now takes 0.02 s (Unicorn alone: 0.21 s). Raven numbers: `docs/raven-port.md`, section "arm64 JIT engine".
+
+## 18. Stela's ARM64 -> x86_64 translator as an `a64run` core: probe (2026-12-16, unfinished)
+
+Source: `crates/stela-compiler` of https://github.com/garvitsurana271/stambha at `11dff1c086ab4c4555ad8a1b3fd3b2d33cb18811` (GPL-2.0-or-later AND MIT; based on Stela by Tyler Smith). **No decision yet: `a64run` is unchanged.** Nothing was executed; only translation was tested.
+
+**Usable without the rest of Stambha.** The crate is `no_std`; its only dependencies are `rustc_apfloat`, `serde` and the `stela-fingerprint` build script. `compile(bytes, address, options)` returns x86_64 code for one basic block, called with RDI = `GuestState*`; every transfer exits to a dispatcher (return value: next pc, exit kind). The ordinary profile (`POINTER_AUTHENTICATION | CLOCK | THREAD_REGISTERS | AMX`) uses guest addresses directly as host addresses, so guest memory needs an identity mapping. Blocks are compiled on demand, so late-loaded and generated code only needs a cache flush (on unmap/remap and `ic ivau`). Do not use a cargo git dependency: it would fetch the repository's submodules (Linux, Mesa, LLVM); clone without them.
+
+**Coverage** (static sweep from all function starts of the PureDarwin 20.5 arm64 libraries, target SSE4.2 + CX16 + POPCNT + atomic-load16):
+
+| library | blocks translated | refused |
+|---|---|---|
+| dyld | 79234 | 293 |
+| libSystem.B | 141849 | 1341 |
+| libdyld | 24943 | 44 |
+| libc++.1 | 22528 | 363 |
+
+Refused: exclusive loads/stores (`ldxr/stxr/ldaxr/stlxr`, pairs; nearly all cases), `clrex`, `wfe`, `dsb`, `dc`/`ic`, `dc zva`, `mrs` of `tpidr_el0`/`cntfrq`/`cntpct`/`dczid`/`ctr`, and one MTE word. All are few enough to execute in the dispatcher, so a Unicorn fallback seems unnecessary. LSE atomics, `svc`, `brk`, `mrs tpidrro_el0`, NEON, crypto and scalar FP translate (FP inline, 0.3-2.7 KB of x86 per instruction, so FP speed must be measured). Without `atomic-load16`, `ldar`/`ldapr` are refused too.
+
+**Next steps.** (1) `no_std` Rust staticlib with a C function around `compile` (x86_64-apple-darwin, toolchain 1.99.1). (2) A shim offering the part of the Unicorn API that `a64run.c` uses, so both cores share the syscall layer; block entry stores RSP at `GuestState` offset 904 and jumps; guest memory mapped identically, with `a64run` itself linked away from 0x100000000. (3) Measure both with `a64-sys`, the `hello-*` tests, `a64-bench.c` and `a64-fp.c`. Reference output of `a64-fp` run natively on arm64 (built with the macOS SDK):
+
+```
+scalar     a229173a60d5fd5f
+neon-f32   07e197a3c2d00147
+neon-int   b0c50ddc56775cf3
+specials   4e232301a978e388
+libm       c6a851fcecce013d
+```
