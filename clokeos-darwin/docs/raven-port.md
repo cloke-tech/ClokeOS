@@ -130,6 +130,18 @@ commit, its date and the patch digest (`raven --version`).
 
 ### Upstream version watch and "Updating Raven"
 
+Checked 2026-12-16: `mirkobrombin/raven` main is 63 commits past the base 013f61b, newest `bd2f1d23` (2026-12-16, "forward
+ShellExecuteA to ShellExecuteW"); latest release `nightly` of 2026-12-15. Not merged yet: the base stays 013f61b until the
+Darwin patch is rebased (steps below).
+
+PureDarwin v2026.12 (2026-12-13, see `docs/pd26.md`) ships Wine (`nix/pkgs/apps/wine.nix`, Wine of nixpkgs 26.05 with new WoW64:
+`i386,x86_64` PE parts on x86_64, `arm64ec,aarch64,i386` on arm64 with FEX 2604 as the x86 CPU backend; `winemac.drv` on PD's
+AppKit, Wayland driver, DXVK with `pd-dxvk`); `main` has a variant without Wine. Under the one-app-per-job rule (pd26.md,
+2026-12-10) Windows programs stay with **Raven**; ClokeOS builds on the variant without Wine, or drops Wine from the image.
+What Wine has that Raven lacks, and that decides a fallback: x86 programs on arm64 today (FEX; Raven's arm64 needs its Unicorn
+backend moved to 013f61b, item 6 of the plan), DXVK/Direct3D over Vulkan, and resource writing (`BeginUpdateResourceW`, which
+ISCC needs). Not compared in the VM: same programs on both (needs the v2026.12 image; the base stays 4edd63a until announced).
+
 `cloke doctor` and `cloke update` print how far `mirkobrombin/raven` is ahead of the base the Darwin patch applies to:
 `Raven upstream has N new commits since the ClokeOS base <rev> (<date>), newest <rev> (<date>); release <tag> of <date>`. cloke reads the base
 from `/usr/libexec/raven/VERSION`, asks the GitHub API twice (`commits?sha=main&since=<base date>&per_page=1`, whose `Link: rel="last"` page
@@ -228,8 +240,22 @@ Traps and open points:
 - Keyboard shortcuts with modifiers could not be tested: `vmctl.py key ctrl-a` (QEMU sendkey) reaches no program with its
   modifier, not even the Mac apps; plain keys work. The test drove menus with a small DO client instead (`dotest <client> <window>
   <top> <item>`, calls `activateMenuItemAtPath:` like the bar).
-- Dock icon (pd26/Dock shows only its fixed list and running state by process name; a minimized Raven window has no way back
-  except the program's own menu) and file dialogs: open.
+- Dock tile (fixed 2026-12-11, VM-checked with the Dock of 433ecf5): `raven --install-menu`/`--add-app` copy `raven-menubar`
+  into each app bundle as `Contents/MacOS/<App name>` and make it `CFBundleExecutable`; started without arguments it runs the
+  bundle's `launch` script, and the launch script exports `RAVEN_APP_HELPER` so raven-runtime starts this copy as its menu helper.
+  The Dock matches running apps by process name against `CFBundleExecutable`, so the helper's name gives the tile its icon and
+  the running dot. A tile click posts `org.puredarwin.appkit.reopen` with the helper's pid; the helper answers `F <window>` and
+  raven-runtime brings the window back (`xdg_toplevel.unset_maximized`, which PD's compositor treats as "show", then
+  maximized again if it was, and `SC_RESTORE` for an iconic window). Checked: Notepad++ minimized with the yellow light, a click
+  on its tile showed it again, active. `add_app` no longer writes a second bundle for a program a bundle already starts.
+  A Dock started before the program shows the tile without the running dot until the Dock rescans (seen once; a Dock restart
+  showed the dot).
+- File dialogs (fixed 2026-12-11, VM-checked): the dialog is its own process (`raven-picker.exe`), which hands the dialog state
+  (over 33 KB, `MAX_RESULTS` paths) back on a pipe. The caller read it only after the picker had ended; on Linux it fits the
+  64 KB pipe buffer, on Darwin (16 KB) the picker blocked in `WriteFile` and Notepad++ waited for ever with the dialog gone.
+  The caller now reads the answer in a thread while it waits (`guest/raven-shell/request.c`). Checked: File > Open in
+  Notepad++ (through the bar) shows the dialog in `C:\Users\root\Documents`, choosing `dialog.txt` and Open loads it in a new
+  tab. Save As (41008) was started through the bar; its result was not checked before the VM session ended.
 - The VM test rig for clicks: `~/ClokeOS-work-raven26/tools/qclick.py` (QMP, relative steps from the last position; `QHOME=1`
   goes to the top-left corner first).
 
@@ -253,7 +279,8 @@ Checked in the PD 26.5 VM with the image's `raven` wrapper and prefix `~/Library
 * `RAVEN_TRACE_SPAWN=1` prints how `CreateProcess` resolves the program (each candidate, host path, exists).
 * 013f61b keeps a copy of the whole prefix before each install in `~/Library/Raven.snapshots/<time>-install-<name>`; it grows quickly.
 
-Not checked yet on 013f61b: the non-silent Inno wizard to the last page, `Compil32.exe` (the VM was gone while it started), Notepad++.
+Not checked yet on 013f61b: the non-silent Inno wizard to the last page, `Compil32.exe` (the VM was gone while it started).
+Notepad++ runs (see the desktop section above).
 
 ## Status (2026-11-06): a Windows console program runs
 
