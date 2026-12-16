@@ -8,8 +8,10 @@ source "$here/config.sh"
 stage="$1"; cmds="$2"
 if [ "$CLOKE_ARCH" = x86_64 ]; then  # Gegenrichtung: arm64-Programme auf dem x86_64-Desktop (a64run)
   a64img="$(dirname "$PD_IMG")/puredarwin-arm64-virt.img"
-  if [ ! -d "$WORK/download/unicorn/src" ] || [ ! -f "$a64img" ]; then
-    echo "xlat: arm64-Gegenrichtung übersprungen (Unicorn-Quellen oder arm64-PureDarwin-Image fehlen, siehe docs/translation-study.md)" >&2
+  if [ "${A64_CORE:-stela}" = unicorn ]; then [ -d "$WORK/download/unicorn/src" ] && core_ok=1 || core_ok=
+  else command -v rustup >/dev/null && core_ok=1 || core_ok=; fi
+  if [ -z "$core_ok" ] || [ ! -f "$a64img" ]; then
+    echo "xlat: arm64-Gegenrichtung übersprungen (rustup bzw. Unicorn-Quellen oder arm64-PureDarwin-Image fehlen, siehe docs/translation-study.md)" >&2
     exit 0
   fi
   out="$WORK/out/xlat-a64"
@@ -20,6 +22,11 @@ if [ "$CLOKE_ARCH" = x86_64 ]; then  # Gegenrichtung: arm64-Programme auf dem x8
   cp "$out/libxlat-exec.dylib" "$stage/usr/lib/"
   chmod 755 "$stage/usr/bin/a64run" "$stage/usr/bin/a64-open" "$stage/usr/lib/libxlat-exec.dylib"
   cp "$here/xlat/a64.desktop" "$stage/share/applications/"
+  if [ -f "$out/stela-LICENSE" ]; then  # Stela (Tyler Smith) aus stambha (Garvit Surana): Lizenztext und Hinweise gehören zum Programm
+    mkdir -p "$stage/share/licenses/a64run"
+    cp "$out/stela-LICENSE" "$stage/share/licenses/a64run/LICENSE"; cp "$out/stela-NOTICE" "$stage/share/licenses/a64run/NOTICE"
+    echo "a64run uses Stela from https://github.com/garvitsurana271/stambha (commit 11dff1c086ab4c4555ad8a1b3fd3b2d33cb18811), GPL-2.0-or-later AND MIT. Source: that commit plus https://github.com/cloke-tech/ClokeOS clokeos-darwin/xlat." > "$stage/share/licenses/a64run/SOURCE"
+  fi
   cat >> "$stage/etc/profile" <<'EOF2'
 if [ -x /usr/bin/a64run ] && [ -f /usr/lib/libxlat-exec.dylib ]; then
   export A64_ROOT=/Library/ClokeOS/arm64

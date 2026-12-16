@@ -1,20 +1,25 @@
 #!/bin/bash
-# Baut a64run (arm64-Mach-O auf x86_64, Unicorn-AArch64-Kern) und die arm64-Testprogramme.
+# Baut a64run (arm64-Mach-O auf x86_64) und die arm64-Testprogramme.
 #
 #   xlat/build-a64.sh [Ausgabeordner]         Ziel: x86_64, Darwin 20 (gelinkt gegen die libSystem des x86_64-Images wie tux/build.sh)
 #   A64_HOST=1 xlat/build-a64.sh [Ordner]     dasselbe, aber gegen die libSystem des Mac (nur zum schnellen Ausprobieren unter Rosetta)
 #
-# Unicorn (GPL-2.0) kommt als Quellbaum nach $WORK/download/unicorn/src (git clone --branch 2.1.4 unicorn-engine/unicorn); es
-# wird nur der AArch64-Kern gebaut, nach $WORK/download/unicorn/build-x86_64-a64 (danach löschen). Ohne Quellbaum: Abbruch.
+# CPU-Kern (A64_CORE):
+#   stela    Standard: Stelas ARM64->x86_64-Übersetzer (xlat/build-stela.sh; braucht rustup mit Rust 1.99.1, holt stambha in festem Stand)
+#   unicorn  Unicorn (GPL-2.0) als Quellbaum in $WORK/download/unicorn/src (git clone --branch 2.1.4 unicorn-engine/unicorn); es wird
+#            nur der AArch64-Kern gebaut, nach $WORK/download/unicorn/build-x86_64-a64 (danach löschen)
+# A64_LIBS überschreibt den Ordner mit der libSystem.B.dylib des x86_64-Zielimages.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 export CLOKEOS_ARCH=x86_64 CLOKEOS_FLAVOR=desktop
 source "$here/config.sh"
 out="${1:-$WORK/out/xlat-a64}"
 mkdir -p "$out"
+sdk="$(xcrun --show-sdk-path)"
+core="${A64_CORE:-stela}"
+if [ "$core" = unicorn ]; then
 uni="$WORK/download/unicorn"
 [ -d "$uni/src" ] || { echo "Unicorn-Quellen fehlen: $uni/src" >&2; exit 1; }
-sdk="$(xcrun --show-sdk-path)"
 b="${A64_UNICORN_BUILD:-$uni/build-x86_64-a64}"
 if [ ! -f "$b/libunicorn-static.a" ]; then
   mkdir -p "$b"
@@ -25,16 +30,22 @@ if [ ! -f "$b/libunicorn-static.a" ]; then
     -DUNICORN_BUILD_TESTS=OFF -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
     -DCMAKE_OSX_SYSROOT="$sdk" -DCMAKE_C_FLAGS=-fno-stack-check >/dev/null && make -j6 unicorn >/dev/null)
 fi
-cd "$here/xlat"
-if [ -n "${A64_HOST:-}" ]; then
-  clang -target x86_64-apple-macos11.0 -isysroot "$sdk" -O1 -Wall -I"$uni/src/include" -o "$out/a64run" a64run.c \
-    "$b/libunicorn-static.a" "$b/libaarch64-softmmu.a" "$b/libunicorn-common.a"
+  inc=(-I"$uni/src/include"); src=(a64run.c)
+  lib=("$b/libunicorn-static.a" "$b/libaarch64-softmmu.a" "$b/libunicorn-common.a")
 else
-  libs="$WORK/sysroot/tools-x86_64-${PD_SHA256:0:12}"
+  "$here/xlat/build-stela.sh" "$out"
+  inc=(-DA64_STELA -mcx16); src=(a64run.c ucstela.c); lib=("$out/libclokestela.a")
+fi
+cd "$here/xlat"
+libs="${A64_LIBS:-$WORK/sysroot/tools-x86_64-${PD_SHA256:0:12}}"
+if [ -n "${A64_HOST:-}" ]; then
+  # Stela: die Gastfenster beginnen bei 8 GiB. Unter Rosetta liegt ein normal gelinktes Programm samt Laufzeit dazwischen, deshalb höher linken.
+  [ "$core" = unicorn ] || lib+=(-Wl,-image_base,0x900000000 -Wl,-no_pie)
+  clang -target x86_64-apple-macos11.0 -isysroot "$sdk" -O2 -Wall "${inc[@]}" -o "$out/a64run" "${src[@]}" "${lib[@]}"
+else
   [ -f "$libs/libSystem.B.dylib" ] || { echo "Keine libSystem aus dem x86_64-Image: zuerst tux/build.sh x86_64 laufen lassen." >&2; exit 1; }
-  clang -target x86_64-apple-macos11.0 -isysroot "$sdk" -O1 -Wall -fno-stack-check -nostdlib \
-    -Wl,-platform_version,macos,11.0,11.5 -Wl,-no_fixup_chains -I"$uni/src/include" -o "$out/a64run" a64run.c \
-    "$b/libunicorn-static.a" "$b/libaarch64-softmmu.a" "$b/libunicorn-common.a" "$libs/libSystem.B.dylib"
+  clang -target x86_64-apple-macos11.0 -isysroot "$sdk" -O2 -Wall -fno-stack-check -nostdlib \
+    -Wl,-platform_version,macos,11.0,11.5 -Wl,-no_fixup_chains "${inc[@]}" -o "$out/a64run" "${src[@]}" "${lib[@]}" "$libs/libSystem.B.dylib"
 fi
 # exec-Haken für x86_64-Hosts (derselbe Quelltext wie für arm64, Ziel hier /usr/bin/a64run)
 if [ -z "${A64_HOST:-}" ]; then
@@ -43,6 +54,10 @@ if [ -z "${A64_HOST:-}" ]; then
 fi
 # arm64-Testprogramme: freistehend (statisch) und dynamisch gegen die arm64-libSystem aus dem Image (xlat/xroot-a64.sh holt sie)
 clang -target arm64-apple-macos11.0 -O2 -ffreestanding -fno-builtin -fno-stack-protector -nostdlib -static -Wl,-e,_start -o "$out/a64-sys" a64-sys.c
+# Stela bildet Gastadressen 1:1 ab und das Gastfenster beginnt bei 8 GiB: statische (nicht verschiebbare) Testprogramme dorthin linken.
+# Echte arm64-Mac-Programme sind immer verschiebbar (PIE), a64run lädt sie selbst ins Fenster.
+[ "$core" = unicorn ] || clang -target arm64-apple-macos11.0 -O2 -ffreestanding -fno-builtin -fno-stack-protector -nostdlib -static -Wl,-e,_start \
+  -Wl,-image_base,0x200000000 -o "$out/a64-sys" a64-sys.c
 ar_="${A64_ROOT:-$WORK/a64root}/usr/lib"
 if [ -f "$ar_/libSystem.B.dylib" ]; then
   for t in hello-dyn hello-spawn hello-sig hello-thr hello-cv hello-mtx hello-rw; do
