@@ -1593,6 +1593,71 @@ index c21a80e4..762214e0 100644
  	return result;
  }
  
+diff --git a/native/guest/raven-shell/request.c b/native/guest/raven-shell/request.c
+index 2d3ca174..3de18056 100644
+--- a/native/guest/raven-shell/request.c
++++ b/native/guest/raven-shell/request.c
+@@ -23,6 +23,21 @@ static BOOL transfer(HANDLE pipe, void *data, DWORD size, BOOL write)
+ 	return TRUE;
+ }
+ 
++/* Die Antwort wird gelesen, während der Picker noch läuft: sie ist größer als ein Pipe-Puffer auf Darwin (16 KB), der Picker
++ * bliebe sonst im Schreiben hängen und der Aufrufer wartete ewig auf sein Ende. */
++typedef struct {
++	HANDLE pipe;
++	DialogState *answer;
++	BOOL complete;
++} AnswerReader;
++
++static DWORD WINAPI read_answer(void *parameter)
++{
++	AnswerReader *reader = parameter;
++	reader->complete = transfer(reader->pipe, reader->answer, sizeof(*reader->answer), FALSE);
++	return 0;
++}
++
+ BOOL run_dialog(HWND owner, DialogState *state)
+ {
+ 	SECURITY_ATTRIBUTES inherit = {sizeof(inherit), NULL, TRUE};
+@@ -31,6 +46,8 @@ BOOL run_dialog(HWND owner, DialogState *state)
+ 	PROCESS_INFORMATION picker;
+ 	WCHAR line[MAX_PATH + 32];
+ 	DialogState *answer;
++	AnswerReader reader = {0};
++	HANDLE reading = NULL;
+ 	DWORD code = 1;
+ 	UINT length;
+ 	BOOL accepted = FALSE;
+@@ -62,6 +79,12 @@ BOOL run_dialog(HWND owner, DialogState *state)
+ 	CloseHandle(input_read);
+ 	CloseHandle(output_write);
+ 	CloseHandle(picker.hThread);
++	answer = HeapAlloc(GetProcessHeap(), 0, sizeof(*answer));
++	if (answer) {
++		reader.pipe = output_read;
++		reader.answer = answer;
++		reading = CreateThread(NULL, 0, read_answer, &reader, 0, NULL);
++	}
+ 	transfer(input_write, state, sizeof(*state), TRUE);
+ 	CloseHandle(input_write);
+ 	/* The owner waits as it would behind a modal dialog: disabled, but answering its messages. */
+@@ -80,9 +103,13 @@ BOOL run_dialog(HWND owner, DialogState *state)
+ 		EnableWindow(owner, TRUE);
+ 		SetForegroundWindow(owner);
+ 	}
+-	answer = HeapAlloc(GetProcessHeap(), 0, sizeof(*answer));
+-	if (GetExitCodeProcess(picker.hProcess, &code) && code == 0 && answer && transfer(output_read, answer, sizeof(*answer), FALSE) &&
+-		answer->has_result) {
++	if (reading) {
++		WaitForSingleObject(reading, INFINITE);
++		CloseHandle(reading);
++	} else if (answer) {
++		reader.complete = transfer(output_read, answer, sizeof(*answer), FALSE);
++	}
++	if (GetExitCodeProcess(picker.hProcess, &code) && code == 0 && answer && reader.complete && answer->has_result) {
+ 		*state = *answer;
+ 		accepted = TRUE;
+ 	}
 diff --git a/native/guest/raven-shell/shell.c b/native/guest/raven-shell/shell.c
 index 53cc97a3..4725412e 100644
 --- a/native/guest/raven-shell/shell.c
