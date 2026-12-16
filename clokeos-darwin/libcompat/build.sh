@@ -64,6 +64,9 @@ python3 -I "$HERE/libcompat/reexport.py" "$out/libSystem.B.dylib" "$inst"
 for f in libSystem.B libdyld; do
   python3 -I "$HERE/libcompat/hidesym.py" "$out/$f.dylib" __availability_version_check ___isPlatformVersionAtLeast
 done
+# PD 26.5 arm64 hat in libSystem ein falsches ___chkstk_darwin (ein C-Stub, der w0 überschreibt: Funktionen mit Rahmen über
+# 4 KiB verlieren ihr erstes Argument). Ausblenden, dann nimmt jeder Aufrufer chkstk.S aus libclokeos_compat.
+[ "$CLOKE_ARCH" != arm64 ] || python3 -I "$HERE/libcompat/hidesym.py" "$out/libSystem.B.dylib" ___chkstk_darwin
 codesign --force -s - "$out/libSystem.B.dylib" "$out/libdyld.dylib" "$out/libclokeos_compat.dylib" 2>/dev/null || true
 
 # libffi: PureDarwin hat nur libffi.a; Rubys fiddle (Homebrew) lädt /usr/lib/libffi.dylib

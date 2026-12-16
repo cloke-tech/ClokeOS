@@ -201,6 +201,18 @@ args+=("$stage/loginwindow.app=/System/Library/CoreServices/loginwindow.app"
        "$stage/clokeos-release=/etc/clokeos-release" "$top/overlay/usr/bin/clokefetch=/usr/bin/clokefetch"
        "@/usr/share/zoneinfo=/var/db/timezone/zoneinfo" "@$stage/tzshare=/usr/share")
 [ -n "${CLOKEOS_NO_TUX:-}" ] || while IFS= read -r a; do args+=("$a"); done < "$stage/tux/inject.args"
+# arm64: PDs Swift-Laufzeit maskiert den isa wie macOS, PDs libobjc packt ihn wie iOS (pd26/arm64/isamask.py)
+if [ "$A" = arm64 ]; then
+  rm -rf "$stage/swiftrt"; mkdir -p "$stage/swiftrt"
+  ( source "$top/config.sh" >/dev/null; read -r s _ < <(gpt_part "$base" "$GUID_LINUX_FS")
+    "$DEBUGFS" -R "rdump /usr/lib/swift $stage/swiftrt" "$base?offset=$((s * 512))" >/dev/null 2>&1 )
+  [ -f "$stage/swiftrt/swift/libswiftCore.dylib" ] || { echo "keine Swift-Laufzeit im Basis-Image" >&2; exit 1; }
+  for f in "$stage/swiftrt/swift"/*.dylib; do
+    if python3 -I "$here/arm64/isamask.py" "$f" | grep -q "^ *[1-9]"; then
+      codesign -f -s - "$f" 2>/dev/null; args+=("$f=/usr/lib/swift/$(basename "$f")")
+    fi
+  done
+fi
 "$here/inject.sh" "$out" "${args[@]}"
 # Mac-Programme (Homebrew, Bottles): Compat-libSystem, git über https, macOS-Pfade, flock, codesign (pd26/macsys.sh)
 "$here/macsys.sh" "$base" "$out"
