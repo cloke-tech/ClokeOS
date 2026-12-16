@@ -14,10 +14,12 @@ pd="${CLOKEOS_PD26_SRC:-$HOME/ClokeOS-work/pd26/pd}"
 ref="${CLOKEOS_PD26_REF:-24f00589e84cc911d6961633c03e34043744c4e5}"
 out="${1:-$HOME/ClokeOS-work/out/pd26/kernel}"
 b="$HOME/ClokeOS-work/sysroot/kc-pd26-$(basename "$img" .img | tail -c 20)"
-if [ ! -f "$b/.fertig" ]; then
+if [ ! -f "$b/.fertig2" ]; then
   rm -rf "$b"; mkdir -p "$b/headers" "$b/root" "$b/avail"
   read -r s _ < <(gpt_part "$img" "$GUID_LINUX_FS"); fs="$img?offset=$((s * 512))"
   "$DEBUGFS" -R "rdump /System/Library/Frameworks/Kernel.framework/Versions/A/Headers $b/headers" "$fs" >/dev/null 2>&1
+  # private Header: damit baut PureDarwin seine Treiber (getypte OSObject-Allokation), die öffentlichen passen nicht
+  "$DEBUGFS" -R "rdump /System/Library/Frameworks/Kernel.framework/Versions/A/PrivateHeaders $b/headers" "$fs" >/dev/null 2>&1
   "$DEBUGFS" -R "rdump /System/Library/Extensions $b/root" "$fs" >/dev/null 2>&1
   "$DEBUGFS" -R "rdump /System/Library/Kernels $b/root" "$fs" >/dev/null 2>&1
   for f in /usr/bin/kc-builder /usr/sbin/pd-rebuild-kc /usr/lib/libSystem.B.dylib; do
@@ -26,11 +28,11 @@ if [ ! -f "$b/.fertig" ]; then
     "$DEBUGFS" -R "dump /usr/include/$h $b/avail/$h" "$fs" >/dev/null 2>&1; done
   chmod +x "$b/kc-builder"
   [ -s "$b/headers/Headers/IOKit/IOService.h" ] && [ -s "$b/kc-builder" ] || { echo "Nicht aus dem Image geholt" >&2; exit 1; }
-  touch "$b/.fertig"
+  touch "$b/.fertig2"
 fi
 tmp="$HOME/ClokeOS-work/tmp/pd26-kernel"; rm -rf "$tmp"; mkdir -p "$tmp" "$(dirname "$out")"
 sdk=$(xcrun --show-sdk-path)
-cflags=(-target x86_64-apple-macos11 -mkernel -fno-builtin -fno-common -nostdinc -I"$b/headers/Headers" -idirafter "$b/avail"
+cflags=(-target x86_64-apple-macos11 -mkernel -mno-red-zone -fno-builtin -fno-common -nostdinc -I"$b/headers/PrivateHeaders" -I"$b/headers/Headers" -idirafter "$b/avail"
         -isystem "$(clang -print-resource-dir)/include" -DKERNEL -DKERNEL_PRIVATE -fno-stack-protector -O2 -Wno-everything)
 
 # PDACPIPlatform mit Patch; interne IOKit-Header (IOCPU.h) aus PDs xnu, alles aus dem festen Stand $ref
@@ -70,5 +72,16 @@ clang++ -target x86_64-apple-macos11 -bundle -undefined dynamic_lookup -nostdlib
 runner=(); [ "$(uname -m)" = arm64 ] && runner=(arch -x86_64)
 sed -e "s|^KEXTS=/System/Library/Extensions|KEXTS=$ext|" -e "s|/System/Library/Kernels/kernel\*|$b/root/Kernels/kernel*|" \
     -e "s|^/usr/bin/kc-builder|${runner[*]} $b/kc-builder|" "$b/pd-rebuild-kc" > "$tmp/rebuild.sh"
+# Wie PDs Bau (nix/pkgs/toolchain/kc.nix): die codelosen KPI-Pakete aus System.kext mitgeben. pd-rebuild-kc im
+# Image lässt sie weg, die so gebaute Sammlung stürzt beim Start ab
+git -C "$pd" archive "$ref" src/Kernel/xnu/config/System.kext | tar -x -C "$tmp/pd"
+codeless=""
+for p in "$tmp/pd/src/Kernel/xnu/config/System.kext/PlugIns"/*.kext; do
+  n="$tmp/codeless/$(basename "$p")"; mkdir -p "$n"
+  sed -e 's/###KERNEL_VERSION_LONG###/25.5.0/g' -e 's/###KERNEL_VERSION_SHORT###/25.5/g' "$p/Info.plist" > "$n/Info.plist"
+  codeless="$codeless -codeless $n"
+done
+sed -i '' "s|/kc-builder \"\$@\"|/kc-builder \"\$@\" $codeless|" "$tmp/rebuild.sh"
+grep -q -- "-codeless" "$tmp/rebuild.sh" || { echo "pd-rebuild-kc sieht anders aus als erwartet" >&2; exit 1; }
 bash "$tmp/rebuild.sh" "$out" > "$tmp/kc.log" 2>&1 || { tail -20 "$tmp/kc.log" >&2; exit 1; }
 echo "Kernel Collection: $out"

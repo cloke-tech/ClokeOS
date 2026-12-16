@@ -11,8 +11,8 @@ out="${1:-$HOME/ClokeOS-work/dist/pd26-$version}"
 mkdir -p "$out"
 img="$out/clokeos-$version-x86_64.img"
 CLOKEOS_INSTALL_MEDIA=1 "$here/build.sh" "$base" "$img"
-# Kernel Collection mit ClokeOS-Korrekturen (pd26/kernel.sh, Touchpad). Nur auf Wunsch: auf der Basis v2026.12
-# stürzt der nachgebaute PDACPIPlatform noch beim Start ab (docs/pd26.md)
+# Kernel Collection mit ClokeOS-Korrekturen (pd26/kernel.sh, Touchpad). Nur auf Wunsch:
+# in der VM startet er, auf echter Hardware ist er noch ungeprüft (docs/pd26.md)
 if [ -n "${CLOKEOS_KERNEL:-}" ]; then
   echo "Kernel"
   "$here/kernel.sh" "$out/kernel" | tail -1
