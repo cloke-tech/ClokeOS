@@ -3548,10 +3548,137 @@ index 28388790..8df5c4d4 100644
  		return false;
  	if (std::getenv("RAVEN_TRACE_FILE") || std::getenv("RAVEN_BACKTRACE"))
 diff --git a/native/nt/winsock_api.cpp b/native/nt/winsock_api.cpp
-index fbef49da..e884ad4e 100644
+index fbef49da..484ad7a6 100644
 --- a/native/nt/winsock_api.cpp
 +++ b/native/nt/winsock_api.cpp
-@@ -2787,15 +2787,21 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
+@@ -151,6 +151,22 @@ constexpr uint16_t windows_inet6 = 23;
+ int host_family(int family) { return family == windows_inet6 ? AF_INET6 : family; }
+ int windows_family(int family) { return family == AF_INET6 ? windows_inet6 : family; }
+ 
++// Die Familie einer sockaddr in das Windows-Layout (16 Bit vorn). Darwin hat wie alle BSD vorn ein Längenbyte und ein Familienbyte;
++// ohne diese Umsetzung sähe ein Programm 0x0210 statt AF_INET (Steams Bootstrapper verwirft solche Adressen).
++void family_to_windows(uint8_t *bytes, size_t size)
++{
++	if (size < 2)
++		return;
++#ifdef __APPLE__
++	const uint16_t family = uint16_t(windows_family(bytes[1]));
++#else
++	uint16_t family;
++	std::memcpy(&family, bytes, 2);
++	family = uint16_t(windows_family(family));
++#endif
++	std::memcpy(bytes, &family, 2);
++}
++
+ // Whether the sandbox lets the program send to an address of the host's layout.
+ bool reachable(const std::vector<uint8_t> &address)
+ {
+@@ -165,7 +181,17 @@ std::vector<uint8_t> host_address(ApiCall &call, uint64_t address, size_t length
+ 		uint16_t family;
+ 		std::memcpy(&family, bytes.data(), 2);
+ 		family = uint16_t(host_family(family));
++#ifdef __APPLE__
++		// Darwin: Längenbyte und Familienbyte; XNU nimmt eine IPv4- oder IPv6-Adresse nur in ihrer genauen Größe an.
++		if (family == AF_INET && bytes.size() > sizeof(sockaddr_in))
++			bytes.resize(sizeof(sockaddr_in));
++		else if (family == AF_INET6 && bytes.size() > sizeof(sockaddr_in6))
++			bytes.resize(sizeof(sockaddr_in6));
++		bytes[0] = uint8_t(std::min<size_t>(bytes.size(), 255));
++		bytes[1] = uint8_t(family);
++#else
+ 		std::memcpy(bytes.data(), &family, 2);
++#endif
+ 	}
+ 	return bytes;
+ }
+@@ -176,12 +202,7 @@ void put_address(ApiCall &call, uint64_t address, uint64_t length_address, const
+ 		return;
+ 	const uint32_t capacity = call.load<uint32_t>(length_address);
+ 	std::vector<uint8_t> bytes(reinterpret_cast<const uint8_t *>(&storage), reinterpret_cast<const uint8_t *>(&storage) + length);
+-	if (bytes.size() >= 2) {
+-		uint16_t family;
+-		std::memcpy(&family, bytes.data(), 2);
+-		family = uint16_t(windows_family(family));
+-		std::memcpy(bytes.data(), &family, 2);
+-	}
++	family_to_windows(bytes.data(), bytes.size());
+ 	call.write(address, std::span<const uint8_t>(bytes.data(), std::min<size_t>(bytes.size(), capacity)));
+ 	call.store<uint32_t>(length_address, uint32_t(length));
+ }
+@@ -982,12 +1003,7 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
+ 			}
+ 			if (transfer.from) {
+ 				std::vector<uint8_t> raw(reinterpret_cast<const uint8_t *>(&from), reinterpret_cast<const uint8_t *>(&from) + from_length);
+-				if (raw.size() >= 2) {
+-					uint16_t family;
+-					std::memcpy(&family, raw.data(), 2);
+-					family = uint16_t(windows_family(family));
+-					std::memcpy(raw.data(), &family, 2);
+-				}
++				family_to_windows(raw.data(), raw.size());
+ 				process.write_memory(transfer.from, raw);
+ 				if (transfer.from_length) {
+ 					const uint32_t length = uint32_t(from_length);
+@@ -1439,10 +1455,7 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
+ 			const auto write_address = [&](uint64_t at, uint32_t capacity, const sockaddr_storage &storage, socklen_t length) {
+ 				std::vector<uint8_t> raw(capacity);
+ 				std::memcpy(raw.data(), &storage, std::min<size_t>(length, capacity));
+-				uint16_t family;
+-				std::memcpy(&family, raw.data(), 2);
+-				family = uint16_t(windows_family(family));
+-				std::memcpy(raw.data(), &family, 2);
++				family_to_windows(raw.data(), std::min<size_t>(length, capacity));
+ 				process.write_memory(at, raw);
+ 			};
+ 			sockaddr_storage local{};
+@@ -2530,12 +2543,28 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
+ 			wake = std::chrono::steady_clock::now() + std::chrono::seconds(std::max(seconds, 0)) + std::chrono::microseconds(std::max(micros, 0));
+ 		}
+ 		static constexpr short events[3] = {POLLIN, POLLOUT, POLLPRI};
++		// Ein Eintrag je Deskriptor mit allen gefragten Ereignissen: Darwins poll beruht auf kqueue, dort verdrängt ein zweiter Eintrag
++		// desselben Deskriptors den ersten (ein Socket in der Lese- und der Fehlermenge wäre nie lesbar).
++		std::vector<pollfd> unique;
++		std::vector<size_t> slot[3];
++		for (int kind = 0; kind < 3; ++kind)
++			for (const auto &item : sets[kind]) {
++				size_t at = 0;
++				while (at < unique.size() && unique[at].fd != item.descriptor)
++					++at;
++				if (at == unique.size())
++					unique.push_back({item.descriptor, 0, 0});
++				unique[at].events = short(unique[at].events | events[kind]);
++				slot[kind].push_back(at);
++			}
+ 		const auto poll_once = [&](std::vector<pollfd> &entries) {
++			std::vector<pollfd> polled = unique;
++			const int found = polled.empty() ? 0 : ::poll(polled.data(), nfds_t(polled.size()), 0);
+ 			entries.clear();
+ 			for (int kind = 0; kind < 3; ++kind)
+-				for (const auto &item : sets[kind])
+-					entries.push_back({item.descriptor, events[kind], 0});
+-			return entries.empty() ? 0 : ::poll(entries.data(), nfds_t(entries.size()), 0);
++				for (const auto at : slot[kind])
++					entries.push_back({polled[at].fd, events[kind], short(found > 0 ? polled[at].revents : 0)});
++			return found;
+ 		};
+ 		std::vector<pollfd> entries;
+ 		int ready = poll_once(entries);
+@@ -2758,12 +2787,7 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
+ 			else
+ 				call.store<uint64_t>(self + length_at, entry->ai_addrlen);
+ 			std::vector<uint8_t> bytes(reinterpret_cast<const uint8_t *>(entry->ai_addr), reinterpret_cast<const uint8_t *>(entry->ai_addr) + entry->ai_addrlen);
+-			if (bytes.size() >= 2) {
+-				uint16_t family;
+-				std::memcpy(&family, bytes.data(), 2);
+-				family = uint16_t(windows_family(family));
+-				std::memcpy(bytes.data(), &family, 2);
+-			}
++			family_to_windows(bytes.data(), bytes.size());
+ 			call.write(address, bytes);
+ 			call.store_pointer(self + address_at, address);
+ 			if (entry->ai_canonname) {
+@@ -2787,15 +2811,21 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
  	registry.add("GetAddrInfoW", 4, [resolve_names](ApiCall &call) { resolve_names(call, true); });
  	// GetAddrInfoEx resolves at once even when the caller passes an OVERLAPPED: the answer is the result, which the caller handles as a
  	// call that completed without waiting, and OVERLAPPED.Internal holds it for GetAddrInfoExOverlappedResult. No lookup stays pending,
