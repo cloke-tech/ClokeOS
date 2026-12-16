@@ -25,7 +25,12 @@ argon_gpu=$(argon_key GPU)
 argon_gfx=$(argon_key GFX)
 [ -n "$argon_gpu" ] && NEUSWC_ENV="$NEUSWC_ENV ARGON_GPU=$argon_gpu"
 [ -n "$argon_gfx" ] && NEUSWC_ENV="$NEUSWC_ENV ARGON_GFX=$argon_gfx"
-env $NEUSWC_ENV /bin/neuswc 2>>"$NEUSWC_LOG" &
+# PD 26.5 arm64 kann /dev/stderr nicht neu öffnen, wenn launchd in eine Datei umleitet: dann erbt neuswc die Ausgabe
+if [ "$NEUSWC_LOG" = /dev/stderr ]; then
+    env $NEUSWC_ENV /bin/neuswc &
+else
+    env $NEUSWC_ENV /bin/neuswc 2>>"$NEUSWC_LOG" &
+fi
 compositor=$!
 
 # how toolkits and tools such as fastfetch tell which desktop they run in

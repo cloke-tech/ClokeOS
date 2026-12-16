@@ -1,0 +1,98 @@
+0e59641d2b3c676192195c5d7a1b332f41ff1288
+ nix/arm64.nix                    | 22 +++++++++++-----------
+ nix/pkgs/mesa/mesa.nix           |  4 ++++
+ src/Userspace/loginwindow/main.m | 11 +++++++++--
+ 3 files changed, 24 insertions(+), 13 deletions(-)
+diff --git a/nix/arm64.nix b/nix/arm64.nix
+index 9a49b66d..2dc8af96 100644
+--- a/nix/arm64.nix
++++ b/nix/arm64.nix
+@@ -1625,27 +1625,27 @@ let
+     inherit nativeLd;
+     # the arm64 builds of the packages not yet in nix/pd/packages.nix, by their scope names
+     bridge = {
+-      atspi2CoreNoxBuild = throw "nix/pd: no arm64 build of atspi2CoreNoxBuild";
+-      cairoGobjectNoxBuild = throw "nix/pd: no arm64 build of cairoGobjectNoxBuild";
++      atspi2CoreNoxBuild = atspi2CoreArm64NoxBuild;   # ClokeOS: arm64-virt-Argon
++      cairoGobjectNoxBuild = cairoGobjectArm64NoxBuild;   # ClokeOS: arm64-virt-Argon
+       clang = clangCrossArm64Build;
+       compilerRt = compilerRtArm64Build;
+       darwinCrossToolchain = darwinCrossToolchain;
+-      glu = throw "nix/pd: no arm64 build of glu";
+-      gtk3NoxBuild = throw "nix/pd: no arm64 build of gtk3NoxBuild";
+-      harfbuzzNoxBuild = throw "nix/pd: no arm64 build of harfbuzzNoxBuild";
++      glu = gluArm64Build;   # ClokeOS: arm64-virt-Argon
++      gtk3NoxBuild = gtk3Arm64NoxBuild;   # ClokeOS: arm64-virt-Argon
++      harfbuzzNoxBuild = harfbuzzArm64NoxBuild;   # ClokeOS: arm64-virt-Argon
+       hostOtool = hostOtoolArm64Build;
+-      libepoxyNoxBuild = throw "nix/pd: no arm64 build of libepoxyNoxBuild";
++      libepoxyNoxBuild = libepoxyArm64NoxBuild;   # ClokeOS: arm64-virt-Argon
+       llvm = llvmCrossArm64Build;
+-      mesa = throw "nix/pd: no arm64 build of mesa";
+-      mesaDefaultBuild = throw "nix/pd: no arm64 build of mesaDefaultBuild";
++      mesa = mesaArm64Build;   # ClokeOS: arm64-virt-Argon
++      mesaDefaultBuild = mesaArm64Build;   # ClokeOS: arm64-virt-Argon
+       metalObjcPdNoxBuild = throw "nix/pd: no arm64 build of metalObjcPdNoxBuild";
+       metalPd = throw "nix/pd: no arm64 build of metalPd";
+       nativeLd = nativeLd;
+-      openglFramework = throw "nix/pd: no arm64 build of openglFramework";
++      openglFramework = openglFrameworkArm64NoxBuild;   # ClokeOS: arm64-virt-Argon
+       opensslThreadsBuild = opensslThreadsArm64Build;
+-      pangoNoxBuild = throw "nix/pd: no arm64 build of pangoNoxBuild";
++      pangoNoxBuild = pangoArm64NoxBuild;   # ClokeOS: arm64-virt-Argon
+       utilityApp = throw "nix/pd: no arm64 build of utilityApp";
+-      xkbcommonNoxBuild = throw "nix/pd: no arm64 build of xkbcommonNoxBuild";
++      xkbcommonNoxBuild = xkbcommonArm64NoxBuild;   # ClokeOS: arm64-virt-Argon
+     };
+     # what arm64 builds differently from the shared definitions
+     overrides = {
+diff --git a/nix/pkgs/mesa/mesa.nix b/nix/pkgs/mesa/mesa.nix
+index f01ce95c..9ff673c9 100644
+--- a/nix/pkgs/mesa/mesa.nix
++++ b/nix/pkgs/mesa/mesa.nix
+@@ -347,6 +347,10 @@ EOF
+ 
+   configurePhase = ''
+     runHook preConfigure
++    # ClokeOS: unter Rosetta findet Python seine withPackages-Umgebung nicht (sys.prefix = Basis-Python)
++    mkdir -p "$TMPDIR/pysite"
++    echo "import site; site.addsitedir('${pythonEnv}/${python3.sitePackages}')" > "$TMPDIR/pysite/sitecustomize.py"
++    export PYTHONPATH="$TMPDIR/pysite"
+     export PATH="${llvm}/usr/bin:${nativeMesonTools}/bin:${waylandScanner}/bin:$PATH"
+ 
+     mkdir -p sdk
+diff --git a/src/Userspace/loginwindow/main.m b/src/Userspace/loginwindow/main.m
+index 873dbd8e..8fd0aad6 100644
+--- a/src/Userspace/loginwindow/main.m
++++ b/src/Userspace/loginwindow/main.m
+@@ -1078,13 +1078,20 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
+ @end
+ 
+ // a crash prints where it happened, the session log otherwise only sees loginwindow vanish
++#if defined(__arm64__) || defined(__aarch64__)   // ClokeOS: arm64
++#define CLOKE_PC __pc
++#define CLOKE_FP __fp
++#else
++#define CLOKE_PC __rip
++#define CLOKE_FP __rbp
++#endif
+ static void crashed(int sig, siginfo_t *info, void *context)
+ {
+     void *frames[48];
+     int count = backtrace(frames, 48);
+ 
+     ucontext_t *uc = context;
+-    void *pc = (void *)uc->uc_mcontext->__ss.__rip;
++    void *pc = (void *)uc->uc_mcontext->__ss.CLOKE_PC;
+     Dl_info at;
+ 
+     fprintf(stderr, "loginwindow: signal %d at %p\n", sig, info->si_addr);
+@@ -1094,7 +1101,7 @@ static void crashed(int sig, siginfo_t *info, void *context)
+     else
+         fprintf(stderr, "  pc %p\n", pc);
+     // callers from the saved frame pointers
+-    void **fp = (void **)uc->uc_mcontext->__ss.__rbp;
++    void **fp = (void **)uc->uc_mcontext->__ss.CLOKE_FP;
+ 
+     for (int i = 0; i < 16 && fp != NULL && ((uintptr_t)fp & 7) == 0; i++) {
+         void *ret = fp[1];
