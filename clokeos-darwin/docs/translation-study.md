@@ -175,6 +175,8 @@ Tested first in the arm64 VM by unpacking the staged files into a clone of the 2
 
 ## 15. The reverse direction: arm64 programs on x86_64 (`a64run`, 2026-10-29)
 
+(Since 2026-12-16 the default CPU core is Stela, see section 18; this section describes the Unicorn core.)
+
 `xlat/a64run.c` is the mirror image of `ucrun`: Unicorn's **AArch64** core (the same 2.1.4 source tree, built for x86_64 Darwin 20 by `xlat/build-a64.sh`, only the aarch64 target, about 2.3 MB binary linked against the x86_64 image's libSystem) plus a Darwin syscall layer. Nothing of `ucrun.c` was edited; ideas and tables were copied.
 **Build trap worth remembering:** Unicorn's CMake picks the TCG back end from the *compiler's default target*, not from `CMAKE_OSX_ARCHITECTURES`. On an arm64 Mac a plain `cmake -DCMAKE_OSX_ARCHITECTURES=x86_64` yields an x86_64 library with the **arm64 code generator** (first translated block jumps into arm64 code, EXC_BAD_ACCESS). `build-a64.sh` therefore passes a compiler wrapper with a fixed `-target x86_64-apple-macos11.0`.
 **Architecture.** One Unicorn engine, memory owned by Unicorn (`uc_mem_map`, always RWX; the guest sees 16 KiB pages: mmap lengths and addresses are rounded to 16 KiB). `svc #0x80` arrives as `UC_HOOK_INTR` (intno 2; `pc` is already behind the `svc`), `x16` selects the class: positive = BSD call, negative = Mach trap (`mov w16,#-3` zero-extends, so the low 32 bits are sign-extended by hand), `0x80000000` with `x3 = 2` = `thread_set_tsd_base` -> `TPIDRRO_EL0`. Errors are Carry + errno in `x0`, `fork` child `x1 = 1`, `pipe` returns the fds in `x0/x1`. Struct layouts and BSD numbers equal the host's, so the table-driven pass-through of `ucrun` works unchanged. `CPACR_EL1` is set so FP/NEON run at EL0. The loader reads thin or fat arm64 Mach-O (`LC_UNIXTHREAD` for static, dyld + `LC_MAIN` for dynamic), builds the kernel-style stack and loads the **guest's own arm64 `dyld`** from `A64_ROOT` (`xlat/xroot-a64.sh` extracts dyld, libSystem, libdyld, libobjc, libc++, libc++abi from the arm64 PureDarwin image, 10 MB; the image gets them under `/Library/ClokeOS/arm64`).
@@ -237,29 +239,52 @@ Sections 16 listed what the JIT lacked; this one records what was added and how 
 
 **Speed** (`ucrun`, as in section 16, ms, same host): sieve 57 (Rosetta 110), fib 39 (42), collatz 155 (221), crc 9 (14), matmul 4 (3), copy 11 (17), div/mod 4 (7). The SSE loop of `t-sys` that took 11-30 s with the first JIT now takes 0.02 s (Unicorn alone: 0.21 s). Raven numbers: `docs/raven-port.md`, section "arm64 JIT engine".
 
-## 18. Stela's ARM64 -> x86_64 translator as an `a64run` core: probe (2026-12-16, unfinished)
+## 18. Stela's ARM64 -> x86_64 translator as the `a64run` core (2026-12-16)
 
-Source: `crates/stela-compiler` of https://github.com/garvitsurana271/stambha at `11dff1c086ab4c4555ad8a1b3fd3b2d33cb18811` (GPL-2.0-or-later AND MIT; based on Stela by Tyler Smith). **No decision yet: `a64run` is unchanged.** Nothing was executed; only translation was tested.
+Source: `crates/stela-compiler` (plus the floating-point module of `crates/stela-engine`) of https://github.com/garvitsurana271/stambha at `11dff1c086ab4c4555ad8a1b3fd3b2d33cb18811` (GPL-2.0-or-later AND MIT; based on Stela by Tyler Smith). **Decision: Stela is now the default CPU core of `a64run`.** It is as correct as the Unicorn core on every program tried here and faster on almost everything except NEON floating point. The Unicorn core stays available with `A64_CORE=unicorn`.
 
-**Usable without the rest of Stambha.** The crate is `no_std`; its only dependencies are `rustc_apfloat`, `serde` and the `stela-fingerprint` build script. `compile(bytes, address, options)` returns x86_64 code for one basic block, called with RDI = `GuestState*`; every transfer exits to a dispatcher (return value: next pc, exit kind). The ordinary profile (`POINTER_AUTHENTICATION | CLOCK | THREAD_REGISTERS | AMX`) uses guest addresses directly as host addresses, so guest memory needs an identity mapping. Blocks are compiled on demand, so late-loaded and generated code only needs a cache flush (on unmap/remap and `ic ivau`). Do not use a cargo git dependency: it would fetch the repository's submodules (Linux, Mesa, LLVM); clone without them.
+**Does it run without the rest of Stambha?** Yes, in user mode. `stela-compiler` is `no_std` (dependencies: `rustc_apfloat`, `serde`, `stela-fingerprint`); `compile(bytes, address, options)` returns x86_64 code for one basic block, called with RDI = `GuestState*`; every transfer exits to a dispatcher (return value: next pc, exit kind). State is a plain struct. Do not use a cargo git dependency: it would fetch the repository's submodules (Linux, Mesa, LLVM).
 
-**Coverage** (static sweep from all function starts of the PureDarwin 20.5 arm64 libraries, target SSE4.2 + CX16 + POPCNT + atomic-load16):
+* **Memory model:** guest addresses are host addresses. `ucstela.c` reserves a window at 8 GiB (up to 64 GiB, 32 GiB if only that is free) and `a64run` shifts dyld, the main program, the stack and `mmap` into it (`SHIFT`). PIE programs, which all arm64 Mac programs are, are unaffected; a static non-PIE program linked at 4 GiB does not work (the test programs are linked at 8 GiB).
+* **Generated and late-loaded code:** blocks are translated on demand. `ic ivau`, `mmap` over old code, `munmap` and debugger writes drop the blocks of that 16 KiB page. There is no ahead-of-time cache.
 
-| library | blocks translated | refused |
+**What was built.** `xlat/stela/` (Rust static library, C entry points `stela_translate` and `stela_numeric`), `xlat/build-stela.sh` (fetches the pinned revision, builds with Rust 1.99.1), `xlat/ucstela.c` (the part of the Unicorn API that `a64run.c` uses, so both cores share the syscall layer: code cache, block table, guest memory, fault handling). Instructions that Stela hands back are executed in `ucstela.c`: `svc`, `brk`, exclusives and ordered loads/stores, `clrex`, barriers and hints, `dc`/`ic`, `dc zva`, `mrs`/`msr` of the thread and counter registers, `retaa`/`retab`. Floating-point instructions that a block cannot compile for the host CPU go to Stela's own software implementation. `xlat/image.sh` puts the license, notice and source reference into `/share/licenses/a64run`.
+
+**Programs.** `a64-sys` (static), `a64-hello-dyn/thr/mtx/cv/sig/rw/spawn` (dynamic, guest dyld and libSystem), `a64-fp` (scalar, NEON, special values, libm; new), `a64-jit` (2000 rewrites of generated code; new), `a64-bench` (the kernels of `jit/bench.c`; new for arm64). Both cores give the same results, and all five `a64-fp` checksums equal those of a native run on an Apple chip (`scalar a229173a60d5fd5f`, `neon-f32 07e197a3c2d00147`, `neon-int b0c50ddc56775cf3`, `specials 4e232301a978e388`, `libm c6a851fcecce013d`).
+
+**Time, x86_64 build under Rosetta on an arm64 Mac** (so every number is translated twice):
+
+| program | Stela | Unicorn |
 |---|---|---|
-| dyld | 79234 | 293 |
-| libSystem.B | 141849 | 1341 |
-| libdyld | 24943 | 44 |
-| libc++.1 | 22528 | 363 |
+| `a64-sys` | 0.04 s | 0.41 s |
+| `hello-dyn` / `thr` / `mtx` / `cv` | 0.57 / 0.81 / 0.87 / 0.79 s | 1.67 / 1.99 / 2.38 / 2.09 s |
+| `hello-rw` / `spawn` / `jit` | 1.1 / 2.4 / 0.66 s | 3.4 / 5.0 / 1.7 s |
+| sieve / fib / copy (ms) | 690 / 460 / 174 | 5800 / 2380 / 3500 |
+| crc / matmul (ms) | 33 / 44 | 92 / 115 |
+| collatz / divmod (ms) | 740 / 34 | 590 / 32 |
+| fp: scalar / libm (ms) | 315 / 630 | 118 / 1164 |
+| fp: neon-f32 / neon-int / specials (ms) | 104 / 21 / 38 | 38 / 7 / 7 |
 
-Refused: exclusive loads/stores (`ldxr/stxr/ldaxr/stlxr`, pairs; nearly all cases), `clrex`, `wfe`, `dsb`, `dc`/`ic`, `dc zva`, `mrs` of `tpidr_el0`/`cntfrq`/`cntpct`/`dczid`/`ctr`, and one MTE word. All are few enough to execute in the dispatcher, so a Unicorn fallback seems unnecessary. LSE atomics, `svc`, `brk`, `mrs tpidrro_el0`, NEON, crypto and scalar FP translate (FP inline, 0.3-2.7 KB of x86 per instruction, so FP speed must be measured). Without `atomic-load16`, `ldar`/`ldapr` are refused too.
+**Time, x86_64 VM** (PureDarwin 2026.12, QEMU TCG with an IvyBridge CPU model, so again translated twice; `a64run` linked against that image's libSystem; wall clock, the host was busy with other VMs, expect wide scatter):
 
-**Next steps.** (1) `no_std` Rust staticlib with a C function around `compile` (x86_64-apple-darwin, toolchain 1.99.1). (2) A shim offering the part of the Unicorn API that `a64run.c` uses, so both cores share the syscall layer; block entry stores RSP at `GuestState` offset 904 and jumps; guest memory mapped identically, with `a64run` itself linked away from 0x100000000. (3) Measure both with `a64-sys`, the `hello-*` tests, `a64-bench.c` and `a64-fp.c`. Reference output of `a64-fp` run natively on arm64 (built with the macOS SDK):
+| program | Stela | Unicorn |
+|---|---|---|
+| `a64-sys` | 2.4 s | 11.4 s |
+| `hello-dyn` / `thr` / `mtx` / `cv` | 9.7 / 18 / 17 / 11 s | 12 / 41 / 22 / 28 s |
+| `hello-sig` / `rw` / `jit` | 13 / 13 / 12 s | 17 / 47 / 20 s |
+| `a64-bench`, whole run | 61 s | 394 s |
+| sieve / fib / copy (s) | 20 / 11 / 7.7 | 156 / 72 / 124 |
+| fp: scalar / libm (s) | 2.4-2.9 / 12-14 | 6.8 / 45-51 |
+| fp: neon-f32 (s) | 0.8-3.3 | 0.65-0.7 |
+| fp: specials (s) | 0.22-0.7 | 0.04 |
 
-```
-scalar     a229173a60d5fd5f
-neon-f32   07e197a3c2d00147
-neon-int   b0c50ddc56775cf3
-specials   4e232301a978e388
-libm       c6a851fcecce013d
-```
+**Why NEON floating point is slower.** Neither Rosetta nor the VM's IvyBridge offers FMA, so `fmadd`/`fmla` leave the block and are computed in software (4.5 million exits in `a64-fp`; a page-local shortcut keeps them cheap). Translating the same words for a target with FMA and AVX2 compiles them inline, as on any Haswell or later PC; that was only checked by translation, **not executed**.
+
+**Missing or different** (equal for both cores unless noted):
+* `clock_get_time` through the clock service fails, so the stress part of `hello-rw` runs for 0 s: a gap in `a64run`'s own Mach handling.
+* The `hello-sig` SIGFPE check fails on real arm64 too (division by zero does not trap).
+* `hello-spawn` in the VM starts the image's native `uname`, which answers `x86_64`.
+* Stela only: no SVE/SME (Apple's M1-M3 have no SVE either); an enabled FPCR trap stops with "unknown instruction" instead of `SIGFPE`.
+* Stela only: `mmap` never reuses addresses inside a finite window, and the 192 MiB code cache is writable and executable.
+
+**Not tested:** real x86_64 hardware; `xlat/image.sh` (no arm64 PureDarwin 20.5 image here, syntax check only); a GUI program or the Mac frameworks. The PureDarwin 2026.12 image build (`pd26/build.sh`) does not call `xlat/image.sh`, so those images ship no `a64run`.

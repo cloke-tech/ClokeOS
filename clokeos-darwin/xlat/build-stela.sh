@@ -16,7 +16,7 @@ if [ "$(git -C "$src" rev-parse HEAD 2>/dev/null || true)" != "$rev" ]; then
   git -C "$src" checkout -q FETCH_HEAD
 fi
 b="$out/stela-build"; mkdir -p "$b"
-cp -R "$here/stela/Cargo.toml" "$here/stela/src" "$b/"
+cp -R "$here/stela/Cargo.toml" "$here/stela/Cargo.lock" "$here/stela/src" "$b/"
 # Gleitkomma-Befehle, die der übersetzte Code an die Laufzeit meldet, rechnet Stelas Modul aus stela-engine (ohne den Rest der Engine;
 # der SVE-Teil braucht sie und entfällt)
 rm -rf "$b/src/floating"; cp -R "$src/crates/stela-engine/src/floating" "$b/src/floating"
@@ -26,6 +26,6 @@ sed -e '/mod scalable;/d' -e 's/^fn complete(/pub(crate) fn complete(/' "$src/cr
 # Cargo sucht den Arbeitsbereich vom Paketpfad aufwärts: der Pfad muss echt sein (kein Symlink im Bauordner)
 sed -i '' "s|path = \"stambha/|path = \"$src/|" "$b/Cargo.toml"
 rustup target add x86_64-apple-darwin --toolchain "$rust" >/dev/null 2>&1
-(cd "$b" && MACOSX_DEPLOYMENT_TARGET=11.0 CARGO_TARGET_DIR="$b/target" cargo "+$rust" build --release --target x86_64-apple-darwin -q)
+(cd "$b" && MACOSX_DEPLOYMENT_TARGET=11.0 CARGO_TARGET_DIR="$b/target" cargo "+$rust" build --release --target x86_64-apple-darwin -q --locked)
 cp "$b/target/x86_64-apple-darwin/release/libclokestela.a" "$out/"
 cp "$src/LICENSE" "$out/stela-LICENSE"; cp "$src/NOTICE" "$out/stela-NOTICE"
