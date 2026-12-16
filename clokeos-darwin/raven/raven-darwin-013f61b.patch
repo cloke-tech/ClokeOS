@@ -1780,7 +1780,7 @@ index cab4b8d9..2bbd844b 100644
  		if (const auto status = raven::run_on_warm_host(raven::warm::identity_of(host, argc, argv)))
  			return *status;
 diff --git a/native/main.cpp b/native/main.cpp
-index 4847358c..f595eff9 100644
+index 4847358c..4517252f 100644
 --- a/native/main.cpp
 +++ b/native/main.cpp
 @@ -52,8 +52,15 @@
@@ -1820,7 +1820,7 @@ index 4847358c..f595eff9 100644
  	if (std::getenv("RAVEN_BACKTRACE")) {
  		// The first backtrace loads the unwinder, which allocates; a damaged heap must not stop the one taken at the fault.
  		void *frame;
-@@ -273,21 +285,38 @@ int main(int argc, char **argv)
+@@ -273,21 +285,52 @@ int main(int argc, char **argv)
  			return 2;
  		// A file is fully buffered once opened; diagnostics are read while the process runs, a line at a time.
  		std::setvbuf(stderr, nullptr, _IOLBF, 0);
@@ -1851,6 +1851,20 @@ index 4847358c..f595eff9 100644
 +		std::cout << (raven::menu::add_app(raven::NativePrefix::from_environment(), argv[2], applications) ? "app added\n" : "no app added\n");
 +		return 0;
 +	}
++	// ClokeOS: eine Verknüpfung (.lnk) aufgelöst, für den Doppelklick: Zielprogramm und Arbeitsordner als Host-Pfade und die
++	// Argumente, je eine Zeile.
++	if (mode == "--resolve-link" && argc > 2) {
++		const auto link = raven::menu::parse_link(argv[2]);
++		const auto prefix = raven::NativePrefix::from_environment();
++		const auto host = link ? prefix.resolve(link->target) : std::nullopt;
++		if (!host) {
++			std::cerr << "raven: " << argv[2] << ": no program behind this shortcut\n";
++			return 1;
++		}
++		const auto directory = link->directory.empty() ? std::nullopt : prefix.resolve(link->directory);
++		std::cout << host->string() << '\n' << (directory ? directory->string() : host->parent_path().string()) << '\n' << link->arguments << '\n';
++		return 0;
++	}
 +	if (mode == "--install-menu") {
 +		std::filesystem::path applications = argc > 2 ? std::filesystem::path(argv[2]) : std::filesystem::path(std::getenv("HOME") ? std::getenv("HOME") : ".") / "Applications";
 +		const auto count = raven::menu::install(raven::NativePrefix::from_environment(), applications);
@@ -1860,7 +1874,7 @@ index 4847358c..f595eff9 100644
  	// Snapshots of the prefix: taken by hand, listed, and restored, the newest unless one is named.
  	if (mode == "--snapshot-prefix" || mode == "--restore-prefix" || mode == "--list-snapshots") {
  		const auto prefix = raven::NativePrefix::from_environment().root();
-@@ -485,7 +514,7 @@ int main(int argc, char **argv)
+@@ -485,7 +528,7 @@ int main(int argc, char **argv)
  			}
  			if (run_modules || run_process) {
  #ifdef RAVEN_NATIVE_CPU
@@ -1869,7 +1883,7 @@ index 4847358c..f595eff9 100644
  				if (run_process) {
  					// The control panel and the file dialog of the prefix's system folders run from the runtime's own folder, as a program started
  					// by another one does (start_program): the prefix's copy may have been replaced.
-@@ -498,7 +527,7 @@ int main(int argc, char **argv)
+@@ -498,7 +541,7 @@ int main(int argc, char **argv)
  						const auto prefix_root=std::filesystem::absolute(raven::NativePrefix::from_environment().root()).lexically_normal();
  						if ((name=="control.exe" || name=="raven-picker.exe") && (folder=="system32" || folder=="syswow64") &&
  							file.string().starts_with(prefix_root.string()+"/")) {
@@ -1878,7 +1892,7 @@ index 4847358c..f595eff9 100644
  							runtime_program=((folder=="syswow64" ? runtime/"x86" : runtime)/name).string();
  							argv[first_file]=runtime_program.data();
  						}
-@@ -510,7 +539,7 @@ int main(int argc, char **argv)
+@@ -510,7 +553,7 @@ int main(int argc, char **argv)
  					// its creator had.
  					// The runtime's control panel and file dialog, run from the runtime's own folder, are trusted.
  					{
@@ -1887,7 +1901,7 @@ index 4847358c..f595eff9 100644
  						std::error_code error;
  						const auto image=std::filesystem::canonical(argv[first_file],error);
  						const auto name=image.filename().string();
-@@ -539,7 +568,7 @@ int main(int argc, char **argv)
+@@ -539,7 +582,7 @@ int main(int argc, char **argv)
  					// The system's own programs, libraries and tables the runtime ships, in the system directory of each width as Windows has them; a
  					// copy that is missing or differs from the runtime's is put back.
  					{
@@ -1896,7 +1910,7 @@ index 4847358c..f595eff9 100644
  						for (const auto &[from, folder] : {std::pair{runtime, "system32"}, std::pair{runtime / "x86", "syswow64"}})
  							for (const char *program : {"cmd.exe", "msiexec.exe", "regsvr32.exe", "control.exe", "raven-picker.exe", "dism.exe", "fondue.exe", "regedit.exe", "mscoree.dll", "riched20.dll",
  									"msftedit.dll", "l_intl.nls", "find.exe", "findstr.exe", "more.com", "sort.exe", "where.exe", "xcopy.exe", "attrib.exe",
-@@ -549,7 +578,7 @@ int main(int argc, char **argv)
+@@ -549,7 +592,7 @@ int main(int argc, char **argv)
  								// The 64-bit Registry Editor lives in the Windows folder itself.
  								const bool windows_folder = std::string_view(program) == "regedit.exe" && std::string_view(folder) == "system32";
  								const auto source_file = from / program,
@@ -1905,7 +1919,7 @@ index 4847358c..f595eff9 100644
  								if (!std::filesystem::exists(source_file, error))
  									continue;
  								if (std::filesystem::exists(target, error) && std::filesystem::file_size(target, error) == std::filesystem::file_size(source_file, error) &&
-@@ -593,9 +622,9 @@ int main(int argc, char **argv)
+@@ -593,9 +636,9 @@ int main(int argc, char **argv)
  								const auto file = from / server;
  								if (std::filesystem::exists(file, error))
  									stamp += file.string() + " " + std::to_string(std::filesystem::file_size(file, error)) + " " +
@@ -1917,7 +1931,7 @@ index 4847358c..f595eff9 100644
  						std::string recorded;
  						if (std::ifstream input(marker); input)
  							recorded.assign(std::istreambuf_iterator<char>(input), {});
-@@ -604,7 +633,7 @@ int main(int argc, char **argv)
+@@ -604,7 +647,7 @@ int main(int argc, char **argv)
  							// The prefix counts as registered only when every registration succeeded; a failed one is tried again next time.
  							bool registered = true;
  							for (const char *folder : {"system32", "syswow64"}) {
@@ -1926,7 +1940,7 @@ index 4847358c..f595eff9 100644
  								if (!std::filesystem::exists(program))
  									continue;
  								for (const char *server : servers) {
-@@ -614,7 +643,7 @@ int main(int argc, char **argv)
+@@ -614,7 +657,7 @@ int main(int argc, char **argv)
  										// Setup is quiet: only a failure says anything, on standard error.
  										if (const int quiet = ::open("/dev/null", O_WRONLY | O_CLOEXEC); quiet >= 0)
  											::dup2(quiet, 1);
@@ -1935,7 +1949,7 @@ index 4847358c..f595eff9 100644
  										::execl(self.c_str(), self.c_str(), "--run-process", "--execution=native", "--timeout-ms=60000", path.c_str(), "--", "/s",
  											server, static_cast<char *>(nullptr));
  										::_exit(127);
-@@ -633,6 +662,15 @@ int main(int argc, char **argv)
+@@ -633,6 +676,15 @@ int main(int argc, char **argv)
  					// like an installer and that no other program started. The ten newest of these snapshots are kept.
  					const bool started_alone = !command_line_text && handle_channel_fd < 0;
  					const auto program_name = std::filesystem::path(argv[first_file]).filename().string();
@@ -1951,7 +1965,7 @@ index 4847358c..f595eff9 100644
  					const bool installing = started_alone && !std::getenv("RAVEN_PREFIX_SETUP") && !std::getenv("RAVEN_NO_SNAPSHOT") &&
  						raven::installer_like(entry->image, program_name);
  					if (installing) {
-@@ -647,7 +685,7 @@ int main(int argc, char **argv)
+@@ -647,7 +699,7 @@ int main(int argc, char **argv)
  						}
  						// What the installation made belongs to the program it installed: once the installer and every program it started have
  						// ended, the prefix is compared with the snapshot. This process waits for them, and the installer runs in a child.
@@ -1960,7 +1974,7 @@ index 4847358c..f595eff9 100644
  							const pid_t installer = ::fork();
  							// The programs the installer starts, the setup it unpacks among them, install with it.
  							if (installer == 0)
-@@ -673,7 +711,7 @@ int main(int argc, char **argv)
+@@ -673,7 +725,7 @@ int main(int argc, char **argv)
  								}
  								return code;
  							}
@@ -1969,7 +1983,7 @@ index 4847358c..f595eff9 100644
  						}
  					}
  					// Every program takes the identity of its own executable: the program an installation recorded, or for one nothing installed
-@@ -681,7 +719,7 @@ int main(int argc, char **argv)
+@@ -681,7 +733,7 @@ int main(int argc, char **argv)
  					// own layer. An installer and the programs it starts install, the runtime's own programs and the system's serve every
  					// program, and none of them has one.
  					{
@@ -1978,7 +1992,7 @@ index 4847358c..f595eff9 100644
  						std::error_code error;
  						const auto image = std::filesystem::canonical(argv[first_file], error);
  						const bool own = !error && (image.parent_path() == runtime || image.parent_path().parent_path() == runtime);
-@@ -696,7 +734,7 @@ int main(int argc, char **argv)
+@@ -696,7 +748,7 @@ int main(int argc, char **argv)
  						raven::warm_defer([root = std::filesystem::absolute(prefix.root()).lexically_normal(),
  							abstract = x11 || (!std::getenv("WAYLAND_DISPLAY") && std::getenv("DISPLAY"))] { raven::confine(root, abstract); });
  					// The libraries installed for every program, in the system directory of the program's width.
@@ -1987,7 +2001,7 @@ index 4847358c..f595eff9 100644
  					// The program's own manifest names the side-by-side assemblies its libraries come from; it is read from the file, as the
  					// first libraries are found before the process exists.
  					{
-@@ -707,7 +745,7 @@ int main(int argc, char **argv)
+@@ -707,7 +759,7 @@ int main(int argc, char **argv)
  								manifest.assign(reinterpret_cast<const char *>(bytes.data()), bytes.size());
  								break;
  							}
@@ -1996,7 +2010,7 @@ index 4847358c..f595eff9 100644
  							std::filesystem::absolute(argv[first_file]).parent_path());
  					}
  					// A library of the other width is passed over, as the Windows loader goes on searching past it.
-@@ -782,7 +820,7 @@ int main(int argc, char **argv)
+@@ -782,7 +834,7 @@ int main(int argc, char **argv)
  					// known once the program's launch is (below), before its libraries are loaded.
  					std::vector<std::filesystem::path> later_folders;
  					// The components for 32-bit programs are the same libraries built for 32 bits, in a directory beside the runtime.
@@ -2005,7 +2019,7 @@ index 4847358c..f595eff9 100644
  					// An app of a package looks for its libraries in its package graph first: its own package, then the packages it depends on.
  					std::vector<std::filesystem::path> package_graph;
  					if (app_user_model_id)
-@@ -815,7 +853,7 @@ int main(int argc, char **argv)
+@@ -815,7 +867,7 @@ int main(int argc, char **argv)
  						// A 64-bit program built against msvcrt.dll gets the C runtime component as that library too: a runtime of its own, as
  						// msvcrt is beside ucrtbase on Windows.
  						if (!selected && name=="msvcrt.dll" && entry->image.is_64) {
@@ -2014,7 +2028,7 @@ index 4847358c..f595eff9 100644
  							if (std::filesystem::exists(component))
  								return read_module(component.c_str());
  						}
-@@ -827,7 +865,7 @@ int main(int argc, char **argv)
+@@ -827,7 +879,7 @@ int main(int argc, char **argv)
  								return read_module(component.c_str());
  						if (!selected && name=="ucrtbase.dll") {
  							// A 32-bit program gets the 32-bit build of the component.
@@ -2023,7 +2037,7 @@ index 4847358c..f595eff9 100644
  							if (std::filesystem::exists(component))
  								return read_module(component.c_str());
  						}
-@@ -860,7 +898,7 @@ int main(int argc, char **argv)
+@@ -860,7 +912,7 @@ int main(int argc, char **argv)
  					};
  					// The guest heap component ships beside the runtime when the build provisioned it.
  					if (entry->image.is_64 && !modules.all().contains("raven-rtl.dll")) {
@@ -2032,7 +2046,7 @@ index 4847358c..f595eff9 100644
  						if (std::filesystem::exists(component))
  							modules.add("raven-rtl.dll", read_file(component.c_str()));
  					}
-@@ -1108,7 +1146,7 @@ int main(int argc, char **argv)
+@@ -1108,7 +1160,7 @@ int main(int argc, char **argv)
  		if (run_entry) {
  #ifdef RAVEN_NATIVE_CPU
  			raven::LoadedImage loaded(image, image.image_base);

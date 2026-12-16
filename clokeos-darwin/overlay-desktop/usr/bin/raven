@@ -32,6 +32,15 @@ case "$1" in
 esac
 program=$1
 shift
+# eine Verknüpfung (.lnk, Doppelklick): ihr Ziel im Arbeitsordner der Verknüpfung, mit ihren Argumenten (an Leerzeichen getrennt)
+case "$program" in
+  *.lnk|*.LNK)
+    resolved=$("$dir/raven" --resolve-link "$program") || exit 1
+    program=$(printf '%s\n' "$resolved" | sed -n 1p)
+    cd "$(printf '%s\n' "$resolved" | sed -n 2p)" 2>/dev/null || true
+    largs=$(printf '%s\n' "$resolved" | sed -n 3p)
+    set -f; set -- $largs "$@"; set +f ;;
+esac
 # ein .msi-Paket läuft über msiexec; "msiexec" und andere mitgelieferte Programme findet Raven im eigenen Verzeichnis
 case "$program" in
   *.msi|*.MSI) set -- /i "$program" "$@"; program=$dir/msiexec.exe ;;

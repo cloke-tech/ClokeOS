@@ -99,14 +99,26 @@ of a console program take about 2 s.
   lookup and `RAVEN_TRACE_SOCKETS` shows no received bytes. Calls through pointers (the `ConnectEx` from `WSAIoctl`,
   `GetQueuedCompletionStatusEx` from `GetProcAddress`) may not show in this trace, so the next step is a trace of the socket
   layer itself (AFD/`NtDeviceIoControlFile` or `RAVEN_TRACE_IO`/`RAVEN_TRACE_WAITS`) while Steam waits.
+* **Later on 2026-12-16:**
+  * Some starts stopped one step earlier, at `Downloading manifest`, with no worker thread. Steam's main thread does its work on a
+    window timer it sets with `SetTimer(window, 0, 20, NULL)`. Raven refused identifier 0 (error 87), so the timer never ran.
+    Windows (and Wine) accept it and answer 1. Fixed in the patch; since then every start reaches `send request`.
+  * A host-side trace of the socket layer (temporary prints at host `socket`, both connect paths and completion-port post/take)
+    shows Steam's three early sockets from `WSAStartup` time and nothing after the proxy lookup. No connect, no send, and no
+    packet is posted to or taken from any completion port. Raven loses nothing on the network: Steam never issues the
+    request. The worker thread waits with 250 ms timeouts on an auto-reset event it already consumed. Guest threads are only
+    1, 2 and 6 (ids 3–5 are not guest threads).
+  * Tried and dropped: `WinHttpGetProxyForUrl` failing with 12180 (as on Windows without WPAD) changes nothing.
+  * Next: find what Steam's worker expects after the proxy answer, for example by disassembling `steam.exe+d26f0` onwards,
+    or by comparing with a Wine run of the same bootstrapper.
 * Ruled out on 013f61b with 32-bit test programs (`cx32.exe`, `px32.exe`, `gp32.exe`): `WSASocketW` overlapped + completion port +
   `SetFileCompletionNotificationModes` + `ConnectEx` + `GetQueuedCompletionStatusEx` + `SO_UPDATE_CONNECT_CONTEXT` + `WSASend`/
   `WSARecv` fetch the manifest (HTTP 200, 8504 bytes); `WinHttpGetIEProxyConfigForCurrentUser` (no proxy),
   `WinHttpDetectAutoProxyConfigUrl` (12180, auto detection failed, like Windows without WPAD) and `WinHttpGetProxyForUrl`
   (TRUE, no proxy) answer at once.
-* Found on the way (not Steam's problem, Steam does not import it): `GetAddrInfoExW` with an OVERLAPPED returns 0 at once and
-  never signals the event or calls the completion routine; Windows returns `WSA_IO_PENDING` and completes later. Programs that
-  only expect the pending answer would wait for ever. Open.
+* Found on the way (not Steam's problem, Steam does not import it): `GetAddrInfoExW` with an OVERLAPPED returns 0 at once
+  (Windows returns `WSA_IO_PENDING` and completes later). Since 2026-12-16 it sets the OVERLAPPED's event, so a program that
+  waits on the event no matter what is returned goes on (`gx32.exe` checked). The completion routine is still never called.
 
 ### What changed between PureDarwin 20.5 and 26.5 for Raven
 
@@ -281,7 +293,13 @@ Traps and open points:
   `~/Applications` whose launch script starts the same program and takes its Dock helper, so a program started by double-click
   also gets its Dock tile and dot. Checked in the VM: double-click on `notepad++.exe` in PD's Finder starts Notepad++, the
   Dock shows its tile with the dot; `open notepad++.exe` does the same. Not checked: Fundus (not in this test image),
-  Raven.app's control panel start, `.msi`/`.lnk` by double-click.
+  Raven.app's control panel start, `.msi`/`.lnk` by double-click. **Checked 2026-12-16:**
+  * `open /Applications/Raven.app` (no file) opens Raven's control panel. It has no Dock tile, because Raven.app's executable is a
+    shell script.
+  * `open test.msi` installs the wixl test package through msiexec (`hello.exe` is back after `msiexec /x`).
+  * `open Notepad++.lnk` starts Notepad++ with its Dock tile. `/usr/bin/raven` resolves a shortcut with the new
+    `raven --resolve-link` (target, working folder and arguments; the arguments are split at spaces). The first start took about
+    a minute.
 - The bold app name in the bar: `RAVEN_APP_NAME`, else the bundle's name (`RAVEN_APP_BUNDLE`), else the title part after the
   first dash (`-`, `–`, `—`) up to the next one. Compil32's title "Untitled – Inno Setup Compiler 6.7.4 – Non-commercial use
   only" showed whole before; now the bar says "Inno Setup Compiler".
