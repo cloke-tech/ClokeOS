@@ -1,0 +1,114 @@
+# Von kernel.sh eingebunden: baut PDFBSDrtw88 (WLAN Realtek 8821CE/8822xE, z. B. HP 15s) aus PureDarwins
+# Entwicklungsstand, nach den Regeln von fbsdkpi.cmake (add_fbsdkpi_driver SHARED LINUXKPI). Die Schichten
+# darunter (PDFreeBSDKPI, PDLinuxKPI) stehen schon im Image. Braucht FreeBSDs drm-kmod (nur Header):
+#   ~/ClokeOS-work/download/drm-kmod/src, Stand c16de0f9 (wie PDs flake.nix)
+# Die Firmware (linux-firmware, rtw88/rtw8821c_fw.bin) gehört ins Image nach /Library/Firmware/rtw88.
+wref="${CLOKEOS_PD26_WIFI_REF:-c4928364}"
+drmkmod="${CLOKEOS_DRMKMOD:-$HOME/ClokeOS-work/download/drm-kmod/src}"
+[ -f "$drmkmod/linuxkpi/bsd/include/linux/pci.h" ] || [ -d "$drmkmod/linuxkpi/bsd/include" ] || { echo "drm-kmod fehlt: $drmkmod" >&2; exit 1; }
+w="$tmp/wifi"; mkdir -p "$w/pd" "$w/obj" "$w/shim/IOKit/network"
+d=src/Kernel/Extensions
+git -C "$pd" archive "$wref" src/Kernel/fbsdkpi $d/PDFBSDrtw88 $d/IONetworkingFamily $d/IO80211Family $d/IOPCIFamily/include \
+  $d/IOACPIFamily/include src/Kernel/xnu/EXTERNAL_HEADERS | tar -x -C "$w/pd"
+W="$w/pd/src/Kernel/fbsdkpi"; D="$w/pd/$d"
+for h in "$D"/IONetworkingFamily/IO*.h; do ln -s "$h" "$w/shim/IOKit/network/"; done
+
+common=(-target x86_64-apple-macos11 -mkernel -mno-red-zone -ffreestanding -nostdlibinc -fno-common -fno-stack-protector
+        -fno-builtin -fvisibility=hidden -O2 -Wno-everything -std=gnu11
+        -D_KERNEL=1 -D_KERNEL_MODE=1 -D__HAIKU__=1 -D__PUREDARWIN__=1 -Dpanic=fbsd_panic)
+compat=(-I"$W/haiku/freebsd_network/compat" -I"$W/pd/haiku-api" -I"$W/haiku/freebsd_network" -I"$W/pd" -I"$W"
+        -I"$W/pd/haiku-headers/private-kernel" -I"$W/pd/haiku-headers" -I"$W/pd/haiku-headers/os"
+        -I"$W/pd/haiku-headers/posix")
+for o in "$W"/pd/haiku-headers/os/*/; do compat+=(-I"${o%/}"); done
+lkpi=(-I"$W/drm/include" -I"$drmkmod/linuxkpi/bsd/include" -I"$W/pd/lkpi-override" -I"$W/freebsd/linuxkpi/common/include"
+      -I"$W/freebsd/linuxkpi/dummy/include" -I"$W/pd/fbsd-extra" -I"$W/freebsd" -I"$W/freebsd/crypto/rijndael"
+      -I"$W/haiku/freebsd_iflib/compat")
+names=(-include "$W/pd/pd_kpi_names.h" -include "$W/pd/pd_lkpi_names.h")
+
+wobjs=()
+for c in "$D"/PDFBSDrtw88/glue.c "$D"/PDFBSDrtw88/rtw88/{main,bf,coex,debug,efuse,fw,mac,mac80211,phy,ps,regd,rx,sar,sec,tx,util,rtw8723x,rtw8723d,rtw8723d_table,rtw8821c,rtw8821c_table,rtw8822b,rtw8822b_table,rtw8822c,rtw8822c_table,pci,rtw8723de,rtw8821ce,rtw8822be,rtw8822ce}.c; do
+  o="$w/obj/$(basename "$c" .c).o"
+  clang "${common[@]}" -I"$D/PDFBSDrtw88/rtw88" "${lkpi[@]}" "${compat[@]}" "${names[@]}" \
+    -include "$W/pd/fbsd-extra/pd_lkpi_pre.h" -Werror=implicit-function-declaration \
+    -DFBSD_DRIVER=1 -D_XOPEN_SOURCE '-DKBUILD_MODNAME="rtw88"' -DLINUXKPI_VERSION=61400 -DCONFIG_RTW88_DEBUG \
+    -c "$c" -o "$o"
+  wobjs+=("$o")
+done
+clang "${common[@]}" "${compat[@]}" -include "$W/pd/pd_kpi_names.h" -include "$W/pd/pd_lkpi_names.h" \
+  -c "$W/pd/pd_fbsd_driver_record.c" -o "$w/obj/record.o"
+printf '#include "pd_firmware.h"\nconst struct pd_firmware_image pd_firmware_images[] = {\n    { 0, 0, 0 }\n};\nconst int pd_firmware_image_count = 0;\n' > "$w/firmware.c"
+clang "${common[@]}" "${compat[@]}" -c "$w/firmware.c" -o "$w/obj/firmware.o"
+wobjs+=("$w/obj/record.o" "$w/obj/firmware.o")
+
+for c in "$W/xnu/PDFBSDEthernet.cpp" "$W/xnu/PDFBSDWlan.cpp"; do
+  o="$w/obj/$(basename "$c" .cpp).o"
+  clang++ "${cflags[@]}" -fapple-kext -std=gnu++14 -fno-exceptions -fno-rtti -nostdinc++ -fvisibility=hidden \
+    -DTARGET_OS_OSX -D__PRIVATE_SPI__ -DPDFBSD_CLASS=PDFBSDrtw88 -DPDFBSD_WLAN=1 \
+    -I"$W" -I"$W/pd" -I"$W/xnu" -I"$w/shim" -I"$D/IOPCIFamily/include" -I"$D/IOACPIFamily/include" \
+    -I"$D/IO80211Family" -I"$w/pd/src/Kernel/xnu/EXTERNAL_HEADERS" -c "$c" -o "$o"
+  wobjs+=("$o")
+done
+
+cat > "$w/info.c" <<'C'
+extern kern_return_t _start(kmod_info_t *ki, void *data);
+extern kern_return_t _stop(kmod_info_t *ki, void *data);
+__attribute__((visibility("default"))) KMOD_EXPLICIT_DECL(org.puredarwin.driver.PDFBSDrtw88, "1.0.0", _start, _stop)
+__private_extern__ kmod_start_func_t *_realmain = 0;
+__private_extern__ kmod_stop_func_t *_antimain = 0;
+__private_extern__ int _kext_apple_cc = __APPLE_CC__;
+C
+clang "${cflags[@]}" -include "$b/headers/Headers/mach/kmod.h" -c "$w/info.c" -o "$w/obj/info.o"
+
+wk="$ext/PDFBSDrtw88.kext"; mkdir -p "$wk/Contents/MacOS"
+sed -e 's/\$(EXECUTABLE_NAME)\|\${EXECUTABLE_NAME}\|\${MACOSX_BUNDLE_EXECUTABLE_NAME}/PDFBSDrtw88/g' \
+    -e 's/\${MACOSX_BUNDLE_GUI_IDENTIFIER}\|\$(PRODUCT_BUNDLE_IDENTIFIER)/org.puredarwin.driver.PDFBSDrtw88/g' \
+    "$D/PDFBSDrtw88/Info.plist" > "$wk/Contents/Info.plist"
+clang++ -target x86_64-apple-macos11 -bundle -undefined dynamic_lookup -nostdlib -Wl,-no_fixup_chains \
+  -L"$sdk/usr/lib" "${wobjs[@]}" "$w/obj/info.o" -lkmodc++ -lkmod "$b/libSystem.B.dylib" \
+  -o "$wk/Contents/MacOS/PDFBSDrtw88" 2> >(grep -v 'built for newer' >&2)
+! nm -u "$wk/Contents/MacOS/PDFBSDrtw88" | grep -q chkstk_darwin || { echo "PDFBSDrtw88 ruft ___chkstk_darwin" >&2; exit 1; }
+
+# PDLinuxKPI neu aus demselben Stand: rtw88 braucht pd_lkpi_skb_limit_dma32() (Netzpuffer unter 4 GB), die im
+# Release fehlt. Gegenüber v2026.12 ändert sich an dieser Schicht nur linux_skbuff (samt Header).
+list() { awk -v v="set($1" 'index($0, v) && (substr($0, index($0, v) + length(v), 1) ~ /^[ )]?$/) { f = 1 } f { print } f && /\)/ { exit }' \
+  "$W/fbsdkpi.cmake" | tr ' ()' '\n\n\n' | grep -E '\.c(pp)?$'; }
+lsrc=()
+for f in $(list FBSDKPI_LINUXKPI_SOURCES) $(list FBSDKPI_LINUXKPI_WLAN_SOURCES); do lsrc+=("$W/freebsd/linuxkpi/common/src/$f"); done
+for f in $(list FBSDKPI_LINUXKPI_PD_SOURCES) $(list FBSDKPI_LINUXKPI_WLAN_PD_SOURCES); do lsrc+=("$W/pd/lkpi/$f"); done
+for f in $(list FBSDKPI_NET80211_SOURCES); do lsrc+=("$W/freebsd/net80211/$f"); done
+lsrc+=("$W/freebsd/crypto/rijndael/rijndael-alg-fst.c" "$W/freebsd/crypto/rijndael/rijndael-api.c" "$W/freebsd/crypto/sha1.c")
+[ "${#lsrc[@]}" -gt 70 ] || { echo "linuxkpi: Quellliste unvollständig (${#lsrc[@]})" >&2; exit 1; }
+
+# die gemeinsame Schicht exportiert ihre Namen, deshalb ohne -fvisibility=hidden
+vis=(); for f in "${common[@]}"; do [ "$f" = -fvisibility=hidden ] || vis+=("$f"); done
+mkdir -p "$w/lkpi"; lobjs=()
+for c in "${lsrc[@]}"; do
+  o="$w/lkpi/$(basename "$c" .c).o"
+  clang "${vis[@]}" "${lkpi[@]}" "${compat[@]}" "${names[@]}" -include "$W/pd/fbsd-extra/pd_lkpi_pre.h" \
+    -Werror=implicit-function-declaration -DFBSD_DRIVER=1 -D_XOPEN_SOURCE -DPD_FBSD_SHARED=1 -DPD_LKPI_WLAN_DEFS=1 \
+    -DLINUXKPI_VERSION=61400 '-DKBUILD_MODNAME="linuxkpi"' -c "$c" -o "$o"
+  lobjs+=("$o")
+done
+clang "${vis[@]}" -I"$W/haiku/freebsd_iflib/compat" "${compat[@]}" "${names[@]}" -DFBSD_DRIVER=1 -D_XOPEN_SOURCE \
+  -DPD_FBSD_SHARED=1 -c "$W/pd/pd_lkpi_glue.c" -o "$w/lkpi/glue.o"
+clang "${common[@]}" "${compat[@]}" -include "$W/pd/pd_kpi_names.h" -c "$W/pd/pd_fbsd_library.c" -o "$w/lkpi/start.o"
+clang++ "${cflags[@]}" -fapple-kext -std=gnu++14 -fno-exceptions -fno-rtti -nostdinc++ -DTARGET_OS_OSX -D__PRIVATE_SPI__ \
+  -DPDFBSD_CLASS=PDLinuxKPI -I"$W" -I"$W/pd" -I"$W/xnu" -I"$w/shim" -I"$D/IOPCIFamily/include" \
+  -I"$D/IOACPIFamily/include" -I"$w/pd/src/Kernel/xnu/EXTERNAL_HEADERS" -c "$W/xnu/pd_lkpi_kext.cpp" -o "$w/lkpi/kext.o"
+lobjs+=("$w/lkpi/glue.o" "$w/lkpi/start.o" "$w/lkpi/kext.o")
+cat > "$w/lkinfo.c" <<'C'
+extern kern_return_t _start(kmod_info_t *ki, void *data);
+extern kern_return_t _stop(kmod_info_t *ki, void *data);
+extern kern_return_t pd_fbsd_library_start(kmod_info_t *ki, void *data);
+extern kern_return_t pd_fbsd_library_stop(kmod_info_t *ki, void *data);
+__attribute__((visibility("default"))) KMOD_EXPLICIT_DECL(org.puredarwin.kpi.linux, "1.0.0", _start, _stop)
+__private_extern__ kmod_start_func_t *_realmain = pd_fbsd_library_start;
+__private_extern__ kmod_stop_func_t *_antimain = pd_fbsd_library_stop;
+__private_extern__ int _kext_apple_cc = __APPLE_CC__;
+C
+clang "${cflags[@]}" -include "$b/headers/Headers/mach/kmod.h" -c "$w/lkinfo.c" -o "$w/lkpi/info.o"
+lk="$ext/PDLinuxKPI.kext"; rm "$lk"; mkdir -p "$lk/Contents/MacOS"
+cp "$b/root/Extensions/PDLinuxKPI.kext/Contents/Info.plist" "$lk/Contents/"
+clang++ -target x86_64-apple-macos11 -bundle -undefined dynamic_lookup -nostdlib -Wl,-no_fixup_chains \
+  -L"$sdk/usr/lib" "${lobjs[@]}" "$w/lkpi/info.o" -lkmodc++ -lkmod "$b/libSystem.B.dylib" \
+  -o "$lk/Contents/MacOS/PDLinuxKPI" 2> >(grep -v 'built for newer' >&2)

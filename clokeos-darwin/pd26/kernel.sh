@@ -68,6 +68,9 @@ clang++ -target x86_64-apple-macos11 -bundle -undefined dynamic_lookup -nostdlib
   -o "$k/Contents/MacOS/PDACPIPlatform" 2> >(grep -v 'built for newer' >&2)
 ! nm -u "$k/Contents/MacOS/PDACPIPlatform" | grep -q chkstk_darwin || { echo "PDACPIPlatform ruft ___chkstk_darwin" >&2; exit 1; }
 
+# WLAN-Treiber rtw88 (pd26/wifi.sh)
+source "$here/wifi.sh"
+
 # Kernel Collection mit PDs eigener Liste (pd-rebuild-kc), kc-builder über Rosetta
 runner=(); [ "$(uname -m)" = arm64 ] && runner=(arch -x86_64)
 sed -e "s|^KEXTS=/System/Library/Extensions|KEXTS=$ext|" -e "s|/System/Library/Kernels/kernel\*|$b/root/Kernels/kernel*|" \
@@ -82,6 +85,8 @@ for p in "$tmp/pd/src/Kernel/xnu/config/System.kext/PlugIns"/*.kext; do
   codeless="$codeless -codeless $n"
 done
 sed -i '' "s|/kc-builder \"\$@\"|/kc-builder \"\$@\" $codeless|" "$tmp/rebuild.sh"
+awk '{ print } /-kext "\$KEXTS\/PDFBSDrtw89.kext"/ { sub(/rtw89/, "rtw88"); print }' "$tmp/rebuild.sh" > "$tmp/rebuild.tmp" && mv "$tmp/rebuild.tmp" "$tmp/rebuild.sh"
+grep -q "PDFBSDrtw88.kext" "$tmp/rebuild.sh" || { echo "rtw88 nicht in der Liste" >&2; exit 1; }
 grep -q -- "-codeless" "$tmp/rebuild.sh" || { echo "pd-rebuild-kc sieht anders aus als erwartet" >&2; exit 1; }
 bash "$tmp/rebuild.sh" "$out" > "$tmp/kc.log" 2>&1 || { tail -20 "$tmp/kc.log" >&2; exit 1; }
 echo "Kernel Collection: $out"
