@@ -1,0 +1,74 @@
+#!/bin/bash
+# ClokeOS auf PureDarwin 26.5: Kernel Collection (EFI/BOOT/kernel) mit ClokeOS-Korrekturen an PDs Treibern.
+#   pd26/kernel.sh [ausgabe]     Standard: ~/ClokeOS-work/out/pd26/kernel
+# Wie kext/build.sh (3.0): Header, Kernel, Treiber, kc-builder und pd-rebuild-kc kommen aus dem PD-26.5-Image,
+# PDs Quellen aus dem Checkout ~/ClokeOS-work/pd26/pd (src/Kernel/Extensions). Neu gebaut wird:
+#   PDACPIPlatform mit kernel/pdacpi-i2c-pci.patch: I2C-Controller als PCI-Geräte (Touchpad des HP 15s)
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+top="$(dirname "$here")"
+source "$top/config.sh" >/dev/null
+img="${CLOKEOS_PD26_BASE:-$HOME/ClokeOS-work/download/pd-26.5/puredarwin-wayland-26.5.20261202.1956.4edd63a-x86_64.img}"
+pd="${CLOKEOS_PD26_SRC:-$HOME/ClokeOS-work/pd26/pd}"
+# Quellenstand des Basis-Images (…4edd63a): Treiber und Header müssen zum Kernel darin passen
+ref="${CLOKEOS_PD26_REF:-4edd63a20f65ca941233ee7cd4da01fe5e4f0953}"
+out="${1:-$HOME/ClokeOS-work/out/pd26/kernel}"
+b="$HOME/ClokeOS-work/sysroot/kc-pd26-$(basename "$img" .img | tail -c 20)"
+if [ ! -f "$b/.fertig" ]; then
+  rm -rf "$b"; mkdir -p "$b/headers" "$b/root" "$b/avail"
+  read -r s _ < <(gpt_part "$img" "$GUID_LINUX_FS"); fs="$img?offset=$((s * 512))"
+  "$DEBUGFS" -R "rdump /System/Library/Frameworks/Kernel.framework/Versions/A/Headers $b/headers" "$fs" >/dev/null 2>&1
+  "$DEBUGFS" -R "rdump /System/Library/Extensions $b/root" "$fs" >/dev/null 2>&1
+  "$DEBUGFS" -R "rdump /System/Library/Kernels $b/root" "$fs" >/dev/null 2>&1
+  for f in /usr/bin/kc-builder /usr/sbin/pd-rebuild-kc /usr/lib/libSystem.B.dylib; do
+    "$DEBUGFS" -R "dump $f $b/$(basename "$f")" "$fs" >/dev/null 2>&1; done
+  for h in Availability.h AvailabilityInternal.h AvailabilityInternalLegacy.h AvailabilityMacros.h AvailabilityVersions.h TargetConditionals.h; do
+    "$DEBUGFS" -R "dump /usr/include/$h $b/avail/$h" "$fs" >/dev/null 2>&1; done
+  chmod +x "$b/kc-builder"
+  [ -s "$b/headers/Headers/IOKit/IOService.h" ] && [ -s "$b/kc-builder" ] || { echo "Nicht aus dem Image geholt" >&2; exit 1; }
+  touch "$b/.fertig"
+fi
+tmp="$HOME/ClokeOS-work/tmp/pd26-kernel"; rm -rf "$tmp"; mkdir -p "$tmp" "$(dirname "$out")"
+sdk=$(xcrun --show-sdk-path)
+cflags=(-target x86_64-apple-macos11 -mkernel -fno-builtin -fno-common -nostdinc -I"$b/headers/Headers" -idirafter "$b/avail"
+        -isystem "$(clang -print-resource-dir)/include" -DKERNEL -DKERNEL_PRIVATE -DPRIVATE -O2 -Wno-everything)
+
+# PDACPIPlatform mit Patch; interne IOKit-Header (IOCPU.h) aus PDs xnu, alles aus dem festen Stand $ref
+git -C "$pd" cat-file -e "$ref^{commit}" 2>/dev/null || git -C "$pd" fetch -q --depth 1 origin "$ref"
+git -C "$pd" archive "$ref" src/Kernel/Extensions/PDACPIPlatform src/Kernel/Extensions/IOACPIFamily/include \
+  src/Kernel/Extensions/AppleAPIC | (mkdir -p "$tmp/pd" && tar -x -C "$tmp/pd")
+mkdir -p "$tmp/inc/IOKit" "$tmp/inc/i386"
+for h in iokit/IOKit/IOCPU.h iokit/IOKit/IOPlatformActions.h osfmk/i386/pal_routines.h; do
+  git -C "$pd" show "$ref:src/Kernel/xnu/$h" > "$tmp/inc/${h#*/}"; done
+src="$tmp/PDACPIPlatform"; cp -R "$tmp/pd/src/Kernel/Extensions/PDACPIPlatform" "$src"
+patch -s -p1 -d "$src" < "$here/kernel/pdacpi-i2c-pci.patch"
+pf=("${cflags[@]}" -I"$src/uacpi/include" -I"$tmp/pd/src/Kernel/Extensions/IOACPIFamily/include" -I"$tmp/pd/src/Kernel/Extensions/AppleAPIC" -I"$tmp/inc" -include "$top/kext/pdacpi/ipi_handler_t.h")
+objs=()
+for c in "$src"/*.cpp; do o="$tmp/$(basename "$c" .cpp).o"
+  clang++ "${pf[@]}" -fapple-kext -std=gnu++17 -fno-exceptions -fno-rtti -nostdinc++ -c "$c" -o "$o"; objs+=("$o"); done
+for c in "$src"/uacpi/source/*.c; do o="$tmp/uacpi-$(basename "$c" .c).o"
+  clang "${pf[@]}" -std=c11 -ffreestanding -c "$c" -o "$o"; objs+=("$o"); done
+cat > "$tmp/info.c" <<'C'
+extern kern_return_t _start(kmod_info_t *ki, void *data);
+extern kern_return_t _stop(kmod_info_t *ki, void *data);
+__attribute__((visibility("default"))) KMOD_EXPLICIT_DECL(org.puredarwin.driver.PDACPIPlatform, "1.0.0", _start, _stop)
+__private_extern__ kmod_start_func_t *_realmain = 0;
+__private_extern__ kmod_stop_func_t *_antimain = 0;
+__private_extern__ int _kext_apple_cc = __APPLE_CC__;
+C
+clang "${cflags[@]}" -include "$b/headers/Headers/mach/kmod.h" -c "$tmp/info.c" -o "$tmp/info.o"
+ext="$tmp/Extensions"; mkdir -p "$ext"
+for k in "$b"/root/Extensions/*.kext; do ln -s "$k" "$ext/"; done
+rm "$ext/PDACPIPlatform.kext"; k="$ext/PDACPIPlatform.kext"; mkdir -p "$k/Contents/MacOS"
+cp "$b/root/Extensions/PDACPIPlatform.kext/Contents/Info.plist" "$k/Contents/"
+clang++ -target x86_64-apple-macos11 -bundle -undefined dynamic_lookup -nostdlib -Wl,-no_fixup_chains \
+  -L"$sdk/usr/lib" "${objs[@]}" "$tmp/info.o" -lkmodc++ -lkmod "$b/libSystem.B.dylib" \
+  -o "$k/Contents/MacOS/PDACPIPlatform" 2> >(grep -v 'built for newer' >&2)
+! nm -u "$k/Contents/MacOS/PDACPIPlatform" | grep -q chkstk_darwin || { echo "PDACPIPlatform ruft ___chkstk_darwin" >&2; exit 1; }
+
+# Kernel Collection mit PDs eigener Liste (pd-rebuild-kc), kc-builder über Rosetta
+runner=(); [ "$(uname -m)" = arm64 ] && runner=(arch -x86_64)
+sed -e "s|^KEXTS=/System/Library/Extensions|KEXTS=$ext|" -e "s|/System/Library/Kernels/kernel\*|$b/root/Kernels/kernel*|" \
+    -e "s|^/usr/bin/kc-builder|${runner[*]} $b/kc-builder|" "$b/pd-rebuild-kc" > "$tmp/rebuild.sh"
+bash "$tmp/rebuild.sh" "$out" > "$tmp/kc.log" 2>&1 || { tail -20 "$tmp/kc.log" >&2; exit 1; }
+echo "Kernel Collection: $out"

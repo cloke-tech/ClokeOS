@@ -1,0 +1,166 @@
+diff --git a/PDACPII2C.cpp b/PDACPII2C.cpp
+index d888ef23..73fbe2bd 100644
+--- a/PDACPII2C.cpp
++++ b/PDACPII2C.cpp
+@@ -10,6 +10,7 @@
+ // a controller nub with its registers, and a child per device with reg, compatible and hid-descr-addr
+ 
+ #include <IOKit/IOLib.h>
++#include <IOKit/IOMemoryDescriptor.h>
+ #include <IOKit/IOPlatformExpert.h>
+ #include <IOKit/IODeviceTreeSupport.h>
+ 
+@@ -119,6 +120,144 @@ static void pd_set_u32(IORegistryEntry *e, const char *key, uacpi_u64 v)
+     pd_set_data(e, key, &x, sizeof(x));
+ }
+ 
++
++// ClokeOS: Intel LPSS-I2C-Controller (Alder Lake, HP 15s) sind PCI-Geräte; _CRS nennt dann keine Register.
++// Die Adresse steht in BAR0 (über _ADR auf Bus 0). HPs Firmware vergibt sie nicht (BAR0 = 0): dann wie
++// ClokeI2CHID aus ClokeOS 3.0 knapp hinter den höchsten Bereich der Chipsatz-Geräte oberhalb 4 GB legen.
++// Danach Speicher an, D0, LPSS-Reset (0x204) lösen und prüfen, dass ein DesignWare-Kern antwortet.
++static uint32_t pd_cfg_rd(unsigned dev, unsigned fn, unsigned reg)
++{
++    uint32_t v;
++    uint32_t a = 0x80000000u | (dev << 11) | (fn << 8) | (reg & 0xfc);
++    __asm__ volatile("outl %0, %w1" : : "a"(a), "Nd"(0xcf8));
++    __asm__ volatile("inl %w1, %0" : "=a"(v) : "Nd"(0xcfc));
++    return v;
++}
++
++static void pd_cfg_wr(unsigned dev, unsigned fn, unsigned reg, uint32_t v)
++{
++    uint32_t a = 0x80000000u | (dev << 11) | (fn << 8) | (reg & 0xfc);
++    __asm__ volatile("outl %0, %w1" : : "a"(a), "Nd"(0xcf8));
++    __asm__ volatile("outl %0, %w1" : : "a"(v), "Nd"(0xcfc));
++}
++
++static unsigned sAssignedBars;
++
++// höchste Speicheradresse oberhalb 4 GB eines Geräts auf Bus 0, das keine Grafik ist
++static uint64_t pd_top_pch(void)
++{
++    uint64_t top = 0;
++    for (unsigned dev = 0; dev < 32; dev++) {
++        for (unsigned fn = 0; fn < 8; fn++) {
++            uint32_t id = pd_cfg_rd(dev, fn, 0);
++            if ((id & 0xffff) == 0xffff) {
++                if (fn == 0)
++                    break;
++                continue;
++            }
++            uint32_t cls = pd_cfg_rd(dev, fn, 8) >> 24;
++            unsigned nbar = ((pd_cfg_rd(dev, fn, 0x0c) >> 16) & 0x7f) == 0 ? 6 : 2;
++            for (unsigned i = 0; i < nbar; i++) {
++                uint32_t v = pd_cfg_rd(dev, fn, 0x10 + 4 * i);
++                if (!v || (v & 1))
++                    continue;
++                uint64_t base = v & ~0xfull;
++                if ((v & 6) == 4 && i + 1 < nbar)
++                    base |= (uint64_t)pd_cfg_rd(dev, fn, 0x14 + 4 * i) << 32, i++;
++                if ((base >> 32) && cls != 0x03 && base > top)
++                    top = base;
++            }
++            if (fn == 0 && !(pd_cfg_rd(dev, 0, 0x0c) & 0x800000))
++                break;
++        }
++    }
++    return top;
++}
++
++static bool pd_dw_answers(uint64_t phys, bool release)
++{
++    IOMemoryDescriptor *md = IOMemoryDescriptor::withPhysicalAddress(phys, 0x1000, kIODirectionNone);
++    IOMemoryMap *map = md ? md->map(kIOMapInhibitCache) : NULL;
++    bool ok = false;
++    if (map) {
++        volatile uint32_t *r = (volatile uint32_t *)map->getVirtualAddress();
++        uint32_t resets = r[0x204 / 4];
++        if (resets != 0xffffffffu) {
++            if (release) {
++                r[0x204 / 4] = 0x7;
++                IODelay(100);
++            }
++            uint32_t type = r[0xfc / 4];
++            kprintf("PDACPIPlatform: i2c at 0x%llx: COMP_TYPE 0x%08x, LPSS resets 0x%08x\n", phys, type, resets);
++            ok = type == 0x44570140 || (!release && type == 0);
++        }
++        map->release();
++    }
++    OSSafeReleaseNULL(md);
++    return ok;
++}
++
++static bool pd_i2c_pci_regs(uacpi_namespace_node *ctrl, const char *path, pd_i2c_regs *regs)
++{
++    uacpi_u64 adr = 0;
++    if (uacpi_eval_integer(ctrl, "_ADR", UACPI_NULL, &adr) != UACPI_STATUS_OK)
++        return false;
++    unsigned dev = (unsigned)(adr >> 16) & 31, fn = (unsigned)adr & 7;
++    uint32_t id = pd_cfg_rd(dev, fn, 0);
++    if ((id & 0xffff) != 0x8086)
++        return false;
++    uint32_t bar0 = pd_cfg_rd(dev, fn, 0x10);
++    if (bar0 & 1)
++        return false;
++    bool is64 = (bar0 & 6) == 4;
++    uint64_t phys = bar0 & ~0xfull;
++    if (is64)
++        phys |= (uint64_t)pd_cfg_rd(dev, fn, 0x14) << 32;
++    kprintf("PDACPIPlatform: i2c controller %s is pci 00:%02x.%u %04x:%04x, BAR0 0x%llx\n", path, dev, fn,
++        id & 0xffff, id >> 16, phys);
++
++    // Speicher und Busmaster an, D0
++    pd_cfg_wr(dev, fn, 4, pd_cfg_rd(dev, fn, 4) | 0x6);
++    for (unsigned cap = pd_cfg_rd(dev, fn, 0x34) & 0xff, n = 0; cap && n < 32; n++) {
++        uint32_t c = pd_cfg_rd(dev, fn, cap);
++        if ((c & 0xff) == 0x01) {
++            uint32_t pm = pd_cfg_rd(dev, fn, cap + 4);
++            if (pm & 3) {
++                pd_cfg_wr(dev, fn, cap + 4, pm & ~3u);
++                IOSleep(10);
++            }
++            break;
++        }
++        cap = (c >> 8) & 0xff;
++    }
++
++    bool ok = phys && phys != 0xfffffff0ull && pd_dw_answers(phys, false);
++    uint64_t top = ok ? 0 : pd_top_pch();
++    for (int attempt = 0; !ok && top && attempt < 3; attempt++) {
++        uint64_t cand = (top + 0x10000 + (uint64_t)(sAssignedBars + (unsigned)attempt) * 0x4000) & ~0xfffull;
++        if (!is64 && (cand >> 32))
++            break;
++        pd_cfg_wr(dev, fn, 4, pd_cfg_rd(dev, fn, 4) & ~0x2u);
++        pd_cfg_wr(dev, fn, 0x10, (uint32_t)(cand & 0xfffffff0u) | (bar0 & 0xf));
++        if (is64)
++            pd_cfg_wr(dev, fn, 0x14, (uint32_t)(cand >> 32));
++        pd_cfg_wr(dev, fn, 4, pd_cfg_rd(dev, fn, 4) | 0x6);
++        kprintf("PDACPIPlatform: i2c controller %s: assigning BAR0 0x%llx\n", path, cand);
++        if (pd_dw_answers(cand, false)) {
++            phys = cand;
++            ok = true;
++            sAssignedBars++;
++        }
++    }
++    if (!ok || !pd_dw_answers(phys, true)) {
++        kprintf("PDACPIPlatform: i2c controller %s: no DesignWare core answers\n", path);
++        return false;
++    }
++    regs->base = phys;
++    regs->length = 0x1000;
++    return true;
++}
++
+ // one nub per controller, found again by its ACPI path when a second device sits on the same bus
+ static IOService *pd_i2c_controller(uacpi_namespace_node *ctrl, const char *path)
+ {
+@@ -142,7 +281,7 @@ static IOService *pd_i2c_controller(uacpi_namespace_node *ctrl, const char *path
+     char name[16] = "i2c";
+ 
+     uacpi_for_each_device_resource(ctrl, "_CRS", pd_i2c_mmio_res, &regs);
+-    if (regs.base == 0 || regs.length == 0) {
++    if ((regs.base == 0 || regs.length == 0) && !pd_i2c_pci_regs(ctrl, path, &regs)) {
+         kprintf("PDACPIPlatform: i2c controller %s has no registers\n", path);
+         return NULL;
+     }
