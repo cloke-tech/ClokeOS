@@ -142,6 +142,7 @@ args+=("$top/overlay-desktop/usr/bin/cloke=/usr/bin/cloke")
 # Homebrew-Einrichtung für "cloke bootstrap brew" (läuft als root, legt den Benutzer _homebrew an)
 args+=("$top/overlay-desktop/usr/bin/clokeos-install-homebrew=/usr/bin/clokeos-install-homebrew")
 [ ! -x "$stage/raven/usr/libexec/raven/raven" ] || args+=("$stage/raven/usr/libexec/raven=/usr/libexec/raven" "$top/overlay-desktop/usr/bin/raven=/usr/bin/raven")
+[ ! -d "$stage/raven/Applications/Raven.app" ] || args+=("$stage/raven/Applications/Raven.app=/Applications/Raven.app")
 for f in "$pics"/*.jpg; do args+=("$f=/System/Library/Desktop Pictures/$(basename "$f")"); done
 args+=("$stage/bin/MenuBar=/System/Library/CoreServices/MenuBar.app/Contents/MacOS/MenuBar")
 for f in "$mb"/*.png; do args+=("$f=/System/Library/CoreServices/MenuBar.app/Contents/Resources/$(basename "$f")"); done

@@ -40,6 +40,18 @@ case "$program" in
 esac
 # a program that was started without a shortcut gets an app (the Dock shows it while it runs)
 case "$program" in *.exe|*.EXE) "$dir/raven" --add-app "$program" >/dev/null 2>&1 ;; esac
+# Start ohne das Bündel (Doppelklick, Terminal): den Menü-Helfer des Bündels nehmen, das dieses Programm startet; er trägt den Namen
+# der App, daran erkennt das Dock das laufende Programm (Kachel, Punkt, Klick holt das Fenster)
+if [ -z "$RAVEN_APP_HELPER" ]; then
+  case "$program" in /*) abs=$program ;; *) abs=$PWD/$program ;; esac
+  for launch in "$HOME"/Applications/*.app/Contents/MacOS/launch; do
+    [ -f "$launch" ] && grep -qxF "exec raven '$abs'" "$launch" 2>/dev/null || continue
+    bundle=${launch%/Contents/MacOS/launch}
+    helper=$(sed -n 's|^RAVEN_APP_HELPER="$RAVEN_APP_BUNDLE/\(.*\)"; export RAVEN_APP_HELPER$|\1|p' "$launch")
+    [ -n "$helper" ] && [ -x "$bundle/$helper" ] && { RAVEN_APP_BUNDLE=$bundle; RAVEN_APP_HELPER=$bundle/$helper; export RAVEN_APP_BUNDLE RAVEN_APP_HELPER; }
+    break
+  done
+fi
 # Raven ab 013f61b (mit raven-runtime) sperrt Programme in den Prefix: der aktuelle Ordner wird ihr Arbeitsordner (Z:\...) und
 # darf beschrieben werden, wie in einer Windows-Konsole
 if [ -x "$dir/raven-runtime" ]; then

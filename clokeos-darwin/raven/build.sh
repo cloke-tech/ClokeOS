@@ -298,6 +298,12 @@ if [ "$CLOKE_ARCH" = x86_64 ]; then
     -I"$HERE/pd26/include" -include "$HERE/pd26/include/pdprivate.h" "$HERE/raven/menubar/raven-menubar.m" -framework Foundation \
     -o "$stage/usr/libexec/raven/raven-menubar"
   chmod 755 "$stage/usr/libexec/raven/raven-menubar"
+  # Raven.app: öffnet .exe/.msi/.lnk (Doppelklick in Fundus), ohne Datei Ravens Systemsteuerung; Symbol ist Ravens Logo
+  app="$stage/Applications/Raven.app/Contents"
+  rm -rf "$stage/Applications/Raven.app"; mkdir -p "$app/MacOS" "$app/Resources"
+  cp "$HERE/raven/app/Info.plist" "$app/Info.plist"
+  cp "$HERE/raven/app/Raven" "$app/MacOS/Raven"; chmod 755 "$app/MacOS/Raven"
+  sips -Z 256 "$src/docs/logo.png" --out "$app/Resources/icon.png" >/dev/null
 fi
 if [ "$pd26" = 0 ]; then
   cp "$WORK/tmp/raven/libc++.1.dylib.patched" "$stage/usr/lib/libc++.1.dylib"

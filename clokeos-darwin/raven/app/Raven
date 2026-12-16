@@ -1,0 +1,11 @@
+#!/bin/sh
+# ClokeOS: Raven.app. PDs LaunchServices gibt ihr .exe, .msi und .lnk (CFBundleDocumentTypes), also auch der Doppelklick in
+# Fundus (über /usr/bin/open). Ohne Datei öffnet sie Ravens Systemsteuerung (control.exe).
+if [ $# -eq 0 ]; then
+  cd "$HOME" && exec /usr/bin/raven control.exe
+fi
+for f in "$@"; do
+  # Arbeitsordner ist der Ordner der Datei, wie beim Doppelklick im Explorer
+  ( cd "$(dirname "$f")" 2>/dev/null || cd "$HOME"; exec /usr/bin/raven "$f" ) &
+done
+wait
