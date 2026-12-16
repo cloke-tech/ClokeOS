@@ -737,8 +737,8 @@ int main(int argc, char **argv)
 	char *genv[4096];
 	int ne = 0, have_path = 0;
 	for (char **e = environ; *e && ne < 4090; e++) {
-		// TUX_TRACE, TUX_TRACE_ARG und TUX_LOG bleiben: Kinder des Programms (über execve) sollen ebenso protokollieren
-		if (!strncmp(*e, "TUX_", 4) && strncmp(*e, "TUX_TRACE", 9) && strncmp(*e, "TUX_LOG=", 8)) continue;
+		// TUX_TRACE, TUX_TRACE_ARG, TUX_LOG und TUX_DUMP bleiben: Kinder des Programms (über execve) sollen ebenso protokollieren
+		if (!strncmp(*e, "TUX_", 4) && strncmp(*e, "TUX_TRACE", 9) && strncmp(*e, "TUX_LOG=", 8) && strncmp(*e, "TUX_DUMP=", 9)) continue;
 		if (!strncmp(*e, "PATH=", 5)) have_path = 1;
 		genv[ne++] = *e;
 	}

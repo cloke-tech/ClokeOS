@@ -782,6 +782,62 @@ static long tux_poll(struct pollfd *f, nfds_t n, int ms)
 	return n <= 256 ? cnt : r;
 }
 
+// TUX_DUMP=<Sekunden>: meldet regelmäßig je Thread den Namen (PR_SET_NAME) und den Aufruf, in dem er gerade steckt.
+// Damit lässt sich sehen, worauf ein hängendes Programm wartet (z.B. Firefox' Threads "Renderer", "RenderBackend").
+#define DUMP_MAX 256
+static struct dumpslot { long tid, nr; uint64_t a[3]; time_t since; unsigned long calls; char name[16]; } dumps[DUMP_MAX];
+static __thread struct dumpslot *dslot;
+static __thread pid_t dslot_pid;
+static int dump_secs = -1;
+static pid_t dump_pid;
+
+static void *dump_thread(void *arg)
+{
+	(void)arg;
+	for (;;) {
+		sleep((unsigned)dump_secs);
+		time_t now = time(NULL);
+		for (int i = 0; i < DUMP_MAX; i++) {
+			struct dumpslot *d = &dumps[i];
+			if (!d->tid) continue;
+			fprintf(stderr, "tux-dump[%d.%ld] %-15s %s %ld(%llx, %llx, %llx) seit %lds, %lu Aufrufe\n", getpid(), d->tid, d->name,
+			    d->nr >= 0 ? "in" : "außerhalb", d->nr >= 0 ? d->nr : -1 - d->nr, (unsigned long long)d->a[0],
+			    (unsigned long long)d->a[1], (unsigned long long)d->a[2], (long)(now - d->since), d->calls);
+		}
+	}
+	return NULL;
+}
+
+static struct dumpslot *dump_enter(tux_regs *r)
+{
+	if (dump_secs < 0) { const char *e = getenv("TUX_DUMP"); dump_secs = e ? atoi(e) : 0; }
+	if (!dump_secs) return NULL;
+	pid_t pid = getpid();
+	if (dump_pid != pid) {   // erster Aufruf, auch nach fork: der Melde-Thread fehlt im Kind
+		dump_pid = pid;
+		memset(dumps, 0, sizeof(dumps));
+		sigset_t all, old;
+		sigfillset(&all);
+		pthread_sigmask(SIG_SETMASK, &all, &old);
+		pthread_t t;
+		if (!pthread_create(&t, NULL, dump_thread, NULL)) pthread_detach(t);
+		pthread_sigmask(SIG_SETMASK, &old, NULL);
+	}
+	if (dslot_pid != pid) {
+		dslot = NULL;
+		dslot_pid = pid;
+		for (int i = 0; i < DUMP_MAX && !dslot; i++)
+			if (__sync_bool_compare_and_swap(&dumps[i].tid, 0, (long)tux_cur()->tid)) dslot = &dumps[i];
+	}
+	if (dslot) {
+		dslot->nr = (long)r->nr;
+		memcpy(dslot->a, r->a, sizeof(dslot->a));
+		dslot->since = time(NULL);
+		dslot->calls++;
+	}
+	return dslot;
+}
+
 long tux_syscall(tux_regs *r)
 {
 	long v;
@@ -791,7 +847,9 @@ long tux_syscall(tux_regs *r)
 			    (unsigned long long)r->a[0], (unsigned long long)r->a[1], (unsigned long long)r->a[2], v);
 		return v;
 	}
+	struct dumpslot *d = dump_enter(r);
 	v = syscall_inner(r);
+	if (d) { d->nr = -1 - d->nr; d->since = time(NULL); }
 	if (tux_cur()->vf) tux_vfork_after(r, v);
 	if (tux_trace > 1) fprintf(stderr, "tux[%d.%ld]:   -> %ld\n", getpid(), (long)tux_cur()->tid, v);
 	else if (tux_trace_nr_on && r->nr < 512 && tux_trace_nr[r->nr])   // TUX_TRACE_NR: nur ausgewählte Aufrufe, eine Zeile
@@ -1183,7 +1241,9 @@ static long syscall_inner(tux_regs *r)
 	case N_setpriority: return E(setpriority((int)a0, a1, (int)a2));
 	case N_prctl: {
 		switch (a0) {
-		case 15: return 0;                                  // PR_SET_NAME
+		case 15:                                            // PR_SET_NAME
+			if (dslot) strlcpy(dslot->name, (const char *)a1, sizeof(dslot->name));
+			return 0;
 		case 16: memcpy((void *)a1, "tux\0\0\0\0\0", 8); return 0;   // PR_GET_NAME
 		case 1: case 36: case 38: return 0;                // PDEATHSIG, CHILD_SUBREAPER, NO_NEW_PRIVS
 		default: return -tux_errno(EINVAL);
