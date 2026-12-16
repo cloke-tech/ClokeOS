@@ -25,7 +25,7 @@ if [ "$CLOKE_ARCH" = x86_64 ]; then  # Gegenrichtung: arm64-Programme auf dem x8
   if [ -f "$out/stela-LICENSE" ]; then  # Stela (Tyler Smith) aus stambha (Garvit Surana): Lizenztext und Hinweise gehören zum Programm
     mkdir -p "$stage/share/licenses/a64run"
     cp "$out/stela-LICENSE" "$stage/share/licenses/a64run/LICENSE"; cp "$out/stela-NOTICE" "$stage/share/licenses/a64run/NOTICE"
-    echo "a64run uses Stela from https://github.com/garvitsurana271/stambha (commit 11dff1c086ab4c4555ad8a1b3fd3b2d33cb18811), GPL-2.0-or-later AND MIT. Source: that commit plus https://github.com/cloke-tech/ClokeOS clokeos-darwin/xlat." > "$stage/share/licenses/a64run/SOURCE"
+    echo "a64run uses Stela from https://github.com/garvitsurana271/stambha (commit 11dff1c086ab4c4555ad8a1b3fd3b2d33cb18811), GPL-2.0-or-later AND MIT. Source: that commit plus https://github.com/cloke-tech/ClokeOS clokeos-darwin/xlat. Also linked in (versions in xlat/stela/Cargo.lock): rustc_apfloat (Apache-2.0 WITH LLVM-exception), bitflags, smallvec, serde, serde_core and the Rust core libraries (MIT OR Apache-2.0)." > "$stage/share/licenses/a64run/SOURCE"
   fi
   cat >> "$stage/etc/profile" <<'EOF2'
 if [ -x /usr/bin/a64run ] && [ -f /usr/lib/libxlat-exec.dylib ]; then

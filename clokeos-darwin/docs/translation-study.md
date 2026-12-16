@@ -241,11 +241,11 @@ Sections 16 listed what the JIT lacked; this one records what was added and how 
 
 ## 18. Stela's ARM64 -> x86_64 translator as the `a64run` core (2026-12-16)
 
-Source: `crates/stela-compiler` (plus the floating-point module of `crates/stela-engine`) of https://github.com/garvitsurana271/stambha at `11dff1c086ab4c4555ad8a1b3fd3b2d33cb18811` (GPL-2.0-or-later AND MIT; based on Stela by Tyler Smith). **Decision: Stela is now the default CPU core of `a64run`.** It is as correct as the Unicorn core on every program tried here and faster on almost everything except NEON floating point. The Unicorn core stays available with `A64_CORE=unicorn`.
+Source: `crates/stela-compiler` (plus the floating-point module of `crates/stela-engine`) of https://github.com/garvitsurana271/stambha at `11dff1c086ab4c4555ad8a1b3fd3b2d33cb18811` (GPL-2.0-or-later AND MIT; based on Stela by Tyler Smith). **Decision: Stela is now the default CPU core of `a64run`.** It is as correct as the Unicorn core on every program tried here and much faster on startup, threads, generated code and most integer kernels. Exceptions: under Rosetta it is slower on `collatz` (slightly) and on all floating-point kernels except libm, because that host has no FMA; in the VM it wins scalar floating point and libm and loses on the NEON and special-value kernels. The Unicorn core stays available with `A64_CORE=unicorn`.
 
 **Does it run without the rest of Stambha?** Yes, in user mode. `stela-compiler` is `no_std` (dependencies: `rustc_apfloat`, `serde`, `stela-fingerprint`); `compile(bytes, address, options)` returns x86_64 code for one basic block, called with RDI = `GuestState*`; every transfer exits to a dispatcher (return value: next pc, exit kind). State is a plain struct. Do not use a cargo git dependency: it would fetch the repository's submodules (Linux, Mesa, LLVM).
 
-* **Memory model:** guest addresses are host addresses. `ucstela.c` reserves a window at 8 GiB (up to 64 GiB, 32 GiB if only that is free) and `a64run` shifts dyld, the main program, the stack and `mmap` into it (`SHIFT`). PIE programs, which all arm64 Mac programs are, are unaffected; a static non-PIE program linked at 4 GiB does not work (the test programs are linked at 8 GiB).
+* **Memory model:** guest addresses are host addresses. `ucstela.c` reserves a window at 8 GiB (up to 64 GiB, 32 GiB if only that is free) and `a64run` shifts dyld, the main program, the stack and `mmap` into it (`SHIFT`). PIE programs, which all arm64 Mac programs are, are unaffected; a static non-PIE program linked at 4 GiB does not work (the test programs are linked at 8 GiB). The commpage alias in `ucstela.c` is only for the test build under Rosetta, where 0xFFFFFC000 is taken by the host's own commpage; on PureDarwin the window contains that address and the alias never fires.
 * **Generated and late-loaded code:** blocks are translated on demand. `ic ivau`, `mmap` over old code, `munmap` and debugger writes drop the blocks of that 16 KiB page. There is no ahead-of-time cache.
 
 **What was built.** `xlat/stela/` (Rust static library, C entry points `stela_translate` and `stela_numeric`), `xlat/build-stela.sh` (fetches the pinned revision, builds with Rust 1.99.1), `xlat/ucstela.c` (the part of the Unicorn API that `a64run.c` uses, so both cores share the syscall layer: code cache, block table, guest memory, fault handling). Instructions that Stela hands back are executed in `ucstela.c`: `svc`, `brk`, exclusives and ordered loads/stores, `clrex`, barriers and hints, `dc`/`ic`, `dc zva`, `mrs`/`msr` of the thread and counter registers, `retaa`/`retab`. Floating-point instructions that a block cannot compile for the host CPU go to Stela's own software implementation. `xlat/image.sh` puts the license, notice and source reference into `/share/licenses/a64run`.
@@ -258,7 +258,7 @@ Source: `crates/stela-compiler` (plus the floating-point module of `crates/stela
 |---|---|---|
 | `a64-sys` | 0.04 s | 0.41 s |
 | `hello-dyn` / `thr` / `mtx` / `cv` | 0.57 / 0.81 / 0.87 / 0.79 s | 1.67 / 1.99 / 2.38 / 2.09 s |
-| `hello-rw` / `spawn` / `jit` | 1.1 / 2.4 / 0.66 s | 3.4 / 5.0 / 1.7 s |
+| `hello-rw` / `spawn` / `jit` | 1.1 / 2.4 / 0.66 s | 3.4 / 6.5 / 1.7 s |
 | sieve / fib / copy (ms) | 690 / 460 / 174 | 5800 / 2380 / 3500 |
 | crc / matmul (ms) | 33 / 44 | 92 / 115 |
 | collatz / divmod (ms) | 740 / 34 | 590 / 32 |
