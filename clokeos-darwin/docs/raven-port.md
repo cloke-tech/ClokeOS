@@ -91,6 +91,22 @@ of a console program take about 2 s.
   small 32-bit test program that does `ConnectEx` + `GetQueuedCompletionStatusEx` against the same host.
 * Network itself is fine: a 32-bit test program fetches the same manifest (8504 bytes, status 200) through WinHTTP and through WinINet.
 * Starting `Steam.exe` takes about 2 minutes under TCG before the guest runs (the runtime prepares the 32-bit process).
+* **On 013f61b (2026-12-16)** Steam gets one step further: the log ends with `Manifest download: send request` and
+  `Manifest download: waiting for download to finish`, and stays there (7 minutes). `RAVEN_TRACE_X86=1 RAVEN_TRACE_X86_THREADS=1`:
+  a worker thread calls `getaddrinfo` (now called), `WinHttpGetIEProxyConfigForCurrentUser`, `WinHttpOpen` and
+  `WinHttpGetProxyForUrl` (Steam loads `winhttp.dll` only for the proxy; the download is its own HTTP over winsock), then only
+  waits for work; the logger thread sleeps; the main thread paints. No `socket`, `connect` or `ConnectEx` call is traced after the
+  lookup and `RAVEN_TRACE_SOCKETS` shows no received bytes. Calls through pointers (the `ConnectEx` from `WSAIoctl`,
+  `GetQueuedCompletionStatusEx` from `GetProcAddress`) may not show in this trace, so the next step is a trace of the socket
+  layer itself (AFD/`NtDeviceIoControlFile` or `RAVEN_TRACE_IO`/`RAVEN_TRACE_WAITS`) while Steam waits.
+* Ruled out on 013f61b with 32-bit test programs (`cx32.exe`, `px32.exe`, `gp32.exe`): `WSASocketW` overlapped + completion port +
+  `SetFileCompletionNotificationModes` + `ConnectEx` + `GetQueuedCompletionStatusEx` + `SO_UPDATE_CONNECT_CONTEXT` + `WSASend`/
+  `WSARecv` fetch the manifest (HTTP 200, 8504 bytes); `WinHttpGetIEProxyConfigForCurrentUser` (no proxy),
+  `WinHttpDetectAutoProxyConfigUrl` (12180, auto detection failed, like Windows without WPAD) and `WinHttpGetProxyForUrl`
+  (TRUE, no proxy) answer at once.
+* Found on the way (not Steam's problem, Steam does not import it): `GetAddrInfoExW` with an OVERLAPPED returns 0 at once and
+  never signals the event or calls the completion routine; Windows returns `WSA_IO_PENDING` and completes later. Programs that
+  only expect the pending answer would wait for ever. Open.
 
 ### What changed between PureDarwin 20.5 and 26.5 for Raven
 
@@ -255,7 +271,20 @@ Traps and open points:
   64 KB pipe buffer, on Darwin (16 KB) the picker blocked in `WriteFile` and Notepad++ waited for ever with the dialog gone.
   The caller now reads the answer in a thread while it waits (`guest/raven-shell/request.c`). Checked: File > Open in
   Notepad++ (through the bar) shows the dialog in `C:\Users\root\Documents`, choosing `dialog.txt` and Open loads it in a new
-  tab. Save As (41008) was started through the bar; its result was not checked before the VM session ended.
+  tab. Save As (41008, checked 2026-12-16): the dialog opens in `Documents`, the new name is typed, Save writes
+  `gespeichert.txt` with Notepad++'s text (24 bytes).
+- `.exe` double-click and a "Raven" app (2026-12-16): `raven/build.sh` builds `/Applications/Raven.app` (`raven/app/`, Raven's
+  logo as icon, injected by `pd26/build.sh`). Its `CFBundleDocumentTypes` claim `exe`, `com`, `msi` and `lnk`; PD's LaunchServices
+  scans `/Applications` and gives those extensions to it, so a double-click in PD's Finder or Fundus (both go through
+  `NSWorkspace openFile:`; Fundus through `/usr/bin/open`) starts `Raven.app <file>`, which runs `/usr/bin/raven <file>` in the
+  file's folder. Started without a file it opens Raven's control panel (`control.exe`). `/usr/bin/raven` looks up the bundle in
+  `~/Applications` whose launch script starts the same program and takes its Dock helper, so a program started by double-click
+  also gets its Dock tile and dot. Checked in the VM: double-click on `notepad++.exe` in PD's Finder starts Notepad++, the
+  Dock shows its tile with the dot; `open notepad++.exe` does the same. Not checked: Fundus (not in this test image),
+  Raven.app's control panel start, `.msi`/`.lnk` by double-click.
+- The bold app name in the bar: `RAVEN_APP_NAME`, else the bundle's name (`RAVEN_APP_BUNDLE`), else the title part after the
+  first dash (`-`, `–`, `—`) up to the next one. Compil32's title "Untitled – Inno Setup Compiler 6.7.4 – Non-commercial use
+  only" showed whole before; now the bar says "Inno Setup Compiler".
 - The VM test rig for clicks: `~/ClokeOS-work-raven26/tools/qclick.py` (QMP, relative steps from the last position; `QHOME=1`
   goes to the top-left corner first).
 
@@ -279,7 +308,11 @@ Checked in the PD 26.5 VM with the image's `raven` wrapper and prefix `~/Library
 * `RAVEN_TRACE_SPAWN=1` prints how `CreateProcess` resolves the program (each candidate, host path, exists).
 * 013f61b keeps a copy of the whole prefix before each install in `~/Library/Raven.snapshots/<time>-install-<name>`; it grows quickly.
 
-Not checked yet on 013f61b: the non-silent Inno wizard to the last page, `Compil32.exe` (the VM was gone while it started).
+* **Inno wizard with its GUI** (2026-12-16, `raven innosetup.exe /CURRENTUSER`, over the existing install): language dialog, license
+  page (accept), Select Additional Tasks, Ready to Install, Install (about 3 minutes under TCG), "Completing the Inno Setup Setup
+  Wizard"; Finish with "Launch Inno Setup" ticked starts **Compil32**: its Welcome dialog and main window with the ClokeOS title
+  bar, its menus (File Edit View Build Run Tools Help) in the bar. Started from its bundle (`Inno Setup Compiler.app`) it gets its
+  Dock tile with Inno's icon and the dot. Compil32 started by the installer itself has no Dock tile (no bundle helper).
 Notepad++ runs (see the desktop section above).
 
 ## Status (2026-11-06): a Windows console program runs
