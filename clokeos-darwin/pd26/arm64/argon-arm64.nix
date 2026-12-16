@@ -7,7 +7,7 @@ let
   lib = f.inputs.nixpkgs.lib;
   want = [ "localeData" "foundation" "freetype2" "fontconfig" "libpng" "libjpeg" "zlib" "xvfbFonts" "pdsurface" "onyx2d"
     "coregraphics" "coretext" "wayland" "xkbcommonNox" "xkeyboardConfig" "neuswc" "quartzcore" "corevideo" "applicationservices"
-    "windowserver" "appkit" "coredata" "cocoa" "appFrameworks" "carbon" "openglFrameworkNox"
+    "windowserver" "appkit" "coredata" "cocoa" "appFrameworks" "carbon" "framework-compat" "openglFrameworkNox"
     "gluNox" "pdVirglShim" "terminal" "menubar" "pddecor" "loginwindow" "dock" "finder" "system-information" "calculator"
     "settings" "argon-session" "systemFonts" "shared-mime-info" "ncurses" "nano" "swiftRuntime"
     "text-editor" "textEditor" "activity" "logs" "image-viewer" "imageViewer" "screenshot" "disks" ];

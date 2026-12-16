@@ -71,6 +71,8 @@ xcrun clang -arch $A -mmacosx-version-min=$MINV -fno-objc-arc -fblocks -Wno-depr
   -framework AppKit -framework Foundation -o "$lw/MacOS/loginwindow"
 cp "$here/loginwindow/Info.plist" "$lw/"
 
+# Installer (pdinstall, e2fsprogs, Release-Image) gibt es bisher nur für x86_64
+if [ "$A" != arm64 ]; then
 echo "Installer"
 # „ClokeOS installieren“ (pd26/Installer, PDs Installer umbenannt) über pdinstall; startet auf dem Installationsmedium
 ins="$stage/Install ClokeOS.app/Contents"; rm -rf "$stage/Install ClokeOS.app"; mkdir -p "$ins/MacOS" "$ins/Resources"
@@ -79,6 +81,7 @@ xcrun clang -arch x86_64 -mmacosx-version-min=10.15 -fno-objc-arc -fblocks -Wno-
   "$stage/PDWiFiUI.o" "$stage/pdwifi.o" -framework AppKit -framework Foundation -framework IOKit -o "$ins/MacOS/Installer"
 cp "$here/Installer/Info.plist" "$ins/"; cp -R "$here/Installer/en.lproj" "$here/Installer/de.lproj" "$ins/Resources/"
 for n in beak-white beak-mark beak-grey; do cp "$stage/menubar/beak-large.png" "$ins/Resources/$n.png"; done
+fi
 
 echo "Compositor"
 # eigener neuswc (PDs neuswc + pdwm mit ClokeOS-Änderungen), gebaut gegen Header und Bibliotheken aus dem Image
@@ -178,6 +181,7 @@ VERSION=4.0
 CODENAME=Venus
 BASE="PureDarwin 26.5"
 REL
+if [ "$A" != arm64 ]; then
 # PD 26.5 hat weder newfs_msdos noch e2fsprogs: FAT32 schreibt clokeos-installer (recovery/installer.c aus 3.0),
 # ext4 die statischen e2fsprogs aus recovery/e2fsprogs.sh
 lz="$HOME/ClokeOS-work/sysroot/x86_64-5970582305ef"; mkdir -p "$stage/lzinc"; cp -R "$lz/include/lzma.h" "$lz/include/lzma" "$stage/lzinc/"
@@ -189,6 +193,7 @@ args+=("$stage/Install ClokeOS.app=/Applications/Install ClokeOS.app" "$here/Ins
 for t in mke2fs e2fsck tune2fs resize2fs; do args+=("$e2/$t=/sbin/$t"); done
 # Installationsmedium (pd26/release.sh): CLOKEOS_INSTALL_MEDIA=1 legt /.pd-install-media an, dann startet der Installer
 if [ -n "${CLOKEOS_INSTALL_MEDIA:-}" ]; then : > "$stage/install-media"; args+=("$stage/install-media=/.pd-install-media"); fi
+fi
 args+=("$stage/loginwindow.app=/System/Library/CoreServices/loginwindow.app"
        "$here/session/argon-session=/usr/libexec/argon-session" "$here/session/pd-user-session=/usr/libexec/pd-user-session"
        "$here/session/pd-set-hostname=/usr/libexec/pd-set-hostname" "$here/session/hosts=/etc/hosts"
