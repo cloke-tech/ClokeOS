@@ -26,14 +26,23 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef A64_STELA
+#include "ucstela.h"   // Stelas Übersetzer als CPU (Gastadresse = Host-Adresse)
+#else
 #include <unicorn/unicorn.h>
+#endif
 
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 #define PAGE 0x4000ULL                  // Seitengröße des Gastes (arm64-Darwin)
-#define STACK_TOP 0x16fe00000ULL        // wie beim arm64-Kernel: Stapel knapp unter 6 GiB
+#ifdef A64_STELA
+#define SHIFT 0x100000000ULL            // Gastadressen sind Host-Adressen: unterhalb von 8 GiB liegt (unter Rosetta) schon der Host
+#else
+#define SHIFT 0ULL
+#endif
+#define STACK_TOP (0x16fe00000ULL + SHIFT)  // wie beim arm64-Kernel: Stapel knapp unter 6 GiB
 #define STACK_SIZE 0x800000ULL
-#define MMAP_BASE 0x280000000ULL
-#define DYLD_BASE 0x1f0000000ULL
+#define MMAP_BASE (0x280000000ULL + SHIFT)
+#define DYLD_BASE (0x1f0000000ULL + SHIFT)
 #define COMMPAGE 0xFFFFFC000ULL         // _COMM_PAGE64_BASE_ADDRESS auf arm64
 #define CPU_ARM64 0x0100000c
 
@@ -68,8 +77,13 @@ static void unmap_range(uint64_t g, uint64_t n) { pthread_mutex_lock(&big); unma
 static uc_err map_range(uint64_t g, uint64_t n) {
 	pthread_mutex_lock(&big);
 	unmap_locked(g, n);
+	#ifdef A64_STELA
+	uint8_t *h = stela_guest_map(g, n);
+	uc_err e = h ? UC_ERR_OK : UC_ERR_NOMEM;
+#else
 	uint8_t *h = mmap(0, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
 	uc_err e = h == MAP_FAILED ? UC_ERR_NOMEM : UC_ERR_OK;
+#endif
 	for (int i = 0; !e && i < neng; i++) e = uc_mem_map_ptr(engs[i], g, n, UC_PROT_ALL, h);  // Gastspeicher bleibt RWX (wie bei ucrun)
 	if (!e && nregs < 2048) regs[nregs++] = (Reg){g, n, h};
 	pthread_mutex_unlock(&big);
@@ -871,6 +885,9 @@ static void do_syscall(uc_engine *u, uint32_t intno, void *ud) {
 			gsa[sg].handler = hd; gsa[sg].tramp = tr; gsa[sg].mask = mk; gsa[sg].flags = fl;
 			struct sigaction ha; memset(&ha, 0, sizeof ha);
 			if (hd == 0) ha.sa_handler = SIG_DFL; else if (hd == 1) ha.sa_handler = SIG_IGN; else { ha.sa_handler = hsig; ha.sa_flags = (fl & 2) ? SA_RESTART : 0; }
+#ifdef A64_STELA
+			if (sg == SIGSEGV || sg == SIGBUS) { res = 0; goto done; }  // der Host-Handler gehört ucstela.c; Zugriffsfehler meldet on_fault
+#endif
 			sigaction(sg, &ha, 0);
 		}
 		res = 0; goto done;
@@ -1036,7 +1053,7 @@ int main(int argc, char **argv) {
 	if (getenv("A64_SLICE_MS")) slice_us = atoll(getenv("A64_SLICE_MS")) * 1000;
 	{ pthread_t tt; pthread_attr_t ta; pthread_attr_init(&ta); pthread_attr_setdetachstate(&ta, PTHREAD_CREATE_DETACHED); pthread_create(&tt, &ta, slice_timer, 0); }
 	uint64_t entry = 0, mh_addr = 0; int dynamic = 0;
-	if (load_image(file, 0, &entry, &mh_addr, &dynamic)) return 3;
+	if (load_image(file, (mh->flags & MH_PIE) ? SHIFT : 0, &entry, &mh_addr, &dynamic)) return 3;
 	if (dynamic) {  // wie der Kernel: dyld des Gastes laden, es lädt Programm und Bibliotheken selbst
 		char dp[1100]; snprintf(dp, sizeof dp, "%s/usr/lib/dyld", aroot);
 		FILE *df = fopen(dp, "rb"); if (!df) { fprintf(stderr, "a64run: %s fehlt (A64_ROOT mit arm64-Systembibliotheken)\n", dp); return 125; }

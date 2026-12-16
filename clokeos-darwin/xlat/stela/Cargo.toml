@@ -1,0 +1,19 @@
+# C-Schnittstelle um stela-compiler (no_std). build.sh legt die gepinnten Stambha-Quellen als ./stambha in den Bauordner.
+[package]
+name = "clokestela"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-or-later"
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+stela-compiler = { path = "stambha/crates/stela-compiler", default-features = false }
+
+[workspace]
+
+[profile.release]
+panic = "abort"
+lto = true
+opt-level = 3
