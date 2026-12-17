@@ -139,6 +139,27 @@ of a console program take about 2 s.
   * New trace aid: `RAVEN_TRACE_X86_ONLY=sock,recv,Cert,...` limits `RAVEN_TRACE_X86` to calls whose name contains one of the parts;
     the full trace was too slow for Steam to reach its download.
   * Seen once, not reproduced: the runtime aborted with `condition_variable timed_wait failed: Invalid argument` (rc 134).
+* **2026-12-17, later: cheaper API calls, a 32-bit thread fix.**
+  * Cost of one call into the runtime under TCG, measured with `bench32.exe`: about 1.7 ms. One trap was 1.1 ms of Mach exception round trip, 1 ms of
+    `thread_get_state`/`thread_set_state`, 0.6 ms handing the message from a listener thread to the runtime thread, the rest the
+    runtime. Now the exception port uses `EXCEPTION_STATE_IDENTITY`: the registers come with the message and go back with the
+    reply, so GETREGS/SETREGS cost no kernel call, and the runtime receives the message itself in `wait()`. A call now costs
+    about 1.1 ms (35 % less); Notepad++ x64, 7-Zip and `raven --selftest` still work.
+  * 32-bit `GetCurrentThreadId`, `GetCurrentProcessId`, `GetLastError`, `SetLastError`, `GetCurrentProcess` and
+    `GetCurrentThread` are answered in the guest from the TEB (like `MulDiv` before): 1 µs instead of 1 ms.
+  * That exposed an old bug: the runtime gives every 32-bit thread its own LDT entry for its TEB (Linux entry N, selector N*8+7),
+    but the Darwin `modify_ldt` wrote every entry into the same XNU descriptor and the entry stub always loaded that selector.
+    After a second thread was created, `fs` in every thread pointed at the newest thread's TEB (wrong thread id, last error,
+    SEH chain and TLS through `fs`). `th232.exe` showed the main thread with the worker's id and hung after the join. Now each Linux
+    entry gets its own XNU entry and the stub loads the selector the registers name. Steam's `ThreadInMainThread()` assertion
+    (1233 times with the inline thread id) is gone.
+  * Steam with the clean build (no timer floor): manifest, then packages at about 340 KB/s once a TLS connection stands (100 MB in one
+    go on one connection). Steam still needs about 21 s from the server's certificate flight to its `Finished` (`RAVEN_TRACE_SOCKETS` now
+    stamps sends too). Its TLS steps pass between a worker and the main thread, and a turn of the main thread's loop is about
+    0.4 s here, mostly Steam's own painting (about 60 `ExtTextOutW`/`SetBkColor` per turn). The CDN often closes the connection
+    first, and after several such failures Steam gives up for that start. Darwin has no time-slice interrupts either
+    (`set_slice` is empty), so the 5 ms slices only act at calls into the runtime. Next levers: batch GDI calls for 32-bit programs
+    (the 64-bit queued-graphics preludes), or answer more calls in the guest.
 * Ruled out on 013f61b with 32-bit test programs (`cx32.exe`, `px32.exe`, `gp32.exe`): `WSASocketW` overlapped + completion port +
   `SetFileCompletionNotificationModes` + `ConnectEx` + `GetQueuedCompletionStatusEx` + `SO_UPDATE_CONNECT_CONTEXT` + `WSASend`/
   `WSARecv` fetch the manifest (HTTP 200, 8504 bytes); `WinHttpGetIEProxyConfigForCurrentUser` (no proxy),

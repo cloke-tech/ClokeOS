@@ -3379,10 +3379,10 @@ index 0de14888..99dc9f99 100644
  				call.ret(0);
  			} catch (const ApiFault &) {
 diff --git a/native/nt/providers.cpp b/native/nt/providers.cpp
-index d1daa04b..e2c44b46 100644
+index d1daa04b..5b300768 100644
 --- a/native/nt/providers.cpp
 +++ b/native/nt/providers.cpp
-@@ -1835,6 +1835,17 @@ std::vector<uint8_t> moved_provider(std::vector<uint8_t> bytes, uint64_t base)
+@@ -1835,6 +1835,36 @@ std::vector<uint8_t> moved_provider(std::vector<uint8_t> bytes, uint64_t base)
  	return bytes;
  }
  
@@ -3397,17 +3397,36 @@ index d1daa04b..e2c44b46 100644
 +	return code;
 +}
 +
++// Was ein 32-Bit-Programm im Gast selbst beantwortet bekommt: MulDiv und die Felder seines TEB (fs zeigt darauf; Thread- und
++// Prozesskennung bei 0x24 und 0x20, der letzte Fehler bei 0x34, wo ihn auch die Laufzeit führt). Jeder Sprung in die Laufzeit kostet
++// unter Emulation rund eine Millisekunde; Steams Bootstrapper fragt seine Thread-Kennung in jeder Runde seiner Schleife viele Male.
++static const std::vector<uint8_t> *x86_inline_code(std::string_view symbol)
++{
++	static const std::map<std::string_view, std::vector<uint8_t>> codes{
++		{"GetCurrentThreadId", {0x64, 0xa1, 0x24, 0, 0, 0, 0xc3}},                         // mov eax, fs:[0x24]; ret
++		{"GetCurrentProcessId", {0x64, 0xa1, 0x20, 0, 0, 0, 0xc3}},                        // mov eax, fs:[0x20]; ret
++		{"GetLastError", {0x64, 0xa1, 0x34, 0, 0, 0, 0xc3}},                               // mov eax, fs:[0x34]; ret
++		{"SetLastError", {0x8b, 0x44, 0x24, 0x04, 0x64, 0xa3, 0x34, 0, 0, 0, 0xc2, 4, 0}}, // mov eax,[esp+4]; mov fs:[0x34],eax; ret 4
++		{"GetCurrentProcess", {0x83, 0xc8, 0xff, 0xc3}},                                   // or eax, -1; ret
++		{"GetCurrentThread", {0xb8, 0xfe, 0xff, 0xff, 0xff, 0xc3}},                        // mov eax, -2; ret
++	};
++	if (symbol == "MulDiv")
++		return &x86_muldiv_code();
++	const auto found = codes.find(symbol);
++	return found == codes.end() ? nullptr : &found->second;
++}
++
  std::vector<uint8_t> runtime_provider(std::string_view name, uint64_t base,
  	std::span<const std::string_view> exports, bool x86, std::span<const std::string_view> data_exports,
  	std::span<const std::pair<std::string_view, uint16_t>> ordinal_exports, bool fast_paths)
-@@ -1946,7 +1957,14 @@ std::vector<uint8_t> runtime_provider(std::string_view name, uint64_t base,
+@@ -1946,7 +1976,14 @@ std::vector<uint8_t> runtime_provider(std::string_view name, uint64_t base,
  	const size_t queued_start = blocks_start + block_size;
  	const size_t queued_end = queued_start + queued_count * queued_prelude_size;
  	const size_t services_start = service_count ? (queued_end + 63) & ~size_t(63) : queued_end;
 -	const size_t end = services_start + service_count * service_room;
 +	// A 32-bit program multiplies and divides through MulDiv in its pixel loops; a trap for each call costs a round trip to the
 +	// runtime, so the 32-bit provider answers it in the guest (see x86_muldiv_code).
-+	const auto x86_inline = [&](std::string_view symbol) { return x86 && symbol == "MulDiv" && (name == "kernel32.dll" || name == "kernelbase.dll"); };
++	const auto x86_inline = [&](std::string_view symbol) { return x86 && x86_inline_code(symbol) && (name == "kernel32.dll" || name == "kernelbase.dll"); };
 +	const size_t inline_start = services_start + service_count * service_room;
 +	size_t inline_count = 0;
 +	for (const auto symbol : exports)
@@ -3416,7 +3435,7 @@ index d1daa04b..e2c44b46 100644
  	std::vector<uint8_t> bytes((end + 511) & ~size_t(511));
  	const auto rva = [](size_t offset) { return 0x1000 + offset - 0x200; };
  	const auto put = [&](size_t offset, uint64_t value, size_t width = 4) {
-@@ -1999,7 +2017,7 @@ std::vector<uint8_t> runtime_provider(std::string_view name, uint64_t base,
+@@ -1999,7 +2036,7 @@ std::vector<uint8_t> runtime_provider(std::string_view name, uint64_t base,
  	text(module_name, name);
  	size_t cursor = module_name + name.size() + 1;
  	size_t fast_next = 0, served_next = 0, clock_next = 0, commit_next = 0, strings_next = strings_start, blocks_next = blocks_start;
@@ -3425,7 +3444,7 @@ index d1daa04b..e2c44b46 100644
  	for (size_t index = 0; index < exports.size(); ++index) {
  		size_t code = 0x200 + index * 16;
  		const uint32_t service = x86 ? 0 : nt_service_number(name, exports[index]);
-@@ -2015,6 +2033,8 @@ std::vector<uint8_t> runtime_provider(std::string_view name, uint64_t base,
+@@ -2015,6 +2052,8 @@ std::vector<uint8_t> runtime_provider(std::string_view name, uint64_t base,
  			code = services_next;
  			services_next += service_room;
  			std::copy(raven_nt_syscall, raven_nt_syscall_end, bytes.begin() + ptrdiff_t(code));
@@ -3434,13 +3453,13 @@ index d1daa04b..e2c44b46 100644
  			put(code + size_t(raven_nt_syscall_service - raven_nt_syscall) - 4, service);
  			put(code + size_t(raven_nt_syscall_flag - raven_nt_syscall) - 4, service_page);
  			if (calls) {
-@@ -2095,6 +2115,11 @@ std::vector<uint8_t> runtime_provider(std::string_view name, uint64_t base,
+@@ -2095,6 +2134,11 @@ std::vector<uint8_t> runtime_provider(std::string_view name, uint64_t base,
  			const auto prelude = queued_prelude(int32_t(served) - int32_t(code), *call);
  			std::copy(prelude.begin(), prelude.end(), bytes.begin() + ptrdiff_t(code));
  		}
 +		if (x86_inline(exports[index])) {
 +			code = inline_start + inline_next++ * 96;
-+			const auto &body = x86_muldiv_code();
++			const auto &body = *x86_inline_code(exports[index]);
 +			std::copy(body.begin(), body.end(), bytes.begin() + ptrdiff_t(code));
 +		}
  		const auto data = std::find(data_exports.begin(), data_exports.end(), exports[index]);
@@ -3645,7 +3664,7 @@ index 28388790..8df5c4d4 100644
  		return false;
  	if (std::getenv("RAVEN_TRACE_FILE") || std::getenv("RAVEN_BACKTRACE"))
 diff --git a/native/nt/winsock_api.cpp b/native/nt/winsock_api.cpp
-index fbef49da..484ad7a6 100644
+index fbef49da..b0704f8c 100644
 --- a/native/nt/winsock_api.cpp
 +++ b/native/nt/winsock_api.cpp
 @@ -151,6 +151,22 @@ constexpr uint16_t windows_inet6 = 23;
@@ -3703,7 +3722,18 @@ index fbef49da..484ad7a6 100644
  	call.write(address, std::span<const uint8_t>(bytes.data(), std::min<size_t>(bytes.size(), capacity)));
  	call.store<uint32_t>(length_address, uint32_t(length));
  }
-@@ -982,12 +1003,7 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
+@@ -843,7 +864,9 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
+ 		uint32_t flags, const sockaddr *to, socklen_t to_length) -> int64_t {
+ 		const auto bytes = call.read(buffer, length);
+ 		if (std::getenv("RAVEN_TRACE_SOCKETS"))
+-			std::fprintf(stderr, "raven: socket sends %zu bytes: %.*s\n", bytes.size(), int(std::min<size_t>(bytes.size(), 600)), reinterpret_cast<const char *>(bytes.data()));
++			std::fprintf(stderr, "raven: socket %d sends %zu bytes at %lld ms: %.*s\n", socket->descriptor, bytes.size(),
++				(long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count(),
++				int(std::min<size_t>(bytes.size(), 600)), reinterpret_cast<const char *>(bytes.data()));
+ 		size_t sent = 0;
+ 		while (sent < bytes.size() || bytes.empty()) {
+ 			const ssize_t count = ::sendto(socket->descriptor, bytes.data() + sent, bytes.size() - sent, host_flags(flags) | MSG_DONTWAIT, to, to_length);
+@@ -982,12 +1005,7 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
  			}
  			if (transfer.from) {
  				std::vector<uint8_t> raw(reinterpret_cast<const uint8_t *>(&from), reinterpret_cast<const uint8_t *>(&from) + from_length);
@@ -3717,7 +3747,18 @@ index fbef49da..484ad7a6 100644
  				process.write_memory(transfer.from, raw);
  				if (transfer.from_length) {
  					const uint32_t length = uint32_t(from_length);
-@@ -1439,10 +1455,7 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
+@@ -1169,7 +1187,9 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
+ 				const auto bytes = call.read(buffer.address, buffer.length);
+ 				transfer.outgoing.insert(transfer.outgoing.end(), bytes.begin(), bytes.end());
+ 				if (std::getenv("RAVEN_TRACE_SOCKETS"))
+-					std::fprintf(stderr, "raven: socket sends %zu bytes: %.*s\n", bytes.size(), int(std::min<size_t>(bytes.size(), 600)), reinterpret_cast<const char *>(bytes.data()));
++					std::fprintf(stderr, "raven: socket %d sends %zu bytes at %lld ms: %.*s\n", socket->descriptor, bytes.size(),
++				(long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count(),
++				int(std::min<size_t>(bytes.size(), 600)), reinterpret_cast<const char *>(bytes.data()));
+ 			}
+ 			start(call, std::move(transfer), call[3]);
+ 			return;
+@@ -1439,10 +1459,7 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
  			const auto write_address = [&](uint64_t at, uint32_t capacity, const sockaddr_storage &storage, socklen_t length) {
  				std::vector<uint8_t> raw(capacity);
  				std::memcpy(raw.data(), &storage, std::min<size_t>(length, capacity));
@@ -3729,7 +3770,7 @@ index fbef49da..484ad7a6 100644
  				process.write_memory(at, raw);
  			};
  			sockaddr_storage local{};
-@@ -2530,12 +2543,28 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
+@@ -2530,12 +2547,28 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
  			wake = std::chrono::steady_clock::now() + std::chrono::seconds(std::max(seconds, 0)) + std::chrono::microseconds(std::max(micros, 0));
  		}
  		static constexpr short events[3] = {POLLIN, POLLOUT, POLLPRI};
@@ -3761,7 +3802,7 @@ index fbef49da..484ad7a6 100644
  		};
  		std::vector<pollfd> entries;
  		int ready = poll_once(entries);
-@@ -2758,12 +2787,7 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
+@@ -2758,12 +2791,7 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
  			else
  				call.store<uint64_t>(self + length_at, entry->ai_addrlen);
  			std::vector<uint8_t> bytes(reinterpret_cast<const uint8_t *>(entry->ai_addr), reinterpret_cast<const uint8_t *>(entry->ai_addr) + entry->ai_addrlen);
@@ -3775,7 +3816,7 @@ index fbef49da..484ad7a6 100644
  			call.write(address, bytes);
  			call.store_pointer(self + address_at, address);
  			if (entry->ai_canonname) {
-@@ -2787,15 +2811,21 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
+@@ -2787,15 +2815,21 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
  	registry.add("GetAddrInfoW", 4, [resolve_names](ApiCall &call) { resolve_names(call, true); });
  	// GetAddrInfoEx resolves at once even when the caller passes an OVERLAPPED: the answer is the result, which the caller handles as a
  	// call that completed without waiting, and OVERLAPPED.Internal holds it for GetAddrInfoExOverlappedResult. No lookup stays pending,
@@ -3832,7 +3873,7 @@ index 387ae4a1..b9efd093 100644
  				identity = name;
  				file = component;
 diff --git a/native/nt/x86_process.cpp b/native/nt/x86_process.cpp
-index eb206b64..148b69bb 100644
+index eb206b64..e9f3f403 100644
 --- a/native/nt/x86_process.cpp
 +++ b/native/nt/x86_process.cpp
 @@ -52,6 +52,8 @@
@@ -3844,16 +3885,25 @@ index eb206b64..148b69bb 100644
  namespace raven {
  
  namespace {
-@@ -794,6 +796,8 @@ NativeResult run_native_process_x86(ModuleSet &modules, PEModule &entry,
+@@ -794,6 +796,17 @@ NativeResult run_native_process_x86(ModuleSet &modules, PEModule &entry,
  		images.push_back(&module->loaded);
  	const auto deadline = std::chrono::steady_clock::now() + timeout;
  	NativeProcess process(images, bootstrap, timeout, NativeMode::x86, entry.image.stack_reserve);
-+	// MulDiv runs in the guest (the provider holds its code at the export), so no breakpoint stands at its address.
-+	std::erase_if(traps, [](const auto &trap) { return trap.second.first == "MulDiv"; });
++	// What a provider answers in the guest (MulDiv, the thread block fields, see x86_inline_code) holds code at its export instead of a
++	// breakpoint: no trap stands at such an address.
++	std::erase_if(traps, [&](const auto &trap) {
++		for (const auto &[name, module] : modules.all()) {
++			const uint64_t base = module->loaded.base();
++			const auto &bytes = module->loaded.data();
++			if (module->runtime_api && trap.first >= base && trap.first - base < bytes.size())
++				return bytes[trap.first - base] != 0xcc;
++		}
++		return false;
++	});
  	for (const auto &[address, api] : traps)
  		process.add_api_trap(address, api.second);
  	// Stubs of exports forwarded to a component keep their breakpoint; trapping them lets callers that read the export table directly
-@@ -1170,7 +1174,21 @@ NativeResult run_native_process_x86(ModuleSet &modules, PEModule &entry,
+@@ -1170,7 +1183,21 @@ NativeResult run_native_process_x86(ModuleSet &modules, PEModule &entry,
  				return result;
  			}
  			const auto api = found->second.first;
@@ -4791,14 +4841,15 @@ index 00000000..dc34388b
 +}
 diff --git a/native/platform/mach_guest.cpp b/native/platform/mach_guest.cpp
 new file mode 100644
-index 00000000..fe57843c
+index 00000000..0814ebd8
 --- /dev/null
 +++ b/native/platform/mach_guest.cpp
-@@ -0,0 +1,870 @@
+@@ -0,0 +1,903 @@
 +// ClokeOS: guest-process control on XNU, see mach_guest.h
 +#ifdef __APPLE__
 +#include "platform/mach_guest.h"
 +
++#include <algorithm>
 +#include <atomic>
 +#include <cerrno>
 +#include <csignal>
@@ -4845,12 +4896,18 @@ index 00000000..fe57843c
 +	exception_type_t exception;
 +	mach_msg_type_number_t code_count;
 +	int64_t code[2];
++	int flavor;
++	mach_msg_type_number_t state_count;
++	x86_thread_state64_t state;
 +	char padding[512];
 +};
 +struct ExceptionReply {
 +	mach_msg_header_t head;
 +	NDR_record_t ndr;
 +	kern_return_t result;
++	int flavor;
++	mach_msg_type_number_t state_count;
++	x86_thread_state64_t state;
 +};
 +#pragma pack()
 +
@@ -4993,7 +5050,7 @@ index 00000000..fe57843c
 +	mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &exception_port);
 +	mach_port_insert_right(mach_task_self(), exception_port, exception_port, MACH_MSG_TYPE_MAKE_SEND);
 +	result = task_set_exception_ports(task, EXC_MASK_BREAKPOINT | EXC_MASK_BAD_ACCESS | EXC_MASK_BAD_INSTRUCTION | EXC_MASK_ARITHMETIC |
-+		EXC_MASK_SOFTWARE | EXC_MASK_EMULATION | EXC_MASK_SYSCALL | EXC_MASK_MACH_SYSCALL, exception_port, EXCEPTION_DEFAULT | MACH_EXCEPTION_CODES, x86_THREAD_STATE64);
++		EXC_MASK_SOFTWARE | EXC_MASK_EMULATION | EXC_MASK_SYSCALL | EXC_MASK_MACH_SYSCALL, exception_port, EXCEPTION_STATE_IDENTITY | MACH_EXCEPTION_CODES, x86_THREAD_STATE64);
 +	if (result != KERN_SUCCESS) {
 +		stop();
 +		fail("task_set_exception_ports", result);
@@ -5002,7 +5059,6 @@ index 00000000..fe57843c
 +		std::lock_guard lock(children_lock);
 +		children[task_pid] = this;
 +	}
-+	listener = std::thread([this] { listen(); });
 +	try {
 +		task_resume(task);
 +		const int status = wait();
@@ -5074,13 +5130,19 @@ index 00000000..fe57843c
 +	pending = false;
 +}
 +
-+void NativeChild::listen()
++// Nimmt höchstens eine Ausnahmenachricht entgegen oder bemerkt das Ende des Gasts; true, wenn ein Ereignis eingereiht wurde. Die
++// Laufzeit ruft das selbst in wait() auf: ein eigener Empfangs-Thread kostete unter TCG je Ausnahme eine Übergabe von über 0,5 ms.
++bool NativeChild::receive(mach_msg_timeout_t timeout)
 +{
 +	ExceptionRequest message;
-+	while (!closing) {
-+		const kern_return_t result = mach_msg(&message.head, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof message, exception_port, 20, MACH_PORT_NULL);
++	{
++		const kern_return_t result = mach_msg(&message.head, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof message, exception_port, timeout, MACH_PORT_NULL);
 +		if (result == KERN_SUCCESS) {
-+			Event event{Event::stopped, 0, message.thread.name, SIGSEGV, 0, 0, {}};
++			Event event{Event::stopped, 0, message.thread.name, SIGSEGV, 0, 0, {}, message.state};
++			if (message.flavor != x86_THREAD_STATE64 || message.state_count != x86_THREAD_STATE64_COUNT) {
++				mach_msg_type_number_t count = x86_THREAD_STATE64_COUNT;
++				thread_get_state(message.thread.name, x86_THREAD_STATE64, reinterpret_cast<thread_state_t>(&event.state), &count);
++			}
 +			if (message.task.name != MACH_PORT_NULL)
 +				mach_port_deallocate(mach_task_self(), message.task.name);
 +			const int64_t code0 = message.code_count > 0 ? message.code[0] : 0;
@@ -5142,26 +5204,32 @@ index 00000000..fe57843c
 +				events.push_back(std::move(event));
 +			}
 +			ready.notify_all();
-+			continue;
++			return true;
 +		}
 +		int status = 0;
 +		const pid_t exited = waitpid(task_pid, &status, WNOHANG);
 +		if (exited == task_pid && (WIFEXITED(status) || WIFSIGNALED(status))) {
 +			{
 +				std::lock_guard lock(mutex);
-+				events.push_back(Event{Event::exited, status, 0, 0, 0, 0, {}});
++				events.push_back(Event{Event::exited, status, 0, 0, 0, 0, {}, {}});
 +			}
 +			ready.notify_all();
-+			return;
++			return true;
 +		}
 +	}
++	return false;
 +}
 +
 +int NativeChild::wait(const std::function<bool()> *)
 +{
++	while (events.empty()) {
++		const auto now = std::chrono::steady_clock::now();
++		if (now >= deadline)
++			return -1;
++		const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
++		receive(mach_msg_timeout_t(std::clamp<long long>(left, 1, 20)));
++	}
 +	std::unique_lock lock(mutex);
-+	if (!ready.wait_until(lock, deadline, [&] { return !events.empty(); }))
-+		return -1;
 +	Event event = std::move(events.front());
 +	events.pop_front();
 +	if (event.kind == Event::exited) {
@@ -5175,6 +5243,7 @@ index 00000000..fe57843c
 +	thread = event.thread;
 +	pending = true;
 +	pending_message = std::move(event.message);
++	held_state = event.state;
 +	last_signal = event.signal;
 +	last_code = event.code;
 +	last_address = event.address;
@@ -5197,6 +5266,10 @@ index 00000000..fe57843c
 +	answer.head.msgh_id = request.msgh_id + 100;
 +	answer.ndr = NDR_record;
 +	answer.result = result;
++	// Der Kernel setzt beim Erfolg die mitgeschickten Register.
++	answer.flavor = x86_THREAD_STATE64;
++	answer.state_count = x86_THREAD_STATE64_COUNT;
++	answer.state = held_state;
 +	mach_msg(&answer.head, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof answer, 0, MACH_PORT_NULL, 1000, MACH_PORT_NULL);
 +}
 +
@@ -5229,14 +5302,13 @@ index 00000000..fe57843c
 +	// at the next trap there; its registers are put back afterwards.
 +	x86_thread_state64_t saved;
 +	mach_msg_type_number_t count = x86_THREAD_STATE64_COUNT;
-+	if (thread_get_state(thread, x86_THREAD_STATE64, reinterpret_cast<thread_state_t>(&saved), &count) != KERN_SUCCESS)
-+		throw std::runtime_error("cannot read guest registers");
++	get_state(saved);
 +	x86_thread_state64_t call = saved;
 +	call.__rip = gate + 1;
 +	call.__rax = 0x3000003;
 +	call.__rdi = base;
 +	call.__rsi = 0;
-+	thread_set_state(thread, x86_THREAD_STATE64, reinterpret_cast<thread_state_t>(&call), count);
++	set_state(call);
 +	reply(KERN_SUCCESS);
 +	const auto previous = deadline;
 +	deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
@@ -5246,10 +5318,10 @@ index 00000000..fe57843c
 +		throw std::runtime_error("native GS base call did not reach its trap");
 +	count = x86_THREAD_STATE64_COUNT;
 +	x86_thread_state64_t after;
-+	thread_get_state(thread, x86_THREAD_STATE64, reinterpret_cast<thread_state_t>(&after), &count);
++	get_state(after);
 +	if (after.__rip != gate + 4)
 +		throw std::runtime_error("native GS base call stopped outside its gate");
-+	thread_set_state(thread, x86_THREAD_STATE64, reinterpret_cast<thread_state_t>(&saved), x86_THREAD_STATE64_COUNT);
++	set_state(saved);
 +	gs_base = base;
 +}
 +
@@ -5278,15 +5350,14 @@ index 00000000..fe57843c
 +{
 +	x86_thread_state64_t saved;
 +	mach_msg_type_number_t count = x86_THREAD_STATE64_COUNT;
-+	if (thread_get_state(thread, x86_THREAD_STATE64, reinterpret_cast<thread_state_t>(&saved), &count) != KERN_SUCCESS)
-+		throw std::runtime_error("cannot read guest registers");
++	get_state(saved);
 +	x86_thread_state64_t call = saved;
 +	call.__rip = gate + 1;
 +	call.__rax = number;
 +	call.__rdi = a1;
 +	call.__rsi = a2;
 +	call.__rdx = a3;
-+	thread_set_state(thread, x86_THREAD_STATE64, reinterpret_cast<thread_state_t>(&call), count);
++	set_state(call);
 +	reply(KERN_SUCCESS);
 +	const auto previous = deadline;
 +	deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
@@ -5296,12 +5367,12 @@ index 00000000..fe57843c
 +		throw std::runtime_error("native guest system call did not reach its trap");
 +	x86_thread_state64_t after;
 +	count = x86_THREAD_STATE64_COUNT;
-+	thread_get_state(thread, x86_THREAD_STATE64, reinterpret_cast<thread_state_t>(&after), &count);
++	get_state(after);
 +	if (after.__rip != gate + 4)
 +		throw std::runtime_error("native guest system call stopped outside its gate");
 +	if (flags)
 +		*flags = after.__rflags;
-+	thread_set_state(thread, x86_THREAD_STATE64, reinterpret_cast<thread_state_t>(&saved), x86_THREAD_STATE64_COUNT);
++	set_state(saved);
 +	return after.__rax;
 +}
 +
@@ -5330,6 +5401,7 @@ index 00000000..fe57843c
 +	// the FS descriptor is rewritten for every TEB; its index is chosen now
 +	ldt_fs_index = uint32_t(install_ldt_entry(0xffffffffu, 0x00CFF2000000FFFFULL));
 +	ldt_fs = uint16_t((ldt_fs_index << 3) | 7);
++	ldt_entries[0] = ldt_fs_index;
 +	uint8_t code[128] = {};
 +	size_t at = 0;
 +	auto rel = [&](size_t instruction_end, size_t target) { return int32_t(int64_t(target) - int64_t(instruction_end)); };
@@ -5342,6 +5414,20 @@ index 00000000..fe57843c
 +	std::memcpy(code + data + 2, &ldt_fs, 2);
 +	write_memory(stub, code, sizeof code);
 +	compat_ready = true;
++}
++
++uint16_t NativeChild::darwin_fs(uint16_t linux_selector) const
++{
++	const auto found = ldt_entries.find(uint32_t(linux_selector) >> 3);
++	return found == ldt_entries.end() ? ldt_fs : uint16_t((found->second << 3) | 7);
++}
++
++uint16_t NativeChild::linux_fs(uint16_t darwin_selector) const
++{
++	for (const auto &[entry, index] : ldt_entries)
++		if (uint16_t((index << 3) | 7) == darwin_selector)
++			return uint16_t((entry << 3) | 7);
++	return 7;
 +}
 +
 +long NativeChild::request(enum __ptrace_request operation, void *address, void *data)
@@ -5357,10 +5443,9 @@ index 00000000..fe57843c
 +		return 0;
 +	case PTRACE_SINGLESTEP: {
 +		x86_thread_state64_t state;
-+		mach_msg_type_number_t count = x86_THREAD_STATE64_COUNT;
-+		thread_get_state(thread, x86_THREAD_STATE64, reinterpret_cast<thread_state_t>(&state), &count);
++		get_state(state);
 +		state.__rflags |= 0x100;
-+		thread_set_state(thread, x86_THREAD_STATE64, reinterpret_cast<thread_state_t>(&state), count);
++		set_state(state);
 +		reply(KERN_SUCCESS);
 +		return 0;
 +	}
@@ -5369,11 +5454,7 @@ index 00000000..fe57843c
 +	case PTRACE_GETREGS: {
 +		if (!pending) { errno = ESRCH; return -1; }
 +		x86_thread_state64_t state;
-+		mach_msg_type_number_t count = x86_THREAD_STATE64_COUNT;
-+		if (thread_get_state(thread, x86_THREAD_STATE64, reinterpret_cast<thread_state_t>(&state), &count) != KERN_SUCCESS) {
-+			errno = ESRCH;
-+			return -1;
-+		}
++		get_state(state);
 +		auto &r = *static_cast<user_regs_struct *>(data);
 +		r = {};
 +		r.r15 = state.__r15; r.r14 = state.__r14; r.r13 = state.__r13; r.r12 = state.__r12; r.rbp = state.__rbp; r.rbx = state.__rbx;
@@ -5387,7 +5468,7 @@ index 00000000..fe57843c
 +			// the guest stopped in compatibility mode: the registers read as under Linux (selectors 0x23 and 0x2b, FS entry 0)
 +			r.cs = 0x23;
 +			r.ss = r.ds = r.es = 0x2b;
-+			r.fs = 7;
++			r.fs = armed ? armed_fs : linux_fs(uint16_t(state.__fs));
 +			r.gs = 0;
 +		}
 +		return 0;
@@ -5398,11 +5479,7 @@ index 00000000..fe57843c
 +		if (std::getenv("RAVEN_TRACE_STOPS"))
 +			std::fprintf(stderr, "raven: setregs rip=%llx rsp=%llx cs=%llx rax=%llx\n", (unsigned long long)r.rip, (unsigned long long)r.rsp, (unsigned long long)r.cs, (unsigned long long)r.rax);
 +		x86_thread_state64_t state;
-+		mach_msg_type_number_t count = x86_THREAD_STATE64_COUNT;
-+		if (thread_get_state(thread, x86_THREAD_STATE64, reinterpret_cast<thread_state_t>(&state), &count) != KERN_SUCCESS) {
-+			errno = ESRCH;
-+			return -1;
-+		}
++		get_state(state);
 +		state.__r15 = r.r15; state.__r14 = r.r14; state.__r13 = r.r13; state.__r12 = r.r12; state.__rbp = r.rbp; state.__rbx = r.rbx;
 +		state.__r11 = r.r11; state.__r10 = r.r10; state.__r9 = r.r9; state.__r8 = r.r8; state.__rax = r.rax; state.__rcx = r.rcx;
 +		state.__rdx = r.rdx; state.__rsi = r.rsi; state.__rdi = r.rdi; state.__rip = r.rip; state.__rflags = r.eflags; state.__rsp = r.rsp;
@@ -5410,20 +5487,21 @@ index 00000000..fe57843c
 +			// 32-bit code: the thread re-enters compatibility mode through the stub, whose far pointer holds the target
 +			ensure_compat();
 +			const uint32_t eip = uint32_t(r.rip);
-+			uint8_t far[6];
-+			std::memcpy(far, &eip, 4);
-+			std::memcpy(far + 4, &ldt_code, 2);
-+			write_memory(stub + 0x44, far, 6);
++			// Der Stub lädt FS mit dem Eintrag des TEB, den die Laufzeit für diesen Thread angibt (nicht dem des zuletzt angelegten).
++			const uint16_t fs = darwin_fs(uint16_t(r.fs));
++			uint8_t far[8];
++			std::memcpy(far, &fs, 2);
++			std::memcpy(far + 2, &eip, 4);
++			std::memcpy(far + 6, &ldt_code, 2);
++			write_memory(stub + 0x42, far, 8);
++			armed_fs = uint16_t(r.fs);
 +			state.__rip = stub;
 +			state.__rsp = uint32_t(r.rsp);
 +			armed = true;
 +			armed_eip = eip;
 +		} else
 +			armed = false;
-+		if (thread_set_state(thread, x86_THREAD_STATE64, reinterpret_cast<thread_state_t>(&state), count) != KERN_SUCCESS) {
-+			errno = EIO;
-+			return -1;
-+		}
++		set_state(state);
 +		if (r.cs != 0x23 && r.gs_base != gs_base)
 +			set_gs_base(r.gs_base);
 +		return 0;
@@ -5653,7 +5731,12 @@ index 00000000..fe57843c
 +		const uint64_t base = fields[1], limit = fields[2];
 +		const uint64_t descriptor = (limit & 0xffff) | ((base & 0xffffff) << 16) | (uint64_t(0xF2) << 40) | (((limit >> 16) & 0xf) << 48) |
 +			(uint64_t((fields[3] & 0x10) ? 0xc : 0x4) << 52) | ((base >> 24) << 56);
-+		install_ldt_entry(ldt_fs_index, descriptor);
++		const uint32_t entry = fields[0];
++		const auto known = ldt_entries.find(entry);
++		if (known != ldt_entries.end())
++			install_ldt_entry(known->second, descriptor);
++		else
++			ldt_entries[entry] = uint32_t(install_ldt_entry(0xffffffffu, descriptor));
 +		return 0;
 +	}
 +	case SYS_close:
@@ -5667,10 +5750,10 @@ index 00000000..fe57843c
 +#endif
 diff --git a/native/platform/mach_guest.h b/native/platform/mach_guest.h
 new file mode 100644
-index 00000000..2f53e398
+index 00000000..4e886eeb
 --- /dev/null
 +++ b/native/platform/mach_guest.h
-@@ -0,0 +1,200 @@
+@@ -0,0 +1,212 @@
 +// ClokeOS: the guest-process control of cpu/native_cpu.cpp on XNU. Raven drives its x86-64 guest with ptrace (stops, registers,
 +// memory, injected system calls); here the same operations are made from a Mach task port and exception messages, and
 +// ptrace() and the wait statuses are emulated on top of them so that native_cpu.cpp stays as it is.
@@ -5838,8 +5921,9 @@ index 00000000..2f53e398
 +		int signal, code;
 +		uint64_t address;
 +		std::vector<uint8_t> message;
++		x86_thread_state64_t state{};
 +	};
-+	void listen();
++	bool receive(uint32_t timeout);
 +	void reply(kern_return_t result);
 +	void set_gs_base(uint64_t base);
 +	// 32-bit (compatibility mode) guests: the LDT, the entry stub and the translation of the ptrace registers
@@ -5850,6 +5934,12 @@ index 00000000..2f53e398
 +	uint32_t armed_eip = 0;
 +	uint16_t ldt_code = 0, ldt_data = 0, ldt_fs = 0;
 +	uint32_t ldt_fs_index = 0;
++	// Die Laufzeit gibt jedem 32-Bit-Thread einen eigenen LDT-Eintrag für seinen TEB (Linux-Nummer N, Selektor N * 8 + 7); XNU vergibt
++	// die Nummern selbst. Hier steht, welcher Darwin-Eintrag zu welcher Linux-Nummer gehört.
++	std::map<uint32_t, uint32_t> ldt_entries;
++	uint16_t armed_fs = 7;
++	uint16_t darwin_fs(uint16_t linux_selector) const;
++	uint16_t linux_fs(uint16_t darwin_selector) const;
 +	uint64_t stub = 0;
 +	static constexpr uint64_t stub_address = 0x10000;
 +	uint32_t task = 0, exception_port = 0, thread = 0;
@@ -5860,6 +5950,11 @@ index 00000000..2f53e398
 +	std::deque<Event> events;
 +	std::atomic<bool> closing{false};
 +	bool pending = false;
++	// Die Register des angehaltenen Threads: sie kommen mit der Ausnahmenachricht (EXCEPTION_STATE_IDENTITY) und gehen mit der
++	// Antwort zurück. Lesen und Setzen kostet so keinen Kernelaufruf; unter TCG waren das zwei bis drei je API-Aufruf.
++	x86_thread_state64_t held_state{};
++	void get_state(x86_thread_state64_t &state) const { state = held_state; }
++	void set_state(const x86_thread_state64_t &state) { held_state = state; }
 +	std::vector<uint8_t> pending_message;
 +	int last_signal = 0, last_code = 0;
 +	uint64_t last_address = 0;
