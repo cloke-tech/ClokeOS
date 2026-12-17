@@ -14,12 +14,12 @@ W="$w/pd/src/Kernel/fbsdkpi"; D="$w/pd/$d"
 for h in "$D"/IONetworkingFamily/IO*.h; do ln -s "$h" "$w/shim/IOKit/network/"; done
 
 # Fehlersuche am HP (CLOKEOS_WIFI_DEBUG=0 schaltet aus): net80211-/LinuxKPI- und rtw88-Meldungen von Anfang an, weil PD keine
-# sysctl-Schalter der Treiber zeigt. LinuxKPI: TRACE, TRACEOK, SCAN, TRACE_STA, TRACE_MO; rtw88: PCI, FW, PS, HW_SCAN, STATE, UNEXP
+# sysctl-Schalter der Treiber zeigt. LinuxKPI: TRACE, TRACEOK, SCAN, TRACE_STA, TRACE_MO, TRACE_TX(+DUMP), TRACE_RX(+DUMP) ohne Beacons; rtw88: PCI, FW, PS, HW_SCAN, STATE, UNEXP
 dbg=()
 if [ "${CLOKEOS_WIFI_DEBUG:-1}" = 1 ]; then
   sed -i '' 's/^unsigned int rtw_debug_mask;/unsigned int rtw_debug_mask = 0x80030411;/' "$D/PDFBSDrtw88/rtw88/main.c"
-  sed -i '' 's/^int linuxkpi_debug_80211;/int linuxkpi_debug_80211 = 0x110070;/' "$W/freebsd/linuxkpi/common/src/linux_80211.c"
-  grep -q "rtw_debug_mask = 0x80030411" "$D/PDFBSDrtw88/rtw88/main.c" && grep -q "linuxkpi_debug_80211 = 0x110070" "$W/freebsd/linuxkpi/common/src/linux_80211.c" \
+  sed -i '' 's/^int linuxkpi_debug_80211;/int linuxkpi_debug_80211 = 0x113370;/' "$W/freebsd/linuxkpi/common/src/linux_80211.c"
+  grep -q "rtw_debug_mask = 0x80030411" "$D/PDFBSDrtw88/rtw88/main.c" && grep -q "linuxkpi_debug_80211 = 0x113370" "$W/freebsd/linuxkpi/common/src/linux_80211.c" \
     || { echo "wifi.sh: Debug-Schalter nicht gesetzt" >&2; exit 1; }
   dbg=(-DLINUXKPI_DEBUG_80211)
   # pci.c: warum schlägt das Senden fehl (Ring voll / DMA-Fehler), und kommen Interrupts an?
