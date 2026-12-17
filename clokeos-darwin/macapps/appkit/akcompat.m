@@ -298,8 +298,49 @@ static int apple_image_size(cloke_car *car, const char *name, const cloke_car_im
 /* Alle Fassungen eines benannten Bilds als ein NSImage, Größe in Punkten wie bei Apple. Darlings
  * NSImage nimmt bei gleicher Punktgröße die erste Fassung, deshalb @1x zuerst. nil wie bei Apple,
  * wenn der Name nur @3x- oder iPad-Fassungen hat (Apple fragt nur @1x und @2x, Idiom universal). */
+static NSImage *asset_image_in(NSString *name, NSBundle *bundle);
+static NSImage *asset_image_nachbarn(NSString *name, NSBundle *bundle);
+
+/* Abweichung von Apple: Logic fragt Bilder wie "Tools/pencil" bei MAResources.framework, sie liegen aber in der Assets.car von
+ * MAResourcesLg. Warum das bei Apple klappt, ist nicht geklärt (CoreUI-Bundleauflösung); wir suchen deshalb zuletzt in den
+ * übrigen Frameworks des Hauptprogramms (Contents/Frameworks/*.framework) – nur wenn das eigene Bundle nichts hat. */
 NSImage *CLKAssetImage(NSString *name, NSBundle *bundle);
 NSImage *CLKAssetImage(NSString *name, NSBundle *bundle) {
+    NSImage *img = asset_image_in(name, bundle);
+    return img ? img : asset_image_nachbarn(name, bundle);
+}
+
+static NSImage *asset_image_nachbarn(NSString *name, NSBundle *bundle) {
+    static NSArray *others;
+    static BOOL busy;
+    if (name == nil || busy)
+        return nil;
+    @synchronized([NSBundle class]) {
+        if (others == nil) {
+            NSMutableArray *a = [[NSMutableArray alloc] init];
+            NSString *dir = [[NSBundle mainBundle] privateFrameworksPath];
+            for (NSString *f in dir ? [[NSFileManager defaultManager] contentsOfDirectoryAtPath: dir error: NULL] : nil)
+                if ([f hasSuffix: @".framework"]) {
+                    NSBundle *b = [NSBundle bundleWithPath: [dir stringByAppendingPathComponent: f]];
+                    if (b)
+                        [a addObject: b];
+                }
+            others = a;
+        }
+    }
+    busy = YES;
+    NSImage *found = nil;
+    for (NSBundle *b in others) {
+        if ([[b bundlePath] isEqualToString: [bundle bundlePath]])
+            continue;
+        if ((found = asset_image_in(name, b)) != nil)
+            break;
+    }
+    busy = NO;
+    return found;
+}
+
+static NSImage *asset_image_in(NSString *name, NSBundle *bundle) {
     cloke_car *car = name ? catalog_for(bundle) : NULL;
     if (car == NULL)
         return nil;
