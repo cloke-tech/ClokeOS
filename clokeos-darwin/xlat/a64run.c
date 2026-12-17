@@ -291,6 +291,7 @@ typedef struct Saved { uint64_t x[31], sp, pc, nzcv, tpidr; uint32_t oldmask; ui
 typedef struct Th {
 	uc_engine *u; uint64_t pc, sp, x[6], tpidr; volatile int done, resume, fault_sig; uint64_t resume_pc, fault_addr;
 	Saved *ss; int sd; uint64_t tid;
+	uint64_t wq_base, wq_size; int wq_mgr;  // Workqueue-Thread: Stapelbereich zum Freigeben
 } Th;
 static __thread Th *cth;
 static Th *eth[NTH];
@@ -301,7 +302,24 @@ static void gil_unlock(void) { pthread_mutex_lock(&gm); g_serving++; pthread_con
 #define BLOCKING_BEGIN gil_unlock()
 #define BLOCKING_END gil_lock()
 static uint64_t slice_us = 1000000;  // Zeitscheibe 1 s: Wechsel praktisch nur an blockierenden Aufrufen
-static uint64_t thread_entry, tsd_offset, mts_offset;  // von bsdthread_register
+static uint64_t thread_entry, wq_entry, wq_pthsize, tsd_offset, mts_offset;  // von bsdthread_register
+// --- Workqueue (Kernel-Workqueue für libdispatch) ---
+// Der Kern startet Arbeits-Threads in wqthread; hier ein kleiner Pool aus Gast-Threads. Kevents der Workqueue-kqueue liefert ein
+// Host-Thread als "Manager"-Thread-Aufruf (Flags KEVENT|EVENT_MANAGER), immer nur einer gleichzeitig.
+#define WQ_STACK (512 * 1024)
+#define WQF_NEWSPI 0x40000u
+#define WQF_KEVENT 0x80000u
+#define WQF_MANAGER 0x100000u
+#define WQF_TSD 0x200000u
+#define WQF_WORKLOOP 0x400000u
+#define WQF_PRIO_QOS 0x4000u
+#define WQ_MAXLIVE 8
+static int wq_kq = -1, wq_live; static int wq_poller_started, wq_mgr_busy;
+static uint64_t wq_pending[256]; static int wq_npend;   // angeforderte, noch nicht gestartete Arbeits-Threads (Priorität)
+static pthread_mutex_t wq_mx = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t wq_cv = PTHREAD_COND_INITIALIZER;
+static void *thread_main(void *p);
+static void wq_spawn(uint64_t pp, const void *kev, int nkev, int manager);  // manager: 0 Arbeits-Thread, 1 Manager (Kevents), 2 Workloop
+static void wq_start_pending(void);
 
 // Anhalten: Unicorn prüft nach jedem Gast-Speicherzugriff, ob ein Halt angefordert ist, und setzt dann auf den Anfang DIESES Befehls zurück. Ein von
 // außen (Zeitgeber, Signal-Handler) mitten im Block angeforderter Halt führt Ladebefehle wie "ldr x8, [x8]" deshalb zweimal aus (die Basis ist dann schon
@@ -379,6 +397,7 @@ static int deliver_pending(Th *t, uint64_t *pc) {
 	}
 	return 0;
 }
+static void backtrace_guest(uc_engine *u, uint64_t pc);
 static uc_err run_engine(Th *t) {
 	uint64_t pc = t->pc; uc_err e = UC_ERR_OK;
 	for (;;) {
@@ -391,7 +410,7 @@ static uc_err run_engine(Th *t) {
 		if (!sg && e && !t->done) sg = fault_signal(e);
 		if (sg && !t->done) {
 			if (gsa[sg].handler > 1 && gsa[sg].tramp && !(gmask & (1u << (sg - 1)))) { uc_reg_write(t->u, UC_ARM64_REG_PC, &pc); push_signal(t, sg, t->fault_addr); uc_reg_read(t->u, UC_ARM64_REG_PC, &pc); e = UC_ERR_OK; }
-			else if (!e) { fprintf(stderr, "a64run: Ausnahme (Signal %d) bei pc %#llx\n", sg, (unsigned long long)pc); gil_unlock(); return UC_ERR_EXCEPTION; }
+			else if (!e) { fprintf(stderr, "a64run: Ausnahme (Signal %d) bei pc %#llx\n", sg, (unsigned long long)pc); backtrace_guest(t->u, pc); gil_unlock(); return UC_ERR_EXCEPTION; }
 		}
 		gil_unlock();
 		if (e || t->done) return e;
@@ -748,11 +767,77 @@ static void *thread_main(void *p) {
 	pthread_mutex_unlock(&big);
 	for (int q = 0; q < NTH; q++) if (eth[q] == t) eth[q] = 0;
 	uc_close(t->u); cth = 0; gil_unlock();
+	if (t->wq_base) {
+		unmap_range(t->wq_base, t->wq_size);
+		pthread_mutex_lock(&wq_mx); wq_live--; if (t->wq_mgr) { wq_mgr_busy = 0; pthread_cond_broadcast(&wq_cv); } pthread_mutex_unlock(&wq_mx);
+		wq_start_pending();
+	}
 	return 0;
 }
 
+static void wq_spawn(uint64_t pp, const void *kev, int nkev, int manager) {
+	uint64_t total = PAGE + WQ_STACK + (wq_pthsize ? wq_pthsize : 0x2000);
+	uint64_t base = gmap(0, total, 0); if (!base) return;
+	uint64_t self = base + PAGE + WQ_STACK, low = base + PAGE;  // Wache | Stapel | pthread-Struktur (wie im Kern: x2 = unteres Stapelende, x0 = pthread)
+	uint64_t evp = self - 4096;
+	static uint64_t next_tid = 100000, nport = 0x6000;
+	Th *t = calloc(1, sizeof *t); t->pc = wq_entry; t->tid = __atomic_fetch_add(&next_tid, 1, __ATOMIC_SEQ_CST);
+	uint64_t port = __atomic_fetch_add(&nport, 1, __ATOMIC_SEQ_CST);
+	uint64_t flags = WQF_NEWSPI | WQF_TSD;
+	if (manager == 1) flags |= WQF_KEVENT | WQF_MANAGER;
+	else { uint64_t q = (pp >> 8) & 0x7f; int idx = 4; for (int i = 0; i < 7; i++) if (q & (1u << i)) { idx = i + 1; break; } flags |= WQF_PRIO_QOS | idx; if (manager == 2) flags |= WQF_WORKLOOP; }  // Dienstgüte als Bit 8..14 -> Index 1..6
+	pthread_mutex_lock(&big);  // Ereignisse und Startwerte in den Gastspeicher schreiben (ohne Engine: über die Regionen)
+	for (int i = 0; i < nregs; i++) if (evp >= regs[i].g && evp < regs[i].g + regs[i].n) { if (nkev > 0) memcpy(regs[i].h + (evp - regs[i].g), kev, (size_t)nkev * 72); break; }
+	pthread_mutex_unlock(&big);
+	t->sp = (evp - 256) & ~15ULL; t->x[0] = self; t->x[1] = port; t->x[2] = low; t->x[3] = nkev > 0 ? evp : 0; t->x[4] = flags; t->x[5] = nkev > 0 ? (uint64_t)nkev : 0;
+	t->tpidr = self + tsd_offset; t->wq_base = base; t->wq_size = total; t->wq_mgr = manager == 1;
+	pthread_mutex_lock(&big);
+	for (int i = 0; i < nregs; i++) if (self + tsd_offset + mts_offset >= regs[i].g && self + tsd_offset + mts_offset < regs[i].g + regs[i].n) { uint32_t p32 = (uint32_t)port; if (mts_offset) memcpy(regs[i].h + (self + tsd_offset + mts_offset - regs[i].g), &p32, 4); break; }
+	pthread_mutex_unlock(&big);
+	pthread_t pt; pthread_attr_t pa; pthread_attr_init(&pa); pthread_attr_setdetachstate(&pa, PTHREAD_CREATE_DETACHED);
+	pthread_create(&pt, &pa, thread_main, t);
+}
+static void wq_start_pending(void) {
+	for (;;) {
+		pthread_mutex_lock(&wq_mx);
+		if (!wq_npend || wq_live >= WQ_MAXLIVE) { pthread_mutex_unlock(&wq_mx); return; }
+		uint64_t pp = wq_pending[0]; memmove(wq_pending, wq_pending + 1, --wq_npend * sizeof *wq_pending); wq_live++;
+		pthread_mutex_unlock(&wq_mx);
+		wq_spawn(pp, 0, 0, 0);
+	}
+}
+static void *wq_poller(void *arg) {  // wartet auf Ereignisse der Workqueue-kqueue und übergibt sie dem Manager-Thread
+	(void)arg; uint8_t ev[16 * 72];
+	for (;;) {
+		pthread_mutex_lock(&wq_mx); while (wq_mgr_busy) pthread_cond_wait(&wq_cv, &wq_mx); pthread_mutex_unlock(&wq_mx);
+		long n = syscall(374, wq_kq, 0, 0, ev, 16, 0, 0, 0);
+		if (n <= 0) { if (n < 0 && errno != EINTR) usleep(1000); continue; }
+		pthread_mutex_lock(&wq_mx); wq_mgr_busy = 1; wq_live++; pthread_mutex_unlock(&wq_mx);
+		wq_spawn(0, ev, (int)n, 1);
+	}
+	return 0;
+}
+void wq_poller_start(void) { pthread_t pt; pthread_attr_t pa; pthread_attr_init(&pa); pthread_attr_setdetachstate(&pa, PTHREAD_CREATE_DETACHED); pthread_create(&pt, &pa, wq_poller, 0); }
+
 static uint64_t ring[64]; static unsigned ringn; static int use_ring;
 static void on_code(uc_engine *u, uint64_t addr, uint32_t size, void *ud) { (void)u; (void)size; (void)ud; ring[ringn++ & 63] = addr; }
+// Dateiabbilder im Gast (für Absturzberichte: Adresse -> Datei + Versatz)
+#define NIMG 256
+static struct { uint64_t g, n, off; char path[200]; } imgs[NIMG]; static int nimg;
+static void img_note(uint64_t g, uint64_t n, int fd, uint64_t off) {
+	char p[1024]; if (fcntl(fd, F_GETPATH, p) < 0) return;
+	pthread_mutex_lock(&big); if (nimg < NIMG) { imgs[nimg].g = g; imgs[nimg].n = n; imgs[nimg].off = off; snprintf(imgs[nimg].path, sizeof imgs[nimg].path, "%s", p); nimg++; } pthread_mutex_unlock(&big);
+}
+static const char *img_name(uint64_t a, uint64_t *off) {
+	for (int i = nimg - 1; i >= 0; i--) if (a >= imgs[i].g && a < imgs[i].g + imgs[i].n) { *off = a - imgs[i].g + imgs[i].off; return imgs[i].path; }
+	return 0;
+}
+static void backtrace_guest(uc_engine *u, uint64_t pc) {  // pc, lr und die Rahmenkette (x29)
+	uint64_t lr = 0, fp = 0; uc_reg_read(u, UC_ARM64_REG_X30, &lr); uc_reg_read(u, UC_ARM64_REG_X29, &fp);
+	uint64_t fr[24]; int n = 0; fr[n++] = pc; fr[n++] = lr;
+	for (int i = 0; i < 20 && fp; i++) { uint64_t rec[2]; if (uc_mem_read(u, fp, rec, 16)) break; fr[n++] = rec[1]; if (rec[0] <= fp) break; fp = rec[0]; }
+	for (int i = 0; i < n; i++) { uint64_t off = 0; const char *nm = img_name(fr[i], &off); fprintf(stderr, "  #%d %#llx  %s+%#llx\n", i, (unsigned long long)fr[i], nm ? nm : "?", (unsigned long long)off); }
+}
 static void dump_ring(void) {
 	if (!use_ring) return;
 	fprintf(stderr, "  letzte Befehle (alt -> neu):");
@@ -858,6 +943,7 @@ static void do_syscall(uc_engine *u, uint32_t intno, void *ud) {
 			char *b = malloc(a[1]); ssize_t n = pread((int)a[4], b, a[1], (off_t)a[5]);
 			if (n > 0) uc_mem_write(uc, g, b, n);
 			free(b);
+			if (n > 0) img_note(g, a[1], (int)a[4], a[5]);
 		}
 		res = g; goto done;
 	}
@@ -871,7 +957,58 @@ static void do_syscall(uc_engine *u, uint32_t intno, void *ud) {
 		thread_entry = a[0]; uint32_t to = 0, mo = 0;
 		if (a[3] && a[4] >= 28) uc_mem_read(uc, a[3] + 24, &to, 4);
 		if (a[3] && a[4] >= 36) uc_mem_read(uc, a[3] + 32, &mo, 4);
-		tsd_offset = to; mts_offset = mo; res = 0; goto done;
+		tsd_offset = to; mts_offset = mo; wq_entry = a[1]; wq_pthsize = (a[2] + PAGE - 1) & ~(PAGE - 1);
+		res = 0x400000df; goto done;  // Funktionsmaske des Kerns (libpthread verlangt 0x4000001e, libdispatch zusätzlich Kevent- und Workloop-Workqueues 0x40 und 0x80)
+	}
+	if (nr == 367) { res = 0; goto done; }  // __workq_open
+	if (nr == 368) {  // __workq_kernreturn(op, item, affinity, prio): Workqueue-Aufrufe von libpthread/libdispatch
+		switch ((int)a[0]) {
+		case 0x400: case 0x10: case 0x80: case 0x200: case 0x08: res = 0; goto done;  // SETUP_DISPATCH, NEWSPISUPP, Manager-Priorität, SHOULD_NARROW, SETCONC: nur annehmen
+		case 0x20: case 0x30: {  // QUEUE_REQTHREADS / REQTHREADS2: affinity = Anzahl, prio = Priorität
+			uint64_t n = a[2]; if (n > 64) n = 64;
+			pthread_mutex_lock(&wq_mx);
+			for (uint64_t i = 0; i < n && wq_npend < 256; i++) wq_pending[wq_npend++] = a[3];
+			pthread_mutex_unlock(&wq_mx);
+			wq_start_pending(); res = 0; goto done; }
+		case 0x04: case 0x40: case 0x100: {  // THREAD_RETURN / THREAD_KEVENT_RETURN / THREAD_WORKLOOP_RETURN: Rückgabe der Kevents (item, affinity = Anzahl), der Thread endet
+			if ((a[0] == 0x40) && a[1] && (int)a[2] > 0 && wq_kq >= 0) syscall(374, wq_kq, a[1], (int)a[2], 0, 0, 0, 0, 1);
+			if (cth) cth->done = 1; uc_emu_stop(uc); res = 0; goto done; }
+		default: if (trace || warn) fprintf(stderr, "a64run: workq_kernreturn Op %#llx nicht umgesetzt\n", (unsigned long long)a[0]); err = ENOTSUP; res = ENOTSUP; goto done;
+		}
+	}
+	if (nr == 375) {  // kevent_id(id, changelist, nchanges, eventlist, nevents, data_out, data_available, flags): Workloop. EVFILT_WORKLOOP (-17) wird hier gespielt, andere Änderungen gehen an die Workqueue-kqueue
+		int n = (int)a[2]; uint8_t *tmp = calloc(n > 0 ? n : 1, 72); int ntmp = 0;
+		for (int i = 0; i < n; i++) {
+			uint8_t e[72]; uc_mem_read(uc, a[1] + (uint64_t)i * 72, e, 72); int16_t fl; uint32_t ff, qos; memcpy(&fl, e + 8, 2); memcpy(&ff, e + 24, 4); memcpy(&qos, e + 12, 4);
+			if (trace || warn) fprintf(stderr, "a64run: kevent_id id %#llx filter %d fflags %#x qos %#x\n", (unsigned long long)a[0], fl, ff, qos);
+			if (fl == -17) {  // NOTE_WL_THREAD_REQUEST (0x1): der Kern startet einen Thread, der die Workloop-Warteschlange abarbeitet; die übrigen Hinweise (Besitzer, Dienstgüte) bleiben ohne Wirkung
+				if (ff & 0x1) { pthread_mutex_lock(&wq_mx); wq_live++; pthread_mutex_unlock(&wq_mx); wq_spawn((uint64_t)qos, e, 1, 2); }
+			} else memcpy(tmp + (size_t)(ntmp++) * 72, e, 72);
+		}
+		if (ntmp) {
+			pthread_mutex_lock(&wq_mx); if (wq_kq < 0) wq_kq = (int)syscall(362); pthread_mutex_unlock(&wq_mx);
+			if (!wq_poller_started) { wq_poller_started = 1; extern void wq_poller_start(void); wq_poller_start(); }
+			syscall(374, wq_kq, tmp, ntmp, 0, 0, 0, 0, 1);
+		}
+		free(tmp); res = 0; goto done;
+	}
+	if (nr == 362) { res = syscall(362); if (res == -1) { err = errno; res = errno; } goto done; }  // kqueue: Host-kqueue, die Nummer ist auch im Gast gültig
+	if (nr == 363 || nr == 369 || nr == 374) {  // kevent / kevent64 / kevent_qos: Listen liegen im Gastspeicher, der dem Host-Speicher entspricht
+		int64_t kq = (int64_t)a[0]; uint64_t flags = nr == 374 ? a[7] : nr == 369 ? a[6] : 0;
+		if (nr == 374 && ((flags & 0x20) || kq == -1)) {  // Workqueue-kqueue des Prozesses
+			pthread_mutex_lock(&wq_mx); if (wq_kq < 0) wq_kq = (int)syscall(362); kq = wq_kq; pthread_mutex_unlock(&wq_mx);
+			flags &= ~(0x20ULL | 0x200ULL | 0x400ULL);
+			if (!wq_poller_started) { wq_poller_started = 1; extern void wq_poller_start(void); wq_poller_start(); }
+		}
+		int wait = !(flags & 1);  // ohne IMMEDIATE kann der Aufruf blockieren
+		if (nr == 363) wait = a[5] == 0 || ((struct timespec *)a[5])->tv_sec || ((struct timespec *)a[5])->tv_nsec;
+		if (wait) BLOCKING_BEGIN;
+		if (nr == 374) res = syscall(374, (int)kq, a[1], a[2], a[3], a[4], a[5], a[6], flags);
+		else if (nr == 369) res = syscall(369, (int)kq, a[1], a[2], a[3], a[4], flags, a[5]);
+		else res = syscall(363, (int)kq, a[1], a[2], a[3], a[4], a[5]);
+		int se = errno; if (wait) BLOCKING_END; errno = se;
+		if (res == -1) { err = errno; res = errno; }
+		goto done;
 	}
 	if (nr == 360) {  // bsdthread_create(func, arg, stack, pthread, flags): neue Unicorn-Maschine + Host-Thread, Startzustand wie vom Kernel
 		uint64_t port = 0x2000 + nsys;
