@@ -177,7 +177,8 @@ def fonts():
         if any(f.lower().endswith((".ttf", ".otf", ".pcf.gz", ".woff2")) for f in files):
             return
     r = subprocess.run([TUX, "-r", ROOT, "/sbin/apk", "add", "-q", "font-dejavu"], stdout=subprocess.DEVNULL)
-    if r.returncode:
+    # apk meldet auch bei harmlosen Hinweisen (veraltetes busybox im Index) Fehlercode 1: erst die Schriften prüfen
+    if r.returncode and not any(f.lower().endswith(".ttf") for _, _, fs in os.walk(ROOT + "/usr/share/fonts") for f in fs):
         print(f"tux-app: apk add font-dejavu endete mit {r.returncode}", file=sys.stderr)
 
 

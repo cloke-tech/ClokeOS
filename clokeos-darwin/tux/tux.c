@@ -210,6 +210,13 @@ __attribute__((used)) void tux_on_trap(int sig, siginfo_t *si, void *ucv)
 #define IMM_SVC 0x7100
 #define IMM_MRS 0x7200   // + Zielregister: mrs xN, tpidr_el0
 #define IMM_MSR 0x7300   // + Quellregister: msr tpidr_el0, xN
+extern void tux_resume_fork(void *state, void *q) __attribute__((noreturn));
+__asm__(".text\n.globl _tux_resume_fork\n_tux_resume_fork:\n"
+	"	ldp q0, q1, [x1, #0]\n	ldp q2, q3, [x1, #32]\n	ldp q4, q5, [x1, #64]\n	ldp q6, q7, [x1, #96]\n"
+	"	ldp q8, q9, [x1, #128]\n	ldp q10, q11, [x1, #160]\n	ldp q12, q13, [x1, #192]\n	ldp q14, q15, [x1, #224]\n"
+	"	ldp q16, q17, [x1, #256]\n	ldp q18, q19, [x1, #288]\n	ldp q20, q21, [x1, #320]\n	ldp q22, q23, [x1, #352]\n"
+	"	ldp q24, q25, [x1, #384]\n	ldp q26, q27, [x1, #416]\n	ldp q28, q29, [x1, #448]\n	ldp q30, q31, [x1, #480]\n"
+	"	b _tux_resume\n");
 
 void tux_patch_range(void *addr, size_t len)
 {
@@ -261,6 +268,18 @@ __attribute__((used)) void tux_on_trap(int sig, siginfo_t *si, void *ucv)
 		_exit(127);
 	}
 	ss->__pc += 4;
+	if (tux_fork_child) {
+		// Wie auf x86_64: im Kind nach fork() lehnt XNU das sigreturn ab (_sigtramp endet dann mit brk #1, das hier als
+		// "unbekannter Haltepunkt 1" ankäme). Maske, Register und NEON-Zustand selbst laden und ins Programm springen.
+		tux_fork_child = 0;
+		static uint64_t st[33];
+		static uint8_t q[512] __attribute__((aligned(16)));
+		for (int i = 0; i < 29; i++) st[i] = ss->__x[i];
+		st[29] = ss->__fp; st[30] = ss->__lr; st[31] = ss->__sp; st[32] = ss->__pc;
+		memcpy(q, &uc->uc_mcontext->__ns.__v[0], sizeof q);
+		sigprocmask(SIG_SETMASK, &uc->uc_sigmask, NULL);
+		tux_resume_fork(st, q);
+	}
 }
 
 #define ENTER_ASM \
