@@ -61,6 +61,18 @@ b = "\trtw_pci_irq_recognized(rtwdev, rtwpci, irq_status);\n\t{ static unsigned 
 assert a in s; s = s.replace(a, b, 1)
 open(p, 'w').write(s)
 PYEOF
+  # rx/tx-Zustand: welche Frames liefert der Chip, und wie stehen RCR, Kanal, MAC- und BSSID-Register beim Senden?
+  python3 - "$D/PDFBSDrtw88/rtw88/pci.c" "$D/PDFBSDrtw88/rtw88/tx.c" <<'PYEOF'
+import sys
+p = sys.argv[1]; s = open(p).read()
+a = "\t	rtw_rx_query_rx_desc(rtwdev, rx_desc, &pkt_stat, &rx_status);\n"
+b = a + "\t	{ static unsigned rn; u8 *q = rx_desc + pkt_desc_sz + pkt_stat.drv_info_sz + pkt_stat.shift; if (pkt_stat.pkt_len >= 2 && q[0] != 0x80 && ++rn <= 300) rtw_info(rtwdev, \"rx len %u c2h %d crc %d fc %02x%02x\\n\", (unsigned)pkt_stat.pkt_len, (int)pkt_stat.is_c2h, (int)pkt_stat.crc_err, q[0], q[1]); }\n"
+assert a in s; s = s.replace(a, b, 1); open(p, 'w').write(s)
+p = sys.argv[2]; s = open(p).read()
+a = "\trtw_tx_pkt_info_update(rtwdev, &pkt_info, control->sta, skb);\n"
+b = "\tif (skb->len >= 2 && skb->data[0] == 0xb0) rtw_info(rtwdev, \"tx auth: rcr %08x kanal %u mac %08x bssid %08x\\n\", rtw_read32(rtwdev, 0x0608), (unsigned)rtwdev->hal.current_channel, rtw_read32(rtwdev, 0x0610), rtw_read32(rtwdev, 0x0618));\n" + a
+assert a in s; s = s.replace(a, b, 1); open(p, 'w').write(s)
+PYEOF
   # mac80211.c: laufen start/stop, und wird ein Frame verworfen, weil der Treiber nicht läuft?
   python3 - "$D/PDFBSDrtw88/rtw88/mac80211.c" "$D/PDFBSDrtw88/rtw88/pci.c" <<'PYEOF'
 import sys
