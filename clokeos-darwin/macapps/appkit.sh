@@ -319,7 +319,7 @@ for d in nib.subproj NSColorPicker.subproj NSMenu.subproj NSTextView.subproj NSE
 sources AppKit AppKit_sources NSGridView.m NSLayoutGuide.m NSTableCellView.m NSTableRowView.m NSRunningApplication.m > "$obj/ak.list"
 printf '%s\n' "$M/appkit/sysstubs.c" "$M/appkit/nibarchive.m" "$M/appkit/modern.m" "$M/appkit/autolayout.m" "$M/appkit/alsolver.c" \
   "$M/appkit/gridview.m" "$M/appkit/tableviews.m" \
-  "$M/appkit/akcompat.m" "$M/appkit/runningapp.m" "$M/appkit/carreader.c" "$M/appkit/lzfsedec.c" >> "$obj/ak.list"
+  "$M/appkit/akcompat.m" "$M/appkit/runningapp.m" "$M/appkit/customview.m" "$M/appkit/carreader.c" "$M/appkit/lzfsedec.c" >> "$obj/ak.list"
 compile_all "$obj/ak" "$src/AppKit" "$obj/ak.list" "${ak[@]}"
 framework AppKit C 45 1499.11 "$obj/ak" -Wl,-reexport_library,"$fnd" -Wl,-reexport_library,"$(fwlib ApplicationServices)" \
   "$(fwlib Onyx2D)" "$(fwlib CoreGraphics)" "$(fwlib CoreText)" "$(fwlib ImageIO)" "$(fwlib QuartzCore)" \

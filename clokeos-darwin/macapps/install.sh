@@ -58,7 +58,7 @@ if [ -f "$WORK/out/stubgen/imports.json" ]; then
   python3 -I "$M/stubgen/swiftov.py" "$WORK/out/stubgen/imports.json" "${fw%/Library/ClokeOS/MacFrameworks}" "${fw%/Library/ClokeOS/MacFrameworks}" --arch "$CLOKE_ARCH_CC" \
     --build "${fw%/root/Library/ClokeOS/MacFrameworks}/pdlibs" "${fw%/root/Library/ClokeOS/MacFrameworks}/obj/CoreFoundation" \
     --overlay "Foundation=$WORK/swiftsrc/run-$CLOKE_ARCH/fo.dylib" --overlay "Foundation=$WORK/swiftsrc/run-$CLOKE_ARCH/fo2.dylib" \
-    --overlay "libswiftDispatch=$WORK/swiftsrc/run-$CLOKE_ARCH/fo2.dylib" --overlay "libswiftObjectiveC=$WORK/swiftsrc/run-$CLOKE_ARCH/fo2.dylib" \
+    --overlay "libswiftDispatch=$WORK/swiftsrc/run-$CLOKE_ARCH/fo2.dylib" $( [ -f "$WORK/swiftsrc/run-$CLOKE_ARCH/fo3.dylib" ] && echo --overlay "libswiftDispatch=$WORK/swiftsrc/run-$CLOKE_ARCH/fo3.dylib" ) --overlay "libswiftObjectiveC=$WORK/swiftsrc/run-$CLOKE_ARCH/fo2.dylib" \
     --overlay "libswiftDarwin=$WORK/swiftsrc/run-$CLOKE_ARCH/fo2.dylib" --overlay "CoreGraphics=$WORK/swiftsrc/run-$CLOKE_ARCH/fo2.dylib" --overlay "libswiftos=$WORK/swiftsrc/run-$CLOKE_ARCH/fo.dylib" --overlay "Combine=$WORK/swiftsrc/run-$CLOKE_ARCH/combine.dylib" --overlay "Network=$WORK/swiftsrc/run-$CLOKE_ARCH/fo.dylib" --overlay "CoreData=$WORK/swiftsrc/run-$CLOKE_ARCH/fo2.dylib" --overlay "SwiftUI=$WORK/swiftsrc/run-$CLOKE_ARCH/fo2.dylib" \
     --pd-image "$DEBUGFS" "$PD_IMG?offset=$(( $(gpt_part "$PD_IMG" "$GUID_LINUX_FS" | cut -d' ' -f1) * 512 ))" | tail -1 || true
 fi
@@ -95,6 +95,7 @@ if [ -f "$sw/fo.dylib" ]; then
     [ -f "$sw/libswift$l.dylib" ] && cp "$sw/libswift$l.dylib" "$stage/usr/lib/swift/"
   done
   cp "$sw/fo.dylib" "$sw/fo2.dylib" "$sw/combine.dylib" "$stage/usr/lib/sov/"
+  [ -f "$sw/fo3.dylib" ] && cp "$sw/fo3.dylib" "$stage/usr/lib/sov/"
 fi
 # PureDarwin 26.5 (x86_64, swift/pd26-overlay.sh): ohne Logics Importliste (kein swiftov.py) re-exportiert Darlings Foundation das Overlay
 # direkt; die Swift-Laufzeit ist PureDarwins eigene in /usr/lib/swift (gleiche Installnamen). clokeos-macapp erkennt es am Re-Export.

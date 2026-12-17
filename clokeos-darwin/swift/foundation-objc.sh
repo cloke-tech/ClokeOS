@@ -175,4 +175,15 @@ ld -arch $a -dylib -o "$run/fo2.dylib" "$w"/out/fnov.o "$w"/out/ovCoreGraphics.o
   -platform_version macos 11.0 11.0 -install_name /usr/lib/sov/fo2.dylib -rpath /usr/lib/swift -not_for_dyld_shared_cache -undefined dynamic_lookup \
   -L"$sdk/usr/lib" -lobjc 2>&1 | grep -v warning || true
 install_name_tool -change /usr/lib/libSystemX.B.dylib /usr/lib/libSystem.B.dylib "$run/fo2.dylib"
+# Apples Combine-Anbindung von DispatchQueue (SchedulerOptions, SchedulerTimeType, Scheduler-Konformanz): PDs Dispatch-Overlay hat sie nicht (Logic importiert sie).
+# Das ganze Dispatch-Overlay aus dem 5.3-Stand übersetzen, aber nur diese Symbole ausführen: fo3.dylib (macapps/install.sh re-exportiert sie über libswiftDispatch).
+if [ -f "$rt/libswiftDispatch.dylib" ] && [ "$rt" != "$run" ]; then
+  ovc Dispatch "$w"/src/Disp*.swift
+  printf '%s\n' '_$sSo17OS_dispatch_queueC8DispatchE*Scheduler*' '_$sSo17OS_dispatch_queueC8DispatchE3now*' '_$sSo17OS_dispatch_queueC8DispatchE8schedule*' \
+    '_$sSo17OS_dispatch_queueC8DispatchE16minimumTolerance*' '_$sSo17OS_dispatch_queueC7Combine9Scheduler8DispatchM*' > "$w/out/fo3.exports"
+  ld -arch $a -dylib -o "$run/fo3.dylib" "$w/out/ovDispatch.o" "$run/fo.dylib" "$run/combine.dylib" "$rt/libswiftCore.dylib" "$rt/libswiftDispatch.dylib" "$rt/libswiftDarwin.dylib" "$w/out/sys.tbd" \
+    -exported_symbols_list "$w/out/fo3.exports" -platform_version macos 11.0 11.0 -install_name /usr/lib/sov/fo3.dylib -rpath /usr/lib/swift -not_for_dyld_shared_cache -undefined dynamic_lookup \
+    -L"$sdk/usr/lib" -lobjc 2>&1 | grep -v warning || true
+  install_name_tool -change /usr/lib/libSystemX.B.dylib /usr/lib/libSystem.B.dylib "$run/fo3.dylib" 2>/dev/null || true
+fi
 echo "$run/fo2.dylib"
