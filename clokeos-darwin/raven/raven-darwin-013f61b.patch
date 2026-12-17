@@ -198,7 +198,7 @@ index c42ab881..b819df58 100644
  .section .note.GNU-stack,"",@progbits
 +#endif
 diff --git a/native/cpu/native_cpu.cpp b/native/cpu/native_cpu.cpp
-index 2fc3898f..99aece8f 100644
+index 2fc3898f..088e7382 100644
 --- a/native/cpu/native_cpu.cpp
 +++ b/native/cpu/native_cpu.cpp
 @@ -19,12 +19,18 @@
@@ -230,7 +230,7 @@ index 2fc3898f..99aece8f 100644
  #include <linux/audit.h>
  #include <linux/filter.h>
  #include <linux/seccomp.h>
-@@ -44,6 +53,8 @@
+@@ -44,19 +53,29 @@
  #include <sys/ptrace.h>
  #include <sys/syscall.h>
  #include <sys/user.h>
@@ -239,7 +239,15 @@ index 2fc3898f..99aece8f 100644
  #include <sys/uio.h>
  #include <sys/wait.h>
  #include <thread>
-@@ -56,7 +67,12 @@ namespace raven {
+ #include <execinfo.h>
+ #include <unistd.h>
+ 
++// Ob der laufende API-Aufruf in der x86-Spur steht (RAVEN_TRACE_X86_ONLY), damit sein Ergebnis mit ihm erscheint.
++bool raven_trace_x86_current = true;
++
+ namespace raven {
+ 
+ // Parallel guests are served by one host thread per guest thread, each tracing its own task; RAVEN_COROUTINE_HOST=1 keeps the older
  // host, where one thread serves every task and switches between coroutines.
  bool threaded_host()
  {
@@ -252,7 +260,7 @@ index 2fc3898f..99aece8f 100644
  	return threaded;
  }
  
-@@ -142,6 +158,7 @@ static void trace(enum __ptrace_request operation, pid_t child, void *data = nul
+@@ -142,6 +161,7 @@ static void trace(enum __ptrace_request operation, pid_t child, void *data = nul
  	}
  }
  
@@ -260,7 +268,7 @@ index 2fc3898f..99aece8f 100644
  class NativeChild {
  public:
  	NativeChild(std::span<const int> image_fds, const std::string &bootstrap, std::chrono::milliseconds timeout);
-@@ -759,6 +776,11 @@ std::vector<uint64_t> NativeChild::syscalls(std::span<const std::array<uint64_t,
+@@ -759,6 +779,11 @@ std::vector<uint64_t> NativeChild::syscalls(std::span<const std::array<uint64_t,
  	}
  	return results;
  }
@@ -272,7 +280,7 @@ index 2fc3898f..99aece8f 100644
  
  struct NativeProcess::State {
  	std::unique_ptr<NativeChild> child;
-@@ -963,8 +985,13 @@ void NativeProcess::State::require_stopped() const
+@@ -963,8 +988,13 @@ void NativeProcess::State::require_stopped() const
  
  void NativeProcess::State::require_memory() const
  {
@@ -287,7 +295,7 @@ index 2fc3898f..99aece8f 100644
  	if (child->execution_descriptor() < 0)
  		require_stopped();
  }
-@@ -1114,6 +1141,10 @@ bool NativeProcess::agent_holds_tasks()
+@@ -1114,6 +1144,10 @@ bool NativeProcess::agent_holds_tasks()
  // Whether the kernel has what the agent needs: Syscall User Dispatch (Linux 5.11) and pidfd_open (5.3), asked once.
  bool NativeProcess::agent_supported()
  {
@@ -298,7 +306,7 @@ index 2fc3898f..99aece8f 100644
  	static const bool supported = [] {
  		if (prctl(PR_SET_SYSCALL_USER_DISPATCH, PR_SYS_DISPATCH_OFF, 0, 0, 0) != 0)
  			return false;
-@@ -1124,6 +1155,7 @@ bool NativeProcess::agent_supported()
+@@ -1124,6 +1158,7 @@ bool NativeProcess::agent_supported()
  		return true;
  	}();
  	return supported;
@@ -306,7 +314,7 @@ index 2fc3898f..99aece8f 100644
  }
  
  NativeProcess::~NativeProcess()
-@@ -1139,6 +1171,13 @@ NativeProcess::~NativeProcess()
+@@ -1139,6 +1174,13 @@ NativeProcess::~NativeProcess()
  	forget_registers();
  }
  
@@ -320,7 +328,7 @@ index 2fc3898f..99aece8f 100644
  void NativeProcess::install_seccomp()
  {
  	auto &child = *state->child;
-@@ -1183,6 +1222,8 @@ void NativeProcess::install_seccomp()
+@@ -1183,6 +1225,8 @@ void NativeProcess::install_seccomp()
  	state->seccomp = true;
  }
  
@@ -329,7 +337,7 @@ index 2fc3898f..99aece8f 100644
  NativeContext NativeProcess::context() const
  {
  	state->require_stopped();
-@@ -1503,6 +1544,12 @@ uint64_t NativeProcess::memory_syscall(uint64_t number, uint64_t a1, uint64_t a2
+@@ -1503,6 +1547,12 @@ uint64_t NativeProcess::memory_syscall(uint64_t number, uint64_t a1, uint64_t a2
  	return owned_call(0, 0, number, a1, a2, a3, a4, a5, a6);
  }
  
@@ -342,7 +350,7 @@ index 2fc3898f..99aece8f 100644
  void NativeProcess::start_agent()
  {
  	if (state->agent_task)
-@@ -1539,7 +1586,14 @@ void NativeProcess::start_agent()
+@@ -1539,7 +1589,14 @@ void NativeProcess::start_agent()
  	state->agent_service = static_cast<uint64_t *>([&] { std::lock_guard memory(state->memory_lock); return state->shared_views.at(block)->host; }());
  	state->agent_task = pid_t(task);
  }
@@ -357,7 +365,7 @@ index 2fc3898f..99aece8f 100644
  NativeProcess::AgentRoom NativeProcess::agent_room()
  {
  	// Rooms come in slabs, one shared mapping each, and a room whose task has ended serves the next one: a block and a stack mapped
-@@ -1616,7 +1670,14 @@ NativeProcess::AgentRoom NativeProcess::agent_room()
+@@ -1616,7 +1673,14 @@ NativeProcess::AgentRoom NativeProcess::agent_room()
  	block[agent::born_range + 1] = agent::code().size();
  	return room;
  }
@@ -372,7 +380,7 @@ index 2fc3898f..99aece8f 100644
  pid_t NativeProcess::agent_thread(uint64_t stack_top)
  {
  	if (!state->agent_xstate)
-@@ -1656,7 +1717,14 @@ pid_t NativeProcess::agent_thread(uint64_t stack_top)
+@@ -1656,7 +1720,14 @@ pid_t NativeProcess::agent_thread(uint64_t stack_top)
  	forget_registers();
  	return task;
  }
@@ -387,7 +395,7 @@ index 2fc3898f..99aece8f 100644
  void NativeProcess::hand_to_agent()
  {
  	// Tasks a single thread reaps for every host thread report their ends there, which the agent does not watch.
-@@ -1719,6 +1787,7 @@ void NativeProcess::hand_to_agent()
+@@ -1719,6 +1790,7 @@ void NativeProcess::hand_to_agent()
  	}
  	trace(PTRACE_SETREGS, task, &held);
  }
@@ -395,7 +403,7 @@ index 2fc3898f..99aece8f 100644
  
  uint64_t NativeProcess::linux_side() const
  {
-@@ -1774,13 +1843,21 @@ uint64_t NativeProcess::agent_syscall(uint64_t number, uint64_t a1, uint64_t a2,
+@@ -1774,13 +1846,21 @@ uint64_t NativeProcess::agent_syscall(uint64_t number, uint64_t a1, uint64_t a2,
  	const uint64_t arguments[] = {a1, a2, a3, a4, a5, a6};
  	std::memcpy(&service[word::arguments], arguments, sizeof arguments);
  	__atomic_store_n(progress, word::waiting, __ATOMIC_RELEASE);
@@ -417,7 +425,7 @@ index 2fc3898f..99aece8f 100644
  	}
  	const uint64_t result = service[word::result];
  	__atomic_store_n(progress, word::idle, __ATOMIC_RELAXED);
-@@ -1821,6 +1898,10 @@ uint64_t NativeProcess::owned_call(uint64_t entry, uint64_t trap, uint64_t numbe
+@@ -1821,6 +1901,10 @@ uint64_t NativeProcess::owned_call(uint64_t entry, uint64_t trap, uint64_t numbe
  	try {
  		result = child.run_owned(entry, trap, number, a1, a2, a3, a4, a5, a6);
  	} catch (...) {
@@ -428,7 +436,7 @@ index 2fc3898f..99aece8f 100644
  		try {
  			user_regs_struct where{};
  			if (child.pid() != -1)
-@@ -1852,6 +1933,9 @@ static void memory_range(uint64_t address, size_t size, int protection, uint64_t
+@@ -1852,6 +1936,9 @@ static void memory_range(uint64_t address, size_t size, int protection, uint64_t
  
  // MAP_32BIT only reaches the 1 GiB window that also holds the images, so 32-bit allocations take the lowest free 64 KiB aligned gap
  // of the child's own address space and are then mapped there without replacing anything.
@@ -438,7 +446,7 @@ index 2fc3898f..99aece8f 100644
  static uint64_t low_gap(pid_t pid, uint64_t size, uint64_t limit)
  {
  	std::ifstream maps("/proc/" + std::to_string(pid) + "/maps");
-@@ -1871,6 +1955,8 @@ static uint64_t low_gap(pid_t pid, uint64_t size, uint64_t limit)
+@@ -1871,6 +1958,8 @@ static uint64_t low_gap(pid_t pid, uint64_t size, uint64_t limit)
  	return candidate < limit && limit - candidate >= size ? candidate : 0;
  }
  
@@ -447,7 +455,7 @@ index 2fc3898f..99aece8f 100644
  uint64_t NativeProcess::map_memory(size_t size, int protection, uint64_t address)
  {
  	std::lock_guard memory(state->memory_lock);
-@@ -1917,6 +2003,15 @@ uint64_t NativeProcess::map_descriptor(int descriptor, size_t size, uint64_t off
+@@ -1917,6 +2006,15 @@ uint64_t NativeProcess::map_descriptor(int descriptor, size_t size, uint64_t off
  
  uint64_t NativeProcess::receive_descriptor(int descriptor, uint64_t scratch)
  {
@@ -463,7 +471,7 @@ index 2fc3898f..99aece8f 100644
  	// The trusted syscall gate uses the Linux x64 ABI for both PE architectures.
  	iovec vector{reinterpret_cast<void *>(scratch + 80), 1};
  	msghdr message{};
-@@ -2160,8 +2255,13 @@ void NativeProcess::discard_memory(uint64_t address, size_t size)
+@@ -2160,8 +2258,13 @@ void NativeProcess::discard_memory(uint64_t address, size_t size)
  		return;
  	}
  	// MADV_DONTNEED leaves shared pages as they are. The host's view is always writable, as MADV_REMOVE needs, whatever the guest's is.
@@ -477,7 +485,7 @@ index 2fc3898f..99aece8f 100644
  }
  
  void NativeProcess::share_memory(uint64_t address, size_t size)
-@@ -2462,7 +2562,7 @@ void NativeProcess::watch_write(uint64_t address)
+@@ -2462,7 +2565,7 @@ void NativeProcess::watch_write(uint64_t address)
  	state->require_stopped();
  	const pid_t pid = state->child->pid();
  	const auto poke = [&](size_t index, uint64_t value) {
@@ -486,7 +494,7 @@ index 2fc3898f..99aece8f 100644
  		if (agent::request(PTRACE_POKEUSER, pid, reinterpret_cast<void *>(offset), reinterpret_cast<void *>(value)) == -1)
  			throw std::runtime_error("cannot program the debug registers");
  	};
-@@ -2747,6 +2847,13 @@ static std::string waited_wrong(const char *what, pid_t task)
+@@ -2747,6 +2850,13 @@ static std::string waited_wrong(const char *what, pid_t task)
  	return std::string(what) + " " + std::to_string(task) + (agent::held(task) ? " held" : " traced") + ": " + std::strerror(error);
  }
  
@@ -500,7 +508,7 @@ index 2fc3898f..99aece8f 100644
  int NativeProcess::wait_task(pid_t task, std::chrono::steady_clock::time_point deadline, const std::function<bool()> &interrupted,
  	const uint64_t *block)
  {
-@@ -2825,13 +2932,26 @@ int NativeProcess::wait_task(pid_t task, std::chrono::steady_clock::time_point d
+@@ -2825,13 +2935,26 @@ int NativeProcess::wait_task(pid_t task, std::chrono::steady_clock::time_point d
  		}
  	}
  }
@@ -527,7 +535,7 @@ index 2fc3898f..99aece8f 100644
  void NativeProcess::hand_task(pid_t task)
  {
  	// A task in the agent's hands has no tracer to change.
-@@ -2862,7 +2982,13 @@ void NativeProcess::hand_task(pid_t task)
+@@ -2862,7 +2985,13 @@ void NativeProcess::hand_task(pid_t task)
  		throw std::runtime_error("cannot hand a native guest task to its host thread: " + std::string(std::strerror(errno)));
  	forget_registers();
  }
@@ -541,7 +549,7 @@ index 2fc3898f..99aece8f 100644
  void NativeProcess::adopt_task(pid_t task)
  {
  	if (agent::held(task))
-@@ -2890,6 +3016,7 @@ void NativeProcess::adopt_task(pid_t task)
+@@ -2890,6 +3019,7 @@ void NativeProcess::adopt_task(pid_t task)
  	trace(PTRACE_SETREGS, task, &registers);
  	forget_registers();
  }
@@ -549,7 +557,7 @@ index 2fc3898f..99aece8f 100644
  
  static int wait_own_task(pid_t task)
  {
-@@ -3050,10 +3177,16 @@ void NativeProcess::set_task_xstate(pid_t task, std::span<const uint8_t> xstate)
+@@ -3050,10 +3180,16 @@ void NativeProcess::set_task_xstate(pid_t task, std::span<const uint8_t> xstate)
  		throw std::runtime_error("host cannot set native XSTATE");
  }
  
@@ -566,7 +574,7 @@ index 2fc3898f..99aece8f 100644
  
  pid_t NativeProcess::administrative_task() const
  {
-@@ -3313,6 +3446,11 @@ NativeResult NativeProcess::begin_call(uint64_t address, std::span<const uint64_
+@@ -3313,6 +3449,11 @@ NativeResult NativeProcess::begin_call(uint64_t address, std::span<const uint64_
  		throw std::runtime_error("native call exceeds initial argument limit");
  	if (!state->covers(address, 1, PROT_EXEC))
  		throw std::runtime_error("native entry is outside executable image memory");
@@ -578,7 +586,7 @@ index 2fc3898f..99aece8f 100644
  	state->child->set_timeout(timeout);
  	if (state->mode == NativeMode::x86)
  		return begin_x86_call(address, arguments, stack_ceiling, timeout);
-@@ -3779,7 +3917,7 @@ NativeResult NativeProcess::resume_task(std::chrono::milliseconds timeout)
+@@ -3779,7 +3920,7 @@ NativeResult NativeProcess::resume_task(std::chrono::milliseconds timeout)
  	state->side().debug_print_fault=signal==SIGSEGV && info.si_code==SI_KERNEL && registers.rax==1;
  	if (signal == SIGTRAP && info.si_code == TRAP_HWBKPT) {
  		// Reading the stop reason is enough; DR6 must be cleared or the next trap reports a stale cause.
@@ -587,6 +595,15 @@ index 2fc3898f..99aece8f 100644
  	}
  	const bool breakpoint = signal == SIGTRAP && (info.si_code == TRAP_BRKPT || info.si_code == SI_KERNEL);
  	if (breakpoint && registers.rip == (x86 ? state->return_gate : child.gate) + 1) {
+@@ -4300,7 +4441,7 @@ void NativeProcess::return_api(uint64_t value)
+ 	user_regs_struct registers{};
+ 	trace(PTRACE_GETREGS, state->child->pid(), &registers);
+ 	if (state->mode == NativeMode::x86) {
+-		if (std::getenv("RAVEN_TRACE_X86"))
++		if (std::getenv("RAVEN_TRACE_X86") && raven_trace_x86_current)
+ 			std::fprintf(stderr, "  -> %llx\n", static_cast<unsigned long long>(value & 0xffffffffULL));
+ 		const auto stack = read_memory(registers.rsp, 4);
+ 		registers.rip = 0;
 diff --git a/native/desktop/canvas.h b/native/desktop/canvas.h
 index 0d9b3991..9609d022 100644
 --- a/native/desktop/canvas.h
@@ -943,10 +960,50 @@ index 4b4aca27..63b9cb81 100644
  	if (!bitmap) return 0;
  	try {
 diff --git a/native/desktop/system.cpp b/native/desktop/system.cpp
-index 4b7c789e..3c50b5db 100644
+index 4b7c789e..5535b056 100644
 --- a/native/desktop/system.cpp
 +++ b/native/desktop/system.cpp
-@@ -374,19 +374,17 @@ bool NativeWindows::system_dispatch(std::string_view name)
+@@ -224,7 +224,7 @@ void NativeWindows::post_due_timers()
+ {
+ 	const auto now = std::chrono::steady_clock::now();
+ 	for (auto &timer : timers) {
+-		if (timer.due > now)
++		if (timer.due > now || timer.held)
+ 			continue;
+ 		const uint32_t kind = timer.system ? 0x118 : 0x113;
+ 		const bool pending = std::any_of(messages.begin(), messages.end(), [&](const Message &message) {
+@@ -236,6 +236,30 @@ void NativeWindows::post_due_timers()
+ 	}
+ }
+ 
++// Wie Windows und Wine zählt ein Timer sein Intervall neu, wenn das Programm sein WM_TIMER aus der Schlange nimmt. Danach feuert er
++// erst wieder, wenn sein Thread die Schlange einmal leer vorgefunden hat. Auf schneller Hardware leert sich die Schlange zwischen zwei
++// Ticks ohnehin, das Programm merkt davon nichts. Unter Emulation aber braucht eine Runde der Schleife länger als ein kurzes Intervall,
++// und eine Schleife, die bis zur leeren Schlange abarbeitet und erst dann ihre eigentliche Arbeit tut, käme nie dazu (Steams
++// Bootstrapper mit zwei Timern von 20 und 30 ms unter TCG blieb so bei "waiting for download to finish").
++void NativeWindows::restart_timer(const Message &message)
++{
++	if (message.message != 0x113 && message.message != 0x118)
++		return;
++	for (auto &timer : timers)
++		if (timer.window == message.window && timer.id == message.wparam && (timer.system ? 0x118u : 0x113u) == message.message) {
++			timer.due = std::chrono::steady_clock::now() + std::chrono::milliseconds(timer.interval);
++			timer.held = true;
++		}
++}
++
++// Der Thread fand seine Schlange leer: seine Timer dürfen wieder feuern.
++void NativeWindows::release_timers(uint32_t thread)
++{
++	for (auto &timer : timers)
++		if (timer.held && (timer.window ? owner(timer.window) : timer.thread) == thread)
++			timer.held = false;
++}
++
+ bool NativeWindows::system_dispatch(std::string_view name)
+ {
+ 	const bool ansi = name == "wsprintfA" || name == "wnsprintfA" || name == "wvsprintfA" || name == "wvnsprintfA";
+@@ -374,19 +398,17 @@ bool NativeWindows::system_dispatch(std::string_view name)
  			if (args[0] && !std::as_const(objects).window(args[0]))
  				throw uint32_t(1400);
  			uint64_t id = args[1];
@@ -1291,7 +1348,7 @@ index a5b8621a..d5faaede 100644
  	result.translucent=[this](uint64_t handle,bool alpha) {
  		if (alpha) state->translucent.insert(handle);
 diff --git a/native/desktop/windows.cpp b/native/desktop/windows.cpp
-index a9cbee82..df31d4fb 100644
+index a9cbee82..f963f34f 100644
 --- a/native/desktop/windows.cpp
 +++ b/native/desktop/windows.cpp
 @@ -91,9 +91,62 @@ void NativeWindows::set_call(std::function<NativeResult(uint64_t,std::span<const
@@ -1370,7 +1427,33 @@ index a9cbee82..df31d4fb 100644
  	// Without a display the frame has nowhere to go and is dropped; the window lives on as on a screen that is switched off.
  	if (!presentation.present) return;
  	// A window without area shows nothing, as on Windows. Office sizes the shadows of its dialogs and menus only through
-@@ -2489,7 +2548,7 @@ uint64_t NativeWindows::default_message(std::span<const uint64_t> args)
+@@ -1900,7 +1959,7 @@ uint64_t NativeWindows::retrieve(std::span<const uint64_t> args,bool blocking,
+ 			if ((flags & 1U) && ((value.message>=0x200 && value.message<=0x20e) || (value.message>=0x2a0 && value.message<=0x2a3)))
+ 				mouse_keys(vk_state,value.wparam);
+ 			if (flags & 1U) retrieved[me]={value.time,value.x,value.y};
+-			if (flags & 1U) { if (found!=messages.end()) messages.erase(found); else quits.erase(me); }
++			if (flags & 1U) { if (found!=messages.end()) { restart_timer(*found); messages.erase(found); } else quits.erase(me); }
+ 			if (value.message!=0x12) {
+ 				// Keyboard and mouse hooks may swallow the message; the get-message hook only observes it.
+ 				if (has_hook(2) && (value.message>=0x100 && value.message<=0x105) && (flags & 1U) &&
+@@ -1940,6 +1999,7 @@ uint64_t NativeWindows::retrieve(std::span<const uint64_t> args,bool blocking,
+ 			queue_status(me,seen,true);
+ 			return 1;
+ 		}
++		release_timers(me);
+ 		if (!blocking) { queue_status(me,seen,true); mark_quiet(me); return 0; }
+ 		if (std::chrono::steady_clock::now()>=deadline) throw NativeResult{NativeStop::timeout,0,0,0};
+ 		// RAVEN_DUMP_WINDOWS lists the windows once, after nine seconds or after as many seconds as its value names.
+@@ -2042,7 +2102,7 @@ std::optional<uint64_t> NativeWindows::peek_shared(std::span<const uint64_t> arg
+ 	if (value.message==0x0f) paint_cursor=value.window;
+ 	else if (flags & 1U) {
+ 		retrieved[me]={value.time,value.x,value.y};
+-		if (found!=messages.end()) messages.erase(found);
++		if (found!=messages.end()) { restart_timer(*found); messages.erase(found); }
+ 		else quits.erase(me);
+ 	}
+ 	status_bits(me,seen,true);
+@@ -2489,7 +2549,7 @@ uint64_t NativeWindows::default_message(std::span<const uint64_t> args)
  		// The extended form (NCCALCSIZE_PARAMS) starts with the proposed window rectangle, which becomes the client rectangle.
  		auto rect=process.read_memory(args[3],16);
  		// The client area is the window rectangle minus what AdjustWindowRectEx adds for this style.
@@ -1380,7 +1463,7 @@ index a9cbee82..df31d4fb 100644
  		for (size_t index=0;index<4;++index)
  			put(rect,index*4,uint32_t(int32_t(read(rect,index*4,4))-edges[index]),4);
 diff --git a/native/desktop/windows.h b/native/desktop/windows.h
-index 63a81fb3..710643eb 100644
+index 63a81fb3..4b166e11 100644
 --- a/native/desktop/windows.h
 +++ b/native/desktop/windows.h
 @@ -503,6 +503,7 @@ private:
@@ -1402,6 +1485,20 @@ index 63a81fb3..710643eb 100644
  	std::map<uint64_t, std::string> themes;
  	std::set<uint64_t> dark_themes;
  	std::map<uint64_t, uint64_t> window_themes;
+@@ -699,10 +704,12 @@ private:
+ 	uint64_t current_cursor=desktop_stock_cursor;
+ 	// Mouse capture and timers belong to the initial guest thread's input state.
+ 	uint64_t capture=0;
+-	struct Timer { uint64_t window,id,procedure; uint32_t interval; std::chrono::steady_clock::time_point due; bool system=false; uint32_t thread=0; };
++	struct Timer { uint64_t window,id,procedure; uint32_t interval; std::chrono::steady_clock::time_point due; bool system=false; uint32_t thread=0; bool held=false; };
+ 	std::vector<Timer> timers;
+ 	uint64_t next_timer_id=0x1000;
+ 	void post_due_timers();
++	void restart_timer(const Message &message);
++	void release_timers(uint32_t thread);
+ 	// The previous client size, when the caller has already stored a provisional one, decides whether WM_SIZE is due.
+ 	// Children keep their place in the client area: when its origin moves they move with it. origin is where they were laid out against,
+ 	// the client origin before the call unless the caller already moved the window.
 diff --git a/native/desktop/xcb.cpp b/native/desktop/xcb.cpp
 index c21a80e4..762214e0 100644
 --- a/native/desktop/xcb.cpp
@@ -3735,10 +3832,19 @@ index 387ae4a1..b9efd093 100644
  				identity = name;
  				file = component;
 diff --git a/native/nt/x86_process.cpp b/native/nt/x86_process.cpp
-index eb206b64..f8efa31a 100644
+index eb206b64..148b69bb 100644
 --- a/native/nt/x86_process.cpp
 +++ b/native/nt/x86_process.cpp
-@@ -794,6 +794,8 @@ NativeResult run_native_process_x86(ModuleSet &modules, PEModule &entry,
+@@ -52,6 +52,8 @@
+ #include <iostream>
+ #include <stdexcept>
+ 
++extern bool raven_trace_x86_current;
++
+ namespace raven {
+ 
+ namespace {
+@@ -794,6 +796,8 @@ NativeResult run_native_process_x86(ModuleSet &modules, PEModule &entry,
  		images.push_back(&module->loaded);
  	const auto deadline = std::chrono::steady_clock::now() + timeout;
  	NativeProcess process(images, bootstrap, timeout, NativeMode::x86, entry.image.stack_reserve);
@@ -3747,6 +3853,29 @@ index eb206b64..f8efa31a 100644
  	for (const auto &[address, api] : traps)
  		process.add_api_trap(address, api.second);
  	// Stubs of exports forwarded to a component keep their breakpoint; trapping them lets callers that read the export table directly
+@@ -1170,7 +1174,21 @@ NativeResult run_native_process_x86(ModuleSet &modules, PEModule &entry,
+ 				return result;
+ 			}
+ 			const auto api = found->second.first;
+-			if (getenv("RAVEN_TRACE_X86")) {
++			// RAVEN_TRACE_X86_ONLY: nur Aufrufe, deren Name eines der durch Kommas getrennten Wortstücke enthält (eine volle Spur ist
++			// unter Emulation zu langsam, um ein Programm bis zur fraglichen Stelle kommen zu lassen).
++			raven_trace_x86_current = true;
++			if (const char *only = getenv("RAVEN_TRACE_X86_ONLY")) {
++				raven_trace_x86_current = false;
++				const std::string_view list(only), name(api);
++				for (size_t start = 0; start <= list.size();) {
++					const size_t end = std::min(list.find(',', start), list.size());
++					const auto part = list.substr(start, end - start);
++					if (!part.empty() && name.find(part) != std::string_view::npos)
++						raven_trace_x86_current = true;
++					start = end + 1;
++				}
++			}
++			if (getenv("RAVEN_TRACE_X86") && raven_trace_x86_current) {
+ 				std::ostringstream line;
+ 				if (getenv("RAVEN_TRACE_X86_THREADS"))
+ 					line << '[' << environment.thread_id() << "] ";
 diff --git a/native/pe/loaded_image.cpp b/native/pe/loaded_image.cpp
 index ca1dc762..dc9dd36e 100644
 --- a/native/pe/loaded_image.cpp

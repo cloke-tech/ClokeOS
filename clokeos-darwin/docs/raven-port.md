@@ -68,7 +68,7 @@ there, x86_64, checked in the QEMU VM (TCG) with the image `pd26/build.sh` makes
 | `cloke doctor` | `windows` = yes (probe `raven --selftest` runs Raven's `hostname.exe`), plus the upstream line |
 | `cloke install 7zip --from winget -y` | winget-pkgs manifest -> `7z2606-x64.exe` (SHA-256 checked) -> `/S` through Raven, 21 s; `7z.exe a` writes an archive, `7zFM.exe` shows its window, menu and toolbar (`screenshots/raven-pd26-7zip-winget.png`) |
 | `cloke install ripgrep --from winget -y` | zip with a portable `rg.exe` installs into `C:\Program Files\BurntSushi.ripgrep.MSVC`; `rg.exe` exits 2 without output (see open points) |
-| `cloke install steam --from winget -y` | installs; the bootstrapper stops at downloading the client manifest (see Steam below) |
+| `cloke install steam --from winget -y` | installs; since 2026-12-17 the bootstrapper downloads its client packages, slowly under TCG (see Steam below) |
 
 First start of a new prefix takes about 2 minutes under TCG (Raven registers its components with `regsvr32` child processes); later starts
 of a console program take about 2 s.
@@ -105,12 +105,37 @@ of a console program take about 2 s.
     Windows (and Wine) accept it and answer 1. Fixed in the patch; since then every start reaches `send request`.
   * A host-side trace of the socket layer (temporary prints at host `socket`, both connect paths and completion-port post/take)
     shows Steam's three early sockets from `WSAStartup` time and nothing after the proxy lookup. No connect, no send, and no
-    packet is posted to or taken from any completion port. Raven loses nothing on the network: Steam never issues the
-    request. The worker thread waits with 250 ms timeouts on an auto-reset event it already consumed. Guest threads are only
+    packet is posted to or taken from any completion port. (Corrected on 2026-12-17: Steam's main thread never got to issue the
+    request because its message loop never emptied, see below.) The worker thread waits with 250 ms timeouts on an auto-reset event it already consumed. Guest threads are only
     1, 2 and 6 (ids 3–5 are not guest threads).
   * Tried and dropped: `WinHttpGetProxyForUrl` failing with 12180 (as on Windows without WPAD) changes nothing.
   * Next: find what Steam's worker expects after the proxy answer, for example by disassembling `steam.exe+d26f0` onwards,
     or by comparing with a Wine run of the same bootstrapper.
+* **2026-12-17: the download runs.** Three Raven bugs were in the way, all fixed in the patch:
+  * **Main thread starved by its own timers.** Steam's main thread loops `GetMessage`/`DispatchMessage`/`PeekMessage(PM_NOREMOVE)`
+    until the queue is empty and only then does its real work (the socket, the TLS handshake, the HTTP request). Under TCG one turn
+    of that loop takes about 60 ms, longer than its two window timers (20 and about 30 ms), so a `WM_TIMER` was always waiting
+    (`RAVEN_TRACE_MSG`: thousands of `113` retrievals, nothing else). Raven now restarts a timer's interval when the program takes its
+    `WM_TIMER` (as Windows and Wine do), and lets the timer fire again only after its thread has once found its queue empty. On fast
+    hardware the queue empties between ticks anyway; `tm32.exe` (50 ms window timer with a `GetMessage` loop and with a
+    peek-until-empty loop, 100 ms thread timer) gets 36, 35 and 10 ticks in 2, 2 and 1 s.
+  * **sockaddr family on Darwin.** A BSD `sockaddr` starts with a length byte and a family byte, Linux and Windows have a 16-bit
+    family. Raven copied the host bytes, so programs saw `sin_family` 528 (`10 02`) from `getaddrinfo`, `getsockname`,
+    `getpeername`, `recvfrom` and `accept`; Steam threw such an address away and failed with `http error 0` without a socket.
+    `cx32.exe` worked only because it hands the bytes back to `connect` unread. Guest addresses to the host also get `sa_len` now.
+  * **`select` on Darwin.** Steam puts its socket into the read, write and except sets. Raven polled one `pollfd` per set entry;
+    Darwin's `poll` (kqueue) reports only one entry per descriptor, so the socket was never readable and Steam waited until the
+    server closed. Now one `pollfd` per socket with all asked events.
+  * After the fixes the manifest loads (`Downloaded new manifest ... version 1769731672`) and the packages come in over one
+    keep-alive connection: 89 of 241,937 KB after 15 minutes (about 70 KB/s under TCG, with the host busy with three other VMs).
+  * **Open:** Steam does its TLS on the main thread, one step per turn of the loop. Under TCG that loop runs about twice a second,
+    so a handshake needs more than 14 s between the server's `HelloRetryRequest` and its certificate flight, and the first
+    connection of a start is often closed by the server before Steam answers. Some starts retry and go on, others end with
+    `Steam needs to be online to update`. This is speed (API calls trapped to the runtime under TCG), not a wrong API answer;
+    native x86 hardware or the HVF arm64 build should not hit it. Not checked yet whether the client starts once all packages are there.
+  * New trace aid: `RAVEN_TRACE_X86_ONLY=sock,recv,Cert,...` limits `RAVEN_TRACE_X86` to calls whose name contains one of the parts;
+    the full trace was too slow for Steam to reach its download.
+  * Seen once, not reproduced: the runtime aborted with `condition_variable timed_wait failed: Invalid argument` (rc 134).
 * Ruled out on 013f61b with 32-bit test programs (`cx32.exe`, `px32.exe`, `gp32.exe`): `WSASocketW` overlapped + completion port +
   `SetFileCompletionNotificationModes` + `ConnectEx` + `GetQueuedCompletionStatusEx` + `SO_UPDATE_CONNECT_CONTEXT` + `WSASend`/
   `WSARecv` fetch the manifest (HTTP 200, 8504 bytes); `WinHttpGetIEProxyConfigForCurrentUser` (no proxy),
