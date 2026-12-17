@@ -198,7 +198,7 @@ index c42ab881..b819df58 100644
  .section .note.GNU-stack,"",@progbits
 +#endif
 diff --git a/native/cpu/native_cpu.cpp b/native/cpu/native_cpu.cpp
-index 2fc3898f..4d8a75d9 100644
+index 2fc3898f..2caf8c39 100644
 --- a/native/cpu/native_cpu.cpp
 +++ b/native/cpu/native_cpu.cpp
 @@ -19,12 +19,18 @@
@@ -230,7 +230,7 @@ index 2fc3898f..4d8a75d9 100644
  #include <linux/audit.h>
  #include <linux/filter.h>
  #include <linux/seccomp.h>
-@@ -44,19 +53,77 @@
+@@ -44,19 +53,104 @@
  #include <sys/ptrace.h>
  #include <sys/syscall.h>
  #include <sys/user.h>
@@ -251,21 +251,33 @@ index 2fc3898f..4d8a75d9 100644
 +	double total = 0, guest = 0;
 +	uint64_t stops = 0;
 +	std::map<std::string, uint64_t> apis;
++	// Zeit in der Laufzeit je API: vom Halt bis zum nächsten Weiterlaufen des Gastes.
++	std::map<std::string, double> api_time;
 +};
++std::string cpu_last_api;
++std::chrono::steady_clock::time_point cpu_last_stop;
 +std::map<uint32_t, CpuTally> cpu_tallies;
 +uint32_t cpu_current = 1;
 +std::chrono::steady_clock::time_point cpu_since = std::chrono::steady_clock::now(), cpu_printed = cpu_since;
 +}
++static void cpu_print(std::chrono::steady_clock::time_point now);
 +bool raven_trace_cpu = std::getenv("RAVEN_TRACE_CPU") != nullptr;
 +void raven_cpu_guest(std::chrono::steady_clock::duration ran)
 +{
 +	auto &tally = cpu_tallies[cpu_current];
++	const auto now = std::chrono::steady_clock::now();
++	if (!cpu_last_api.empty() && cpu_last_stop.time_since_epoch().count())
++		tally.api_time[cpu_last_api] += std::chrono::duration<double, std::milli>(now - ran - cpu_last_stop).count();
++	cpu_last_api.clear();
++	cpu_last_stop = now;
 +	tally.guest += std::chrono::duration<double, std::milli>(ran).count();
 +	++tally.stops;
++	cpu_print(now);
 +}
 +void raven_cpu_api(std::string_view name)
 +{
 +	++cpu_tallies[cpu_current].apis[std::string(name)];
++	cpu_last_api = std::string(name);
 +}
 +void raven_cpu_switch(uint32_t next)
 +{
@@ -273,8 +285,20 @@ index 2fc3898f..4d8a75d9 100644
 +	cpu_tallies[cpu_current].total += std::chrono::duration<double, std::milli>(now - cpu_since).count();
 +	cpu_since = now;
 +	cpu_current = next;
++	cpu_print(now);
++}
++static void cpu_print(std::chrono::steady_clock::time_point now)
++{
++	static const bool told = [] {
++		// Für dtrace-Stapel: wo raven_cpu_api geladen ist, ergibt den Versatz gegen nm.
++		std::fprintf(stderr, "raven: cpu raven_cpu_api at %p\n", reinterpret_cast<void *>(&raven_cpu_api));
++		return true;
++	}();
++	(void)told;
 +	if (now - cpu_printed < std::chrono::seconds(1))
 +		return;
++	cpu_tallies[cpu_current].total += std::chrono::duration<double, std::milli>(now - cpu_since).count();
++	cpu_since = now;
 +	cpu_printed = now;
 +	std::string line = "raven: cpu at " + std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(
 +		std::chrono::system_clock::now().time_since_epoch()).count()) + " ms:";
@@ -282,12 +306,15 @@ index 2fc3898f..4d8a75d9 100644
 +		char part[96];
 +		std::snprintf(part, sizeof part, " t%u %.0f/%.0f/%llu", id, tally.total, tally.guest, (unsigned long long)tally.stops);
 +		line += part;
-+		std::vector<std::pair<uint64_t, std::string>> top;
++		std::vector<std::pair<double, std::string>> top;
 +		for (const auto &[name, count] : tally.apis)
-+			top.emplace_back(count, name);
++			top.emplace_back(tally.api_time.count(name) ? tally.api_time.at(name) : 0.0, name);
 +		std::sort(top.rbegin(), top.rend());
-+		for (size_t index = 0; index < top.size() && index < 6; ++index)
-+			line += (index ? "," : " (") + top[index].second + "=" + std::to_string(top[index].first) + (index + 1 == std::min<size_t>(top.size(), 6) ? ")" : "");
++		for (size_t index = 0; index < top.size() && index < 6; ++index) {
++			char item[128];
++			std::snprintf(item, sizeof item, "%s=%llu/%.0fms", top[index].second.c_str(), (unsigned long long)tally.apis[top[index].second], top[index].first);
++			line += (index ? "," : " (") + std::string(item) + (index + 1 == std::min<size_t>(top.size(), 6) ? ")" : "");
++		}
 +		tally = {};
 +	}
 +	std::fprintf(stderr, "%s\n", line.c_str());
@@ -308,7 +335,7 @@ index 2fc3898f..4d8a75d9 100644
  	return threaded;
  }
  
-@@ -142,6 +209,7 @@ static void trace(enum __ptrace_request operation, pid_t child, void *data = nul
+@@ -142,6 +236,7 @@ static void trace(enum __ptrace_request operation, pid_t child, void *data = nul
  	}
  }
  
@@ -316,7 +343,7 @@ index 2fc3898f..4d8a75d9 100644
  class NativeChild {
  public:
  	NativeChild(std::span<const int> image_fds, const std::string &bootstrap, std::chrono::milliseconds timeout);
-@@ -759,6 +827,11 @@ std::vector<uint64_t> NativeChild::syscalls(std::span<const std::array<uint64_t,
+@@ -759,6 +854,11 @@ std::vector<uint64_t> NativeChild::syscalls(std::span<const std::array<uint64_t,
  	}
  	return results;
  }
@@ -328,7 +355,7 @@ index 2fc3898f..4d8a75d9 100644
  
  struct NativeProcess::State {
  	std::unique_ptr<NativeChild> child;
-@@ -963,8 +1036,13 @@ void NativeProcess::State::require_stopped() const
+@@ -963,8 +1063,13 @@ void NativeProcess::State::require_stopped() const
  
  void NativeProcess::State::require_memory() const
  {
@@ -343,7 +370,7 @@ index 2fc3898f..4d8a75d9 100644
  	if (child->execution_descriptor() < 0)
  		require_stopped();
  }
-@@ -1114,6 +1192,10 @@ bool NativeProcess::agent_holds_tasks()
+@@ -1114,6 +1219,10 @@ bool NativeProcess::agent_holds_tasks()
  // Whether the kernel has what the agent needs: Syscall User Dispatch (Linux 5.11) and pidfd_open (5.3), asked once.
  bool NativeProcess::agent_supported()
  {
@@ -354,7 +381,7 @@ index 2fc3898f..4d8a75d9 100644
  	static const bool supported = [] {
  		if (prctl(PR_SET_SYSCALL_USER_DISPATCH, PR_SYS_DISPATCH_OFF, 0, 0, 0) != 0)
  			return false;
-@@ -1124,6 +1206,7 @@ bool NativeProcess::agent_supported()
+@@ -1124,6 +1233,7 @@ bool NativeProcess::agent_supported()
  		return true;
  	}();
  	return supported;
@@ -362,7 +389,7 @@ index 2fc3898f..4d8a75d9 100644
  }
  
  NativeProcess::~NativeProcess()
-@@ -1139,6 +1222,13 @@ NativeProcess::~NativeProcess()
+@@ -1139,6 +1249,13 @@ NativeProcess::~NativeProcess()
  	forget_registers();
  }
  
@@ -376,7 +403,7 @@ index 2fc3898f..4d8a75d9 100644
  void NativeProcess::install_seccomp()
  {
  	auto &child = *state->child;
-@@ -1183,6 +1273,8 @@ void NativeProcess::install_seccomp()
+@@ -1183,6 +1300,8 @@ void NativeProcess::install_seccomp()
  	state->seccomp = true;
  }
  
@@ -385,7 +412,7 @@ index 2fc3898f..4d8a75d9 100644
  NativeContext NativeProcess::context() const
  {
  	state->require_stopped();
-@@ -1503,6 +1595,12 @@ uint64_t NativeProcess::memory_syscall(uint64_t number, uint64_t a1, uint64_t a2
+@@ -1503,6 +1622,12 @@ uint64_t NativeProcess::memory_syscall(uint64_t number, uint64_t a1, uint64_t a2
  	return owned_call(0, 0, number, a1, a2, a3, a4, a5, a6);
  }
  
@@ -398,7 +425,7 @@ index 2fc3898f..4d8a75d9 100644
  void NativeProcess::start_agent()
  {
  	if (state->agent_task)
-@@ -1539,7 +1637,14 @@ void NativeProcess::start_agent()
+@@ -1539,7 +1664,14 @@ void NativeProcess::start_agent()
  	state->agent_service = static_cast<uint64_t *>([&] { std::lock_guard memory(state->memory_lock); return state->shared_views.at(block)->host; }());
  	state->agent_task = pid_t(task);
  }
@@ -413,7 +440,7 @@ index 2fc3898f..4d8a75d9 100644
  NativeProcess::AgentRoom NativeProcess::agent_room()
  {
  	// Rooms come in slabs, one shared mapping each, and a room whose task has ended serves the next one: a block and a stack mapped
-@@ -1616,7 +1721,14 @@ NativeProcess::AgentRoom NativeProcess::agent_room()
+@@ -1616,7 +1748,14 @@ NativeProcess::AgentRoom NativeProcess::agent_room()
  	block[agent::born_range + 1] = agent::code().size();
  	return room;
  }
@@ -428,7 +455,7 @@ index 2fc3898f..4d8a75d9 100644
  pid_t NativeProcess::agent_thread(uint64_t stack_top)
  {
  	if (!state->agent_xstate)
-@@ -1656,7 +1768,14 @@ pid_t NativeProcess::agent_thread(uint64_t stack_top)
+@@ -1656,7 +1795,14 @@ pid_t NativeProcess::agent_thread(uint64_t stack_top)
  	forget_registers();
  	return task;
  }
@@ -443,7 +470,7 @@ index 2fc3898f..4d8a75d9 100644
  void NativeProcess::hand_to_agent()
  {
  	// Tasks a single thread reaps for every host thread report their ends there, which the agent does not watch.
-@@ -1719,6 +1838,7 @@ void NativeProcess::hand_to_agent()
+@@ -1719,6 +1865,7 @@ void NativeProcess::hand_to_agent()
  	}
  	trace(PTRACE_SETREGS, task, &held);
  }
@@ -451,7 +478,7 @@ index 2fc3898f..4d8a75d9 100644
  
  uint64_t NativeProcess::linux_side() const
  {
-@@ -1774,13 +1894,21 @@ uint64_t NativeProcess::agent_syscall(uint64_t number, uint64_t a1, uint64_t a2,
+@@ -1774,13 +1921,21 @@ uint64_t NativeProcess::agent_syscall(uint64_t number, uint64_t a1, uint64_t a2,
  	const uint64_t arguments[] = {a1, a2, a3, a4, a5, a6};
  	std::memcpy(&service[word::arguments], arguments, sizeof arguments);
  	__atomic_store_n(progress, word::waiting, __ATOMIC_RELEASE);
@@ -473,7 +500,7 @@ index 2fc3898f..4d8a75d9 100644
  	}
  	const uint64_t result = service[word::result];
  	__atomic_store_n(progress, word::idle, __ATOMIC_RELAXED);
-@@ -1821,6 +1949,10 @@ uint64_t NativeProcess::owned_call(uint64_t entry, uint64_t trap, uint64_t numbe
+@@ -1821,6 +1976,10 @@ uint64_t NativeProcess::owned_call(uint64_t entry, uint64_t trap, uint64_t numbe
  	try {
  		result = child.run_owned(entry, trap, number, a1, a2, a3, a4, a5, a6);
  	} catch (...) {
@@ -484,7 +511,7 @@ index 2fc3898f..4d8a75d9 100644
  		try {
  			user_regs_struct where{};
  			if (child.pid() != -1)
-@@ -1852,6 +1984,9 @@ static void memory_range(uint64_t address, size_t size, int protection, uint64_t
+@@ -1852,6 +2011,9 @@ static void memory_range(uint64_t address, size_t size, int protection, uint64_t
  
  // MAP_32BIT only reaches the 1 GiB window that also holds the images, so 32-bit allocations take the lowest free 64 KiB aligned gap
  // of the child's own address space and are then mapped there without replacing anything.
@@ -494,7 +521,7 @@ index 2fc3898f..4d8a75d9 100644
  static uint64_t low_gap(pid_t pid, uint64_t size, uint64_t limit)
  {
  	std::ifstream maps("/proc/" + std::to_string(pid) + "/maps");
-@@ -1871,6 +2006,8 @@ static uint64_t low_gap(pid_t pid, uint64_t size, uint64_t limit)
+@@ -1871,6 +2033,8 @@ static uint64_t low_gap(pid_t pid, uint64_t size, uint64_t limit)
  	return candidate < limit && limit - candidate >= size ? candidate : 0;
  }
  
@@ -503,7 +530,7 @@ index 2fc3898f..4d8a75d9 100644
  uint64_t NativeProcess::map_memory(size_t size, int protection, uint64_t address)
  {
  	std::lock_guard memory(state->memory_lock);
-@@ -1917,6 +2054,15 @@ uint64_t NativeProcess::map_descriptor(int descriptor, size_t size, uint64_t off
+@@ -1917,6 +2081,15 @@ uint64_t NativeProcess::map_descriptor(int descriptor, size_t size, uint64_t off
  
  uint64_t NativeProcess::receive_descriptor(int descriptor, uint64_t scratch)
  {
@@ -519,7 +546,7 @@ index 2fc3898f..4d8a75d9 100644
  	// The trusted syscall gate uses the Linux x64 ABI for both PE architectures.
  	iovec vector{reinterpret_cast<void *>(scratch + 80), 1};
  	msghdr message{};
-@@ -2160,8 +2306,13 @@ void NativeProcess::discard_memory(uint64_t address, size_t size)
+@@ -2160,8 +2333,13 @@ void NativeProcess::discard_memory(uint64_t address, size_t size)
  		return;
  	}
  	// MADV_DONTNEED leaves shared pages as they are. The host's view is always writable, as MADV_REMOVE needs, whatever the guest's is.
@@ -533,7 +560,7 @@ index 2fc3898f..4d8a75d9 100644
  }
  
  void NativeProcess::share_memory(uint64_t address, size_t size)
-@@ -2462,7 +2613,7 @@ void NativeProcess::watch_write(uint64_t address)
+@@ -2462,7 +2640,7 @@ void NativeProcess::watch_write(uint64_t address)
  	state->require_stopped();
  	const pid_t pid = state->child->pid();
  	const auto poke = [&](size_t index, uint64_t value) {
@@ -542,7 +569,7 @@ index 2fc3898f..4d8a75d9 100644
  		if (agent::request(PTRACE_POKEUSER, pid, reinterpret_cast<void *>(offset), reinterpret_cast<void *>(value)) == -1)
  			throw std::runtime_error("cannot program the debug registers");
  	};
-@@ -2747,6 +2898,13 @@ static std::string waited_wrong(const char *what, pid_t task)
+@@ -2747,6 +2925,13 @@ static std::string waited_wrong(const char *what, pid_t task)
  	return std::string(what) + " " + std::to_string(task) + (agent::held(task) ? " held" : " traced") + ": " + std::strerror(error);
  }
  
@@ -556,7 +583,7 @@ index 2fc3898f..4d8a75d9 100644
  int NativeProcess::wait_task(pid_t task, std::chrono::steady_clock::time_point deadline, const std::function<bool()> &interrupted,
  	const uint64_t *block)
  {
-@@ -2825,13 +2983,26 @@ int NativeProcess::wait_task(pid_t task, std::chrono::steady_clock::time_point d
+@@ -2825,13 +3010,26 @@ int NativeProcess::wait_task(pid_t task, std::chrono::steady_clock::time_point d
  		}
  	}
  }
@@ -583,7 +610,7 @@ index 2fc3898f..4d8a75d9 100644
  void NativeProcess::hand_task(pid_t task)
  {
  	// A task in the agent's hands has no tracer to change.
-@@ -2862,7 +3033,13 @@ void NativeProcess::hand_task(pid_t task)
+@@ -2862,7 +3060,13 @@ void NativeProcess::hand_task(pid_t task)
  		throw std::runtime_error("cannot hand a native guest task to its host thread: " + std::string(std::strerror(errno)));
  	forget_registers();
  }
@@ -597,7 +624,7 @@ index 2fc3898f..4d8a75d9 100644
  void NativeProcess::adopt_task(pid_t task)
  {
  	if (agent::held(task))
-@@ -2890,6 +3067,7 @@ void NativeProcess::adopt_task(pid_t task)
+@@ -2890,6 +3094,7 @@ void NativeProcess::adopt_task(pid_t task)
  	trace(PTRACE_SETREGS, task, &registers);
  	forget_registers();
  }
@@ -605,7 +632,7 @@ index 2fc3898f..4d8a75d9 100644
  
  static int wait_own_task(pid_t task)
  {
-@@ -3050,10 +3228,16 @@ void NativeProcess::set_task_xstate(pid_t task, std::span<const uint8_t> xstate)
+@@ -3050,10 +3255,16 @@ void NativeProcess::set_task_xstate(pid_t task, std::span<const uint8_t> xstate)
  		throw std::runtime_error("host cannot set native XSTATE");
  }
  
@@ -622,7 +649,7 @@ index 2fc3898f..4d8a75d9 100644
  
  pid_t NativeProcess::administrative_task() const
  {
-@@ -3313,6 +3497,11 @@ NativeResult NativeProcess::begin_call(uint64_t address, std::span<const uint64_
+@@ -3313,6 +3524,11 @@ NativeResult NativeProcess::begin_call(uint64_t address, std::span<const uint64_
  		throw std::runtime_error("native call exceeds initial argument limit");
  	if (!state->covers(address, 1, PROT_EXEC))
  		throw std::runtime_error("native entry is outside executable image memory");
@@ -634,7 +661,7 @@ index 2fc3898f..4d8a75d9 100644
  	state->child->set_timeout(timeout);
  	if (state->mode == NativeMode::x86)
  		return begin_x86_call(address, arguments, stack_ceiling, timeout);
-@@ -3606,7 +3795,10 @@ NativeResult NativeProcess::resume_task(std::chrono::milliseconds timeout)
+@@ -3606,7 +3822,10 @@ NativeResult NativeProcess::resume_task(std::chrono::milliseconds timeout)
  			}
  			forget_registers();
  		} else {
@@ -645,7 +672,7 @@ index 2fc3898f..4d8a75d9 100644
  		}
  		// The slice belongs to this resume only; a later wait for a memory operation of the runtime must not see it expire.
  		child.clear_slice();
-@@ -3779,7 +3971,7 @@ NativeResult NativeProcess::resume_task(std::chrono::milliseconds timeout)
+@@ -3779,7 +3998,7 @@ NativeResult NativeProcess::resume_task(std::chrono::milliseconds timeout)
  	state->side().debug_print_fault=signal==SIGSEGV && info.si_code==SI_KERNEL && registers.rax==1;
  	if (signal == SIGTRAP && info.si_code == TRAP_HWBKPT) {
  		// Reading the stop reason is enough; DR6 must be cleared or the next trap reports a stale cause.
@@ -654,7 +681,7 @@ index 2fc3898f..4d8a75d9 100644
  	}
  	const bool breakpoint = signal == SIGTRAP && (info.si_code == TRAP_BRKPT || info.si_code == SI_KERNEL);
  	if (breakpoint && registers.rip == (x86 ? state->return_gate : child.gate) + 1) {
-@@ -4300,7 +4492,7 @@ void NativeProcess::return_api(uint64_t value)
+@@ -4300,7 +4519,7 @@ void NativeProcess::return_api(uint64_t value)
  	user_regs_struct registers{};
  	trace(PTRACE_GETREGS, state->child->pid(), &registers);
  	if (state->mode == NativeMode::x86) {
@@ -3215,22 +3242,132 @@ index 4a46152e..fa277866 100644
  		void *mapped = ::mmap(nullptr, sizeof(MutexState), PROT_READ | PROT_WRITE, MAP_SHARED, descriptor, 0);
  		if (mapped == MAP_FAILED)
 diff --git a/native/nt/paths.cpp b/native/nt/paths.cpp
-index c6ecc601..2446d7e0 100644
+index c6ecc601..df997a9a 100644
 --- a/native/nt/paths.cpp
 +++ b/native/nt/paths.cpp
-@@ -153,6 +153,11 @@ std::optional<std::string> case_match(const std::filesystem::path &directory, co
+@@ -16,6 +16,10 @@
+ #include <mutex>
+ #include <pthread.h>
+ #include <sys/inotify.h>
++#ifdef __APPLE__
++#include <sys/event.h>
++#include <sys/resource.h>
++#endif
+ #include <sys/stat.h>
+ #include <time.h>
+ #include <fcntl.h>
+@@ -79,14 +83,62 @@ std::optional<std::string> case_match(const std::filesystem::path &directory, co
+ 		std::unordered_map<std::string, Listing> folders;
+ 		// The folders each watch stands for: the kernel gives a folder one watch however it is spelled, so two spellings of it share one.
+ 		std::unordered_map<int, std::vector<std::string>> watched;
++#ifdef __APPLE__
++		// Darwin hat kein inotify: eine kqueue mit EVFILT_VNODE auf einem O_EVTONLY-Deskriptor je Ordner meldet dasselbe (ein Eintrag kam,
++		// ging oder wurde umbenannt). Jeder beobachtete Ordner hält einen Deskriptor offen, darum nur bis zu einem Viertel des Limits.
++		int notify = ::kqueue();
++		size_t watch_limit = [] {
++			rlimit limit{};
++			if (::getrlimit(RLIMIT_NOFILE, &limit) != 0)
++				return size_t(64);
++			return size_t(std::min<rlim_t>(limit.rlim_cur / 4, 1024));
++		}();
++#else
+ 		int notify = ::inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
++#endif
++		int add_watch(const char *folder)
++		{
++#ifdef __APPLE__
++			if (notify < 0 || watched.size() >= watch_limit)
++				return -1;
++			const int descriptor = ::open(folder, O_EVTONLY | O_CLOEXEC);
++			if (descriptor < 0)
++				return -1;
++			struct kevent change;
++			EV_SET(&change, descriptor, EVFILT_VNODE, EV_ADD | EV_CLEAR, NOTE_WRITE | NOTE_DELETE | NOTE_RENAME | NOTE_REVOKE, 0, nullptr);
++			if (::kevent(notify, &change, 1, nullptr, 0, nullptr) != 0) {
++				::close(descriptor);
++				return -1;
++			}
++			return descriptor;
++#else
++			return notify < 0 ? -1 : ::inotify_add_watch(notify, folder,
++				IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO | IN_DELETE_SELF | IN_MOVE_SELF | IN_ONLYDIR);
++#endif
++		}
++		void remove_watch(int watch)
++		{
++#ifdef __APPLE__
++			// Mit dem Deskriptor geht auch sein Ereignisfilter.
++			::close(watch);
++#else
++			::inotify_rm_watch(notify, watch);
++#endif
++		}
+ 		// A child the runtime forks without a new program, as a warm host forks each start, would read the parent's queue of events:
+ 		// what one of them read the other would never see, and a listing the other kept would stay as it was. The child starts over.
+ 		void start_over()
+ 		{
+ 			if (notify >= 0)
+ 				::close(notify);
++#ifdef __APPLE__
++			// Die kqueue erbt ein Kind nicht, die Deskriptoren der Ordner schon.
++			for (const auto &[watch, spellings] : watched)
++				::close(watch);
++			notify = ::kqueue();
++#else
+ 			notify = ::inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
++#endif
+ 			folders.clear();
+ 			watched.clear();
+ 		}
+@@ -102,13 +154,25 @@ std::optional<std::string> case_match(const std::filesystem::path &directory, co
+ 			auto &spellings = watched[watch];
+ 			std::erase(spellings, folder);
+ 			if (spellings.empty()) {
+-				::inotify_rm_watch(notify, watch);
++				remove_watch(watch);
+ 				watched.erase(watch);
+ 			}
+ 		}
+ 		// Drops the listings of the folders that changed since the last lookup.
+ 		void drain()
+ 		{
++#ifdef __APPLE__
++			struct kevent changes[64];
++			const timespec none{};
++			for (int count; notify >= 0 && (count = ::kevent(notify, nullptr, 0, changes, 64, &none)) > 0;)
++				for (int index = 0; index < count; ++index)
++					if (const auto found = watched.find(int(changes[index].ident)); found != watched.end()) {
++						const auto spellings = found->second;
++						for (const auto &folder : spellings)
++							forget(folder);
++					}
++			return;
++#endif
+ 			alignas(inotify_event) char events[4096];
+ 			for (ssize_t length; notify >= 0 && (length = ::read(notify, events, sizeof events)) > 0;)
+ 				for (ssize_t at = 0; at < length;) {
+@@ -153,13 +217,16 @@ std::optional<std::string> case_match(const std::filesystem::path &directory, co
  					listings->forget(listings->folders.begin()->first);
  			// Watched before it is read: a change made while it is read drops the listing at the next lookup.
  			Listing listing{status.st_mtim, -1, {}, {}};
+-			if (listings->notify >= 0)
+-				listing.watch = ::inotify_add_watch(listings->notify, directory.c_str(),
+-					IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO | IN_DELETE_SELF | IN_MOVE_SELF | IN_ONLYDIR);
 +			// Without change notifications (inotify fails on Darwin) only the folder's time tells a listing is stale, and file systems with
 +			// whole-second times keep it through a change made in the same second: a listing read while the folder still changes is never
 +			// taken as current, the next lookup reads the folder again.
 +			if (!settled)
 +				listing.changed = {};
- 			if (listings->notify >= 0)
- 				listing.watch = ::inotify_add_watch(listings->notify, directory.c_str(),
- 					IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO | IN_DELETE_SELF | IN_MOVE_SELF | IN_ONLYDIR);
-@@ -302,7 +307,7 @@ std::optional<std::filesystem::path> NativePaths::drive_root(char16_t letter) co
++			listing.watch = listings->add_watch(directory.c_str());
+ 			DIR *handle = ::opendir(directory.c_str());
+ 			if (!handle) {
+ 				if (listing.watch >= 0 && !listings->watched.contains(listing.watch))
+-					::inotify_rm_watch(listings->notify, listing.watch);
++					listings->remove_watch(listing.watch);
+ 				// A folder the sandbox lets the host pass through but not list: the name is looked at itself.
+ 				std::error_code ignored;
+ 				return std::filesystem::exists(directory / name, ignored) ? std::optional<std::string>(name) : std::nullopt;
+@@ -302,7 +369,7 @@ std::optional<std::filesystem::path> NativePaths::drive_root(char16_t letter) co
  			return std::nullopt;
  		return std::filesystem::path("/");
  	}
@@ -3239,7 +3376,7 @@ index c6ecc601..2446d7e0 100644
  	std::error_code ignored;
  	if (letter != u'c' && !std::filesystem::is_directory(root, ignored))
  		return std::nullopt;
-@@ -857,9 +862,23 @@ std::u16string NativePaths::user_name() const
+@@ -857,9 +924,23 @@ std::u16string NativePaths::user_name() const
  std::u16string NativePaths::user_profile() const
  {
  	const auto profile = u"C:\\Users\\" + user_name();

@@ -176,6 +176,19 @@ of a console program take about 2 s.
     falls back to `ReplaceFileW`/`MoveFileExW` per file. That runs at about one file a second (~9300 files): each file operation
     costs 10-20 ms in the runtime even for `GetFullPathNameW`, against 1-3 ms for a plain call (host load ~10 at the time). Worth
     profiling next (path lookup in large directories?). Use `--timeout-ms=none`: a 50 min limit cut the first install short.
+  * Profiled with `dtrace` in the VM (`profile-997` and `syscall:::entry` with `ustack()`; `RAVEN_TRACE_CPU` prints where
+    `raven_cpu_api` is loaded, so `atos -l` on the host resolves the frames). Two findings:
+    * Without inotify a folder listing changed in the last 2 s was read again at every lookup, which is every lookup in a folder
+      being installed into. `paths.cpp` now watches listed folders with kqueue (`EVFILT_VNODE` on an `O_EVTONLY` descriptor, at most
+      a quarter of `RLIMIT_NOFILE`, 1024 at most). `fo32.exe` (file API timings) checked folders 12 times; `cs32.exe` (create, rename,
+      delete, then look up in other case) sees every change at once.
+    * The rest of a file call is `realpath` (`getattrlist`) in `NativePaths::through_links` and `stat` in `AppLayer::deleted`/`owns`
+      and `NativePrefix::c_drive`, several per call, each slow under TCG. Not changed yet.
+  * **The install finished** (16:35 VM time, ~70 min of `ReplaceFileW`, before the kqueue change was deployed): "Update complete,
+    launching Steam...", "Verification complete". The 64-bit Steam client starts and shows its own window ("Steam Service Error:
+    the Steam Service requires some maintenance", the login splash behind it). `steamwebhelper.exe` (CEF, x64) is started and
+    restarted in a loop ("Restart webhelper process"), and its GPU process fails to start ("GpuProcessHost: The GPU process failed
+    to start!"). That is the next frontier: Chromium under Raven x64 on Darwin.
 * Ruled out on 013f61b with 32-bit test programs (`cx32.exe`, `px32.exe`, `gp32.exe`): `WSASocketW` overlapped + completion port +
   `SetFileCompletionNotificationModes` + `ConnectEx` + `GetQueuedCompletionStatusEx` + `SO_UPDATE_CONNECT_CONTEXT` + `WSASend`/
   `WSARecv` fetch the manifest (HTTP 200, 8504 bytes); `WinHttpGetIEProxyConfigForCurrentUser` (no proxy),
