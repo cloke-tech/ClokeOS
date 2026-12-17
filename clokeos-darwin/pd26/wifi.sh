@@ -13,6 +13,17 @@ git -C "$pd" archive "$wref" src/Kernel/fbsdkpi $d/PDFBSDrtw88 $d/IONetworkingFa
 W="$w/pd/src/Kernel/fbsdkpi"; D="$w/pd/$d"
 for h in "$D"/IONetworkingFamily/IO*.h; do ln -s "$h" "$w/shim/IOKit/network/"; done
 
+# Echte Korrektur: Der RTL8821CE teilt sich die Antenne mit Bluetooth. Ohne Bluetooth-Treiber (PD hat keinen für die Koexistenz)
+# bleibt der Chip im Koexistenz-Modus und bekommt die Antenne nur in kurzen Fenstern: Beacons kommen stoßweise, Antworten auf
+# die Auth-Nachricht (unicast) gar nicht. Deshalb den Chip als reine WLAN-Platine behandeln (die Antenne gehört dem WLAN).
+python3 - "$D/PDFBSDrtw88/rtw88/main.c" <<'PYEOF'
+import sys
+p = sys.argv[1]; s = open(p).read()
+a = "\twifi_only = !rtwdev->efuse.btcoex;\n"
+b = "\twifi_only = true;\t/* ClokeOS: Antenne dem WLAN, kein Bluetooth-Koexistenz-Treiber */\n"
+assert a in s; open(p, 'w').write(s.replace(a, b, 1))
+PYEOF
+
 # Fehlersuche am HP (CLOKEOS_WIFI_DEBUG=0 schaltet aus): net80211-/LinuxKPI- und rtw88-Meldungen von Anfang an, weil PD keine
 # sysctl-Schalter der Treiber zeigt. LinuxKPI: TRACE, TRACEOK, SCAN, TRACE_STA, TRACE_MO, TRACE_TX(+DUMP), TRACE_RX(+DUMP) ohne Beacons; rtw88: PCI, FW, PS, HW_SCAN, STATE, UNEXP
 dbg=()
