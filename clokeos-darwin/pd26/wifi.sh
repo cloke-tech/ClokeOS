@@ -27,13 +27,13 @@ if [ "${CLOKEOS_WIFI_DEBUG:-1}" = 1 ]; then
 import sys
 p = sys.argv[1]; s = open(p).read()
 a = "\t\treturn -ENOSPC;\n\n\tpkt_desc = skb_push"
-b = "\t\t{ printf(\"rtw88: tx ring %d voll wp %u rp %u len %u\\n\", (int)queue, ring->r.wp, ring->r.rp, ring->r.len); return -ENOSPC; }\n\n\tpkt_desc = skb_push"
+b = "\t\t{ rtw_info(rtwdev, \"tx ring %d voll wp %u rp %u len %u\\n\", (int)queue, ring->r.wp, ring->r.rp, ring->r.len); return -ENOSPC; }\n\n\tpkt_desc = skb_push"
 assert a in s; s = s.replace(a, b, 1)
 a = "\tif (dma_mapping_error(&rtwpci->pdev->dev, dma))\n\t\treturn -EBUSY;\n\n\t/* after this we got dma mapped"
-b = "\tif (dma_mapping_error(&rtwpci->pdev->dev, dma)) {\n\t\tprintf(\"rtw88: tx dma_map fehlgeschlagen dma %llx len %u\\n\", (unsigned long long)dma, (unsigned)skb->len);\n\t\treturn -EBUSY;\n\t}\n\n\t/* after this we got dma mapped"
+b = "\tif (dma_mapping_error(&rtwpci->pdev->dev, dma)) {\n\t\trtw_info(rtwdev, \"tx dma_map fehlgeschlagen dma %llx len %u\\n\", (unsigned long long)dma, (unsigned)skb->len);\n\t\treturn -EBUSY;\n\t}\n\n\t/* after this we got dma mapped"
 assert a in s; s = s.replace(a, b, 1)
 a = "\trtw_pci_irq_recognized(rtwdev, rtwpci, irq_status);\n\n\tif (irq_status[0] & IMR_MGNTDOK)"
-b = "\trtw_pci_irq_recognized(rtwdev, rtwpci, irq_status);\n\t{ static unsigned n; if (++n <= 60 || n % 100 == 0) printf(\"rtw88: irq #%u st %08x %08x %08x %08x\\n\", n, irq_status[0], irq_status[1], irq_status[2], irq_status[3]); }\n\n\tif (irq_status[0] & IMR_MGNTDOK)"
+b = "\trtw_pci_irq_recognized(rtwdev, rtwpci, irq_status);\n\t{ static unsigned n; if (++n <= 60 || n % 100 == 0) rtw_info(rtwdev, \"irq #%u st %08x %08x %08x %08x\\n\", n, irq_status[0], irq_status[1], irq_status[2], irq_status[3]); }\n\n\tif (irq_status[0] & IMR_MGNTDOK)"
 assert a in s; s = s.replace(a, b, 1)
 open(p, 'w').write(s)
 PYEOF
@@ -42,18 +42,18 @@ PYEOF
 import sys
 p = sys.argv[1]; s = open(p).read()
 a = "\tif (!test_bit(RTW_FLAG_RUNNING, rtwdev->flags)) {\n\t\tieee80211_free_txskb(hw, skb);"
-b = "\tif (!test_bit(RTW_FLAG_RUNNING, rtwdev->flags)) {\n\t\tprintf(\"rtw88: tx verworfen, Treiber laeuft nicht\\n\");\n\t\tieee80211_free_txskb(hw, skb);"
+b = "\tif (!test_bit(RTW_FLAG_RUNNING, rtwdev->flags)) {\n\t\trtw_info(rtwdev, \"tx verworfen, Treiber laeuft nicht\\n\");\n\t\tieee80211_free_txskb(hw, skb);"
 assert a in s; s = s.replace(a, b, 1)
 a = "\tmutex_lock(&rtwdev->mutex);\n\trtw_core_stop(rtwdev);"
-b = "\tprintf(\"rtw88: ops_stop\\n\");\n\tmutex_lock(&rtwdev->mutex);\n\trtw_core_stop(rtwdev);"
+b = "\trtw_info(rtwdev, \"ops_stop\\n\");\n\tmutex_lock(&rtwdev->mutex);\n\trtw_core_stop(rtwdev);"
 assert a in s; s = s.replace(a, b, 1)
 a = "\tmutex_lock(&rtwdev->mutex);\n\tret = rtw_core_start(rtwdev);\n\tmutex_unlock(&rtwdev->mutex);"
-b = a + "\n\tprintf(\"rtw88: ops_start ret %d\\n\", ret);"
+b = a + "\n\trtw_info(rtwdev, \"ops_start ret %d\\n\", ret);"
 assert a in s; s = s.replace(a, b, 1)
 open(p, 'w').write(s)
 p = sys.argv[2]; s = open(p).read()
 a = "static irqreturn_t rtw_pci_interrupt_handler(int irq, void *dev)\n{"
-b = a + "\n\t{ static unsigned h; if (++h <= 20) printf(\"rtw88: irq-handler #%u\\n\", h); }"
+b = a + "\n\t{ static unsigned h; if (++h <= 20) { struct rtw_dev *d_ = dev; rtw_info(d_, \"irq-handler #%u\\n\", h); } }"
 assert a in s; s = s.replace(a, b, 1)
 open(p, 'w').write(s)
 PYEOF
