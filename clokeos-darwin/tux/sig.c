@@ -97,8 +97,16 @@ static void guest_handler(void *p)
 	else ((void (*)(int))c->h)(c->ls);
 }
 
+#ifdef TUX_ARM64
+extern uint64_t tux_x18_stub(uint64_t target, uint64_t v);
+#endif
 __attribute__((used)) void tux_tramp(int dsig, siginfo_t *si, void *uc)
 {
+#ifdef TUX_ARM64
+	// Auch bei asynchronen Signalen setzt Darwins sigreturn x18 auf 0 zurück; Linux-Code (musl dlsym) hält Werte darin.
+	// Darum den unterbrochenen Code über den x18-Sprungpunkt fortsetzen (tux_x18_stub, tux.c).
+	uint64_t keep18 = uc ? ((ucontext_t *)uc)->uc_mcontext->__ss.__x[18] : 0;
+#endif
 	int ls = tux_sig_d2l(dsig);
 	struct gact g = acts[ls];
 	// Linux-siginfo: signo, errno, code, dann je nach Art pid/uid oder Fehleradresse
@@ -147,6 +155,12 @@ __attribute__((used)) void tux_tramp(int dsig, siginfo_t *si, void *uc)
 		struct gcall c = {g.handler, g.flags & L_SA_SIGINFO, ls, &lsi, luc};
 		tux_gs_guest_call(guest_handler, &c);   // mit der GS-Basis des Gastes (gs.c)
 	}
+#ifdef TUX_ARM64
+	if (keep18 && uc) {
+		_STRUCT_ARM_THREAD_STATE64 *ss = &((ucontext_t *)uc)->uc_mcontext->__ss;
+		if (ss->__x[18] == keep18) ss->__pc = tux_x18_stub(ss->__pc, keep18);   // x18 ist im Kontext erhalten, geht aber beim Rücksprung verloren
+	}
+#endif
 }
 
 __attribute__((used)) void tux_crash(int sig, siginfo_t *si, void *uc)
@@ -173,6 +187,22 @@ __attribute__((used)) void tux_crash(int sig, siginfo_t *si, void *uc)
 				fprintf(stderr, "tux:   %s %llx liegt %s%llx-%llx prot=%d max=%d%s\n", k == 2 ? "sp" : k ? "lr" : "pc", probe[k], a <= probe[k] ? "in " : "vor ",
 				    (unsigned long long)a, (unsigned long long)(a + sz), info.protection, info.max_protection, info.shared ? " shared" : "");
 		}
+#ifdef TUX_ARM64
+		{   // Rücksprungadressen entlang der Rahmenzeiger des Programms
+			uint64_t *fp = (uint64_t *)u->uc_mcontext->__ss.__fp;
+			fprintf(stderr, "tux:   x30 in %s\n", ({ uint64_t o; const char *g = tux_map_find(u->uc_mcontext->__ss.__lr, &o); g ? g : "?"; }));
+			for (int k = 0; k < 8 && fp && !((uintptr_t)fp & 7) && (uintptr_t)fp > 0x100000000UL; k++) {
+				uint64_t o = 0, ret = fp[1];
+				const char *g = tux_map_find(ret, &o);
+				fprintf(stderr, "tux:   Rahmen %d: %llx in %s +%llx\n", k, (unsigned long long)ret, g ? g : "?", (unsigned long long)o);
+				fp = (uint64_t *)fp[0];
+			}
+		}
+#endif
+#ifdef TUX_ARM64
+		for (int r = 0; r < 29; r += 1)
+			if (r < 3 || r == 7 || r == 14 || r == 18) fprintf(stderr, "tux:   x%d=%llx\n", r, u->uc_mcontext->__ss.__x[r]);
+#endif
 #ifdef TUX_ARM64
 		if (pc && !(pc & 3)) fprintf(stderr, "tux:   Befehl bei pc: %08x\n", *(uint32_t *)pc);
 #endif

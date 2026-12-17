@@ -236,7 +236,7 @@ void tux_patch_range(void *addr, size_t len)
 // Darwins sigreturn setzt x18 (reserviert) auf 0 zurück; Linux-Code (musl dlsym, clang) hält aber Werte darin.
 // Ein Sprungpunkt pro Thread setzt x18 per Direktwerten und springt mit einem direkten b zurück: so bleibt jedes
 // andere Register unberührt (ein Sprung über Register würde x16/x17 des Programms zerstören). Liefert die neue pc.
-static uint64_t tux_x18_stub(uint64_t target, uint64_t v)
+uint64_t tux_x18_stub(uint64_t target, uint64_t v)
 {
 	static __thread uint32_t *stub;
 	const int64_t reach = 100 << 20;
