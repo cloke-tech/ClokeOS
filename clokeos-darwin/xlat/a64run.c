@@ -333,6 +333,24 @@ struct WqIdle { uint64_t base, size, port; }; static struct WqIdle wq_idle[64]; 
 static int wq_kq = -1, wq_live; static int wq_poller_started, wq_mgr_busy;
 static uint64_t wq_pending[256]; static int wq_npend;   // angeforderte, noch nicht gestartete Arbeits-Threads (Priorität)
 static pthread_mutex_t wq_mx = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t wq_cv = PTHREAD_COND_INITIALIZER;
+// NOTE_WL_SYNC_WAIT / SYNC_WAKE (dispatch_sync auf Workloops): der Wartende parkt, solange *addr & mask == value gilt, bis ein Wecker mit derselben Kennung kommt
+static struct { uint64_t id; int used, sig; } swait[64];
+static int sync_wait_ev(uint64_t id, const uint32_t *addr, uint32_t mask, uint32_t val) {
+	pthread_mutex_lock(&wq_mx);
+	if ((*(volatile const uint32_t *)addr & mask) != val) { pthread_mutex_unlock(&wq_mx); return ESTALE; }
+	int k = -1; for (int i = 0; i < 64; i++) if (!swait[i].used) { k = i; break; }
+	if (k < 0) { pthread_mutex_unlock(&wq_mx); return EAGAIN; }
+	swait[k].used = 1; swait[k].sig = 0; swait[k].id = id;
+	while (!swait[k].sig) pthread_cond_wait(&wq_cv, &wq_mx);
+	swait[k].used = 0; pthread_mutex_unlock(&wq_mx);
+	return 0;
+}
+static int sync_wake_ev(uint64_t id) {
+	int found = 0; pthread_mutex_lock(&wq_mx);
+	for (int i = 0; i < 64; i++) if (swait[i].used && !swait[i].sig && swait[i].id == id) { swait[i].sig = 1; found = 1; break; }
+	if (found) pthread_cond_broadcast(&wq_cv);
+	pthread_mutex_unlock(&wq_mx); return found ? 0 : ENOENT;
+}
 static void *thread_main(void *p);
 static void wq_spawn(uint64_t pp, const void *kev, int nkev, int manager);  // manager: 0 Arbeits-Thread, 1 Manager (Kevents), 2 Workloop
 static void wq_start_pending(void);
@@ -340,7 +358,9 @@ static void wq_start_pending(void);
 // Anhalten: Unicorn prüft nach jedem Gast-Speicherzugriff, ob ein Halt angefordert ist, und setzt dann auf den Anfang DIESES Befehls zurück. Ein von
 // außen (Zeitgeber, Signal-Handler) mitten im Block angeforderter Halt führt Ladebefehle wie "ldr x8, [x8]" deshalb zweimal aus (die Basis ist dann schon
 // überschrieben). Darum fordert nur ein Block-Hook den Halt an: er läuft vor dem ersten Befehl des Blocks, dort ist der Zustand genau.
-static volatile uint64_t heart_nr; static void *heart(void *p) { (void)p; uint64_t last = 0; for (;;) { sleep(15); fprintf(stderr, "a64run: Herzschlag: %lu Systemaufrufe (+%lu), zuletzt Nr. %llu\n", nsys, nsys - last, (unsigned long long)heart_nr); last = nsys; } return 0; }
+static void backtrace_guest(uc_engine *u, uint64_t pc);
+static volatile uint64_t heart_nr; static void *heart(void *p) { (void)p; uint64_t last = 0; for (;;) { sleep(15); fprintf(stderr, "a64run: Herzschlag: %lu Systemaufrufe (+%lu), zuletzt Nr. %llu\n", nsys, nsys - last, (unsigned long long)heart_nr); last = nsys;
+	if (getenv("A64_HEART")[0] == '2') for (int q = 0; q < NTH; q++) { Th *t = eth[q]; if (!t || !t->u) continue; uint64_t pc = 0; uc_reg_read(t->u, UC_ARM64_REG_PC, &pc); fprintf(stderr, "a64run: Thread %llu:\n", (unsigned long long)t->tid); backtrace_guest(t->u, pc); } } return 0; }
 static volatile int stop_flag;
 static void on_block(uc_engine *u, uint64_t addr, uint32_t size, void *ud) { (void)addr; (void)size; (void)ud; if (stop_flag) { stop_flag = 0; uc_emu_stop(u); } }
 static void *slice_timer(void *p) { (void)p; for (;;) { usleep(slice_us); stop_flag = 1; } return 0; }
@@ -1067,10 +1087,17 @@ static void do_syscall(uc_engine *u, uint32_t intno, void *ud) {
 		}
 	}
 	if (nr == 375) {  // kevent_id(id, changelist, nchanges, eventlist, nevents, data_out, data_available, flags): Workloop. EVFILT_WORKLOOP (-17) wird hier gespielt, andere Änderungen gehen an die Workqueue-kqueue
-		int n = (int)a[2]; uint8_t *tmp = calloc(n > 0 ? n : 1, 72); int ntmp = 0;
+		int n = (int)a[2]; uint8_t *tmp = calloc(n > 0 ? n : 1, 72); int ntmp = 0; int nrep = 0;
 		for (int i = 0; i < n; i++) {
 			uint8_t e[72]; uc_mem_read(uc, a[1] + (uint64_t)i * 72, e, 72); int16_t fl; uint32_t ff, qos; memcpy(&fl, e + 8, 2); memcpy(&ff, e + 24, 4); memcpy(&qos, e + 12, 4);
 			if (trace || warn) fprintf(stderr, "a64run: kevent_id id %#llx filter %d fflags %#x qos %#x\n", (unsigned long long)a[0], fl, ff, qos);
+			if (fl == -17 && (ff & 0xC)) {  // SYNC_WAIT (0x4) / SYNC_WAKE (0x8): Ergebnis als Fehlerereignis in die Ereignisliste
+				uint64_t ident; memcpy(&ident, e, 8); uint64_t ex[3]; memcpy(ex, e + 40, 24); int r;
+				if (ff & 0x4) { BLOCKING_BEGIN; r = sync_wait_ev(ident, (const uint32_t *)ex[0], (uint32_t)ex[1], (uint32_t)ex[2]); BLOCKING_END; }
+				else r = sync_wake_ev(ident);
+				if (a[4] >= 1 && a[3]) { uint16_t f2; memcpy(&f2, e + 10, 2); f2 |= 0x4000; memcpy(e + 10, &f2, 2); int64_t d = r; memcpy(e + 32, &d, 8); uc_mem_write(uc, a[3], e, 72); nrep = 1; }
+				continue;
+			}
 			if (fl == -17) {  // NOTE_WL_THREAD_REQUEST (0x1): der Kern startet einen Thread, der die Workloop-Warteschlange abarbeitet; die übrigen Hinweise (Besitzer, Dienstgüte) bleiben ohne Wirkung
 				if (ff & 0x1) { pthread_mutex_lock(&wq_mx); wq_live++; pthread_mutex_unlock(&wq_mx); wq_spawn((uint64_t)qos, e, 1, 2); }
 			} else memcpy(tmp + (size_t)(ntmp++) * 72, e, 72);
@@ -1080,7 +1107,7 @@ static void do_syscall(uc_engine *u, uint32_t intno, void *ud) {
 			if (!wq_poller_started) { wq_poller_started = 1; extern void wq_poller_start(void); wq_poller_start(); }
 			syscall(374, wq_kq, tmp, ntmp, 0, 0, 0, 0, 1);
 		}
-		free(tmp); res = 0; goto done;
+		free(tmp); res = nrep; goto done;
 	}
 	if (nr == 362) { res = syscall(362); if (res == -1) { err = errno; res = errno; } goto done; }  // kqueue: Host-kqueue, die Nummer ist auch im Gast gültig
 	if (nr == 363 || nr == 369 || nr == 374) {  // kevent / kevent64 / kevent_qos: Listen liegen im Gastspeicher, der dem Host-Speicher entspricht
