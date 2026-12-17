@@ -37,6 +37,26 @@ b = "\trtw_pci_irq_recognized(rtwdev, rtwpci, irq_status);\n\t{ static unsigned 
 assert a in s; s = s.replace(a, b, 1)
 open(p, 'w').write(s)
 PYEOF
+  # mac80211.c: laufen start/stop, und wird ein Frame verworfen, weil der Treiber nicht läuft?
+  python3 - "$D/PDFBSDrtw88/rtw88/mac80211.c" "$D/PDFBSDrtw88/rtw88/pci.c" <<'PYEOF'
+import sys
+p = sys.argv[1]; s = open(p).read()
+a = "\tif (!test_bit(RTW_FLAG_RUNNING, rtwdev->flags)) {\n\t\tieee80211_free_txskb(hw, skb);"
+b = "\tif (!test_bit(RTW_FLAG_RUNNING, rtwdev->flags)) {\n\t\tprintf(\"rtw88: tx verworfen, Treiber laeuft nicht\\n\");\n\t\tieee80211_free_txskb(hw, skb);"
+assert a in s; s = s.replace(a, b, 1)
+a = "\tmutex_lock(&rtwdev->mutex);\n\trtw_core_stop(rtwdev);"
+b = "\tprintf(\"rtw88: ops_stop\\n\");\n\tmutex_lock(&rtwdev->mutex);\n\trtw_core_stop(rtwdev);"
+assert a in s; s = s.replace(a, b, 1)
+a = "\tmutex_lock(&rtwdev->mutex);\n\tret = rtw_core_start(rtwdev);\n\tmutex_unlock(&rtwdev->mutex);"
+b = a + "\n\tprintf(\"rtw88: ops_start ret %d\\n\", ret);"
+assert a in s; s = s.replace(a, b, 1)
+open(p, 'w').write(s)
+p = sys.argv[2]; s = open(p).read()
+a = "static irqreturn_t rtw_pci_interrupt_handler(int irq, void *dev)\n{"
+b = a + "\n\t{ static unsigned h; if (++h <= 20) printf(\"rtw88: irq-handler #%u\\n\", h); }"
+assert a in s; s = s.replace(a, b, 1)
+open(p, 'w').write(s)
+PYEOF
 fi
 
 common=(-target x86_64-apple-macos11 -mkernel -mno-red-zone -ffreestanding -nostdlibinc -fno-common -fno-stack-protector
