@@ -59,6 +59,17 @@ open(p, 'w').write(s)
 PYEOF
 fi
 
+# Echte Korrektur: Nach einem Scan schaltet rtw88 im Leerlauf (IPS) die Hardware ab und braucht zum Aufwachen ein "nicht mehr
+# idle" von LinuxKPI. Das kam nur beim ersten Anlegen des Kanalkontexts; war er schon da (Scan), blieb der Chip aus, und die
+# Auth-Nachricht wurde verworfen. Deshalb auch im Zweig "Kanalkontext existiert schon" aufwecken.
+python3 - "$W/freebsd/linuxkpi/common/src/linux_80211.c" <<'PYEOF'
+import sys
+p = sys.argv[1]; s = open(p).read()
+a = "\tif (vif->bss_conf.chanctx_conf == chanctx_conf) {\n\t\tif (!changed_set) {"
+b = "\tif (vif->bss_conf.chanctx_conf == chanctx_conf) {\n\t\t/* ClokeOS: Chip nach IPS wieder aufwecken */\n\t\tlkpi_hw_conf_idle(hw, false);\n\t\tif (!changed_set) {"
+assert a in s; open(p, 'w').write(s.replace(a, b, 1))
+PYEOF
+
 common=(-target x86_64-apple-macos11 -mkernel -mno-red-zone -ffreestanding -nostdlibinc -fno-common -fno-stack-protector
         -fno-builtin -fvisibility=hidden -O2 -Wno-everything -std=gnu11
         -D_KERNEL=1 -D_KERNEL_MODE=1 -D__HAIKU__=1 -D__PUREDARWIN__=1 -Dpanic=fbsd_panic)
