@@ -858,6 +858,20 @@ long tux_syscall(tux_regs *r)
 	return v;
 }
 
+// preadv/pwritev fehlen in der libSystem von PureDarwin: je Vektorelement pread/pwrite, bei kurzem Ergebnis oder Fehler Schluss
+static long tux_pvec(int fd, struct iovec *iov, int n, off_t off, int wr)
+{
+	long tot = 0;
+	for (int i = 0; i < n; i++) {
+		if (!iov[i].iov_len) continue;
+		ssize_t k = wr ? pwrite(fd, iov[i].iov_base, iov[i].iov_len, off + tot) : pread(fd, iov[i].iov_base, iov[i].iov_len, off + tot);
+		if (k < 0) return tot ? tot : -tux_errno(errno);
+		tot += k;
+		if ((size_t)k < iov[i].iov_len) break;
+	}
+	return tot;
+}
+
 static long syscall_inner(tux_regs *r)
 {
 	uint64_t a0 = r->a[0], a1 = r->a[1], a2 = r->a[2], a3 = r->a[3], a4 = r->a[4], a5 = r->a[5];
@@ -871,6 +885,8 @@ static long syscall_inner(tux_regs *r)
 	case N_writev: return E(writev((int)a0, (void *)a1, (int)a2));
 	case N_pread64: return E(pread((int)a0, (void *)a1, a2, a3));
 	case N_pwrite64: return E(pwrite((int)a0, (void *)a1, a2, a3));
+	case N_preadv: case N_preadv2: return tux_pvec((int)a0, (struct iovec *)a1, (int)a2, (off_t)a3, 0);   // Flags von preadv2 (RWF_*) sind nur Hinweise
+	case N_pwritev: case N_pwritev2: return tux_pvec((int)a0, (struct iovec *)a1, (int)a2, (off_t)a3, 1);
 	case N_lseek: return E(lseek((int)a0, a1, (int)a2));
 	case N_close: tux_fdx_close((int)a0); return E(close((int)a0));
 	case N_dup: { long n = E(dup((int)a0)); if (n >= 0) tux_fdx_dup((int)a0, (int)n); return n; }
