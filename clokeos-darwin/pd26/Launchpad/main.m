@@ -232,7 +232,16 @@ static NSArray *allApps(void)
             NSLog(@"Launchpad: Symbol von %@: %@", a.path, ex);
         }
         @try {
-            [a.name drawInRect:NSMakeRect(cx - (cell + 16) / 2, y + ICON + 8, cell + 16, 18) withAttributes:label];
+            // PDs drawInRect: setzt zentrierten Text auf arm64 nach rechts versetzt; selbst zentrieren und kürzen
+            NSDictionary *plain = @{ NSFontAttributeName: label[NSFontAttributeName], NSForegroundColorAttributeName: [NSColor whiteColor], NSShadowAttributeName: sh };
+            NSString *nm = a.name;
+            CGFloat maxw = cell + 16, w = [nm sizeWithAttributes:plain].width;
+            while (w > maxw && [nm length] > 1) {
+                nm = [nm substringToIndex:[nm length] - 1];
+                w = [[nm stringByAppendingString:@"…"] sizeWithAttributes:plain].width;
+            }
+            if (![nm isEqualToString:a.name]) nm = [nm stringByAppendingString:@"…"];
+            [nm drawAtPoint:NSMakePoint(cx - w / 2, y + ICON + 8) withAttributes:plain];
         } @catch (NSException *ex) {
             NSLog(@"Launchpad: Name von %@: %@", a.path, ex);
         }
