@@ -642,7 +642,8 @@ static void bundle_mode(int *argcp, char ***argvp)
 		if (!access(sock, F_OK)) {
 			if (!getenv("XDG_RUNTIME_DIR")) setenv("XDG_RUNTIME_DIR", rt, 1);
 			setenv("WAYLAND_DISPLAY", "wayland-0", 1);
-		}
+		} else if (!access("/var/run/user/0/wayland-0", F_OK))
+			setenv("WAYLAND_DISPLAY", "/var/run/user/0/wayland-0", 1);   // der Compositor läuft als root, sein Socket liegt in dessen Verzeichnis
 	}
 	*argcp = n;
 	*argvp = nv;

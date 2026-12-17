@@ -15,6 +15,7 @@ import plistlib
 import re
 import shlex
 import shutil
+import subprocess
 import sys
 
 ROOT = os.environ.get("TUX_ROOT", "/TUX")
@@ -164,6 +165,15 @@ def tweak():
                 f.write(text)
 
 
+def fonts():
+    # Alpine bringt keine Schrift mit: GTK-, Qt- und Terminalprogramme (foot) starten sonst nicht
+    if os.path.isdir(ROOT + "/usr/share/fonts") or not os.path.exists(ROOT + "/sbin/apk"):
+        return
+    r = subprocess.run([TUX, "-r", ROOT, "/sbin/apk", "add", "-q", "font-dejavu"], stdout=subprocess.DEVNULL)
+    if r.returncode:
+        print("tux-app: font-dejavu nicht installiert (offline?)", file=sys.stderr)
+
+
 def desktops():
     for d in DESKTOP_DIRS:
         if os.path.isdir(ROOT + d):
@@ -188,6 +198,8 @@ def main(argv):
     cmd = argv[1] if len(argv) > 1 else "sync"
     if cmd == "sync":
         tweak()
+        if any(True for _ in desktops()):
+            fonts()
         made = set()
         for d in desktops():
             try:
