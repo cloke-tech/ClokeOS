@@ -10,6 +10,8 @@
 //                                          A64_STATS=1: Zeit/Zähler am Ende, A64_ROOT=<Ordner mit usr/lib/dyld ...>)
 #include <errno.h>
 #include <fcntl.h>
+#include <mach/mach.h>
+#include <mach/mach_time.h>
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
 #include <pthread.h>
@@ -17,6 +19,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
@@ -168,6 +171,16 @@ static int load_image(const uint8_t *file, uint64_t slide, uint64_t *entry, uint
 }
 
 // --- MIG: Antworten auf Nachrichten an den Host-Port (wie in ucrun, Layout ist architekturunabhängig) ---
+// --- Echte Mach-Ports (CFRunLoop, libdispatch): Ports, die der Gast anlegt, sind Ports des Host-Prozesses; Nachrichten darauf gehen an den
+// Host-Kern. Die festen Namen unten (Host-, Aufgaben-, Uhr-Ports ...) bleiben die kleine eingebaute MIG-Nachahmung.
+extern mach_port_t mk_timer_create(void);
+extern kern_return_t mk_timer_destroy(mach_port_t);
+extern kern_return_t mk_timer_arm(mach_port_t, uint64_t);
+extern kern_return_t mk_timer_cancel(mach_port_t, uint64_t *);
+static mach_port_t rports[1024]; static int nrports; static pthread_mutex_t rpmx = PTHREAD_MUTEX_INITIALIZER;
+static int rport_has(uint32_t n) { if (!n) return 0; pthread_mutex_lock(&rpmx); int r = 0; for (int i = 0; i < nrports; i++) if (rports[i] == n) { r = 1; break; } pthread_mutex_unlock(&rpmx); return r; }
+static void rport_add(uint32_t n) { if (!n || rport_has(n)) return; pthread_mutex_lock(&rpmx); if (nrports < 1024) rports[nrports++] = n; pthread_mutex_unlock(&rpmx); }
+static void rport_del(uint32_t n) { pthread_mutex_lock(&rpmx); for (int i = 0; i < nrports; i++) if (rports[i] == n) { rports[i] = rports[--nrports]; break; } pthread_mutex_unlock(&rpmx); }
 static void mig_reply(uint64_t addr, uint32_t id, uint32_t retcode, const void *payload, uint32_t plen) {
 	uint8_t r[512] = {0}; uint32_t bits = 0x12, size = 24 + 8 + 4 + plen, ndr[2] = {0, 1};
 	memcpy(r, &bits, 4); memcpy(r + 4, &size, 4); memcpy(r + 20, &id, 4); memcpy(r + 24, ndr, 8); memcpy(r + 32, &retcode, 4);
@@ -291,7 +304,7 @@ typedef struct Saved { uint64_t x[31], sp, pc, nzcv, tpidr; uint32_t oldmask; ui
 typedef struct Th {
 	uc_engine *u; uint64_t pc, sp, x[6], tpidr; volatile int done, resume, fault_sig; uint64_t resume_pc, fault_addr;
 	Saved *ss; int sd; uint64_t tid;
-	uint64_t wq_base, wq_size; int wq_mgr;  // Workqueue-Thread: Stapelbereich zum Freigeben
+	uint64_t wq_base, wq_size, wq_port; int wq_mgr;  // Workqueue-Thread: Stapelbereich zum Freigeben
 } Th;
 static __thread Th *cth;
 static Th *eth[NTH];
@@ -314,6 +327,7 @@ static uint64_t thread_entry, wq_entry, wq_pthsize, tsd_offset, mts_offset;  // 
 #define WQF_WORKLOOP 0x400000u
 #define WQF_PRIO_QOS 0x4000u
 #define WQ_MAXLIVE 8
+struct WqIdle { uint64_t base, size, port; }; static struct WqIdle wq_idle[64]; static int wq_nidle;
 static int wq_kq = -1, wq_live; static int wq_poller_started, wq_mgr_busy;
 static uint64_t wq_pending[256]; static int wq_npend;   // angeforderte, noch nicht gestartete Arbeits-Threads (Priorität)
 static pthread_mutex_t wq_mx = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t wq_cv = PTHREAD_COND_INITIALIZER;
@@ -760,7 +774,7 @@ static void *thread_main(void *p) {
 	for (int i = 0; i < 6; i++) uc_reg_write(t->u, UC_ARM64_REG_X0 + i, &t->x[i]);
 	gil_unlock();
 	uc_err e = run_engine(t);
-	if (e) { uint64_t pc; uc_reg_read(t->u, UC_ARM64_REG_PC, &pc); fprintf(stderr, "a64run: Thread: %s bei pc %#llx\n", uc_strerror(e), (unsigned long long)pc); exit(4); }
+	if (e) { uint64_t pc; uc_reg_read(t->u, UC_ARM64_REG_PC, &pc); fprintf(stderr, "a64run: Thread: %s bei pc %#llx\n", uc_strerror(e), (unsigned long long)pc); backtrace_guest(t->u, pc); exit(4); }
 	// Thread beendet: Engine und Plätze freigeben (bei vielen kurzlebigen Threads liefen die Listen sonst über)
 	gil_lock(); pthread_mutex_lock(&big);
 	for (int i = 0; i < neng; i++) if (engs[i] == t->u) { engs[i] = engs[--neng]; break; }
@@ -768,29 +782,33 @@ static void *thread_main(void *p) {
 	for (int q = 0; q < NTH; q++) if (eth[q] == t) eth[q] = 0;
 	uc_close(t->u); cth = 0; gil_unlock();
 	if (t->wq_base) {
-		unmap_range(t->wq_base, t->wq_size);
-		pthread_mutex_lock(&wq_mx); wq_live--; if (t->wq_mgr) { wq_mgr_busy = 0; pthread_cond_broadcast(&wq_cv); } pthread_mutex_unlock(&wq_mx);
+		pthread_mutex_lock(&wq_mx);
+		// Wie im Kern wird der Worker nur geparkt: libpthread behält seine pthread-Struktur in der Thread-Liste, der nächste Start nimmt ihn mit REUSE wieder
+		if (wq_nidle < 64) wq_idle[wq_nidle++] = (struct WqIdle){t->wq_base, t->wq_size, t->wq_port}; else unmap_range(t->wq_base, t->wq_size);
+		wq_live--; if (t->wq_mgr) { wq_mgr_busy = 0; pthread_cond_broadcast(&wq_cv); } pthread_mutex_unlock(&wq_mx);
 		wq_start_pending();
 	}
 	return 0;
 }
 
 static void wq_spawn(uint64_t pp, const void *kev, int nkev, int manager) {
-	uint64_t total = PAGE + WQ_STACK + (wq_pthsize ? wq_pthsize : 0x2000);
-	uint64_t base = gmap(0, total, 0); if (!base) return;
+	uint64_t total = PAGE + WQ_STACK + (wq_pthsize ? wq_pthsize : 0x2000), base = 0, reuse_port = 0;
+	pthread_mutex_lock(&wq_mx); if (wq_nidle) { struct WqIdle w = wq_idle[--wq_nidle]; base = w.base; total = w.size; reuse_port = w.port; } pthread_mutex_unlock(&wq_mx);
+	if (!base) base = gmap(0, total, 0);
+	if (!base) return;
 	uint64_t self = base + PAGE + WQ_STACK, low = base + PAGE;  // Wache | Stapel | pthread-Struktur (wie im Kern: x2 = unteres Stapelende, x0 = pthread)
 	uint64_t evp = self - 4096;
 	static uint64_t next_tid = 100000, nport = 0x6000;
 	Th *t = calloc(1, sizeof *t); t->pc = wq_entry; t->tid = __atomic_fetch_add(&next_tid, 1, __ATOMIC_SEQ_CST);
-	uint64_t port = __atomic_fetch_add(&nport, 1, __ATOMIC_SEQ_CST);
-	uint64_t flags = WQF_NEWSPI | WQF_TSD;
+	uint64_t port = reuse_port ? reuse_port : __atomic_fetch_add(&nport, 1, __ATOMIC_SEQ_CST);
+	uint64_t flags = WQF_NEWSPI | WQF_TSD | (reuse_port ? 0x20000u : 0);
 	if (manager == 1) flags |= WQF_KEVENT | WQF_MANAGER;
 	else { uint64_t q = (pp >> 8) & 0x7f; int idx = 4; for (int i = 0; i < 7; i++) if (q & (1u << i)) { idx = i + 1; break; } flags |= WQF_PRIO_QOS | idx; if (manager == 2) flags |= WQF_WORKLOOP; }  // Dienstgüte als Bit 8..14 -> Index 1..6
 	pthread_mutex_lock(&big);  // Ereignisse und Startwerte in den Gastspeicher schreiben (ohne Engine: über die Regionen)
 	for (int i = 0; i < nregs; i++) if (evp >= regs[i].g && evp < regs[i].g + regs[i].n) { if (nkev > 0) memcpy(regs[i].h + (evp - regs[i].g), kev, (size_t)nkev * 72); break; }
 	pthread_mutex_unlock(&big);
 	t->sp = (evp - 256) & ~15ULL; t->x[0] = self; t->x[1] = port; t->x[2] = low; t->x[3] = nkev > 0 ? evp : 0; t->x[4] = flags; t->x[5] = nkev > 0 ? (uint64_t)nkev : 0;
-	t->tpidr = self + tsd_offset; t->wq_base = base; t->wq_size = total; t->wq_mgr = manager == 1;
+	t->tpidr = self + tsd_offset; t->wq_base = base; t->wq_size = total; t->wq_port = port; t->wq_mgr = manager == 1;
 	pthread_mutex_lock(&big);
 	for (int i = 0; i < nregs; i++) if (self + tsd_offset + mts_offset >= regs[i].g && self + tsd_offset + mts_offset < regs[i].g + regs[i].n) { uint32_t p32 = (uint32_t)port; if (mts_offset) memcpy(regs[i].h + (self + tsd_offset + mts_offset - regs[i].g), &p32, 4); break; }
 	pthread_mutex_unlock(&big);
@@ -880,10 +898,29 @@ static void do_syscall(uc_engine *u, uint32_t intno, void *ud) {
 			uint64_t g = gmap_align(0, a[2], 0, a[3] + 1);
 			if (!g) { res = 3; break; }
 			uc_mem_write(uc, a[1], &g, 8); break; }
-		case 16: { uint32_t nm = 0x1003; uc_mem_write(uc, a[2], &nm, 4); break; }  // mach_port_allocate_trap(task, right, *name)
+		case 16: { mach_port_t nm = 0; res = mach_port_allocate(mach_task_self(), (mach_port_right_t)a[1], &nm);  // mach_port_allocate_trap(task, right, *name): echter Port des Host-Prozesses
+			if (!res) { rport_add(nm); uint32_t n32 = nm; uc_mem_write(uc, a[2], &n32, 4); } break; }
+		case 17: res = rport_has((uint32_t)a[1]) ? mach_port_destroy(mach_task_self(), (mach_port_t)a[1]) : 0; rport_del((uint32_t)a[1]); break;
+		case 18: res = rport_has((uint32_t)a[1]) ? mach_port_deallocate(mach_task_self(), (mach_port_t)a[1]) : 0; break;  // mach_port_deallocate
+		case 19: res = rport_has((uint32_t)a[1]) ? mach_port_mod_refs(mach_task_self(), (mach_port_t)a[1], (mach_port_right_t)a[2], (mach_port_delta_t)a[3]) : 0; break;
+		case 20: res = rport_has((uint32_t)a[1]) ? mach_port_move_member(mach_task_self(), (mach_port_t)a[1], (mach_port_t)a[2]) : 0; break;
+		case 21: res = rport_has((uint32_t)a[1]) ? mach_port_insert_right(mach_task_self(), (mach_port_t)a[1], (mach_port_t)a[2], (mach_msg_type_name_t)a[3]) : 0; break;
+		case 22: res = rport_has((uint32_t)a[1]) ? mach_port_insert_member(mach_task_self(), (mach_port_t)a[1], (mach_port_t)a[2]) : 0; break;
+		case 23: res = rport_has((uint32_t)a[1]) ? mach_port_extract_member(mach_task_self(), (mach_port_t)a[1], (mach_port_t)a[2]) : 0; break;
+		case 24: { mach_port_t nm = 0; res = mach_port_construct(mach_task_self(), (mach_port_options_t *)a[1], a[2], &nm);  // options liegen im Gastspeicher = Host-Speicher
+			if (!res) { rport_add(nm); uint32_t n32 = nm; uc_mem_write(uc, a[3], &n32, 4); } break; }
+		case 25: res = rport_has((uint32_t)a[1]) ? mach_port_destruct(mach_task_self(), (mach_port_t)a[1], (mach_port_delta_t)a[2], a[3]) : 0; rport_del((uint32_t)a[1]); break;
+		case 91: { mach_port_t t = mk_timer_create(); if (!t) { res = 0; break; } rport_add(t); res = t; break; }  // mk_timer_create (libdispatch-Timer): echter Zeitgeber-Port des Hosts
+		case 92: if (rport_has((uint32_t)a[0])) { mk_timer_destroy((mach_port_t)a[0]); rport_del((uint32_t)a[0]); } break;
+		case 93: case 95: {  // mk_timer_arm(port, Frist) / _leeway: die Frist des Gastes (Nanosekunden, CLOCK_MONOTONIC) in Host-Ticks umrechnen
+			if (!rport_has((uint32_t)a[0])) { res = 4; break; }
+			struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); uint64_t now = ts.tv_sec * 1000000000ULL + ts.tv_nsec;
+			uint64_t dl = a[1] > now ? a[1] - now : 0;
+			static mach_timebase_info_data_t tb; if (!tb.denom) mach_timebase_info(&tb);
+			res = mk_timer_arm((mach_port_t)a[0], mach_absolute_time() + dl * tb.denom / tb.numer); break; }
+		case 94: { if (!rport_has((uint32_t)a[0])) { res = 4; break; } uint64_t r = 0; res = mk_timer_cancel((mach_port_t)a[0], &r); if (a[1]) { uint64_t z = 0; uc_mem_write(uc, a[1], &z, 8); } break; }
 		case 12: unmap_range(a[1] & ~(PAGE - 1), (a[2] + PAGE - 1) & ~(PAGE - 1)); break;  // mach_vm_deallocate
 		case 14: break;                // mach_vm_protect: Gastspeicher bleibt RWX
-		case 18: case 19: break;       // mach_port_deallocate / mod_refs
 		case 33: res = sem_signal((uint32_t)a[0], 0); break;        // semaphore_signal_trap
 		case 34: res = sem_signal((uint32_t)a[0], 1); break;        // semaphore_signal_all_trap
 		case 36: res = sem_wait((uint32_t)a[0], 0, 0, 0); break;    // semaphore_wait_trap
@@ -892,9 +929,25 @@ static void do_syscall(uc_engine *u, uint32_t intno, void *ud) {
 		case 39: sem_signal((uint32_t)a[0], 0); res = sem_wait((uint32_t)a[1], 1, (int64_t)a[2], (int64_t)a[3]); break;
 		case 47:   // mach_msg2_trap (neuere libSystem): Kopffelder kommen in Registern, der Kern trägt sie in den Puffer ein
 			if ((a[1] & 0x100000000ULL) || !(a[1] & 1)) { if (trace || warn) fprintf(stderr, "a64run: mach_msg2 Optionen %#llx nicht umgesetzt\n", (unsigned long long)a[1]); res = 5; break; }
-			{ uint32_t h[6] = {(uint32_t)a[2], (uint32_t)(a[2] >> 32), (uint32_t)a[3], (uint32_t)(a[3] >> 32), (uint32_t)a[4], (uint32_t)(a[4] >> 32)}; uc_mem_write(uc, a[0], h, sizeof h); }
+			{ uint32_t h[6] = {(uint32_t)a[2], (uint32_t)(a[2] >> 32), (uint32_t)a[3], (uint32_t)(a[3] >> 32), (uint32_t)a[4], (uint32_t)(a[4] >> 32)}; uc_mem_write(uc, a[0], h, sizeof h);
+			  uint32_t opt = (uint32_t)a[1], rem = h[2], loc = h[3], rn = (uint32_t)a[6];
+			  if (((opt & 1) && (rport_has(rem) || (loc && rport_has(loc)))) || ((opt & 2) && rport_has(rn))) {
+				mach_msg_return_t r; int wait = (opt & 2) != 0;
+				if (wait) BLOCKING_BEGIN;
+				r = mach_msg((mach_msg_header_t *)a[0], (mach_msg_option_t)(opt & 0xffff), h[1], (mach_msg_size_t)(a[5] >> 32), (mach_port_t)a[6], (mach_msg_timeout_t)a[7], 0);
+				if (wait) BLOCKING_END;
+				res = (uint64_t)(uint32_t)r; break; } }
 			// fällt durch
-		case 31: {                     // mach_msg_trap: nur Nachrichten an den Host-Port, als kleine MIG-Server
+		case 31: {                     // mach_msg_trap: Nachrichten an echte Ports gehen an den Host-Kern, die an den Host-Port beantwortet eine kleine MIG-Nachahmung
+			{ uint32_t opt = (uint32_t)a[1]; uint8_t hd[24] = {0}; uint32_t rn = (uint32_t)a[4];
+			  if (opt & 1) uc_mem_read(uc, a[0], hd, 24);
+			  uint32_t rem = *(uint32_t *)(hd + 8), loc = *(uint32_t *)(hd + 12);
+			  if (((opt & 1) && (rport_has(rem) || (loc && rport_has(loc)))) || ((opt & 2) && rport_has(rn))) {
+				mach_msg_return_t r; int wait = (opt & 2) != 0;
+				if (wait) BLOCKING_BEGIN;
+				r = mach_msg((mach_msg_header_t *)a[0], (mach_msg_option_t)opt, (mach_msg_size_t)a[2], (mach_msg_size_t)a[3], (mach_port_t)a[4], (mach_msg_timeout_t)a[5], (mach_port_t)a[6]);
+				if (wait) BLOCKING_END;
+				res = (uint64_t)(uint32_t)r; break; } }
 			uint8_t m[0x40]; uc_mem_read(uc, a[0], m, 0x40); uint32_t id = *(uint32_t *)(m + 20);
 			if (trace) fprintf(stderr, "a64run: mach_msg id %u an Port %#x flavor %u count %u\n", id, *(uint32_t *)(m + 8), *(uint32_t *)(m + 32), *(uint32_t *)(m + 36));
 			if (id == 200) {  // host_info(flavor, count)
@@ -917,6 +970,7 @@ static void do_syscall(uc_engine *u, uint32_t intno, void *ud) {
 			} else if (id == 1000) {  // clock_get_time(clock): mach_timespec_t; Port 0x1005 = Kalenderuhr (Echtzeit), sonst monoton
 				struct timespec ts; clock_gettime(*(uint32_t *)(m + 8) == 0x1005 ? CLOCK_REALTIME : CLOCK_MONOTONIC, &ts);
 				uint32_t mts[2] = {(uint32_t)ts.tv_sec, (uint32_t)ts.tv_nsec}; mig_reply(a[0], 1100, 0, mts, 8);
+			} else if (id == 3218) { mig_reply(a[0], 3318, 0, 0, 0);  // mach_port_set_attributes (Warteschlangenlänge u. ä.): angenommen, ohne Wirkung
 			} else { if (trace || warn) fprintf(stderr, "a64run: mach_msg id %u nicht umgesetzt\n", id); mig_reply(a[0], id + 100, 5, 0, 0); }
 			break; }
 		default: if (trace || warn) fprintf(stderr, "a64run: Mach-Falle %lld nicht umgesetzt\n", (long long)tn); res = 5;
@@ -929,9 +983,11 @@ static void do_syscall(uc_engine *u, uint32_t intno, void *ud) {
 		setX(0, res); return;
 	}
 	uint64_t nr = x16;
-	{ static const struct { int from, to; } nc[] = {{423, 334}, {396, 3}, {397, 4}, {398, 5}, {399, 6}, {400, 7}, {406, 92}, {410, 111}, {414, 153}, {415, 154}};  // *_nocancel-Varianten
+	{ static const struct { int from, to; } nc[] = {{423, 334}, {396, 3}, {397, 4}, {398, 5}, {399, 6}, {400, 7}, {406, 92}, {410, 111}, {414, 153}, {415, 154}, {401, 27}, {402, 28}, {403, 29}, {404, 30}, {407, 93}, {409, 98}, {411, 120}, {412, 121}, {413, 133}, {417, 230}};  // *_nocancel-Varianten
 	  for (unsigned q = 0; q < sizeof nc / sizeof *nc; q++) if (nc[q].from == (int)nr) { nr = nc[q].to; break; } }
 	if (trace) fprintf(stderr, "a64run: sys %llu(%#llx, %#llx, %#llx)\n", (unsigned long long)nr, (unsigned long long)a[0], (unsigned long long)a[1], (unsigned long long)a[2]);
+	if (trace && (nr == 5 || nr == 338 || nr == 340 || nr == 33 || nr == 462 || nr == 463)) { char pb[300]; if (!gstr(a[0], pb, sizeof pb)) fprintf(stderr, "    Pfad: %s\n", pb); }
+	if (trace && (nr == 98 || nr == 104)) { uint8_t sa[110] = {0}; uc_mem_read(uc, a[1], sa, a[2] < 110 ? a[2] : 110); fprintf(stderr, "    Adresse: Familie %d %s\n", sa[1], sa[1] == 1 ? (char *)sa + 2 : ""); }
 	if (nr == 1) {
 		if (getenv("A64_STATS")) fprintf(stderr, "a64run: %.3f s, %lu Systemaufrufe\n", now() - t0, nsys);
 		exit((int)a[0]);
@@ -939,6 +995,13 @@ static void do_syscall(uc_engine *u, uint32_t intno, void *ud) {
 	if (nr == 197) {  // mmap(addr, len, prot, flags, fd, off): anonym oder Datei (Inhalt wird kopiert)
 		uint64_t g = gmap(a[0], a[1], (a[3] & MAP_FIXED) != 0);
 		if (!g) { err = ENOMEM; res = ENOMEM; goto done; }
+#ifdef A64_STELA
+		if (!(a[3] & MAP_ANON) && (a[3] & MAP_SHARED)) {  // geteilte Datei (wl_shm-Puffer des Wayland-Compositors): echtes Host-Mapping über die Gastregion (Gastadresse = Host-Adresse)
+			int pr = ((a[2] & 1) ? PROT_READ : 0) | ((a[2] & 2) ? PROT_WRITE : 0);
+			if (mmap((void *)g, a[1], pr ? pr : PROT_READ, MAP_SHARED | MAP_FIXED, (int)a[4], (off_t)a[5]) == MAP_FAILED) { int e = errno; unmap_range(g, a[1]); err = e; res = e; goto done; }
+			res = g; goto done;
+		}
+#endif
 		if (!(a[3] & MAP_ANON)) {
 			char *b = malloc(a[1]); ssize_t n = pread((int)a[4], b, a[1], (off_t)a[5]);
 			if (n > 0) uc_mem_write(uc, g, b, n);
@@ -949,9 +1012,25 @@ static void do_syscall(uc_engine *u, uint32_t intno, void *ud) {
 	}
 	switch (nr) {  // Aufrufe, die nur beim Start nach dem Zustand des Systems fragen
 	case 483: case 381: case 520: case 521: case 331: res = 0; goto done;                 // csrctl, __mac_syscall ...
-	case 54: err = 25; res = 25; goto done;                              // ioctl: ENOTTY
+	case 54: if ((uint32_t)a[1] == 0x4004667f || (uint32_t)a[1] == 0x8004667e) { res = ioctl((int)a[0], (unsigned long)(uint32_t)a[1], (void *)a[2]); if (res == -1) { err = errno; res = errno; } goto done; }  // FIONREAD, FIONBIO
+		err = 25; res = 25; goto done;                              // ioctl: sonst ENOTTY
 	case 294: case 336: case 287: err = EINVAL; res = EINVAL; goto done; // shared_region_check_np (kein Cache), proc_info
 	case 53: res = 0; goto done;                                         // sigaltstack: ignoriert
+	case 75: res = 0; goto done;                                         // madvise: ohne Wirkung
+	case 242: case 427: err = ENOTSUP; res = ENOTSUP; goto done;         // fsctl, fsgetpath: nicht vorhanden
+	case 142: { uint8_t id[16] = {0x43, 0x6c, 0x6f, 0x6b, 0x65, 0x4f, 0x53, 0x20, 0x61, 0x36, 0x34, 0x72, 0x75, 0x6e, 0x00, 0x01}; uc_mem_write(uc, a[0], id, 16); res = 0; goto done; }  // gethostuuid: feste Kennung
+	}
+	// Sockets (Wayland-Verbindung, Unix-Sockets, Poll): sockaddr, msghdr (mit SCM_RIGHTS) und Puffer haben auf Darwin arm64 und x86_64 dieselbe Gestalt, der
+	// Gastspeicher ist Host-Speicher; die Deskriptoren sind die des Hosts. Blockierende Aufrufe geben die Rechensperre frei.
+	switch (nr) {
+	case 97: case 98: case 99: case 104: case 105: case 106: case 118: case 133: case 134: case 135: case 29: case 27: case 28: case 30: case 31: case 32: case 93: case 230: case 120: case 121: {
+		int blk = nr == 98 || nr == 27 || nr == 29 || nr == 30 || nr == 93 || nr == 230 || nr == 120;
+		if (nr == 28 || nr == 133 || nr == 121) blk = 1;
+		if (blk) BLOCKING_BEGIN;
+		res = syscall((int)nr, a[0], a[1], a[2], a[3], a[4], a[5]);
+		int se = errno; if (blk) BLOCKING_END; errno = se;
+		if (res == -1) { err = errno; res = errno; }
+		goto done; }
 	}
 	if (nr == 366) {  // bsdthread_register(threadstart, wqthread, pthsize, init_data, size, ...): tsd_offset steht bei init_data+24, mach-thread-self-Platz bei +32
 		thread_entry = a[0]; uint32_t to = 0, mo = 0;
@@ -1212,6 +1291,9 @@ static bool on_fault(uc_engine *u, uc_mem_type t, uint64_t addr, int size, int64
 	(void)u; (void)val; (void)ud;
 	if (cth) cth->fault_addr = addr;
 	if (!(gsa[11].handler > 1)) fprintf(stderr, "a64run: Zugriff auf nicht abgebildeten Gastspeicher: Art %d, Adresse %#llx, Größe %d\n", (int)t, (unsigned long long)addr, size);
+	if (getenv("A64_DQ") && !(gsa[11].handler > 1)) { uint64_t sp = 0, dq = 0; uc_reg_read(u, UC_ARM64_REG_SP, &sp); if (!uc_mem_read(u, sp + 0x1b0, &dq, 8) && dq) { uint64_t w[16] = {0}; uc_mem_read(u, dq, w, sizeof w); fprintf(stderr, "    DQ %#llx:", (unsigned long long)dq); for (int i = 0; i < 16; i++) fprintf(stderr, " %llx", (unsigned long long)w[i]); fprintf(stderr, "\n"); } }
+	if (getenv("A64_WARN") && !(gsa[11].handler > 1)) { uint64_t r[8], sp = 0, lr = 0; for (int i = 0; i < 8; i++) uc_reg_read(u, UC_ARM64_REG_X0 + i, &r[i]); uc_reg_read(u, UC_ARM64_REG_SP, &sp); uc_reg_read(u, UC_ARM64_REG_X30, &lr);
+		fprintf(stderr, "    x0-x7 %#llx %#llx %#llx %#llx %#llx %#llx %#llx %#llx sp %#llx lr %#llx tid %llu wq %#llx+%#llx\n", (unsigned long long)r[0], (unsigned long long)r[1], (unsigned long long)r[2], (unsigned long long)r[3], (unsigned long long)r[4], (unsigned long long)r[5], (unsigned long long)r[6], (unsigned long long)r[7], (unsigned long long)sp, (unsigned long long)lr, cth ? (unsigned long long)cth->tid : 0ULL, cth ? (unsigned long long)cth->wq_base : 0ULL, cth ? (unsigned long long)cth->wq_size : 0ULL); }
 	return false;
 }
 static bool on_insn_sys(uc_engine *u, uint32_t reg, const uc_arm64_cp_reg *cp, void *ud) {  // mrs/msr auf Systemregister, die Unicorn nicht kennt
@@ -1287,6 +1369,6 @@ int main(int argc, char **argv) {
 	main_th.u = uc; main_th.tid = 1; main_th.pc = entry; cth = &main_th; eth[NTH - 1] = &main_th;
 	e = run_engine(&main_th);
 	uint64_t pc; uc_reg_read(uc, UC_ARM64_REG_PC, &pc);
-	fprintf(stderr, "a64run: %s bei pc %#llx\n", uc_strerror(e), (unsigned long long)pc);
+	fprintf(stderr, "a64run: %s bei pc %#llx\n", uc_strerror(e), (unsigned long long)pc); backtrace_guest(uc, pc);
 	return 4;
 }
