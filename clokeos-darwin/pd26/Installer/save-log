@@ -1,0 +1,25 @@
+#!/bin/bash
+# ClokeOS: schreibt Kernel-Log und Netzwerkstand auf den EFI-Teil des Startmediums (FAT, am Mac lesbar).
+M=/Volumes/ClokeLogEFI
+root=$(stat -c %D /)
+disk=
+for n in /dev/disk*s*; do
+	[ -b "$n" ] || continue
+	dev=$(printf '%x' $(( (0x$(stat -c %t "$n") << 24) | 0x$(stat -c %T "$n") )))
+	[ "$dev" = "$root" ] && disk=$(basename "$n" | sed 's/s[0-9]*$//') && break
+done
+[ -n "$disk" ] || { echo "Startmedium nicht gefunden"; exit 1; }
+for m in $(mount | awk -v d="/dev/${disk}s1" '$1 == d { print $3 }'); do umount "$m"; done
+mkdir -p "$M"
+mount -t msdos "/dev/${disk}s1" "$M" || { echo "EFI-Teil nicht einhaengbar"; exit 1; }
+{
+	dmesg
+	echo "---- ifconfig"; ifconfig -a
+	echo "---- wifiutil info"; wifiutil info
+	echo "---- ioreg rtw88"; ioreg -l | grep -i -B3 -A25 rtw88
+	echo "---- ioreg usb"; ioreg -l | grep -i -B2 -A12 "usb"
+	echo "---- ioreg i2c/hid"; ioreg -l | grep -i -B2 -A12 "i2c\|hid"
+} > "$M/log.txt" 2>&1
+sync
+umount "$M"
+echo "geschrieben: log.txt auf dem EFI-Teil des Sticks"

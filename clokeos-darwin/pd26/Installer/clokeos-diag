@@ -1,0 +1,8 @@
+#!/bin/bash
+# ClokeOS: nur auf dem Installationsstick. Schreibt nach dem Start mehrfach Kernel-Log und Gerätestand auf den
+# EFI-Teil des Sticks (log.txt, am Mac lesbar), damit Ergebnisse von echter Hardware ohne Netz zurückkommen.
+[ -e /.pd-install-media ] || exit 0
+for wait in 60 90 120 300 300 300; do
+	sleep "$wait"
+	/usr/local/bin/save-log >/dev/null 2>&1
+done
