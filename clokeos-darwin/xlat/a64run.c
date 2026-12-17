@@ -951,15 +951,16 @@ static void do_syscall(uc_engine *u, uint32_t intno, void *ud) {
 		case 38: res = sem_wait((uint32_t)a[0], 1, (int64_t)a[1], (int64_t)a[2]); break;        // semaphore_timedwait_trap
 		case 39: sem_signal((uint32_t)a[0], 0); res = sem_wait((uint32_t)a[1], 1, (int64_t)a[2], (int64_t)a[3]); break;
 		case 47:   // mach_msg2_trap (neuere libSystem): Kopffelder kommen in Registern, der Kern trägt sie in den Puffer ein
-			if ((a[1] & 0x100000000ULL) || !(a[1] & 1)) { if (trace || warn) fprintf(stderr, "a64run: mach_msg2 Optionen %#llx nicht umgesetzt\n", (unsigned long long)a[1]); res = 5; break; }
+			if ((a[1] & 0x100000000ULL) || !(a[1] & 3)) { if (trace || warn) fprintf(stderr, "a64run: mach_msg2 Optionen %#llx nicht umgesetzt\n", (unsigned long long)a[1]); res = 5; break; }
 			{ uint32_t h[6] = {(uint32_t)a[2], (uint32_t)(a[2] >> 32), (uint32_t)a[3], (uint32_t)(a[3] >> 32), (uint32_t)a[4], (uint32_t)(a[4] >> 32)}; uc_mem_write(uc, a[0], h, sizeof h);
-			  uint32_t opt = (uint32_t)a[1], rem = h[2], loc = h[3], rn = (uint32_t)a[6];
+			  uint32_t opt = (uint32_t)a[1], rem = h[2], loc = h[3], rn = (uint32_t)(a[5] >> 32);  // Empfangsname oben in a[5], Empfangsgröße unten in a[6]
 			  if (((opt & 1) && (rport_has(rem) || (loc && rport_has(loc)))) || ((opt & 2) && rport_has(rn))) {
 				mach_msg_return_t r; int wait = (opt & 2) != 0;
 				if (wait) BLOCKING_BEGIN;
-				r = mach_msg((mach_msg_header_t *)a[0], (mach_msg_option_t)(opt & 0xffff), h[1], (mach_msg_size_t)(a[5] >> 32), (mach_port_t)a[6], (mach_msg_timeout_t)a[7], 0);
+				r = mach_msg((mach_msg_header_t *)a[0], (mach_msg_option_t)(opt & 0xf7ff), h[1], (mach_msg_size_t)a[6], rn, (mach_msg_timeout_t)a[7], 0);
 				if (wait) BLOCKING_END;
-				res = (uint64_t)(uint32_t)r; break; } }
+				res = (uint64_t)(uint32_t)r; break; }
+			  if (!(opt & 1)) { res = 0x10004002; break; } }  // reiner Empfang auf unbekanntem Port: ungültiger Name
 			// fällt durch
 		case 31: {                     // mach_msg_trap: Nachrichten an echte Ports gehen an den Host-Kern, die an den Host-Port beantwortet eine kleine MIG-Nachahmung
 			{ uint32_t opt = (uint32_t)a[1]; uint8_t hd[24] = {0}; uint32_t rn = (uint32_t)a[4];
@@ -993,6 +994,12 @@ static void do_syscall(uc_engine *u, uint32_t intno, void *ud) {
 			} else if (id == 1000) {  // clock_get_time(clock): mach_timespec_t; Port 0x1005 = Kalenderuhr (Echtzeit), sonst monoton
 				struct timespec ts; clock_gettime(*(uint32_t *)(m + 8) == 0x1005 ? CLOCK_REALTIME : CLOCK_MONOTONIC, &ts);
 				uint32_t mts[2] = {(uint32_t)ts.tv_sec, (uint32_t)ts.tv_nsec}; mig_reply(a[0], 1100, 0, mts, 8);
+			} else if (id == 3402) {  // task_threads: libobjc fragt beim Aufräumen der Methoden-Caches, ob ein Thread im Cache-Suchcode steht; Antwort: keine Threads (OOL-Portliste mit Länge 0)
+				uint8_t r[56] = {0}; uint32_t bits = 0x80000012, size = 56, id2 = 3502, one = 1, ndr[2] = {0, 1};
+				memcpy(r, &bits, 4); memcpy(r + 4, &size, 4); memcpy(r + 20, &id2, 4); memcpy(r + 24, &one, 4);
+				r[38] = 17; r[39] = 2;  // OOL-Portliste (Typ 2, Disposition MOVE_SEND), Adresse 0, Anzahl 0
+				memcpy(r + 44, ndr, 8);
+				uc_mem_write(uc, a[0], r, 56);
 			} else if (id == 3218) { mig_reply(a[0], 3318, 0, 0, 0);  // mach_port_set_attributes (Warteschlangenlänge u. ä.): angenommen, ohne Wirkung
 			} else { if (trace || warn) fprintf(stderr, "a64run: mach_msg id %u nicht umgesetzt\n", id); mig_reply(a[0], id + 100, 5, 0, 0); }
 			break; }
@@ -1029,7 +1036,8 @@ static void do_syscall(uc_engine *u, uint32_t intno, void *ud) {
 				if (shared && !pr) pr = PROT_READ;
 				if (mmap((void *)g, ml, pr, (shared ? MAP_SHARED : MAP_PRIVATE) | MAP_FIXED, fd, (off_t)a[5]) == MAP_FAILED) { int e = errno; unmap_range(g, a[1]); err = e; res = e; goto done; }
 				img_note(g, a[1], fd, a[5]);
-			}
+				if (warn) fprintf(stderr, "a64run: mmap Datei fd %d Adresse %#llx Länge %#llx (abgebildet %#llx) Versatz %#llx\n", fd, (unsigned long long)g, (unsigned long long)a[1], (unsigned long long)ml, (unsigned long long)a[5]);
+			} else if (warn) fprintf(stderr, "a64run: mmap Datei fd %d Adresse %#llx Länge %#llx ohne Inhalt (Dateigröße %lld)\n", fd, (unsigned long long)g, (unsigned long long)a[1], (long long)st.st_size);
 			res = g; goto done;
 		}
 #endif
