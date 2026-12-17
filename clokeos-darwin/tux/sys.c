@@ -855,6 +855,7 @@ long tux_syscall(tux_regs *r)
 	else if (tux_trace_nr_on && r->nr < 512 && tux_trace_nr[r->nr])   // TUX_TRACE_NR: nur ausgewählte Aufrufe, eine Zeile
 		fprintf(stderr, "tux[%d.%ld]: syscall %ld(%llx, %llx, %llx) -> %ld\n", getpid(), (long)tux_cur()->tid, (long)r->nr,
 		    (unsigned long long)r->a[0], (unsigned long long)r->a[1], (unsigned long long)r->a[2], v);
+	if (tux_trace_nr_on && r->nr == N_execve && v < 0 && r->a[0]) fprintf(stderr, "tux[%d]:   execve \"%.200s\" schlug fehl\n", getpid(), (const char *)r->a[0]);
 	return v;
 }
 
