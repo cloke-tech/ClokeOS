@@ -233,6 +233,33 @@ void tux_patch_range(void *addr, size_t len)
 	__builtin___clear_cache((char *)addr, (char *)addr + len);
 }
 
+// Darwins sigreturn setzt x18 (reserviert) auf 0 zurück; Linux-Code (musl dlsym, clang) hält aber Werte darin.
+// Ein Sprungpunkt pro Thread setzt x18 per Direktwerten und springt mit einem direkten b zurück: so bleibt jedes
+// andere Register unberührt (ein Sprung über Register würde x16/x17 des Programms zerstören). Liefert die neue pc.
+static uint64_t tux_x18_stub(uint64_t target, uint64_t v)
+{
+	static __thread uint32_t *stub;
+	const int64_t reach = 100 << 20;
+	if (stub && llabs((int64_t)target - (int64_t)(uintptr_t)stub) > reach) { munmap(stub, 16384); stub = NULL; }
+	if (!stub) {
+		uintptr_t hint = (target & ~16383UL) - (32 << 20);
+		void *m = mmap((void *)hint, 16384, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+		if (m != MAP_FAILED && llabs((int64_t)target - (int64_t)(uintptr_t)m) > reach) { munmap(m, 16384); m = MAP_FAILED; }
+		stub = m == MAP_FAILED ? NULL : m;
+	}
+	if (!stub) return target;
+	mprotect(stub, 16384, PROT_READ | PROT_WRITE);
+	stub[0] = 0xd2800012u | (uint32_t)((v & 0xffff) << 5);
+	stub[1] = 0xf2a00012u | (uint32_t)(((v >> 16) & 0xffff) << 5);
+	stub[2] = 0xf2c00012u | (uint32_t)(((v >> 32) & 0xffff) << 5);
+	stub[3] = 0xf2e00012u | (uint32_t)(((v >> 48) & 0xffff) << 5);
+	int64_t d = ((int64_t)target - (int64_t)(uintptr_t)&stub[4]) >> 2;
+	stub[4] = 0x14000000u | (uint32_t)(d & 0x3ffffff);
+	__builtin___clear_cache((char *)stub, (char *)(stub + 5));
+	mprotect(stub, 16384, PROT_READ | PROT_EXEC);
+	return (uint64_t)(uintptr_t)stub;
+}
+
 __attribute__((used)) void tux_on_trap(int sig, siginfo_t *si, void *ucv)
 {
 	ucontext_t *uc = ucv;
@@ -277,6 +304,7 @@ __attribute__((used)) void tux_on_trap(int sig, siginfo_t *si, void *ucv)
 		_exit(127);
 	}
 	ss->__pc += 4;
+	if (ss->__x[18] && !tux_fork_child) ss->__pc = tux_x18_stub(ss->__pc, ss->__x[18]);
 	if (tux_fork_child) {
 		// Wie auf x86_64: im Kind nach fork() lehnt XNU das sigreturn ab (_sigtramp endet dann mit brk #1, das hier als
 		// "unbekannter Haltepunkt 1" ankäme). Maske, Register und NEON-Zustand selbst laden und ins Programm springen.
@@ -284,7 +312,7 @@ __attribute__((used)) void tux_on_trap(int sig, siginfo_t *si, void *ucv)
 		static __thread uint64_t st[34];
 		static __thread uint8_t q[512] __attribute__((aligned(16)));
 		for (int i = 0; i < 29; i++) st[i] = ss->__x[i];
-		st[29] = ss->__fp; st[30] = ss->__lr; st[31] = ss->__sp; st[32] = ss->__pc; st[33] = ss->__cpsr & 0xf0000000u;   // Bedingungsflags
+		st[29] = ss->__fp; st[30] = ss->__lr; st[31] = ss->__sp; st[32] = ss->__x[18] ? tux_x18_stub(ss->__pc, ss->__x[18]) : ss->__pc; st[33] = ss->__cpsr & 0xf0000000u;   // Bedingungsflags
 		memcpy(q, &uc->uc_mcontext->__ns.__v[0], sizeof q);
 		sigprocmask(SIG_SETMASK, &uc->uc_sigmask, NULL);
 		tux_resume_fork(st, q);

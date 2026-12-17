@@ -137,6 +137,11 @@ __attribute__((used)) void tux_tramp(int dsig, siginfo_t *si, void *uc)
 #endif
 		fprintf(stderr, "tux: Signal %d an den Handler des Programms (Adresse %p, pc=%llx)\n", dsig, si ? si->si_addr : NULL, pc);
 		tux_where(pc);
+#ifdef TUX_ARM64
+		for (int r = 0; r < 29; r++)   // Register und, falls Zeiger in Abbildungen, wohin sie zeigen
+			fprintf(stderr, "tux:   x%d=%llx%s\n", r, u->uc_mcontext->__ss.__x[r], "");
+		fprintf(stderr, "tux:   x29=%llx x30=%llx sp=%llx\n", u->uc_mcontext->__ss.__fp, u->uc_mcontext->__ss.__lr, u->uc_mcontext->__ss.__sp);
+#endif
 	}
 	if (g.handler > 1) {
 		struct gcall c = {g.handler, g.flags & L_SA_SIGINFO, ls, &lsi, luc};
