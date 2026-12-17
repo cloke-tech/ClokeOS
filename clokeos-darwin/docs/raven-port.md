@@ -170,6 +170,12 @@ of a console program take about 2 s.
   * Result: Steam's TLS handshake 21 s -> 1.7 s. The bootstrapper downloaded the client (~100 MB), extracted it (12 min under TCG),
     installed it ("Committing NTFS transaction"), and went straight on to its next update (256 MB at about 1 MB/s). The Steam
     client itself (CEF, `steamwebhelper`) has not been reached yet.
+  * The first update replaces `Steam.exe` with `steam.exe` (2026-01-29 build); the guest file system is case-sensitive, so later
+    starts need the new name. The second update (`steam_client_win64`, 256 MB) downloaded completely on the next start; extracting
+    took ~20 min. Steam's NTFS transaction canary fails ("Bad NTFS transaction canary detected, using non-atomic replacement"), and it
+    falls back to `ReplaceFileW`/`MoveFileExW` per file. That runs at about one file a second (~9300 files): each file operation
+    costs 10-20 ms in the runtime even for `GetFullPathNameW`, against 1-3 ms for a plain call (host load ~10 at the time). Worth
+    profiling next (path lookup in large directories?). Use `--timeout-ms=none`: a 50 min limit cut the first install short.
 * Ruled out on 013f61b with 32-bit test programs (`cx32.exe`, `px32.exe`, `gp32.exe`): `WSASocketW` overlapped + completion port +
   `SetFileCompletionNotificationModes` + `ConnectEx` + `GetQueuedCompletionStatusEx` + `SO_UPDATE_CONNECT_CONTEXT` + `WSASend`/
   `WSARecv` fetch the manifest (HTTP 200, 8504 bytes); `WinHttpGetIEProxyConfigForCurrentUser` (no proxy),
