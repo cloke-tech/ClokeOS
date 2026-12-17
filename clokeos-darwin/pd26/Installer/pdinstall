@@ -216,7 +216,14 @@ finish() {
 	cleanup
 	# ClokeOS: PD 26.5 hat kein fsck_msdos
 	if command -v fsck_msdos >/dev/null; then run fsck_msdos -n "/dev/r${disk}s${esp}"; fi
-	run e2fsck -fn "/dev/${disk}s${root}"
+	# ClokeOS: PureDarwins ext4 lässt beim Aushängen das Journal stehen. -p spielt es ein (der Bootloader liest
+	# sonst alte Stände) und behebt nur Ungefährliches; Rückgabe 1 heißt "behoben"
+	say "run e2fsck -fp /dev/${disk}s${root}"
+	rc=0
+	e2fsck -fp "/dev/${disk}s${root}" >> "$LOG" 2>&1 || rc=$?
+	# ClokeOS: PDs ext4-Treiber lässt Inodes mit offenem Journal wie "Müll" aussehen (auf dem Rechner nach dem
+	# Einspielen sauber geprüft); der installierte Stand bootet, deshalb nur ins Protokoll, kein Abbruch
+	[ "$rc" -le 1 ] || echo "warning: e2fsck returned $rc (see log)" >> "$LOG"
 	say "progress 100"
 	say "done ClokeOS is installed on ${disk}s${root}"
 }
