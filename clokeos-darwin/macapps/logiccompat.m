@@ -111,3 +111,23 @@ __attribute__((constructor)) static void clk_init3(void) {
     Method m = c ? class_getInstanceMethod(c, NSSelectorFromString(@"directoryContentsAtPath:matchingExtension:options:keepExtension:error:")) : NULL;
     if (m) { orig_dcap = method_getImplementation(m); method_setImplementation(m, (IMP)clk_dcap); }
 }
+
+/* Test: Projekt nach dem Start über NSDocumentController öffnen (CLK_OPEN=<Pfad>) */
+__attribute__((constructor)) static void clk_init4(void) {
+    const char *p = getenv("CLK_OPEN"); if (!p) return;
+    NSString *path = [NSString stringWithUTF8String:p];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 40 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        id dc = ((id (*)(id, SEL))objc_msgSend)(NSClassFromString(@"NSDocumentController"), NSSelectorFromString(@"sharedDocumentController"));
+        fprintf(stderr, "CLK_OPEN controller %s\n", object_getClassName(dc));
+        NSURL *u = [NSURL fileURLWithPath:path];
+        NSError *err = nil;
+        id doc = ((id (*)(id, SEL, id, BOOL, NSError **))objc_msgSend)(dc, NSSelectorFromString(@"openDocumentWithContentsOfURL:display:error:"), u, YES, &err);
+        fprintf(stderr, "CLK_OPEN url-error doc=%s err=%s\n", doc ? object_getClassName(doc) : "nil", err ? [[err description] UTF8String] : "-");
+        if (!doc) {
+            id app = ((id (*)(id, SEL))objc_msgSend)(NSClassFromString(@"NSApplication"), NSSelectorFromString(@"sharedApplication"));
+            id del = ((id (*)(id, SEL))objc_msgSend)(app, NSSelectorFromString(@"delegate"));
+            BOOL ok = ((BOOL (*)(id, SEL, id, id))objc_msgSend)(del, NSSelectorFromString(@"application:openFile:"), app, path);
+            fprintf(stderr, "CLK_OPEN delegate %s openFile -> %d\n", object_getClassName(del), ok);
+        }
+    });
+}
