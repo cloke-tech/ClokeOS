@@ -22,6 +22,13 @@ if [ "${CLOKEOS_WIFI_DEBUG:-1}" = 1 ]; then
   grep -q "rtw_debug_mask = 0x80030411" "$D/PDFBSDrtw88/rtw88/main.c" && grep -q "linuxkpi_debug_80211 = 0x113370" "$W/freebsd/linuxkpi/common/src/linux_80211.c" \
     || { echo "wifi.sh: Debug-Schalter nicht gesetzt" >&2; exit 1; }
   dbg=(-DLINUXKPI_DEBUG_80211)
+  # printf der Kexte landet nicht im Log, kprintf (KPI) schon: in linux_80211.c umleiten
+  python3 - "$W/freebsd/linuxkpi/common/src/linux_80211.c" <<'PYEOF'
+import re, sys
+p = sys.argv[1]; s = open(p).read()
+s = re.sub(r'(?<![A-Za-z0-9_])printf\(', 'kprintf(', s)
+open(p, 'w').write(s)
+PYEOF
   # pci.c: warum schlägt das Senden fehl (Ring voll / DMA-Fehler), und kommen Interrupts an?
   python3 - "$D/PDFBSDrtw88/rtw88/pci.c" <<'PYEOF'
 import sys
