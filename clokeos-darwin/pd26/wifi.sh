@@ -73,6 +73,14 @@ a = "\trtw_tx_pkt_info_update(rtwdev, &pkt_info, control->sta, skb);\n"
 b = "\tif (skb->len >= 2 && skb->data[0] == 0xb0) rtw_info(rtwdev, \"tx auth: rcr %08x kanal %u mac %08x bssid %08x\\n\", rtw_read32(rtwdev, 0x0608), (unsigned)rtwdev->hal.current_channel, rtw_read32(rtwdev, 0x0610), rtw_read32(rtwdev, 0x0618));\n" + a
 assert a in s; s = s.replace(a, b, 1); open(p, 'w').write(s)
 PYEOF
+  # TX-Deskriptor der Auth-Nachricht (so geht sie wirklich auf die Luft)
+  python3 - "$D/PDFBSDrtw88/rtw88/pci.c" <<'PYEOF'
+import sys
+p = sys.argv[1]; s = open(p).read()
+a = "\trtw_tx_fill_tx_desc(rtwdev, pkt_info, skb);\n\tdma = dma_map_single("
+b = "\trtw_tx_fill_tx_desc(rtwdev, pkt_info, skb);\n\tif (pkt_desc[tx_pkt_desc_sz] == 0xb0) { __le32 *w = (__le32 *)pkt_desc; rtw_info(rtwdev, \"txdesc %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x\\n\", le32_to_cpu(w[0]), le32_to_cpu(w[1]), le32_to_cpu(w[2]), le32_to_cpu(w[3]), le32_to_cpu(w[4]), le32_to_cpu(w[5]), le32_to_cpu(w[6]), le32_to_cpu(w[7]), le32_to_cpu(w[8]), le32_to_cpu(w[9]), le32_to_cpu(w[10]), le32_to_cpu(w[11])); }\n\tdma = dma_map_single("
+assert a in s; open(p, 'w').write(s.replace(a, b, 1))
+PYEOF
   # mac80211.c: laufen start/stop, und wird ein Frame verworfen, weil der Treiber nicht läuft?
   python3 - "$D/PDFBSDrtw88/rtw88/mac80211.c" "$D/PDFBSDrtw88/rtw88/pci.c" <<'PYEOF'
 import sys
