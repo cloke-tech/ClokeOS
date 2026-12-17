@@ -167,11 +167,14 @@ def tweak():
 
 def fonts():
     # Alpine bringt keine Schrift mit: GTK-, Qt- und Terminalprogramme (foot) starten sonst nicht
-    if os.path.isdir(ROOT + "/usr/share/fonts") or not os.path.exists(ROOT + "/sbin/apk"):
+    if not os.path.exists(ROOT + "/sbin/apk"):
         return
+    for _, _, files in os.walk(ROOT + "/usr/share/fonts"):   # leere Ordner nach apk del zählen nicht
+        if any(f.lower().endswith((".ttf", ".otf", ".pcf.gz", ".woff2")) for f in files):
+            return
     r = subprocess.run([TUX, "-r", ROOT, "/sbin/apk", "add", "-q", "font-dejavu"], stdout=subprocess.DEVNULL)
     if r.returncode:
-        print("tux-app: font-dejavu nicht installiert (offline?)", file=sys.stderr)
+        print(f"tux-app: apk add font-dejavu endete mit {r.returncode}", file=sys.stderr)
 
 
 def desktops():
