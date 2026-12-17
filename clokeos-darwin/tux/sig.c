@@ -155,6 +155,23 @@ __attribute__((used)) void tux_crash(int sig, siginfo_t *si, void *uc)
 	fprintf(stderr, "tux: Programm abgestürzt (Signal %d, Adresse %p, pc=%llx lr=%llx sp=%llx, code %d, von pid %d)\n", sig,
 	    si->si_addr, pc, lr, sp, si->si_code, (int)si->si_pid);
 	tux_where(pc);
+	{   // Region von pc mit Schutzbits (anonymer Code = JIT) und der Befehl dort, dazu die Region von lr
+		unsigned long long probe[3] = {pc, lr, sp - 16};
+		for (int k = 0; k < 3; k++) {
+			if (!probe[k]) continue;
+			mach_vm_address_t a = probe[k];
+			mach_vm_size_t sz = 0;
+			vm_region_basic_info_data_64_t info;
+			mach_msg_type_number_t cnt = VM_REGION_BASIC_INFO_COUNT_64;
+			mach_port_t obj;
+			if (mach_vm_region(mach_task_self(), &a, &sz, VM_REGION_BASIC_INFO_64, (vm_region_info_t)&info, &cnt, &obj) == KERN_SUCCESS)
+				fprintf(stderr, "tux:   %s %llx liegt %s%llx-%llx prot=%d max=%d%s\n", k == 2 ? "sp" : k ? "lr" : "pc", probe[k], a <= probe[k] ? "in " : "vor ",
+				    (unsigned long long)a, (unsigned long long)(a + sz), info.protection, info.max_protection, info.shared ? " shared" : "");
+		}
+#ifdef TUX_ARM64
+		if (pc && !(pc & 3)) fprintf(stderr, "tux:   Befehl bei pc: %08x\n", *(uint32_t *)pc);
+#endif
+	}
 	signal(sig, SIG_DFL);
 	raise(sig);
 }

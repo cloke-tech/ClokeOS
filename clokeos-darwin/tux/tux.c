@@ -210,13 +210,15 @@ __attribute__((used)) void tux_on_trap(int sig, siginfo_t *si, void *ucv)
 #define IMM_SVC 0x7100
 #define IMM_MRS 0x7200   // + Zielregister: mrs xN, tpidr_el0
 #define IMM_MSR 0x7300   // + Quellregister: msr tpidr_el0, xN
+#define IMM_CTR 0x7400   // + Zielregister: mrs xN, ctr_el0 (löst im Gast SIGILL aus; JIT-Code und Cache-Flush lesen es)
+#define TUX_CTR_EL0 0x8444c004ull   // wie Apple-Silizium: 64-Byte-Zeilen
 extern void tux_resume_fork(void *state, void *q) __attribute__((noreturn));
 __asm__(".text\n.globl _tux_resume_fork\n_tux_resume_fork:\n"
 	"	ldp q0, q1, [x1, #0]\n	ldp q2, q3, [x1, #32]\n	ldp q4, q5, [x1, #64]\n	ldp q6, q7, [x1, #96]\n"
 	"	ldp q8, q9, [x1, #128]\n	ldp q10, q11, [x1, #160]\n	ldp q12, q13, [x1, #192]\n	ldp q14, q15, [x1, #224]\n"
 	"	ldp q16, q17, [x1, #256]\n	ldp q18, q19, [x1, #288]\n	ldp q20, q21, [x1, #320]\n	ldp q22, q23, [x1, #352]\n"
 	"	ldp q24, q25, [x1, #384]\n	ldp q26, q27, [x1, #416]\n	ldp q28, q29, [x1, #448]\n	ldp q30, q31, [x1, #480]\n"
-	"	b _tux_resume\n");
+	"	ldr x2, [x0, #264]\n	msr nzcv, x2\n	b _tux_resume\n");
 
 void tux_patch_range(void *addr, size_t len)
 {
@@ -226,6 +228,7 @@ void tux_patch_range(void *addr, size_t len)
 		if (w == 0xd4000001u) *p = BRK(IMM_SVC);
 		else if ((w & 0xffffffe0u) == 0xd53bd040u) *p = BRK(IMM_MRS | (w & 31));
 		else if ((w & 0xffffffe0u) == 0xd51bd040u) *p = BRK(IMM_MSR | (w & 31));
+		else if ((w & 0xffffffe0u) == 0xd53b0020u) *p = BRK(IMM_CTR | (w & 31));
 	}
 	__builtin___clear_cache((char *)addr, (char *)addr + len);
 }
@@ -259,6 +262,12 @@ __attribute__((used)) void tux_on_trap(int sig, siginfo_t *si, void *ucv)
 		if (rt < 29) ss->__x[rt] = tux_get_tp();
 		else if (rt == 29) ss->__fp = tux_get_tp();
 		else if (rt == 30) ss->__lr = tux_get_tp();
+	} else if ((imm & 0xff00) == IMM_CTR) {
+		unsigned rt = imm & 31;
+		uint64_t v = TUX_CTR_EL0;
+		if (rt < 29) ss->__x[rt] = v;
+		else if (rt == 29) ss->__fp = v;
+		else if (rt == 30) ss->__lr = v;
 	} else if ((imm & 0xff00) == IMM_MSR) {
 		unsigned rt = imm & 31;
 		uint64_t v = rt < 29 ? ss->__x[rt] : rt == 29 ? ss->__fp : rt == 30 ? ss->__lr : 0;
@@ -272,10 +281,10 @@ __attribute__((used)) void tux_on_trap(int sig, siginfo_t *si, void *ucv)
 		// Wie auf x86_64: im Kind nach fork() lehnt XNU das sigreturn ab (_sigtramp endet dann mit brk #1, das hier als
 		// "unbekannter Haltepunkt 1" ankäme). Maske, Register und NEON-Zustand selbst laden und ins Programm springen.
 		tux_fork_child = 0;
-		static uint64_t st[33];
-		static uint8_t q[512] __attribute__((aligned(16)));
+		static __thread uint64_t st[34];
+		static __thread uint8_t q[512] __attribute__((aligned(16)));
 		for (int i = 0; i < 29; i++) st[i] = ss->__x[i];
-		st[29] = ss->__fp; st[30] = ss->__lr; st[31] = ss->__sp; st[32] = ss->__pc;
+		st[29] = ss->__fp; st[30] = ss->__lr; st[31] = ss->__sp; st[32] = ss->__pc; st[33] = ss->__cpsr & 0xf0000000u;   // Bedingungsflags
 		memcpy(q, &uc->uc_mcontext->__ns.__v[0], sizeof q);
 		sigprocmask(SIG_SETMASK, &uc->uc_sigmask, NULL);
 		tux_resume_fork(st, q);
