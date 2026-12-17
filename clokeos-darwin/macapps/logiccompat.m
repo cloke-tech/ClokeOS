@@ -5,6 +5,8 @@
  * Macht fehlende Cocoa-Methoden zu Nullaufrufen (NOIMPL auf stderr), ignoriert unbekannte KVC-Schlüssel (NOKEY), liefert
  * +[NSWindow windowNumbersWithOptions:], meldet fehlende Verzeichnisse (NODIR) und ersetzt UCKeyTranslate (PDs echte Fassung stürzt
  * mit dem Platzhalter-Layout ab). Was sich bewährt, gehört in Darlings AppKit/Foundation (macapps/appkit/). */
+#include <pthread.h>
+#include <unistd.h>
 #import <Foundation/Foundation.h>
 #include <CoreServices/CoreServices.h>
 #import <objc/runtime.h>
@@ -131,3 +133,76 @@ __attribute__((constructor)) static void clk_init4(void) {
         }
     });
 }
+
+/* Test: Continue-Dialoge wegklicken und danach File > Bounce > Projekt auslösen (CLK_BOUNCE=1) */
+#define M0(T, o, s) ((T (*)(id, SEL))objc_msgSend)(o, NSSelectorFromString(s))
+#define M1(T, A, o, s, a) ((T (*)(id, SEL, A))objc_msgSend)(o, NSSelectorFromString(s), a)
+static void clk_buttons(id v, NSMutableArray *out) {
+    if (!v) return;
+    NSString *cn = [NSString stringWithUTF8String:object_getClassName(v)];
+    if ([cn containsString:@"Button"]) [out addObject:v];
+    for (id s in M0(NSArray *, v, @"subviews")) clk_buttons(s, out);
+}
+static int clk_state, clk_seen;
+static void clk_poll(void) {
+    id app = M0(id, NSClassFromString(@"NSApplication"), @"sharedApplication");
+    BOOL tracks = NO, clicked = NO;
+    for (id w in M0(NSArray *, app, @"windows")) {
+        if (!M0(BOOL, w, @"isVisible")) continue;
+        NSString *t = M0(id, w, @"title") ?: @"";
+        NSMutableArray *bs = [NSMutableArray array];
+        if ([t length] == 0 || [t hasPrefix:@"Bounce"]) clk_buttons(M0(id, w, @"contentView"), bs);
+        NSMutableString *bt = [NSMutableString string];
+        for (id b in bs) { NSString *bt1 = M0(id, b, @"title"); if (bt1.length || [t hasPrefix:@"Bounce"]) { if ([t hasPrefix:@"Bounce"] && [bt1 isEqualToString:@"OK"] && !clicked) { clicked = YES; M1(void, id, b, @"performClick:", nil); fprintf(stderr, "CLK_BOUNCE klicke OK\n"); } if ([t hasPrefix:@"Bounce"]) bt1 = [NSString stringWithFormat:@"%s:%@:%ld", object_getClassName(b), bt1 ?: @"", (long)((NSInteger (*)(id, SEL))objc_msgSend)(b, NSSelectorFromString(@"state"))]; [bt appendFormat:@"[%@]", bt1]; if (!clicked && [bt1 isEqualToString:@"Continue"]) { M1(void, id, b, @"performClick:", nil); clicked = YES; fprintf(stderr, "CLK_BOUNCE klicke Continue\n"); } } }
+        fprintf(stderr, "CLK_BOUNCE win %s \"%s\" buttons=%s\n", object_getClassName(w), [t UTF8String], [bt UTF8String]);
+        if ([bt containsString:@"Version 12"]) M1(void, id, w, @"orderOut:", nil);
+        if ([t containsString:@"Jump.logicx"]) { tracks = YES; if (clk_state == 0) { M1(void, id, w, @"makeKeyAndOrderFront:", nil); M0(void, w, @"makeMainWindow"); } }
+    }
+    if (clicked) { clk_seen = 0; return; }
+    if (tracks && clk_state == 0 && ++clk_seen >= 2) {
+        clk_state = 1;
+        id mm = M0(id, app, @"mainMenu");
+        id file = M0(id, M1(id, id, mm, @"itemWithTitle:", @"File"), @"submenu");
+        id bounce = M0(id, M1(id, id, file, @"itemWithTitle:", @"Bounce"), @"submenu");
+        NSInteger n = M0(NSInteger, bounce, @"numberOfItems");
+        for (NSInteger i = 0; i < n; i++) {
+            id it = M1(id, NSInteger, bounce, @"itemAtIndex:", i);
+            NSString *tt = M0(id, it, @"title");
+            fprintf(stderr, "CLK_BOUNCE item %ld \"%s\"\n", (long)i, [tt UTF8String]);
+            if (clk_state == 1 && [tt hasPrefix:@"Project"]) {
+                clk_state = 2;
+                SEL act = ((SEL (*)(id, SEL))objc_msgSend)(it, NSSelectorFromString(@"action"));
+                id tgt = M0(id, it, @"target");
+                fprintf(stderr, "CLK_BOUNCE action %s target %s\n", act ? sel_getName(act) : "-", tgt ? object_getClassName(tgt) : "nil");
+                BOOL ok = ((BOOL (*)(id, SEL, SEL, id, id))objc_msgSend)(app, NSSelectorFromString(@"sendAction:to:from:"), act, tgt, it);
+                fprintf(stderr, "CLK_BOUNCE sendAction -> %d\n", ok);
+                fprintf(stderr, "CLK_BOUNCE ausgeloest %ld\n", (long)i);
+            }
+        }
+    }
+}
+@interface ClkPoller : NSObject
+- (void)poll;
+@end
+@implementation ClkPoller
+- (void)poll { clk_poll(); }
+@end
+static void *clk_thread(void *a) {
+    sleep(60);
+    id poller = [[NSClassFromString(@"ClkPoller") alloc] init];
+    NSArray *modes = @[NSDefaultRunLoopMode, @"NSModalPanelRunLoopMode", @"NSEventTrackingRunLoopMode"];
+    for (;;) { @autoreleasepool { [poller performSelectorOnMainThread:NSSelectorFromString(@"poll") withObject:nil waitUntilDone:NO modes:modes]; } sleep(6); }
+    return NULL;
+}
+__attribute__((constructor)) static void clk_init5(void) {
+    if (!getenv("CLK_BOUNCE")) return;
+    pthread_t th; pthread_create(&th, NULL, clk_thread, NULL);
+}
+
+/* CoreText-Platzhalter: Schriftregistrierung ist nicht vorhanden (Platzhalter liegt nicht ausführbar), also still bejahen */
+static bool clk_regfonts(CFArrayRef urls, int scope, bool enabled, void *handler) { return true; }
+static bool clk_regfonts2(CFArrayRef urls, int scope, CFArrayRef *errs) { if (errs) *errs = NULL; return true; }
+extern bool CTFontManagerRegisterFontURLs(CFArrayRef, int, bool, void *) __attribute__((weak_import));
+extern bool CTFontManagerRegisterFontsForURLs(CFArrayRef, int, CFArrayRef *) __attribute__((weak_import));
+__attribute__((used, section("__DATA,__interpose"))) static struct { void *n, *o; } clk_ip1 = { (void *)clk_regfonts, (void *)CTFontManagerRegisterFontURLs };
+__attribute__((used, section("__DATA,__interpose"))) static struct { void *n, *o; } clk_ip2 = { (void *)clk_regfonts2, (void *)CTFontManagerRegisterFontsForURLs };
