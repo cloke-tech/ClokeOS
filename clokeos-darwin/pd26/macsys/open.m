@@ -9,6 +9,7 @@
 #import <AppKit/AppKit.h>
 #import "clokemacapp.h"
 #include <sys/stat.h>
+#import "clokerun.h"
 
 static BOOL de(void)
 {
@@ -48,17 +49,10 @@ static int run(NSString *tool, NSArray *args, NSString **output)
         if (output) *output = [NSString stringWithFormat:T(@"%@ is missing.", @"%@ fehlt."), tool];
         return 127;
     }
-    NSTask *t = [NSTask new];
-    t.launchPath = tool;
-    t.arguments = args;
-    NSPipe *p = [NSPipe pipe];
-    t.standardOutput = p;
-    t.standardError = p;
-    [t launch];
-    NSData *d = [[p fileHandleForReading] readDataToEndOfFile];
-    [t waitUntilExit];
-    if (output) *output = [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] ?: @"";
-    return t.terminationStatus;
+    NSData *d = nil;
+    int rc = ClokeRunTool(tool, args, YES, &d);
+    if (output) *output = [[NSString alloc] initWithData:d ?: [NSData data] encoding:NSUTF8StringEncoding] ?: @"";
+    return rc;
 }
 
 // Ordner zeigt Fundus (PDs NSWorkspace öffnet keine Ordner); jeder Aufruf ist ein eigenes Fundus-Fenster

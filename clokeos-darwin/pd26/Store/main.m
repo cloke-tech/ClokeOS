@@ -1,6 +1,7 @@
 // ClokeOS App Store: Oberfläche für den Paketmanager cloke (macOS-, Linux- und Windows-Software)
 // Entdecken = ClokeOS-App-Index (cloke catalog), Suche = alle Quellen (cloke search), Installiert = cloke list
 #import <AppKit/AppKit.h>
+#import "clokerun.h"
 
 static NSString *const kCloke = @"/usr/bin/cloke";
 
@@ -19,21 +20,8 @@ static NSDictionary *attrs(CGFloat s, BOOL bold, NSColor *c) { return @{ NSFontA
 static void runCloke(NSArray *args, void (^done)(int status, NSData *out))
 {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        NSTask *t = [[NSTask alloc] init];
-        NSPipe *p = [NSPipe pipe];
-        [t setLaunchPath:kCloke];
-        [t setArguments:args];
-        [t setStandardOutput:p];
-        [t setStandardError:[NSFileHandle fileHandleWithNullDevice]];
-        [t setStandardInput:[NSFileHandle fileHandleWithNullDevice]];
         NSData *d = nil;
-        int st = -1;
-        @try {
-            [t launch];
-            d = [[p fileHandleForReading] readDataToEndOfFile];
-            [t waitUntilExit];
-            st = [t terminationStatus];
-        } @catch (NSException *e) { d = nil; }
+        int st = ClokeRunTool(kCloke, args, NO, &d);
         dispatch_async(dispatch_get_main_queue(), ^{ done(st, d ?: [NSData data]); });
     });
 }
