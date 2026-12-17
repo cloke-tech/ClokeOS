@@ -244,6 +244,8 @@ static const Sc tab[] = {
 	{346, "fstatfs64", {{1, 'o', 2168, 0}, NONE}},
 	{345, "statfs64", {{0, 's', 0, 0}, {1, 'o', 2168, 0}}},
 	{60, "umask", {NONE, NONE}},
+	{201, "ftruncate", {NONE, NONE}},
+	{266, "shm_open", {{0, 's', 0, 0}, NONE}}, {267, "shm_unlink", {{0, 's', 0, 0}, NONE}},
 	{12, "chdir", {{0, 's', 0, 0}, NONE}},
 	{13, "fchdir", {NONE, NONE}},
 	{15, "chmod", {{0, 's', 0, 0}, NONE}},
@@ -338,6 +340,7 @@ static void wq_start_pending(void);
 // Anhalten: Unicorn prüft nach jedem Gast-Speicherzugriff, ob ein Halt angefordert ist, und setzt dann auf den Anfang DIESES Befehls zurück. Ein von
 // außen (Zeitgeber, Signal-Handler) mitten im Block angeforderter Halt führt Ladebefehle wie "ldr x8, [x8]" deshalb zweimal aus (die Basis ist dann schon
 // überschrieben). Darum fordert nur ein Block-Hook den Halt an: er läuft vor dem ersten Befehl des Blocks, dort ist der Zustand genau.
+static volatile uint64_t heart_nr; static void *heart(void *p) { (void)p; uint64_t last = 0; for (;;) { sleep(15); fprintf(stderr, "a64run: Herzschlag: %lu Systemaufrufe (+%lu), zuletzt Nr. %llu\n", nsys, nsys - last, (unsigned long long)heart_nr); last = nsys; } return 0; }
 static volatile int stop_flag;
 static void on_block(uc_engine *u, uint64_t addr, uint32_t size, void *ud) { (void)addr; (void)size; (void)ud; if (stop_flag) { stop_flag = 0; uc_emu_stop(u); } }
 static void *slice_timer(void *p) { (void)p; for (;;) { usleep(slice_us); stop_flag = 1; } return 0; }
@@ -983,6 +986,7 @@ static void do_syscall(uc_engine *u, uint32_t intno, void *ud) {
 		setX(0, res); return;
 	}
 	uint64_t nr = x16;
+	heart_nr = x16;
 	{ static const struct { int from, to; } nc[] = {{423, 334}, {396, 3}, {397, 4}, {398, 5}, {399, 6}, {400, 7}, {406, 92}, {410, 111}, {414, 153}, {415, 154}, {401, 27}, {402, 28}, {403, 29}, {404, 30}, {407, 93}, {409, 98}, {411, 120}, {412, 121}, {413, 133}, {417, 230}};  // *_nocancel-Varianten
 	  for (unsigned q = 0; q < sizeof nc / sizeof *nc; q++) if (nc[q].from == (int)nr) { nr = nc[q].to; break; } }
 	if (trace) fprintf(stderr, "a64run: sys %llu(%#llx, %#llx, %#llx)\n", (unsigned long long)nr, (unsigned long long)a[0], (unsigned long long)a[1], (unsigned long long)a[2]);
@@ -996,9 +1000,16 @@ static void do_syscall(uc_engine *u, uint32_t intno, void *ud) {
 		uint64_t g = gmap(a[0], a[1], (a[3] & MAP_FIXED) != 0);
 		if (!g) { err = ENOMEM; res = ENOMEM; goto done; }
 #ifdef A64_STELA
-		if (!(a[3] & MAP_ANON) && (a[3] & MAP_SHARED)) {  // geteilte Datei (wl_shm-Puffer des Wayland-Compositors): echtes Host-Mapping über die Gastregion (Gastadresse = Host-Adresse)
-			int pr = ((a[2] & 1) ? PROT_READ : 0) | ((a[2] & 2) ? PROT_WRITE : 0);
-			if (mmap((void *)g, a[1], pr ? pr : PROT_READ, MAP_SHARED | MAP_FIXED, (int)a[4], (off_t)a[5]) == MAP_FAILED) { int e = errno; unmap_range(g, a[1]); err = e; res = e; goto done; }
+		if (!(a[3] & MAP_ANON)) {  // Datei: echtes Host-Mapping über die Gastregion (Gastadresse = Host-Adresse), ohne Kopie; geteilt (wl_shm-Puffer) oder privat (copy-on-write)
+			struct stat st; int fd = (int)a[4];
+			if (fstat(fd, &st) == 0 && (off_t)a[5] < st.st_size) {
+				uint64_t fl = (uint64_t)(st.st_size - (off_t)a[5]), ml = a[1] < fl ? a[1] : fl; ml = (ml + 4095) & ~4095ULL;
+				int shared = (a[3] & MAP_SHARED) != 0;
+				int pr = shared ? (((a[2] & 1) ? PROT_READ : 0) | ((a[2] & 2) ? PROT_WRITE : 0)) : (PROT_READ | PROT_WRITE);
+				if (shared && !pr) pr = PROT_READ;
+				if (mmap((void *)g, ml, pr, (shared ? MAP_SHARED : MAP_PRIVATE) | MAP_FIXED, fd, (off_t)a[5]) == MAP_FAILED) { int e = errno; unmap_range(g, a[1]); err = e; res = e; goto done; }
+				img_note(g, a[1], fd, a[5]);
+			}
 			res = g; goto done;
 		}
 #endif
@@ -1319,6 +1330,7 @@ int main(int argc, char **argv) {
 	struct mach_header_64 *mh = (void *)file;
 	if (mh->magic != MH_MAGIC_64 || mh->cputype != (int)CPU_ARM64) { fprintf(stderr, "a64run: %s ist kein arm64-Mach-O\n", argv[1]); return 126; }
 	uc_err e = UC_ERR_OK; uc = new_engine(); if (!uc) { fprintf(stderr, "uc_open fehlgeschlagen\n"); return 3; }
+	if (getenv("A64_HEART")) { static int hs; if (!hs++) { pthread_t ht; pthread_create(&ht, 0, heart, 0); } }
 	if (getenv("A64_RING")) { use_ring = 1; uc_hook ch; uc_hook_add(uc, &ch, UC_HOOK_CODE, on_code, 0, 1, 0); }
 	if (getenv("A64_SLICE_MS")) slice_us = atoll(getenv("A64_SLICE_MS")) * 1000;
 	{ pthread_t tt; pthread_attr_t ta; pthread_attr_init(&ta); pthread_attr_setdetachstate(&ta, PTHREAD_CREATE_DETACHED); pthread_create(&tt, &ta, slice_timer, 0); }
