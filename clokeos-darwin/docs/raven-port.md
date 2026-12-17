@@ -133,6 +133,9 @@ of a console program take about 2 s.
     connection of a start is often closed by the server before Steam answers. Some starts retry and go on, others end with
     `Steam needs to be online to update`. This is speed (API calls trapped to the runtime under TCG), not a wrong API answer;
     native x86 hardware or the HVF arm64 build should not hit it. Not checked yet whether the client starts once all packages are there.
+    The download above ran with a temporary 200 ms floor for timers (fewer marquee repaints per second); the clean build, with the
+    held-timer rule above, reached the request every time but its first handshake was closed by the server in both starts tried.
+    Making painting and trapped API calls cheaper under TCG is the next lever.
   * New trace aid: `RAVEN_TRACE_X86_ONLY=sock,recv,Cert,...` limits `RAVEN_TRACE_X86` to calls whose name contains one of the parts;
     the full trace was too slow for Steam to reach its download.
   * Seen once, not reproduced: the runtime aborted with `condition_variable timed_wait failed: Invalid argument` (rc 134).
