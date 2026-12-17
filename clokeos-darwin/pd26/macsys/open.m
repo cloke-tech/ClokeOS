@@ -8,6 +8,7 @@
 // - alles andere über NSWorkspace (PDs LaunchServices)
 #import <AppKit/AppKit.h>
 #import "clokemacapp.h"
+#include <sys/stat.h>
 
 static BOOL de(void)
 {
@@ -70,6 +71,56 @@ static BOOL openFolder(NSString *path)
     t.arguments = @[ path ];
     t.currentDirectoryPath = NSHomeDirectory();
     [t launch];
+    return YES;
+}
+
+// Ein arm64-Programm ohne x86_64-Teil (nur auf x86_64 und wenn a64run da ist, pd26/a64run.sh)
+static BOOL isArm64Program(NSString *path)
+{
+#ifdef __x86_64__
+    if (access(path.fileSystemRepresentation, X_OK) || access("/usr/bin/a64run", X_OK)) return NO;
+    FILE *f = fopen(path.fileSystemRepresentation, "rb");
+    if (!f) return NO;
+    uint32_t h[1024] = {0};
+    size_t n = fread(h, 1, sizeof h, f);
+    fclose(f);
+    if (n < 32) return NO;
+    if (h[0] == 0xfeedfacf) return h[1] == 0x0100000c && h[3] == 2;   // dünn: arm64, MH_EXECUTE
+    if (h[0] != 0xbebafeca) return NO;                                  // universal (Kopf big endian)
+    BOOL arm = NO;
+    for (uint32_t i = 0, c = __builtin_bswap32(h[1]); i < c && i < 40; i++) {
+        uint32_t cpu = __builtin_bswap32(h[2 + 5 * i]);
+        if (cpu == 0x01000007) return NO;
+        if (cpu == 0x0100000c) arm = YES;
+    }
+    return arm;
+#else
+    return NO;
+#endif
+}
+
+// Wie auf dem Mac läuft ein Programm ohne Oberfläche beim Öffnen in einem Terminalfenster. PDs Terminal nimmt keine
+// Argumente, startet aber $SHELL: dort steht ein kleines Skript, das das Programm ausführt und dann zur Shell wird.
+static BOOL openInTerminal(NSString *path)
+{
+    NSString *term = @"/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal";
+    char tmpl[] = "/tmp/clokeos-run-XXXXXX";
+    int fd = mkstemp(tmpl);
+    if (fd < 0) return NO;
+    NSString *quoted = [path stringByReplacingOccurrencesOfString:@"'" withString:@"'\\''"];
+    NSString *script = [NSString stringWithFormat:@"#!/bin/sh\nrm -f \"$0\"\nexport SHELL=/bin/zsh\ncd \"$HOME\"\n"
+                        "/usr/bin/a64run '%@'\nprintf '\\n[%@ %%d]\\n' \"$?\"\nexec /bin/zsh -l\n",
+                        quoted, T(@"Program ended with status", @"Programm beendet mit Status")];
+    NSData *d = [script dataUsingEncoding:NSUTF8StringEncoding];
+    BOOL ok = write(fd, d.bytes, d.length) == (ssize_t)d.length && fchmod(fd, 0700) == 0;
+    close(fd);
+    if (!ok) return NO;
+    NSTask *t = [NSTask new];
+    t.launchPath = term;
+    NSMutableDictionary *env = [NSProcessInfo.processInfo.environment mutableCopy];
+    env[@"SHELL"] = @(tmpl);
+    t.environment = env;
+    @try { [t launch]; } @catch (NSException *e) { return NO; }
     return YES;
 }
 
@@ -155,6 +206,7 @@ static int openFiles(NSString *app, NSArray *files)
         } else {
             BOOL dir = NO;
             if ([[NSFileManager defaultManager] fileExistsAtPath:f isDirectory:&dir] && dir) ok &= openFolder(f);
+            else if (isArm64Program(f)) ok &= openInTerminal([f hasPrefix:@"/"] ? f : [NSFileManager.defaultManager.currentDirectoryPath stringByAppendingPathComponent:f]);
             else ok &= [ws openFile:f];
         }
     }

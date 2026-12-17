@@ -281,11 +281,11 @@ Source: `crates/stela-compiler` (plus the floating-point module of `crates/stela
 **Why NEON floating point is slower.** Neither Rosetta nor the VM's IvyBridge offers FMA, so `fmadd`/`fmla` leave the block and are computed in software (4.5 million exits in `a64-fp`; a page-local shortcut keeps them cheap). Translating the same words for a target with FMA and AVX2 compiles them inline, as on any Haswell or later PC; that was only checked by translation, **not executed**.
 
 **Missing or different** (equal for both cores unless noted):
-* `clock_get_time` through the clock service fails, so the stress part of `hello-rw` runs for 0 s: a gap in `a64run`'s own Mach handling.
-* The `hello-sig` SIGFPE check fails on real arm64 too (division by zero does not trap).
-* `hello-spawn` in the VM starts the image's native `uname`, which answers `x86_64`.
-* Stela only: no SVE/SME (Apple's M1-M3 have no SVE either); an enabled FPCR trap stops with "unknown instruction" instead of `SIGFPE`.
-* Stela only: `mmap` never reuses addresses inside a finite window, and the 192 MiB code cache is writable and executable.
+* `hello-spawn` in the VM starts the image's native `uname`, which answers `x86_64` (correct: the guest spawns the host's native programs).
+* Stela only: no SVE/SME (Apple's M1-M3 have no SVE either). An enabled FPCR trap is delivered as `SIGILL`, as macOS on arm64 does (`a64-trap` checks this).
+* Stela only: the 192 MiB code cache is writable and executable.
+
+Fixed after the first comparison: `clock_get_time` works (the `hello-rw` stress part now runs its full time, about 37,000 short-lived threads); address ranges freed by `munmap`, `mach_vm_deallocate` and thread exit are reused; engines of finished threads are released (up to 512 live threads); `hello-sig` no longer needs the SIGFPE special case.
 
 **Not tested:** real x86_64 hardware; `xlat/image.sh` (no arm64 PureDarwin 20.5 image here, syntax check only); a GUI program or the Mac frameworks. The PureDarwin 2026.12 image build did not call `xlat/image.sh` at that point; it does now, see below.
 
