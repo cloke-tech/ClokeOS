@@ -5,7 +5,6 @@
  * Macht fehlende Cocoa-Methoden zu Nullaufrufen (NOIMPL auf stderr), ignoriert unbekannte KVC-Schlüssel (NOKEY), liefert
  * +[NSWindow windowNumbersWithOptions:], meldet fehlende Verzeichnisse (NODIR) und ersetzt UCKeyTranslate (PDs echte Fassung stürzt
  * mit dem Platzhalter-Layout ab). Was sich bewährt, gehört in Darlings AppKit/Foundation (macapps/appkit/). */
-#include <pthread.h>
 #include <unistd.h>
 #import <Foundation/Foundation.h>
 #include <CoreServices/CoreServices.h>
@@ -118,7 +117,7 @@ __attribute__((constructor)) static void clk_init3(void) {
 __attribute__((constructor)) static void clk_init4(void) {
     const char *p = getenv("CLK_OPEN"); if (!p) return;
     NSString *path = [NSString stringWithUTF8String:p];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 40 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 110 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         id dc = ((id (*)(id, SEL))objc_msgSend)(NSClassFromString(@"NSDocumentController"), NSSelectorFromString(@"sharedDocumentController"));
         fprintf(stderr, "CLK_OPEN controller %s\n", object_getClassName(dc));
         NSURL *u = [NSURL fileURLWithPath:path];
@@ -151,11 +150,11 @@ static void clk_poll(void) {
         if (!M0(BOOL, w, @"isVisible")) continue;
         NSString *t = M0(id, w, @"title") ?: @"";
         NSMutableArray *bs = [NSMutableArray array];
-        if ([t length] == 0 || [t hasPrefix:@"Bounce"]) clk_buttons(M0(id, w, @"contentView"), bs);
+        if ([t length] == 0 || [t hasPrefix:@"Bounce"] || [t containsString:@"New in Logic"]) clk_buttons(M0(id, w, @"contentView"), bs);
         NSMutableString *bt = [NSMutableString string];
         for (id b in bs) { NSString *bt1 = M0(id, b, @"title"); if (bt1.length || [t hasPrefix:@"Bounce"]) { if ([t hasPrefix:@"Bounce"] && [bt1 isEqualToString:@"OK"] && !clicked) { clicked = YES; M1(void, id, b, @"performClick:", nil); fprintf(stderr, "CLK_BOUNCE klicke OK\n"); } if ([t hasPrefix:@"Bounce"]) bt1 = [NSString stringWithFormat:@"%s:%@:%ld", object_getClassName(b), bt1 ?: @"", (long)((NSInteger (*)(id, SEL))objc_msgSend)(b, NSSelectorFromString(@"state"))]; [bt appendFormat:@"[%@]", bt1]; if (!clicked && [bt1 isEqualToString:@"Continue"]) { M1(void, id, b, @"performClick:", nil); clicked = YES; fprintf(stderr, "CLK_BOUNCE klicke Continue\n"); } } }
         fprintf(stderr, "CLK_BOUNCE win %s \"%s\" buttons=%s\n", object_getClassName(w), [t UTF8String], [bt UTF8String]);
-        if ([bt containsString:@"Version 12"]) M1(void, id, w, @"orderOut:", nil);
+        if ([bt containsString:@"Version 12"] && clk_state == 1) M1(void, id, w, @"orderOut:", nil);
         if ([t containsString:@"Jump.logicx"]) { tracks = YES; if (clk_state == 0) { M1(void, id, w, @"makeKeyAndOrderFront:", nil); M0(void, w, @"makeMainWindow"); } }
     }
     if (clicked) { clk_seen = 0; return; }
@@ -188,7 +187,7 @@ static void clk_poll(void) {
 - (void)poll { clk_poll(); }
 @end
 static void *clk_thread(void *a) {
-    sleep(60);
+    sleep(50);
     id poller = [[NSClassFromString(@"ClkPoller") alloc] init];
     NSArray *modes = @[NSDefaultRunLoopMode, @"NSModalPanelRunLoopMode", @"NSEventTrackingRunLoopMode"];
     for (;;) { @autoreleasepool { [poller performSelectorOnMainThread:NSSelectorFromString(@"poll") withObject:nil waitUntilDone:NO modes:modes]; } sleep(6); }
