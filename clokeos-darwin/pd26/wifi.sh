@@ -29,6 +29,23 @@ p = sys.argv[1]; s = open(p).read()
 s = re.sub(r'(?<![A-Za-z0-9_])printf\(', 'kprintf(', s)
 open(p, 'w').write(s)
 PYEOF
+  # hexdump() der Kexte ist im Log unsichtbar: eigene Ausgabe, und der fertige Frame direkt vor dem Treiber
+  python3 - "$W/freebsd/linuxkpi/common/src/linux_80211.c" <<'PYEOF'
+import sys
+p = sys.argv[1]; s = open(p).read()
+helper = ("static void\nlkpi_dbg_hex_(const void *p, int len, const char *pre, int fl)\n{\n"
+          "\tconst unsigned char *b = p; char line[200]; int i, n = 0;\n"
+          "\tif (len > 64) len = 64;\n"
+          "\tfor (i = 0; i < len; i++) { static const char h[] = \"0123456789abcdef\"; line[n++] = h[b[i] >> 4]; line[n++] = h[b[i] & 15]; if ((i & 3) == 3) line[n++] = ' '; }\n"
+          "\tline[n] = 0; kprintf(\"%s%d: %s\\n\", pre, len, line);\n}\n\n")
+a = '#include "linux_80211.h"\n'
+assert a in s; s = s.replace(a, a + "\n" + helper, 1)
+s = s.replace("hexdump(mtod(m, const void *), m->m_len, \"RAW TX (plain) \", 0);", "lkpi_dbg_hex_(mtod(m, const void *), m->m_len, \"RAW TX (plain) \", 0);")
+s = s.replace("hexdump(mtod(m, const void *), m->m_len, \"RX (raw) \", 0);", "lkpi_dbg_hex_(mtod(m, const void *), m->m_len, \"RX (raw) \", 0);")
+a = "\tlkpi_80211_mo_tx(hw, &control, skb);\n"
+assert a in s; s = s.replace(a, "\tlkpi_dbg_hex_(skb->data, skb->len, \"TX skb \", 0);\n" + a, 1)
+open(p, 'w').write(s)
+PYEOF
   # pci.c: warum schlägt das Senden fehl (Ring voll / DMA-Fehler), und kommen Interrupts an?
   python3 - "$D/PDFBSDrtw88/rtw88/pci.c" <<'PYEOF'
 import sys
