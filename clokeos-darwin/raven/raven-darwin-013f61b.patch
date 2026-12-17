@@ -198,7 +198,7 @@ index c42ab881..b819df58 100644
  .section .note.GNU-stack,"",@progbits
 +#endif
 diff --git a/native/cpu/native_cpu.cpp b/native/cpu/native_cpu.cpp
-index 2fc3898f..088e7382 100644
+index 2fc3898f..4d8a75d9 100644
 --- a/native/cpu/native_cpu.cpp
 +++ b/native/cpu/native_cpu.cpp
 @@ -19,12 +19,18 @@
@@ -230,7 +230,7 @@ index 2fc3898f..088e7382 100644
  #include <linux/audit.h>
  #include <linux/filter.h>
  #include <linux/seccomp.h>
-@@ -44,19 +53,29 @@
+@@ -44,19 +53,77 @@
  #include <sys/ptrace.h>
  #include <sys/syscall.h>
  #include <sys/user.h>
@@ -244,6 +244,54 @@ index 2fc3898f..088e7382 100644
  
 +// Ob der laufende API-Aufruf in der x86-Spur steht (RAVEN_TRACE_X86_ONLY), damit sein Ergebnis mit ihm erscheint.
 +bool raven_trace_x86_current = true;
++// RAVEN_TRACE_CPU: Zeit je Gast-Thread, im Gastcode und insgesamt, einmal je Sekunde auf stderr. Der Scheduler setzt den laufenden
++// Thread (raven_cpu_switch), die Ausführungsschleife zählt die Zeit, die der Gast zwischen zwei Halten lief (raven_cpu_guest).
++namespace {
++struct CpuTally {
++	double total = 0, guest = 0;
++	uint64_t stops = 0;
++	std::map<std::string, uint64_t> apis;
++};
++std::map<uint32_t, CpuTally> cpu_tallies;
++uint32_t cpu_current = 1;
++std::chrono::steady_clock::time_point cpu_since = std::chrono::steady_clock::now(), cpu_printed = cpu_since;
++}
++bool raven_trace_cpu = std::getenv("RAVEN_TRACE_CPU") != nullptr;
++void raven_cpu_guest(std::chrono::steady_clock::duration ran)
++{
++	auto &tally = cpu_tallies[cpu_current];
++	tally.guest += std::chrono::duration<double, std::milli>(ran).count();
++	++tally.stops;
++}
++void raven_cpu_api(std::string_view name)
++{
++	++cpu_tallies[cpu_current].apis[std::string(name)];
++}
++void raven_cpu_switch(uint32_t next)
++{
++	const auto now = std::chrono::steady_clock::now();
++	cpu_tallies[cpu_current].total += std::chrono::duration<double, std::milli>(now - cpu_since).count();
++	cpu_since = now;
++	cpu_current = next;
++	if (now - cpu_printed < std::chrono::seconds(1))
++		return;
++	cpu_printed = now;
++	std::string line = "raven: cpu at " + std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(
++		std::chrono::system_clock::now().time_since_epoch()).count()) + " ms:";
++	for (auto &[id, tally] : cpu_tallies) {
++		char part[96];
++		std::snprintf(part, sizeof part, " t%u %.0f/%.0f/%llu", id, tally.total, tally.guest, (unsigned long long)tally.stops);
++		line += part;
++		std::vector<std::pair<uint64_t, std::string>> top;
++		for (const auto &[name, count] : tally.apis)
++			top.emplace_back(count, name);
++		std::sort(top.rbegin(), top.rend());
++		for (size_t index = 0; index < top.size() && index < 6; ++index)
++			line += (index ? "," : " (") + top[index].second + "=" + std::to_string(top[index].first) + (index + 1 == std::min<size_t>(top.size(), 6) ? ")" : "");
++		tally = {};
++	}
++	std::fprintf(stderr, "%s\n", line.c_str());
++}
 +
  namespace raven {
  
@@ -260,7 +308,7 @@ index 2fc3898f..088e7382 100644
  	return threaded;
  }
  
-@@ -142,6 +161,7 @@ static void trace(enum __ptrace_request operation, pid_t child, void *data = nul
+@@ -142,6 +209,7 @@ static void trace(enum __ptrace_request operation, pid_t child, void *data = nul
  	}
  }
  
@@ -268,7 +316,7 @@ index 2fc3898f..088e7382 100644
  class NativeChild {
  public:
  	NativeChild(std::span<const int> image_fds, const std::string &bootstrap, std::chrono::milliseconds timeout);
-@@ -759,6 +779,11 @@ std::vector<uint64_t> NativeChild::syscalls(std::span<const std::array<uint64_t,
+@@ -759,6 +827,11 @@ std::vector<uint64_t> NativeChild::syscalls(std::span<const std::array<uint64_t,
  	}
  	return results;
  }
@@ -280,7 +328,7 @@ index 2fc3898f..088e7382 100644
  
  struct NativeProcess::State {
  	std::unique_ptr<NativeChild> child;
-@@ -963,8 +988,13 @@ void NativeProcess::State::require_stopped() const
+@@ -963,8 +1036,13 @@ void NativeProcess::State::require_stopped() const
  
  void NativeProcess::State::require_memory() const
  {
@@ -295,7 +343,7 @@ index 2fc3898f..088e7382 100644
  	if (child->execution_descriptor() < 0)
  		require_stopped();
  }
-@@ -1114,6 +1144,10 @@ bool NativeProcess::agent_holds_tasks()
+@@ -1114,6 +1192,10 @@ bool NativeProcess::agent_holds_tasks()
  // Whether the kernel has what the agent needs: Syscall User Dispatch (Linux 5.11) and pidfd_open (5.3), asked once.
  bool NativeProcess::agent_supported()
  {
@@ -306,7 +354,7 @@ index 2fc3898f..088e7382 100644
  	static const bool supported = [] {
  		if (prctl(PR_SET_SYSCALL_USER_DISPATCH, PR_SYS_DISPATCH_OFF, 0, 0, 0) != 0)
  			return false;
-@@ -1124,6 +1158,7 @@ bool NativeProcess::agent_supported()
+@@ -1124,6 +1206,7 @@ bool NativeProcess::agent_supported()
  		return true;
  	}();
  	return supported;
@@ -314,7 +362,7 @@ index 2fc3898f..088e7382 100644
  }
  
  NativeProcess::~NativeProcess()
-@@ -1139,6 +1174,13 @@ NativeProcess::~NativeProcess()
+@@ -1139,6 +1222,13 @@ NativeProcess::~NativeProcess()
  	forget_registers();
  }
  
@@ -328,7 +376,7 @@ index 2fc3898f..088e7382 100644
  void NativeProcess::install_seccomp()
  {
  	auto &child = *state->child;
-@@ -1183,6 +1225,8 @@ void NativeProcess::install_seccomp()
+@@ -1183,6 +1273,8 @@ void NativeProcess::install_seccomp()
  	state->seccomp = true;
  }
  
@@ -337,7 +385,7 @@ index 2fc3898f..088e7382 100644
  NativeContext NativeProcess::context() const
  {
  	state->require_stopped();
-@@ -1503,6 +1547,12 @@ uint64_t NativeProcess::memory_syscall(uint64_t number, uint64_t a1, uint64_t a2
+@@ -1503,6 +1595,12 @@ uint64_t NativeProcess::memory_syscall(uint64_t number, uint64_t a1, uint64_t a2
  	return owned_call(0, 0, number, a1, a2, a3, a4, a5, a6);
  }
  
@@ -350,7 +398,7 @@ index 2fc3898f..088e7382 100644
  void NativeProcess::start_agent()
  {
  	if (state->agent_task)
-@@ -1539,7 +1589,14 @@ void NativeProcess::start_agent()
+@@ -1539,7 +1637,14 @@ void NativeProcess::start_agent()
  	state->agent_service = static_cast<uint64_t *>([&] { std::lock_guard memory(state->memory_lock); return state->shared_views.at(block)->host; }());
  	state->agent_task = pid_t(task);
  }
@@ -365,7 +413,7 @@ index 2fc3898f..088e7382 100644
  NativeProcess::AgentRoom NativeProcess::agent_room()
  {
  	// Rooms come in slabs, one shared mapping each, and a room whose task has ended serves the next one: a block and a stack mapped
-@@ -1616,7 +1673,14 @@ NativeProcess::AgentRoom NativeProcess::agent_room()
+@@ -1616,7 +1721,14 @@ NativeProcess::AgentRoom NativeProcess::agent_room()
  	block[agent::born_range + 1] = agent::code().size();
  	return room;
  }
@@ -380,7 +428,7 @@ index 2fc3898f..088e7382 100644
  pid_t NativeProcess::agent_thread(uint64_t stack_top)
  {
  	if (!state->agent_xstate)
-@@ -1656,7 +1720,14 @@ pid_t NativeProcess::agent_thread(uint64_t stack_top)
+@@ -1656,7 +1768,14 @@ pid_t NativeProcess::agent_thread(uint64_t stack_top)
  	forget_registers();
  	return task;
  }
@@ -395,7 +443,7 @@ index 2fc3898f..088e7382 100644
  void NativeProcess::hand_to_agent()
  {
  	// Tasks a single thread reaps for every host thread report their ends there, which the agent does not watch.
-@@ -1719,6 +1790,7 @@ void NativeProcess::hand_to_agent()
+@@ -1719,6 +1838,7 @@ void NativeProcess::hand_to_agent()
  	}
  	trace(PTRACE_SETREGS, task, &held);
  }
@@ -403,7 +451,7 @@ index 2fc3898f..088e7382 100644
  
  uint64_t NativeProcess::linux_side() const
  {
-@@ -1774,13 +1846,21 @@ uint64_t NativeProcess::agent_syscall(uint64_t number, uint64_t a1, uint64_t a2,
+@@ -1774,13 +1894,21 @@ uint64_t NativeProcess::agent_syscall(uint64_t number, uint64_t a1, uint64_t a2,
  	const uint64_t arguments[] = {a1, a2, a3, a4, a5, a6};
  	std::memcpy(&service[word::arguments], arguments, sizeof arguments);
  	__atomic_store_n(progress, word::waiting, __ATOMIC_RELEASE);
@@ -425,7 +473,7 @@ index 2fc3898f..088e7382 100644
  	}
  	const uint64_t result = service[word::result];
  	__atomic_store_n(progress, word::idle, __ATOMIC_RELAXED);
-@@ -1821,6 +1901,10 @@ uint64_t NativeProcess::owned_call(uint64_t entry, uint64_t trap, uint64_t numbe
+@@ -1821,6 +1949,10 @@ uint64_t NativeProcess::owned_call(uint64_t entry, uint64_t trap, uint64_t numbe
  	try {
  		result = child.run_owned(entry, trap, number, a1, a2, a3, a4, a5, a6);
  	} catch (...) {
@@ -436,7 +484,7 @@ index 2fc3898f..088e7382 100644
  		try {
  			user_regs_struct where{};
  			if (child.pid() != -1)
-@@ -1852,6 +1936,9 @@ static void memory_range(uint64_t address, size_t size, int protection, uint64_t
+@@ -1852,6 +1984,9 @@ static void memory_range(uint64_t address, size_t size, int protection, uint64_t
  
  // MAP_32BIT only reaches the 1 GiB window that also holds the images, so 32-bit allocations take the lowest free 64 KiB aligned gap
  // of the child's own address space and are then mapped there without replacing anything.
@@ -446,7 +494,7 @@ index 2fc3898f..088e7382 100644
  static uint64_t low_gap(pid_t pid, uint64_t size, uint64_t limit)
  {
  	std::ifstream maps("/proc/" + std::to_string(pid) + "/maps");
-@@ -1871,6 +1958,8 @@ static uint64_t low_gap(pid_t pid, uint64_t size, uint64_t limit)
+@@ -1871,6 +2006,8 @@ static uint64_t low_gap(pid_t pid, uint64_t size, uint64_t limit)
  	return candidate < limit && limit - candidate >= size ? candidate : 0;
  }
  
@@ -455,7 +503,7 @@ index 2fc3898f..088e7382 100644
  uint64_t NativeProcess::map_memory(size_t size, int protection, uint64_t address)
  {
  	std::lock_guard memory(state->memory_lock);
-@@ -1917,6 +2006,15 @@ uint64_t NativeProcess::map_descriptor(int descriptor, size_t size, uint64_t off
+@@ -1917,6 +2054,15 @@ uint64_t NativeProcess::map_descriptor(int descriptor, size_t size, uint64_t off
  
  uint64_t NativeProcess::receive_descriptor(int descriptor, uint64_t scratch)
  {
@@ -471,7 +519,7 @@ index 2fc3898f..088e7382 100644
  	// The trusted syscall gate uses the Linux x64 ABI for both PE architectures.
  	iovec vector{reinterpret_cast<void *>(scratch + 80), 1};
  	msghdr message{};
-@@ -2160,8 +2258,13 @@ void NativeProcess::discard_memory(uint64_t address, size_t size)
+@@ -2160,8 +2306,13 @@ void NativeProcess::discard_memory(uint64_t address, size_t size)
  		return;
  	}
  	// MADV_DONTNEED leaves shared pages as they are. The host's view is always writable, as MADV_REMOVE needs, whatever the guest's is.
@@ -485,7 +533,7 @@ index 2fc3898f..088e7382 100644
  }
  
  void NativeProcess::share_memory(uint64_t address, size_t size)
-@@ -2462,7 +2565,7 @@ void NativeProcess::watch_write(uint64_t address)
+@@ -2462,7 +2613,7 @@ void NativeProcess::watch_write(uint64_t address)
  	state->require_stopped();
  	const pid_t pid = state->child->pid();
  	const auto poke = [&](size_t index, uint64_t value) {
@@ -494,7 +542,7 @@ index 2fc3898f..088e7382 100644
  		if (agent::request(PTRACE_POKEUSER, pid, reinterpret_cast<void *>(offset), reinterpret_cast<void *>(value)) == -1)
  			throw std::runtime_error("cannot program the debug registers");
  	};
-@@ -2747,6 +2850,13 @@ static std::string waited_wrong(const char *what, pid_t task)
+@@ -2747,6 +2898,13 @@ static std::string waited_wrong(const char *what, pid_t task)
  	return std::string(what) + " " + std::to_string(task) + (agent::held(task) ? " held" : " traced") + ": " + std::strerror(error);
  }
  
@@ -508,7 +556,7 @@ index 2fc3898f..088e7382 100644
  int NativeProcess::wait_task(pid_t task, std::chrono::steady_clock::time_point deadline, const std::function<bool()> &interrupted,
  	const uint64_t *block)
  {
-@@ -2825,13 +2935,26 @@ int NativeProcess::wait_task(pid_t task, std::chrono::steady_clock::time_point d
+@@ -2825,13 +2983,26 @@ int NativeProcess::wait_task(pid_t task, std::chrono::steady_clock::time_point d
  		}
  	}
  }
@@ -535,7 +583,7 @@ index 2fc3898f..088e7382 100644
  void NativeProcess::hand_task(pid_t task)
  {
  	// A task in the agent's hands has no tracer to change.
-@@ -2862,7 +2985,13 @@ void NativeProcess::hand_task(pid_t task)
+@@ -2862,7 +3033,13 @@ void NativeProcess::hand_task(pid_t task)
  		throw std::runtime_error("cannot hand a native guest task to its host thread: " + std::string(std::strerror(errno)));
  	forget_registers();
  }
@@ -549,7 +597,7 @@ index 2fc3898f..088e7382 100644
  void NativeProcess::adopt_task(pid_t task)
  {
  	if (agent::held(task))
-@@ -2890,6 +3019,7 @@ void NativeProcess::adopt_task(pid_t task)
+@@ -2890,6 +3067,7 @@ void NativeProcess::adopt_task(pid_t task)
  	trace(PTRACE_SETREGS, task, &registers);
  	forget_registers();
  }
@@ -557,7 +605,7 @@ index 2fc3898f..088e7382 100644
  
  static int wait_own_task(pid_t task)
  {
-@@ -3050,10 +3180,16 @@ void NativeProcess::set_task_xstate(pid_t task, std::span<const uint8_t> xstate)
+@@ -3050,10 +3228,16 @@ void NativeProcess::set_task_xstate(pid_t task, std::span<const uint8_t> xstate)
  		throw std::runtime_error("host cannot set native XSTATE");
  }
  
@@ -574,7 +622,7 @@ index 2fc3898f..088e7382 100644
  
  pid_t NativeProcess::administrative_task() const
  {
-@@ -3313,6 +3449,11 @@ NativeResult NativeProcess::begin_call(uint64_t address, std::span<const uint64_
+@@ -3313,6 +3497,11 @@ NativeResult NativeProcess::begin_call(uint64_t address, std::span<const uint64_
  		throw std::runtime_error("native call exceeds initial argument limit");
  	if (!state->covers(address, 1, PROT_EXEC))
  		throw std::runtime_error("native entry is outside executable image memory");
@@ -586,7 +634,18 @@ index 2fc3898f..088e7382 100644
  	state->child->set_timeout(timeout);
  	if (state->mode == NativeMode::x86)
  		return begin_x86_call(address, arguments, stack_ceiling, timeout);
-@@ -3779,7 +3920,7 @@ NativeResult NativeProcess::resume_task(std::chrono::milliseconds timeout)
+@@ -3606,7 +3795,10 @@ NativeResult NativeProcess::resume_task(std::chrono::milliseconds timeout)
+ 			}
+ 			forget_registers();
+ 		} else {
++			const auto ran_from = raven_trace_cpu ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+ 			status = child.wait(state->poll_served ? &state->poll_served : nullptr);
++			if (raven_trace_cpu)
++				raven_cpu_guest(std::chrono::steady_clock::now() - ran_from);
+ 		}
+ 		// The slice belongs to this resume only; a later wait for a memory operation of the runtime must not see it expire.
+ 		child.clear_slice();
+@@ -3779,7 +3971,7 @@ NativeResult NativeProcess::resume_task(std::chrono::milliseconds timeout)
  	state->side().debug_print_fault=signal==SIGSEGV && info.si_code==SI_KERNEL && registers.rax==1;
  	if (signal == SIGTRAP && info.si_code == TRAP_HWBKPT) {
  		// Reading the stop reason is enough; DR6 must be cleared or the next trap reports a stale cause.
@@ -595,7 +654,7 @@ index 2fc3898f..088e7382 100644
  	}
  	const bool breakpoint = signal == SIGTRAP && (info.si_code == TRAP_BRKPT || info.si_code == SI_KERNEL);
  	if (breakpoint && registers.rip == (x86 ? state->return_gate : child.gate) + 1) {
-@@ -4300,7 +4441,7 @@ void NativeProcess::return_api(uint64_t value)
+@@ -4300,7 +4492,7 @@ void NativeProcess::return_api(uint64_t value)
  	user_regs_struct registers{};
  	trace(PTRACE_GETREGS, state->child->pid(), &registers);
  	if (state->mode == NativeMode::x86) {
@@ -3555,10 +3614,29 @@ index 5e35c635..1a86c88f 100644
  					const uint64_t one = 1;
  					[[maybe_unused]] const auto written = ::write(descriptor, &one, sizeof one);
 diff --git a/native/nt/threads.cpp b/native/nt/threads.cpp
-index 649d1a7d..b9b5f6e8 100644
+index 649d1a7d..6f0ef6a6 100644
 --- a/native/nt/threads.cpp
 +++ b/native/nt/threads.cpp
-@@ -1159,7 +1159,11 @@ bool NativeThreads::hand_over_to(const std::vector<Waiter> &waited)
+@@ -35,6 +35,9 @@
+ #include <csignal>
+ #include <sys/wait.h>
+ 
++extern bool raven_trace_cpu;
++void raven_cpu_switch(uint32_t next);
++
+ namespace raven {
+ 
+ // Each host thread serves one guest thread for its whole life (see host_main), and the first one the main thread.
+@@ -621,6 +624,8 @@ void NativeThreads::switch_to(GuestThread &next)
+ 	process.load_thread(next.snapshot);
+ 	environment.set_current(next.teb);
+ 	running = &next;
++	if (::raven_trace_cpu)
++		::raven_cpu_switch(next.id);
+ 	if (previous.state == GuestThread::State::running)
+ 		previous.state = GuestThread::State::ready;
+ 	next.state = GuestThread::State::running;
+@@ -1159,7 +1164,11 @@ bool NativeThreads::hand_over_to(const std::vector<Waiter> &waited)
  		if ((any && settled) || none || now - started >= std::chrono::milliseconds(100))
  			break;
  		const timespec nap{0, 100000};
@@ -3570,7 +3648,7 @@ index 649d1a7d..b9b5f6e8 100644
  	}
  	handing.fetch_sub(1, std::memory_order_acq_rel);
  	{
-@@ -1304,7 +1308,11 @@ void NativeThreads::moved()
+@@ -1304,7 +1313,11 @@ void NativeThreads::moved()
  {
  	moves.fetch_add(1, std::memory_order_release);
  	if (handing.load(std::memory_order_acquire))
@@ -3582,7 +3660,7 @@ index 649d1a7d..b9b5f6e8 100644
  }
  
  void NativeThreads::install(GuestThread &me)
-@@ -1471,8 +1479,12 @@ uint32_t NativeThreads::sleep_on_words(GuestThread &me, const std::vector<std::s
+@@ -1471,8 +1484,12 @@ uint32_t NativeThreads::sleep_on_words(GuestThread &me, const std::vector<std::s
  // Whether the kernel can sleep on several words at once (futex_waitv, Linux 5.16): an empty list is refused as invalid where it can.
  bool NativeThreads::can_wait_words()
  {
@@ -3595,7 +3673,7 @@ index 649d1a7d..b9b5f6e8 100644
  }
  
  std::optional<uint32_t> NativeThreads::wait_shared_beside(const std::vector<std::shared_ptr<KernelObject>> &held,
-@@ -2279,7 +2291,11 @@ uint32_t NativeThreads::wait_in_line(const std::vector<uint32_t> &table, bool al
+@@ -2279,7 +2296,11 @@ uint32_t NativeThreads::wait_in_line(const std::vector<uint32_t> &table, bool al
  static void signal_calls(GuestThread &thread)
  {
  	thread.calls.fetch_add(1);
@@ -3664,7 +3742,7 @@ index 28388790..8df5c4d4 100644
  		return false;
  	if (std::getenv("RAVEN_TRACE_FILE") || std::getenv("RAVEN_BACKTRACE"))
 diff --git a/native/nt/winsock_api.cpp b/native/nt/winsock_api.cpp
-index fbef49da..b0704f8c 100644
+index fbef49da..8471c7e3 100644
 --- a/native/nt/winsock_api.cpp
 +++ b/native/nt/winsock_api.cpp
 @@ -151,6 +151,22 @@ constexpr uint16_t windows_inet6 = 23;
@@ -3770,8 +3848,14 @@ index fbef49da..b0704f8c 100644
  				process.write_memory(at, raw);
  			};
  			sockaddr_storage local{};
-@@ -2530,12 +2547,28 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
+@@ -2528,14 +2545,34 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
+ 		if (call[4]) {
+ 			const auto seconds = call.load<int32_t>(call[4]), micros = call.load<int32_t>(call[4] + 4);
  			wake = std::chrono::steady_clock::now() + std::chrono::seconds(std::max(seconds, 0)) + std::chrono::microseconds(std::max(micros, 0));
++			static const bool traced = std::getenv("RAVEN_TRACE_SOCKETS");
++			if (traced)
++				std::fprintf(stderr, "raven: select waits up to %d s %d us at %lld ms\n", seconds, micros,
++					(long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count());
  		}
  		static constexpr short events[3] = {POLLIN, POLLOUT, POLLPRI};
 +		// Ein Eintrag je Deskriptor mit allen gefragten Ereignissen: Darwins poll beruht auf kqueue, dort verdrängt ein zweiter Eintrag
@@ -3802,7 +3886,7 @@ index fbef49da..b0704f8c 100644
  		};
  		std::vector<pollfd> entries;
  		int ready = poll_once(entries);
-@@ -2758,12 +2791,7 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
+@@ -2758,12 +2795,7 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
  			else
  				call.store<uint64_t>(self + length_at, entry->ai_addrlen);
  			std::vector<uint8_t> bytes(reinterpret_cast<const uint8_t *>(entry->ai_addr), reinterpret_cast<const uint8_t *>(entry->ai_addr) + entry->ai_addrlen);
@@ -3816,7 +3900,7 @@ index fbef49da..b0704f8c 100644
  			call.write(address, bytes);
  			call.store_pointer(self + address_at, address);
  			if (entry->ai_canonname) {
-@@ -2787,15 +2815,21 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
+@@ -2787,15 +2819,21 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
  	registry.add("GetAddrInfoW", 4, [resolve_names](ApiCall &call) { resolve_names(call, true); });
  	// GetAddrInfoEx resolves at once even when the caller passes an OVERLAPPED: the answer is the result, which the caller handles as a
  	// call that completed without waiting, and OVERLAPPED.Internal holds it for GetAddrInfoExOverlappedResult. No lookup stays pending,
@@ -3841,6 +3925,56 @@ index fbef49da..b0704f8c 100644
  		if (call[9])
  			call.store_pointer(call[9], 0);
  	};
+diff --git a/native/nt/x86_compat_api.cpp b/native/nt/x86_compat_api.cpp
+index 7354ef02..10fd64d9 100644
+--- a/native/nt/x86_compat_api.cpp
++++ b/native/nt/x86_compat_api.cpp
+@@ -109,6 +109,22 @@ std::vector<uint8_t> alloc_prelude(uint32_t lock, uint32_t lists, uint32_t proce
+ 	return code;
+ }
+ 
++// HeapSize eines Blocks aus der Arena: die Nutzgröße steht im Kopf, wie sie block_size liest. Andere Blöcke gehen an die Laufzeit.
++// Steams Bootstrapper fragt sie im TLS-Handschlag hunderte Male in der Sekunde.
++std::vector<uint8_t> size_prelude(uint32_t pages, uint32_t process_heap)
++{
++	std::vector<uint8_t> code;
++	code_bytes(code, {0x8b, 0x44, 0x24, 0x04, 0x3d}); // mov eax,[esp+4]; cmp eax,process_heap
++	code_word(code, process_heap);
++	const auto foreign_heap = code_jump(code, 0x75);
++	code_bytes(code, {0x8b, 0x44, 0x24, 0x0c, 0x89, 0xc1, 0xc1, 0xe9, 0x0c, 0x0f, 0xa3, 0x0d}); // mov eax,[esp+12]; mov ecx,eax; shr ecx,12; bt [pages],ecx
++	code_word(code, pages);
++	const auto foreign = code_jump(code, 0x73);
++	code_bytes(code, {0x8b, 0x40, 0xf0, 0xc2, 0x0c, 0x00}); // mov eax,[eax-16]; ret 12
++	code_land(code, {foreign_heap, foreign});
++	return code;
++}
++
+ std::vector<uint8_t> free_prelude(uint32_t lock, uint32_t lists, uint32_t pages)
+ {
+ 	std::vector<uint8_t> code;
+@@ -285,6 +301,8 @@ void NativeX86Compat::guest_heap()
+ 			body = alloc_prelude(uint32_t(lock), uint32_t(lists), uint32_t(process_heap_handle));
+ 		else if (api.first == "HeapFree")
+ 			body = free_prelude(uint32_t(lock), uint32_t(lists), uint32_t(guest_pages));
++		else if (api.first == "HeapSize")
++			body = size_prelude(uint32_t(guest_pages), uint32_t(process_heap_handle));
+ 		else
+ 			continue;
+ 		if (api.first != "GetProcessHeap") {
+@@ -358,7 +376,13 @@ bool NativeX86Compat::dispatch(std::string_view name)
+ 		name == "RtlCreateHeap" ? "HeapCreate" : name == "RtlDestroyHeap" ? "HeapDestroy" : name;
+ 	// The guest-side heap is opt-in: with it, a 32-bit program that starts several threads at once (Bitvise SSH Client given -host)
+ 	// still crashes now and then on a corrupted block, and without it it does not.
++#ifdef __APPLE__
++	// Unter XNU laufen die Gast-Threads nie gleichzeitig (ein Mach-Thread führt sie alle), und jeder Sprung in die Laufzeit kostet unter
++	// Emulation über eine Millisekunde: hier ist der Heap im Gast die Regel, RAVEN_GUEST_HEAP=0 schaltet ihn ab.
++	static const bool guest_side = !std::getenv("RAVEN_GUEST_HEAP") || std::string_view(std::getenv("RAVEN_GUEST_HEAP")) != "0";
++#else
+ 	static const bool guest_side = std::getenv("RAVEN_GUEST_HEAP") != nullptr;
++#endif
+ 	if ((guest_side || guest_heap_wanted.load(std::memory_order_relaxed)) && (api.starts_with("Heap") || api == "GetProcessHeap"))
+ 		guest_heap();
+ 	if (api == "GetProcessHeap") {
 diff --git a/native/nt/x86_loader.cpp b/native/nt/x86_loader.cpp
 index 387ae4a1..b9efd093 100644
 --- a/native/nt/x86_loader.cpp
@@ -3873,19 +4007,21 @@ index 387ae4a1..b9efd093 100644
  				identity = name;
  				file = component;
 diff --git a/native/nt/x86_process.cpp b/native/nt/x86_process.cpp
-index eb206b64..e9f3f403 100644
+index eb206b64..25ce718d 100644
 --- a/native/nt/x86_process.cpp
 +++ b/native/nt/x86_process.cpp
-@@ -52,6 +52,8 @@
+@@ -52,6 +52,10 @@
  #include <iostream>
  #include <stdexcept>
  
 +extern bool raven_trace_x86_current;
++extern bool raven_trace_cpu;
++void raven_cpu_api(std::string_view name);
 +
  namespace raven {
  
  namespace {
-@@ -794,6 +796,17 @@ NativeResult run_native_process_x86(ModuleSet &modules, PEModule &entry,
+@@ -794,6 +798,17 @@ NativeResult run_native_process_x86(ModuleSet &modules, PEModule &entry,
  		images.push_back(&module->loaded);
  	const auto deadline = std::chrono::steady_clock::now() + timeout;
  	NativeProcess process(images, bootstrap, timeout, NativeMode::x86, entry.image.stack_reserve);
@@ -3903,11 +4039,13 @@ index eb206b64..e9f3f403 100644
  	for (const auto &[address, api] : traps)
  		process.add_api_trap(address, api.second);
  	// Stubs of exports forwarded to a component keep their breakpoint; trapping them lets callers that read the export table directly
-@@ -1170,7 +1183,21 @@ NativeResult run_native_process_x86(ModuleSet &modules, PEModule &entry,
+@@ -1170,7 +1185,23 @@ NativeResult run_native_process_x86(ModuleSet &modules, PEModule &entry,
  				return result;
  			}
  			const auto api = found->second.first;
 -			if (getenv("RAVEN_TRACE_X86")) {
++			if (::raven_trace_cpu)
++				::raven_cpu_api(api);
 +			// RAVEN_TRACE_X86_ONLY: nur Aufrufe, deren Name eines der durch Kommas getrennten Wortstücke enthält (eine volle Spur ist
 +			// unter Emulation zu langsam, um ein Programm bis zur fraglichen Stelle kommen zu lassen).
 +			raven_trace_x86_current = true;

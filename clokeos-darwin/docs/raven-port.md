@@ -158,8 +158,18 @@ of a console program take about 2 s.
     stamps sends too). Its TLS steps pass between a worker and the main thread, and a turn of the main thread's loop is about
     0.4 s here, mostly Steam's own painting (about 60 `ExtTextOutW`/`SetBkColor` per turn). The CDN often closes the connection
     first, and after several such failures Steam gives up for that start. Darwin has no time-slice interrupts either
-    (`set_slice` is empty), so the 5 ms slices only act at calls into the runtime. Next levers: batch GDI calls for 32-bit programs
-    (the 64-bit queued-graphics preludes), or answer more calls in the guest.
+    (`set_slice` is empty), so the 5 ms slices only act at calls into the runtime.
+  * The painting was not the cause. `RAVEN_TRACE_CPU=1` (new) prints once a second, per guest thread, the time it had the processor,
+    the part spent in guest code, the number of stops and its most frequent APIs. During the handshake the TLS thread got ~450 ms
+    a second in ~330 stops, nearly all `HeapSize`/`HeapAlloc`/`HeapFree` from the C runtime's malloc: the handshake was trap
+    overhead, not computation. (The main loop polls with `select` timeout 0, so it never sleeps and takes the other half.)
+  * Fix: on Darwin the guest-side heap of `x86_compat_api.cpp` (free lists in guest memory, before opt-in only through
+    `RAVEN_GUEST_HEAP`, because of a rare corruption with threads that really run in parallel, which XNU guests never do) is on by
+    default (`RAVEN_GUEST_HEAP=0` turns it off), and `HeapSize` of an arena block is answered there too. `hp32.exe` (two threads,
+    alloc/size/realloc/free with content checks, 2x100000 rounds) reports no error.
+  * Result: Steam's TLS handshake 21 s -> 1.7 s. The bootstrapper downloaded the client (~100 MB), extracted it (12 min under TCG),
+    installed it ("Committing NTFS transaction"), and went straight on to its next update (256 MB at about 1 MB/s). The Steam
+    client itself (CEF, `steamwebhelper`) has not been reached yet.
 * Ruled out on 013f61b with 32-bit test programs (`cx32.exe`, `px32.exe`, `gp32.exe`): `WSASocketW` overlapped + completion port +
   `SetFileCompletionNotificationModes` + `ConnectEx` + `GetQueuedCompletionStatusEx` + `SO_UPDATE_CONNECT_CONTEXT` + `WSASend`/
   `WSARecv` fetch the manifest (HTTP 200, 8504 bytes); `WinHttpGetIEProxyConfigForCurrentUser` (no proxy),
