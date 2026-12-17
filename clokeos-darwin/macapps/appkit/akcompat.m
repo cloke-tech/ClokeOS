@@ -319,7 +319,14 @@ static NSImage *asset_image_nachbarn(NSString *name, NSBundle *bundle) {
         if (others == nil) {
             NSMutableArray *a = [[NSMutableArray alloc] init];
             NSString *dir = [[NSBundle mainBundle] privateFrameworksPath];
-            for (NSString *f in dir ? [[NSFileManager defaultManager] contentsOfDirectoryAtPath: dir error: NULL] : nil)
+            /* feste Reihenfolge (Verzeichnisreihenfolge ist beliebig): …Lg (Logic) vor allen anderen, sonst nach Name – MAResourcesGB
+             * (GarageBand) hat dieselben Namen mit anderen Bildern */
+            NSArray *files = dir ? [[[NSFileManager defaultManager] contentsOfDirectoryAtPath: dir error: NULL]
+                                      sortedArrayUsingComparator: ^NSComparisonResult(NSString *x, NSString *y) {
+                BOOL lx = [x hasSuffix: @"Lg.framework"], ly = [y hasSuffix: @"Lg.framework"];
+                return lx != ly ? (lx ? NSOrderedAscending : NSOrderedDescending) : [x compare: y];
+            }] : nil;
+            for (NSString *f in files)
                 if ([f hasSuffix: @".framework"]) {
                     NSBundle *b = [NSBundle bundleWithPath: [dir stringByAppendingPathComponent: f]];
                     if (b)

@@ -301,20 +301,31 @@ static void wsSetRGB(CGContextRef c, int rgb, CGFloat a) {
     CGContextConcatCTM(c, CGAffineTransformInvert(t));
     CGContextClipToRect(c, CGRectMake(0, 0, W, H));
     if (own > 0) {
-        wsSetRGB(c, key ? 0xE8E8E8 : 0xF4F4F4, 1);
-        CGContextFillRect(c, CGRectMake(0, H - own, W, own));
-        wsSetRGB(c, 0xC8C8C8, 1);
-        CGContextFillRect(c, CGRectMake(0, H - own, W, 1));
+        /* Durchsichtige/vereinheitlichte Titelleiste (Flag 2 oder 16 von _CLOKE_TITLEBAR, z. B. Logic Pros Projektfenster): wie unter macOS
+         * eine Fläche mit der Leiste darunter – die Titelzeile bekommt die Farbe der obersten Inhaltszeile, ohne Trennlinie, Titel mittig.
+         * Der Puffer liegt von oben nach unten (Zeile 0 = Oberkante). */
+        BOOL unified = _hasTitlebarValues && (_titlebar[2] & 18) && _pixels && _pixelsH > (int)own + 3 && _pixelsW > 8;
+        if (unified) {
+            const uint32_t px = ((const uint32_t *)_pixels)[(size_t)(own + 2) * _pixelsW + 4];
+            CGContextSetRGBFillColor(c, ((px >> 16) & 255) / 255.0, ((px >> 8) & 255) / 255.0, (px & 255) / 255.0, 1);
+            CGContextFillRect(c, CGRectMake(0, H - own, W, own));
+        } else {
+            wsSetRGB(c, key ? 0xE8E8E8 : 0xF4F4F4, 1);
+            CGContextFillRect(c, CGRectMake(0, H - own, W, own));
+            wsSetRGB(c, 0xC8C8C8, 1);
+            CGContextFillRect(c, CGRectMake(0, H - own, W, 1));
+        }
         NSString *title = [_delegate title];
         if ([title length] && !(_hasTitlebarValues && (_titlebar[2] & 4))) {
             NSGraphicsContext *g = [NSGraphicsContext graphicsContextWithGraphicsPort: c flipped: NO];
             [NSGraphicsContext saveGraphicsState];
             [NSGraphicsContext setCurrentContext: g];
             NSDictionary *attr = @{NSFontAttributeName: [NSFont boldSystemFontOfSize: 13],
-                                   NSForegroundColorAttributeName: [NSColor colorWithCalibratedWhite: key ? 0.15 : 0.55 alpha: 1]};
+                                   NSForegroundColorAttributeName: [NSColor colorWithCalibratedWhite: key ? 0.15 : 0.55 alpha: 1]};   /* Mac: Titel in der Leiste fett, 13 pt */
             NSSize s = [title sizeWithAttributes: attr];
             CGFloat x = floor((W - s.width) / 2);
-            if (x < 80) x = 80;
+            if (x < 80 && !unified) x = 80;
+            if (x < 70) x = 70;   /* nicht unter die Ampel */
             [title drawAtPoint: NSMakePoint(x, floor(H - own + (own - s.height) / 2)) withAttributes: attr];
             [NSGraphicsContext restoreGraphicsState];
         }

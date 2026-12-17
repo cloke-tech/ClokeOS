@@ -337,6 +337,26 @@ static id image_named(Class c, SEL s, NSString *name) {
     return r;
 }
 
+/* -[NSFontManager convertFont:toHaveTrait:] kennt die Systemschrift ("San Francisco") nicht: NSFontFamily findet keine Familie, die Antwort ist die
+ * unveränderte Schrift (Log "failed, San Francisco"), und alles, was fett oder kursiv sein soll (Regionsnamen, Beschriftungen in Logic Pro),
+ * bleibt normal. Hier: fett/kursiv der Systemschrift über NSFont (fett: boldSystemFontOfSize:, kursiv: Schrift bleibt, Cocotron kann nicht schrägstellen). */
+static IMP o_convert_trait;
+static id font_convert_trait(id self, SEL s, NSFont *font, NSUInteger traits) {
+    Class fam = objc_getClass("NSFontFamily");
+    if (font && fam && ((id (*)(id, SEL, id)) objc_msgSend)(fam, sel_registerName("fontFamilyWithTypefaceName:"), [font fontName]) == nil) {
+        /* nicht boldSystemFontOfSize: (das ruft genau diese Methode zurück): Namen der fetten Fassung probieren */
+        if (traits & NSBoldFontMask) {
+            NSString *n = [font fontName];
+            for (NSString *suffix in @[ @" Bold", @"-Bold", @" Semibold", @"-Semibold", @" Heavy" ]) {
+                NSFont *b = [NSFont fontWithName: [n stringByAppendingString: suffix] size: [font pointSize]];
+                if (b) return b;
+            }
+        }
+        return font;   /* kursiv/normal: Schrift bleibt (Cocotron kann nicht schrägstellen) */
+    }
+    return ((id (*)(id, SEL, id, NSUInteger)) o_convert_trait)(self, s, font, traits);
+}
+
 static char tab_vc_key;
 static id tab_vc(id self, SEL s) { return objc_getAssociatedObject(self, &tab_vc_key); }
 static void tab_set_vc(id self, SEL s, id vc) {
@@ -674,6 +694,10 @@ __attribute__((constructor)) static void clk_modern_appkit(void) {
         /* -[NSBundle imageForResource:] sucht selbst in Assets.images (appkit/nsbundle_images.m im X11-Backend) */
         Method m = class_getClassMethod([NSImage class], @selector(imageNamed:));
         if (m) o_image_named = method_setImplementation(m, (IMP) image_named);
+    }
+    {
+        Method m = class_getInstanceMethod(objc_getClass("NSFontManager"), sel_registerName("convertFont:toHaveTrait:"));
+        if (m) o_convert_trait = method_setImplementation(m, (IMP) font_convert_trait);
     }
     class_addMethod(objc_getClass("NSWindow"), sel_registerName("backingScaleFactor"), (IMP)one_scale, "d@:");
     {

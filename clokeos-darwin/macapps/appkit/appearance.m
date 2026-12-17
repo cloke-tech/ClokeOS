@@ -125,8 +125,8 @@ static id c_dark(Class c, SEL s) {
 static IMP o_alt_rows, o_alt_content, o_sel_text_bg;
 static id c_alt(Class c, SEL s) {
     if (dark()) return @[ [NSColor colorWithCalibratedWhite: 0.118 alpha: 1], [NSColor colorWithCalibratedWhite: 0.157 alpha: 1] ];
-    IMP o = s == @selector(controlAlternatingRowBackgroundColors) ? o_alt_rows : o_alt_content;
-    return o ? ((id (*)(Class, SEL)) o)(c, s) : @[ [NSColor whiteColor] ];
+    /* hell: wie macOS (Weiß und ein sehr helles Grau); Cocotrons Standard wäre Weiß/Hellblau */
+    return @[ [NSColor colorWithCalibratedWhite: 1 alpha: 1], [NSColor colorWithCalibratedRed: 0.957 green: 0.961 blue: 0.961 alpha: 1] ];
 }
 static id c_sel_text_bg(Class c, SEL s) {
     if (dark()) return [NSColor colorWithCalibratedRed: 0.247 green: 0.388 blue: 0.6 alpha: 1];
