@@ -57,6 +57,10 @@ def command(e):
             if os.path.exists(ROOT + d + "/" + args[0]):
                 args[0] = d + "/" + args[0]
                 break
+    # Firefox sucht ohne --no-remote über D-Bus nach einer laufenden Instanz; unter tux gibt es keinen D-Bus,
+    # das Fenster erscheint dann nie (22 Minuten gewartet, mit der Option nach unter 8 Minuten unter TCG)
+    if args and os.path.basename(args[0]).startswith("firefox") and "--no-remote" not in args:
+        args.append("--no-remote")
     return args
 
 
