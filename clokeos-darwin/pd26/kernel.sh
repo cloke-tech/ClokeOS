@@ -44,6 +44,17 @@ for h in iokit/IOKit/IOCPU.h iokit/IOKit/IOPlatformActions.h osfmk/i386/pal_rout
   git -C "$pd" show "$ref:src/Kernel/xnu/$h" > "$tmp/inc/${h#*/}"; done
 src="$tmp/PDACPIPlatform"; cp -R "$tmp/pd/src/Kernel/Extensions/PDACPIPlatform" "$src"
 patch -s -p1 -d "$src" < "$here/kernel/pdacpi-i2c-pci.patch"
+# ClokeOS: der Controller des HP (Alder Lake, über PCI gefunden) hat keine ACPI-Kennung und hieße nur "i2c";
+# PDDesignWareI2C bindet sich aber nur an Intel-/AMD-Namen. INT33C3 ist ein DesignWare-Kern von Intel, der Treiber
+# nimmt die Takt-Zähler aus dem, was die Firmware gesetzt hat.
+python3 - "$src/PDACPII2C.cpp" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+a = '        uacpi_free_id_string(hid);\n    }\n'
+assert s.count(a) == 1, "PDACPII2C: Stelle für den Namen nicht gefunden"
+s = s.replace(a, a + '    if (strcmp(name, "i2c") == 0)\n        strlcpy(name, "INT33C3", sizeof(name));\n')
+open(p, 'w').write(s)
+PY
 pf=("${cflags[@]}" -I"$src/uacpi/include" -I"$tmp/pd/src/Kernel/Extensions/IOACPIFamily/include" -I"$tmp/pd/src/Kernel/Extensions/AppleAPIC" -I"$tmp/pd/src/Kernel/Extensions/PDSPIFamily/include" -I"$tmp/inc" -include "$top/kext/pdacpi/ipi_handler_t.h")
 objs=()
 for c in "$src"/*.cpp; do o="$tmp/$(basename "$c" .cpp).o"

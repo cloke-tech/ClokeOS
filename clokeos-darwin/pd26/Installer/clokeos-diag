@@ -2,7 +2,13 @@
 # ClokeOS: nur auf dem Installationsstick. Schreibt nach dem Start mehrfach Kernel-Log und Gerätestand auf den
 # EFI-Teil des Sticks (log.txt, am Mac lesbar), damit Ergebnisse von echter Hardware ohne Netz zurückkommen.
 [ -e /.pd-install-media ] || exit 0
+n=0
 for wait in 60 90 120 300 300 300; do
 	sleep "$wait"
+	# ab dem zweiten Durchlauf scannt die Diagnose selbst, damit die Treibermeldungen dazu im Log stehen
+	n=$((n + 1))
+	[ "$n" -ge 2 ] && { wifiutil scan >/dev/null 2>&1; sleep 15; wifiutil scan > /tmp/wifi-scan.txt 2>&1
+		# Anmeldeversuch mit absichtlich falschem Passwort: zeigt, wie weit Authentifizierung, Assoziation und 4-Wege-Handshake kommen
+		[ "$n" -eq 2 ] && { wifiutil -n join "DiaLogiKus" "falsches-passwort-test" > /tmp/wifi-join.txt 2>&1; sleep 10; }; }
 	/usr/local/bin/save-log >/dev/null 2>&1
 done

@@ -16,6 +16,8 @@ mount -t msdos "/dev/${disk}s1" "$M" || { echo "EFI-Teil nicht einhaengbar"; exi
 	dmesg
 	echo "---- ifconfig"; ifconfig -a
 	echo "---- wifiutil info"; wifiutil info
+	echo "---- wifiutil scan"; cat /tmp/wifi-scan.txt
+	echo "---- wifiutil join (Testversuch)"; cat /tmp/wifi-join.txt
 	echo "---- ioreg rtw88"; ioreg -l | grep -i -B3 -A25 rtw88
 	echo "---- ioreg usb"; ioreg -l | grep -i -B2 -A12 "usb"
 	echo "---- ioreg i2c/hid"; ioreg -l | grep -i -B2 -A12 "i2c\|hid"
