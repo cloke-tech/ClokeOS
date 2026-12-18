@@ -155,7 +155,8 @@ static void clk_poll(void) {
         for (id b in bs) { NSString *bt1 = M0(id, b, @"title"); if (bt1.length || [t hasPrefix:@"Bounce"]) { if ([t hasPrefix:@"Bounce"] && [bt1 isEqualToString:@"OK"] && !clicked) { clicked = YES; M1(void, id, b, @"performClick:", nil); fprintf(stderr, "CLK_BOUNCE klicke OK\n"); } if ([t hasPrefix:@"Bounce"]) bt1 = [NSString stringWithFormat:@"%s:%@:%ld", object_getClassName(b), bt1 ?: @"", (long)((NSInteger (*)(id, SEL))objc_msgSend)(b, NSSelectorFromString(@"state"))]; [bt appendFormat:@"[%@]", bt1]; if (!clicked && [bt1 isEqualToString:@"Continue"]) { M1(void, id, b, @"performClick:", nil); clicked = YES; fprintf(stderr, "CLK_BOUNCE klicke Continue\n"); } } }
         fprintf(stderr, "CLK_BOUNCE win %s \"%s\" buttons=%s\n", object_getClassName(w), [t UTF8String], [bt UTF8String]);
         if ([bt containsString:@"Version 12"] && clk_state == 1) M1(void, id, w, @"orderOut:", nil);
-        if ([t containsString:@"Jump.logicx"]) { tracks = YES; if (clk_state == 0) { M1(void, id, w, @"makeKeyAndOrderFront:", nil); M0(void, w, @"makeMainWindow"); } }
+        /* Titel ohne Erweiterung ("Jump - Tracks"), seit AppKit NSDocument displayName die Dokument-Erweiterung weglässt */
+        if (([t hasPrefix:@"Jump"] && [t containsString:@"Tracks"])) { tracks = YES; if (clk_state == 0) { M1(void, id, w, @"makeKeyAndOrderFront:", nil); M0(void, w, @"makeMainWindow"); } }
     }
     if (clicked) { clk_seen = 0; return; }
     if (tracks && clk_state == 0 && ++clk_seen >= 2) {
