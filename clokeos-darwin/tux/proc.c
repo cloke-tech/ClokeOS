@@ -339,6 +339,8 @@ static void gen_top(const char *name)
 		put("sys/kernel/osrelease", b, n);
 		puts_("sys/kernel/ostype", "Linux\n");
 		puts_("sys/kernel/pid_max", "99999\n");
+		puts_("sys/kernel/overflowuid", "65534\n");   // bwrap liest sie vor dem Namensraum
+		puts_("sys/kernel/overflowgid", "65534\n");
 		puts_("sys/kernel/random/boot_id", "00000000-0000-4000-8000-000000000001\n");
 		puts_("sys/vm/overcommit_memory", "1\n");
 		puts_("sys/vm/max_map_count", "65530\n");
