@@ -163,6 +163,10 @@ __attribute__((used)) void tux_tramp(int dsig, siginfo_t *si, void *uc)
 #endif
 }
 
+#ifdef TUX_ARM64
+__thread struct tux_ring { uint64_t pc, x8, x0, x1; uint16_t imm; } tux_ring[32];
+__thread unsigned tux_ring_n;
+#endif
 __attribute__((used)) void tux_crash(int sig, siginfo_t *si, void *uc)
 {
 	ucontext_t *u = uc;
@@ -195,8 +199,15 @@ __attribute__((used)) void tux_crash(int sig, siginfo_t *si, void *uc)
 				uint64_t o = 0, ret = fp[1];
 				const char *g = tux_map_find(ret, &o);
 				fprintf(stderr, "tux:   Rahmen %d: %llx in %s +%llx\n", k, (unsigned long long)ret, g ? g : "?", (unsigned long long)o);
+				if (!g) tux_where(ret);
 				fp = (uint64_t *)fp[0];
 			}
+		}
+#endif
+#ifdef TUX_ARM64
+		for (unsigned k = 0; k < 32; k++) {   // die letzten Haltepunkte, ältester zuerst
+			struct tux_ring *e = &tux_ring[(tux_ring_n + k) & 31];
+			if (e->pc) fprintf(stderr, "tux:   brk %04x pc=%llx x8=%llu x0=%llx x1=%llx\n", e->imm, (unsigned long long)e->pc, (unsigned long long)e->x8, (unsigned long long)e->x0, (unsigned long long)e->x1);
 		}
 #endif
 #ifdef TUX_ARM64

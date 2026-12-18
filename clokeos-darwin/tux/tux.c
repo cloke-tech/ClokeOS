@@ -271,6 +271,12 @@ __attribute__((used)) void tux_on_trap(int sig, siginfo_t *si, void *ucv)
 		_exit(128 + sig);
 	}
 	unsigned imm = (insn >> 5) & 0xffff;
+	{   // Ringpuffer der letzten Haltepunkte (Absturzdiagnose in sig.c)
+		extern __thread struct tux_ring { uint64_t pc, x8, x0, x1; uint16_t imm; } tux_ring[32];
+		extern __thread unsigned tux_ring_n;
+		struct tux_ring *e = &tux_ring[tux_ring_n++ & 31];
+		e->pc = ss->__pc; e->x8 = ss->__x[8]; e->x0 = ss->__x[0]; e->x1 = ss->__x[1]; e->imm = imm;
+	}
 	if (imm == IMM_SVC) {
 		tux_regs r;
 		r.nr = ss->__x[8];
