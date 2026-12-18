@@ -72,6 +72,32 @@ xcrun clang -arch $A -mmacosx-version-min=$MINV -fno-objc-arc -fblocks -Wno-depr
   -framework AppKit -framework Foundation -framework SystemConfiguration -framework IOKit -o "$lw/MacOS/loginwindow"
 cp "$here/loginwindow/Info.plist" "$lw/"
 
+echo "Einstellungen"
+# ClokeOS-Fassung von PureDarwins Settings (pd26/Settings, ohne ARC wie das Original): ersetzt /Applications/Settings.app
+se="$stage/Settings.app/Contents"; rm -rf "$stage/Settings.app"; mkdir -p "$se/MacOS" "$se/Resources"
+# PDs libSystem hat ___chkstk_darwin nicht, große Stapelrahmen in Settings würden ins Leere springen (libcompat/chkstk.S)
+xcrun clang -arch $A -mmacosx-version-min=$MINV -c "$top/libcompat/chkstk.S" -o "$stage/settings-chkstk.o"
+xcrun clang -arch $A -mmacosx-version-min=$MINV -fno-objc-arc -fblocks -Wno-deprecated-declarations -Wno-unguarded-availability-new \
+  -Wno-objc-method-access -I"$here/Settings" -I"$here/include" -I"$here/loginwindow" -I"$here/MenuBar/wifi" -include "$here/include/pdprivate.h" \
+  "$here"/Settings/{main,SettingsView,SettingsData,AccountSheet,SoundPane}.m "$stage/settings-chkstk.o" "$stage/PDWiFiUI.o" "$stage/pdwifi.o" "$stage/pdaccounts_client.o" \
+  -framework AppKit -framework Foundation -framework IOKit -framework CoreAudio -framework SystemConfiguration -framework Carbon -Wl,-bind_at_load -o "$se/MacOS/Settings"
+cp "$here/Settings/Info.plist" "$se/"
+for l in "$here"/Settings/*.lproj; do mkdir -p "$se/Resources/$(basename "$l")"; cp "$l"/*.strings "$se/Resources/$(basename "$l")/"; done
+cp "$here/Settings/Resources/TRENTA-LICENSE" "$se/Resources/"
+# Kacheln: Farbsymbole 60 px, einfarbige weiß eingefärbt (wie PDs Nix-Rezept mit rsvg-convert)
+for svg in "$here"/Settings/Resources/colour/*.svg; do swift "$here/MenuBar/art/render.swift" "$svg" "$se/Resources/$(basename "$svg" .svg).png" 60; done
+wt="$stage/settings-white"; rm -rf "$wt"; mkdir -p "$wt"
+for svg in "$here"/Settings/Resources/symbolic/*.svg; do
+  n=$(basename "$svg" .svg); sz=48
+  case "$n" in
+    beak) sed -e 's/fill="black"/fill="#ffffff"/g' "$svg" > "$wt/$n.svg"; n=beak-white; sz=400 ;;
+    search) cp "$svg" "$wt/$n.svg" ;;
+    *) sed -e 's/<svg /<svg fill="#ffffff" /' "$svg" > "$wt/$n.svg" ;;
+  esac
+  swift "$here/MenuBar/art/render.swift" "$wt/$(basename "$svg")" "$se/Resources/$n.png" $sz 2>/dev/null || cp "$wt/$(basename "$svg")" /dev/null
+done
+swift "$here/MenuBar/art/render.swift" "$here/Settings/Resources/colour/settings.svg" "$se/Resources/AppIcon.png" 256
+
 # Installer (pdinstall, e2fsprogs, Release-Image) gibt es bisher nur für x86_64
 if [ "$A" != arm64 ]; then
 echo "Installer"
@@ -134,7 +160,7 @@ cp -c "$base" "$out" 2>/dev/null || cp "$base" "$out"
 args=("$stage/bin/Dock=/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock")
 for f in "$stage/icons/png"/*.png; do args+=("$f=/System/Library/CoreServices/Dock.app/Contents/Resources/$(basename "$f")"); done
 cp "$stage/icons/png/launchpad.png" "$lp/Resources/AppIcon.png"
-args+=("$stage/Launchpad.app=/System/Applications/Launchpad.app")
+args+=("$stage/Launchpad.app=/System/Applications/Launchpad.app" "$stage/Settings.app=/Applications/Settings.app")
 args+=("$stage/compositor/neuswc=/bin/neuswc")
 cp "$stage/icons/png/appstore.png" "$st/Resources/AppIcon.png"
 args+=("$stage/App Store.app=/System/Applications/App Store.app")
@@ -187,7 +213,7 @@ if [ "$A" != arm64 ]; then
 # PD 26.5 hat weder newfs_msdos noch e2fsprogs: FAT32 schreibt clokeos-installer (recovery/installer.c aus 3.0),
 # ext4 die statischen e2fsprogs aus recovery/e2fsprogs.sh
 lz="$HOME/ClokeOS-work/sysroot/x86_64-5970582305ef"; mkdir -p "$stage/lzinc"; cp -R "$lz/include/lzma.h" "$lz/include/lzma" "$stage/lzinc/"
-xcrun clang -arch x86_64 -mmacosx-version-min=10.15 -DPLATFORM_MacOSX=1 -DRELEASES_REPO="\"cloke-tech/ClokeOS-Releases\"" -std=gnu11 -O2 -w \
+xcrun clang -arch x86_64 -mmacosx-version-min=10.15 -DPLATFORM_MacOSX=1 -DRELEASES_REPO="\"cloke-tech/ClokeOS\"" -std=gnu11 -O2 -w \
   -I"$stage/lzinc" "$top/recovery/installer.c" -lcurl "$lz/libs/liblzma.a" -o "$stage/clokeos-installer"
 e2="$HOME/ClokeOS-work/out/e2fsprogs-x86_64"; [ -x "$e2/mke2fs" ] || "$top/recovery/e2fsprogs.sh" x86_64
 args+=("$stage/Install ClokeOS.app=/Applications/Install ClokeOS.app" "$here/Installer/pdinstall=/sbin/pdinstall"
@@ -196,7 +222,7 @@ for t in mke2fs e2fsck tune2fs resize2fs; do args+=("$e2/$t=/sbin/$t"); done
 # Installationsmedium (pd26/release.sh): CLOKEOS_INSTALL_MEDIA=1 legt /.pd-install-media an, dann startet der Installer
 if [ -n "${CLOKEOS_INSTALL_MEDIA:-}" ]; then : > "$stage/install-media"; args+=("$stage/install-media=/.pd-install-media"); fi
 fi
-args+=("$stage/loginwindow.app=/System/Library/CoreServices/loginwindow.app"
+args+=("$stage/loginwindow.app=/System/Library/CoreServices/loginwindow.app" "$here/session/clokeos-update=/usr/bin/clokeos-update"
        "$here/session/argon-session=/usr/libexec/argon-session" "$here/session/pd-user-session=/usr/libexec/pd-user-session"
        "$here/session/pd-set-hostname=/usr/libexec/pd-set-hostname" "$here/session/hosts=/etc/hosts"
        "$stage/clokeos-release=/etc/clokeos-release" "$top/overlay/usr/bin/clokefetch=/usr/bin/clokefetch"

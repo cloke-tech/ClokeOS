@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+# ClokeOS: Softwareupdate über GitHub (cloke-tech/ClokeOS, öffentliche Releases).
+#
+#   clokeos-update check      prüft, ob ein neueres Release da ist; eine JSON-Zeile auf stdout
+#   clokeos-update download   lädt die Abbilder des neuesten Releases nach /var/tmp/clokeos-update und prüft die SHA-256
+#                             (Fortschritt: "progress <geladen> <gesamt>" je Sekunde, am Ende "done")
+#
+# Dasselbe Manifest (clokeos-<arch>.txt) liest die Wiederherstellung beim Installieren, es gibt nur ein Format.
+# Eingespielt wird nach einem Neustart in die Wiederherstellung (die schreibt das System); hier wird nur geladen und geprüft.
+# Zum Testen ohne GitHub: CLOKEOS_RELEASES_URL (Ordner mit clokeos-<arch>.txt) und CLOKEOS_RELEASES_API (JSON des Releases).
+import hashlib, json, os, platform, re, subprocess, sys, time
+
+REPO = "cloke-tech/ClokeOS"
+URL = os.environ.get("CLOKEOS_RELEASES_URL", f"https://github.com/{REPO}/releases/latest/download")
+API = os.environ.get("CLOKEOS_RELEASES_API", f"https://api.github.com/repos/{REPO}/releases/latest")
+DEST = os.environ.get("CLOKEOS_UPDATE_DIR", "/var/tmp/clokeos-update")
+ARCH = "arm64" if platform.machine() in ("arm64", "aarch64") else "x86_64"
+
+
+def curl(url, out=None, timeout=30):
+    cmd = ["curl", "-fsSL", "--max-time", str(timeout), "-A", "clokeos-update", url] + (["-o", out] if out else [])
+    r = subprocess.run(cmd, capture_output=True, timeout=timeout + 10)
+    if r.returncode != 0:
+        raise OSError({6: "Server nicht gefunden", 7: "keine Verbindung", 22: "Server lehnt ab", 28: "Zeitüberschreitung",
+                       35: "TLS-Fehler", 60: "Zertifikat nicht vertrauenswürdig"}.get(r.returncode, f"curl {r.returncode}"))
+    return r.stdout
+
+
+def current():
+    d = {}
+    try:
+        for l in open("/etc/clokeos-release"):
+            k, _, v = l.strip().partition("=")
+            d[k] = v.strip('"')
+    except OSError:
+        pass
+    return d.get("VERSION", "0"), d.get("CODENAME", "")
+
+
+def vkey(v):
+    return [int(x) for x in re.findall(r"\d+", v)] or [0]
+
+
+def manifest():
+    m = {"images": {}}
+    for l in curl(f"{URL}/clokeos-{ARCH}.txt").decode().splitlines():
+        k, _, v = l.partition("=")
+        if k in ("esp", "system", "recovery"):
+            n, raw, packed, sha = v.split()
+            m["images"][k] = {"name": n, "raw": int(raw), "packed": int(packed), "sha": sha}
+        elif v:
+            m[k] = v
+    return m
+
+
+def check():
+    cur, cname = current()
+    out = {"current": cur, "codename": cname, "arch": ARCH, "available": False}
+    try:
+        m = manifest()
+        out.update(latest=m.get("version", ""), latest_codename=m.get("codename", ""), build=m.get("build", ""),
+                   bytes=sum(i["packed"] for i in m["images"].values()))
+        out["available"] = vkey(out["latest"]) > vkey(cur)
+        try:
+            rel = json.loads(curl(API, timeout=20))
+            out.update(name=rel.get("name", ""), notes=rel.get("body", ""), published=rel.get("published_at", ""))
+        except (OSError, ValueError):
+            pass   # ohne Notizen geht es auch
+    except (OSError, ValueError, KeyError) as e:
+        out["error"] = str(e)
+    print(json.dumps(out, ensure_ascii=False))
+
+
+def download():
+    m = manifest()
+    os.makedirs(DEST, exist_ok=True)
+    total = sum(i["packed"] for i in m["images"].values())
+    done = 0
+    last = 0
+    for key, i in m["images"].items():
+        path = os.path.join(DEST, i["name"])
+        if os.path.exists(path) and os.path.getsize(path) == i["packed"] and sha(path) == i["sha"]:
+            done += i["packed"]
+            continue
+        p = subprocess.Popen(["curl", "-fsSL", "-C", "-", "-A", "clokeos-update", "-o", path, f"{URL}/{i['name']}"])
+        while p.poll() is None:
+            time.sleep(1)
+            if time.time() - last >= 1:
+                have = os.path.getsize(path) if os.path.exists(path) else 0
+                print(f"progress {done + have} {total}", flush=True); last = time.time()
+        if p.returncode != 0:
+            sys.exit(f"Download von {i['name']} fehlgeschlagen (curl {p.returncode})")
+        if sha(path) != i["sha"]:
+            os.remove(path)
+            sys.exit(f"Prüfsumme von {i['name']} stimmt nicht")
+        done += i["packed"]
+    open(os.path.join(DEST, "ready"), "w").write(f"version={m.get('version','')}\narch={ARCH}\n")
+    print("done", flush=True)
+
+
+def sha(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+if __name__ == "__main__" and len(sys.argv) == 2 and sys.argv[1] in ("check", "download"):
+    check() if sys.argv[1] == "check" else download()
+else:
+    sys.exit(__doc__)

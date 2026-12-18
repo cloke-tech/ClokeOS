@@ -1,0 +1,866 @@
+/* No comment provided by engineer. */
+"Settings" = "Settings";
+
+/* No comment provided by engineer. */
+"Edit" = "Edit";
+
+/* No comment provided by engineer. */
+"View" = "View";
+
+/* No comment provided by engineer. */
+"Window" = "Window";
+
+/* No comment provided by engineer. */
+"Help" = "Help";
+
+/* No comment provided by engineer. */
+"About Settings" = "About Settings";
+
+/* No comment provided by engineer. */
+"Quit Settings" = "Quit Settings";
+
+/* No comment provided by engineer. */
+"Copy" = "Copy";
+
+/* No comment provided by engineer. */
+"Paste" = "Paste";
+
+/* No comment provided by engineer. */
+"Back" = "Back";
+
+/* No comment provided by engineer. */
+"Show All" = "Show All";
+
+/* No comment provided by engineer. */
+"Search" = "Search";
+
+/* No comment provided by engineer. */
+"Minimize" = "Minimize";
+
+/* No comment provided by engineer. */
+"Zoom" = "Zoom";
+
+/* No comment provided by engineer. */
+"Settings Help" = "Settings Help";
+
+/* No comment provided by engineer. */
+"Settings" = "Settings";
+
+/* No comment provided by engineer. */
+"%1$d-core %2$s" = "%1$d-core %2$s";
+
+/* No comment provided by engineer. */
+"Unknown" = "Unknown";
+
+/* No comment provided by engineer. */
+"%llu GB" = "%llu GB";
+
+/* No comment provided by engineer. */
+"Display controller" = "Display controller";
+
+/* No comment provided by engineer. */
+"Unknown" = "Unknown";
+
+/* No comment provided by engineer. */
+"PureDarwin · %1$s · %2$@" = "PureDarwin · %1$s · %2$@";
+
+/* No comment provided by engineer. */
+"in use" = "in use";
+
+/* No comment provided by engineer. */
+"not matched" = "not matched";
+
+/* No comment provided by engineer. */
+"in use" = "in use";
+
+/* No comment provided by engineer. */
+"%1$s · %2$@" = "%1$s · %2$@";
+
+/* No comment provided by engineer. */
+"no link" = "no link";
+
+/* No comment provided by engineer. */
+"Audio device" = "Audio device";
+
+/* No comment provided by engineer. */
+"No EFI partition was found." = "No EFI partition was found.";
+
+/* No comment provided by engineer. */
+"Could not mount the EFI partition (%@)." = "Could not mount the EFI partition (%@).";
+
+/* No comment provided by engineer. */
+"The EFI partition is mounted read-only." = "The EFI partition is mounted read-only.";
+
+/* No comment provided by engineer. */
+"You" = "You";
+
+/* No comment provided by engineer. */
+"Appearance" = "Appearance";
+
+/* No comment provided by engineer. */
+"Theme, wallpaper and dock" = "Theme, wallpaper and dock";
+
+/* No comment provided by engineer. */
+"Account" = "Account";
+
+/* No comment provided by engineer. */
+"Name and picture" = "Name and picture";
+
+/* No comment provided by engineer. */
+"System" = "System";
+
+/* No comment provided by engineer. */
+"Startup & Boot" = "Startup & Boot";
+
+/* No comment provided by engineer. */
+"Boot args and disk" = "Boot args and disk";
+
+/* No comment provided by engineer. */
+"Services" = "Services";
+
+/* No comment provided by engineer. */
+"launchd daemons" = "launchd daemons";
+
+/* No comment provided by engineer. */
+"Kernel Extensions" = "Kernel Extensions";
+
+/* No comment provided by engineer. */
+"Kernel collection" = "Kernel collection";
+
+/* No comment provided by engineer. */
+"Session" = "Session";
+
+/* No comment provided by engineer. */
+"Compositor and windows" = "Compositor and windows";
+
+/* No comment provided by engineer. */
+"Hardware" = "Hardware";
+
+/* No comment provided by engineer. */
+"Displays" = "Displays";
+
+/* No comment provided by engineer. */
+"Resolution" = "Resolution";
+
+/* No comment provided by engineer. */
+"Network" = "Network";
+
+/* No comment provided by engineer. */
+"Wi-Fi and Ethernet" = "Wi-Fi and Ethernet";
+
+/* No comment provided by engineer. */
+"Sound" = "Sound";
+
+/* No comment provided by engineer. */
+"Output devices" = "Output devices";
+
+/* No comment provided by engineer. */
+"Power" = "Power";
+
+/* No comment provided by engineer. */
+"Battery and sleep" = "Battery and sleep";
+
+/* No comment provided by engineer. */
+"Mouse & Keyboard" = "Mouse & Keyboard";
+
+/* No comment provided by engineer. */
+"Pointer and keys" = "Pointer and keys";
+
+/* No comment provided by engineer. */
+"Region" = "Region";
+
+/* No comment provided by engineer. */
+"Date & Time" = "Date & Time";
+
+/* No comment provided by engineer. */
+"Clock and time zone" = "Clock and time zone";
+
+/* No comment provided by engineer. */
+"About" = "About";
+
+/* No comment provided by engineer. */
+"Darwin and xnu" = "Darwin and xnu";
+
+/* No comment provided by engineer. */
+
+/* No comment provided by engineer. */
+"%1$@ · %2$@ · %3$@ · build %4$@" = "%1$@ · %2$@ · %3$@ · build %4$@";
+
+/* No comment provided by engineer. */
+"No settings match “%@”." = "No settings match “%@”.";
+
+/* No comment provided by engineer. */
+"Theme" = "Theme";
+
+/* No comment provided by engineer. */
+"Light" = "Light";
+
+/* No comment provided by engineer. */
+"Dark" = "Dark";
+
+/* No comment provided by engineer. */
+"Auto" = "Auto";
+
+/* No comment provided by engineer. */
+"Mode" = "Mode";
+
+/* No comment provided by engineer. */
+"Accent" = "Accent";
+
+/* No comment provided by engineer. */
+"Wallpaper" = "Wallpaper";
+
+/* No comment provided by engineer. */
+"Sunset" = "Sunset";
+
+/* No comment provided by engineer. */
+"Lagoon" = "Lagoon";
+
+/* No comment provided by engineer. */
+"Dusk" = "Dusk";
+
+/* No comment provided by engineer. */
+"Graphite" = "Graphite";
+
+/* No comment provided by engineer. */
+"Dock" = "Dock";
+
+/* No comment provided by engineer. */
+"Size" = "Size";
+
+/* No comment provided by engineer. */
+"Magnify on hover" = "Magnify on hover";
+
+/* No comment provided by engineer. */
+"Dark mode is saved, apps draw it once AppKit has a dark appearance." = "Dark mode is saved, apps draw it once AppKit has a dark appearance.";
+
+/* No comment provided by engineer. */
+"Full name" = "Full name";
+
+/* No comment provided by engineer. */
+"Account name" = "Account name";
+
+/* No comment provided by engineer. */
+"Account" = "Account";
+
+/* No comment provided by engineer. */
+"Administrator, uid 0" = "Administrator, uid 0";
+
+/* No comment provided by engineer. */
+"Standard, uid %@" = "Standard, uid %@";
+
+/* No comment provided by engineer. */
+"Home" = "Home";
+
+/* No comment provided by engineer. */
+"Shell" = "Shell";
+
+/* No comment provided by engineer. */
+"Arguments passed to xnu at the next start, kept in boot-args.txt on the EFI partition." = "Arguments passed to xnu at the next start, kept in boot-args.txt on the EFI partition.";
+
+/* No comment provided by engineer. */
+"Boot arguments" = "Boot arguments";
+
+/* No comment provided by engineer. */
+"(none)" = "(none)";
+
+/* No comment provided by engineer. */
+"Save" = "Save";
+
+/* No comment provided by engineer. */
+"Not saved yet." = "Not saved yet.";
+
+/* No comment provided by engineer. */
+"Matches the running system." = "Matches the running system.";
+
+/* No comment provided by engineer. */
+"Saved, used at the next start." = "Saved, used at the next start.";
+
+/* No comment provided by engineer. */
+"Startup" = "Startup";
+
+/* No comment provided by engineer. */
+"Startup disk" = "Startup disk";
+
+/* No comment provided by engineer. */
+"Firmware" = "Firmware";
+
+/* No comment provided by engineer. */
+"UEFI, legacy BIOS supported" = "UEFI, legacy BIOS supported";
+
+/* No comment provided by engineer. */
+"Daemons launchd starts at boot. Changes apply after a restart." = "Daemons launchd starts at boot. Changes apply after a restart.";
+
+/* No comment provided by engineer. */
+"No launch daemons found" = "No launch daemons found";
+
+/* No comment provided by engineer. */
+"Extensions on this system, and whether a driver of theirs is running." = "Extensions on this system, and whether a driver of theirs is running.";
+
+/* No comment provided by engineer. */
+"Name" = "Name";
+
+/* No comment provided by engineer. */
+"Family" = "Family";
+
+/* No comment provided by engineer. */
+"State" = "State";
+
+/* No comment provided by engineer. */
+"not running" = "not running";
+
+/* No comment provided by engineer. */
+"Compositor" = "Compositor";
+
+/* No comment provided by engineer. */
+"neuswc with pdwm, %@" = "neuswc with pdwm, %@";
+
+/* No comment provided by engineer. */
+"Window server" = "Window server";
+
+/* No comment provided by engineer. */
+"AppKit over WindowServer" = "AppKit over WindowServer";
+
+/* No comment provided by engineer. */
+"%1$.0f × %2$.0f" = "%1$.0f × %2$.0f";
+
+/* No comment provided by engineer. */
+"%@ Hz" = "%@ Hz";
+
+/* No comment provided by engineer. */
+"The compositor did not accept that resolution." = "The compositor did not accept that resolution.";
+
+/* No comment provided by engineer. */
+"Display" = "Display";
+
+/* No comment provided by engineer. */
+"Resolution" = "Resolution";
+
+/* No comment provided by engineer. */
+"%zu × %zu" = "%zu × %zu";
+
+/* No comment provided by engineer. */
+"%1$.0f × %2$.0f" = "%1$.0f × %2$.0f";
+
+/* No comment provided by engineer. */
+"Larger Text" = "Larger Text";
+
+/* No comment provided by engineer. */
+"More Space" = "More Space";
+
+/* No comment provided by engineer. */
+"Display" = "Display";
+
+/* No comment provided by engineer. */
+"Resolution" = "Resolution";
+
+/* No comment provided by engineer. */
+"Refresh rate" = "Refresh rate";
+
+/* No comment provided by engineer. */
+"No Wi-Fi hardware" = "No Wi-Fi hardware";
+
+/* No comment provided by engineer. */
+"Off" = "Off";
+
+/* No comment provided by engineer. */
+"Connected to %@" = "Connected to %@";
+
+/* No comment provided by engineer. */
+"Joining %@…" = "Joining %@…";
+
+/* No comment provided by engineer. */
+"Not connected" = "Not connected";
+
+/* No comment provided by engineer. */
+"Connected · %@ Personal" = "Connected · %@ Personal";
+
+/* No comment provided by engineer. */
+"Connected" = "Connected";
+
+/* No comment provided by engineer. */
+"Hide Details" = "Hide Details";
+
+/* No comment provided by engineer. */
+"Details…" = "Details…";
+
+/* No comment provided by engineer. */
+"Disconnect" = "Disconnect";
+
+/* No comment provided by engineer. */
+"IP address" = "IP address";
+
+/* No comment provided by engineer. */
+"Waiting for DHCP" = "Waiting for DHCP";
+
+/* No comment provided by engineer. */
+"Security" = "Security";
+
+/* No comment provided by engineer. */
+" Personal" = " Personal";
+
+/* No comment provided by engineer. */
+"None" = "None";
+
+/* No comment provided by engineer. */
+"Channel" = "Channel";
+
+/* No comment provided by engineer. */
+"%1$u (%2$@ GHz)" = "%1$u (%2$@ GHz)";
+
+/* No comment provided by engineer. */
+"Signal" = "Signal";
+
+/* No comment provided by engineer. */
+"%d dBm" = "%d dBm";
+
+/* No comment provided by engineer. */
+"Wi-Fi address" = "Wi-Fi address";
+
+/* No comment provided by engineer. */
+"Interface" = "Interface";
+
+/* No comment provided by engineer. */
+"Forget" = "Forget";
+
+/* No comment provided by engineer. */
+"Join" = "Join";
+
+/* No comment provided by engineer. */
+"In range" = "In range";
+
+/* No comment provided by engineer. */
+"Not in range" = "Not in range";
+
+/* No comment provided by engineer. */
+"Known Networks" = "Known Networks";
+
+/* No comment provided by engineer. */
+"Join" = "Join";
+
+/* No comment provided by engineer. */
+"Looking for networks…" = "Looking for networks…";
+
+/* No comment provided by engineer. */
+"No other networks in range" = "No other networks in range";
+
+/* No comment provided by engineer. */
+"Other Network…" = "Other Network…";
+
+/* No comment provided by engineer. */
+"Other Network…" = "Other Network…";
+
+/* No comment provided by engineer. */
+"Other Networks" = "Other Networks";
+
+/* No comment provided by engineer. */
+"Ethernet" = "Ethernet";
+
+/* No comment provided by engineer. */
+"No cable connected" = "No cable connected";
+
+/* No comment provided by engineer. */
+"Ethernet" = "Ethernet";
+
+/* No comment provided by engineer. */
+"Output" = "Output";
+
+/* No comment provided by engineer. */
+"No audio device" = "No audio device";
+
+/* No comment provided by engineer. */
+"Battery" = "Battery";
+
+/* No comment provided by engineer. */
+", charging" = ", charging";
+
+/* No comment provided by engineer. */
+"None, on AC power" = "None, on AC power";
+
+/* No comment provided by engineer. */
+"Sleep after" = "Sleep after";
+
+/* No comment provided by engineer. */
+"Never" = "Never";
+
+/* No comment provided by engineer. */
+"Keyboard layout" = "Keyboard layout";
+
+/* No comment provided by engineer. */
+"U.S." = "U.S.";
+
+/* No comment provided by engineer. */
+"German" = "German";
+
+/* No comment provided by engineer. */
+"French" = "French";
+
+/* No comment provided by engineer. */
+"ISO 8601" = "ISO 8601";
+
+/* No comment provided by engineer. */
+"Dates as 2026-10-10, times as 14:05" = "Dates as 2026-10-10, times as 14:05";
+
+/* No comment provided by engineer. */
+"24-hour clock" = "24-hour clock";
+
+/* No comment provided by engineer. */
+"Date in the menu bar" = "Date in the menu bar";
+
+/* No comment provided by engineer. */
+"Time zone" = "Time zone";
+
+/* No comment provided by engineer. */
+"Now" = "Now";
+
+/* No comment provided by engineer. */
+"Version" = "Version";
+
+/* No comment provided by engineer. */
+
+/* No comment provided by engineer. */
+"Kernel" = "Kernel";
+
+/* No comment provided by engineer. */
+"Processor" = "Processor";
+
+/* No comment provided by engineer. */
+"Memory" = "Memory";
+
+/* No comment provided by engineer. */
+"Graphics" = "Graphics";
+
+/* No comment provided by engineer. */
+"System Report…" = "System Report…";
+
+/* No comment provided by engineer. */
+"Search settings" = "Search settings";
+
+/* No comment provided by engineer. */
+"connected" = "connected";
+
+/* No comment provided by engineer. */
+"Menu bar" = "Menu bar";
+
+/* No comment provided by engineer. */
+"MenuBar, %@" = "MenuBar, %@";
+
+/* No comment provided by engineer. */
+"Dock, %@" = "Dock, %@";
+
+
+/* No comment provided by engineer. */
+"Automatic" = "Automatic";
+
+/* No comment provided by engineer. */
+"Software (llvmpipe)" = "Software (llvmpipe)";
+
+/* No comment provided by engineer. */
+"Virtio GPU (virgl)" = "Virtio GPU (virgl)";
+
+/* No comment provided by engineer. */
+"Render with" = "Render with";
+
+/* No comment provided by engineer. */
+"Saved. It applies when the session restarts." = "Saved. It applies when the session restarts.";
+
+/* No comment provided by engineer. */
+"Could not write /Library/Preferences." = "Could not write /Library/Preferences.";
+
+/* No comment provided by engineer. */
+"Restart Session" = "Restart Session";
+
+/* No comment provided by engineer. */
+"Changes apply at the next session start. Open windows close." = "Changes apply at the next session start. Open windows close.";
+
+/* No comment provided by engineer. */
+"The compositor is not running." = "The compositor is not running.";
+"Users & Groups" = "Users & Groups";
+
+/* No comment provided by engineer. */
+"Accounts and passwords" = "Accounts and passwords";
+
+/* No comment provided by engineer. */
+"Cancel" = "Cancel";
+
+/* No comment provided by engineer. */
+"Working…" = "Working…";
+
+/* No comment provided by engineer. */
+"Settings wants to make changes." = "Settings wants to make changes.";
+
+/* No comment provided by engineer. */
+"Enter an administrator's name and password to allow this." = "Enter an administrator's name and password to allow this.";
+
+/* No comment provided by engineer. */
+"User Name:" = "User Name:";
+
+/* No comment provided by engineer. */
+"Password:" = "Password:";
+
+/* No comment provided by engineer. */
+"Unlock" = "Unlock";
+
+/* No comment provided by engineer. */
+"Old password:" = "Old password:";
+
+/* No comment provided by engineer. */
+"New password:" = "New password:";
+
+/* No comment provided by engineer. */
+"Verify:" = "Verify:";
+
+/* No comment provided by engineer. */
+"Change your password." = "Change your password.";
+
+/* No comment provided by engineer. */
+"Reset the password for “%@”." = "Reset the password for “%@”.";
+
+/* No comment provided by engineer. */
+"You need your old password to set a new one." = "You need your old password to set a new one.";
+
+/* No comment provided by engineer. */
+"Files the user locked with the old password stay locked." = "Files the user locked with the old password stay locked.";
+
+/* No comment provided by engineer. */
+"Change Password" = "Change Password";
+
+/* No comment provided by engineer. */
+"The new passwords don't match." = "The new passwords don't match.";
+
+/* No comment provided by engineer. */
+"Choose a picture for “%@”." = "Choose a picture for “%@”.";
+
+/* No comment provided by engineer. */
+"It shows on the login screen. Pictures in your Pictures and Desktop folders are listed after the system's own." = "It shows on the login screen. Pictures in your Pictures and Desktop folders are listed after the system's own.";
+
+/* No comment provided by engineer. */
+"Choose" = "Choose";
+
+/* No comment provided by engineer. */
+"Click a picture first." = "Click a picture first.";
+
+/* No comment provided by engineer. */
+"That picture can't be read." = "That picture can't be read.";
+
+/* No comment provided by engineer. */
+"Delete the account “%@”?" = "Delete the account “%@”?";
+
+/* No comment provided by engineer. */
+"The user can no longer log in. Their home folder can stay in /Users for later." = "The user can no longer log in. Their home folder can stay in /Users for later.";
+
+/* No comment provided by engineer. */
+"Keep the home folder" = "Keep the home folder";
+
+/* No comment provided by engineer. */
+"Delete the home folder" = "Delete the home folder";
+
+/* No comment provided by engineer. */
+"Delete User" = "Delete User";
+
+/* No comment provided by engineer. */
+"Add a new user." = "Add a new user.";
+
+/* No comment provided by engineer. */
+"The account name is the name of the home folder. It is made from the full name when left empty." = "The account name is the name of the home folder. It is made from the full name when left empty.";
+
+/* No comment provided by engineer. */
+"Full name:" = "Full name:";
+
+/* No comment provided by engineer. */
+"Account name:" = "Account name:";
+
+/* No comment provided by engineer. */
+"Allow this user to administer this computer" = "Allow this user to administer this computer";
+
+/* No comment provided by engineer. */
+"Create User" = "Create User";
+
+/* No comment provided by engineer. */
+"Enter a full name." = "Enter a full name.";
+
+/* No comment provided by engineer. */
+"The passwords don't match." = "The passwords don't match.";
+
+/* No comment provided by engineer. */
+"Administrator" = "Administrator";
+
+/* No comment provided by engineer. */
+"Standard" = "Standard";
+
+/* No comment provided by engineer. */
+"Lock" = "Lock";
+
+/* No comment provided by engineer. */
+"Unlock…" = "Unlock…";
+
+/* No comment provided by engineer. */
+"Unlocked by %@." = "Unlocked by %@.";
+
+/* No comment provided by engineer. */
+"Unlock to add, delete or change other users." = "Unlock to add, delete or change other users.";
+
+/* No comment provided by engineer. */
+"Current User" = "Current User";
+
+/* No comment provided by engineer. */
+"Picture…" = "Picture…";
+
+/* No comment provided by engineer. */
+"Change Password…" = "Change Password…";
+
+/* No comment provided by engineer. */
+"Make Standard" = "Make Standard";
+
+/* No comment provided by engineer. */
+"Make Admin" = "Make Admin";
+
+/* No comment provided by engineer. */
+"Reset Password…" = "Reset Password…";
+
+/* No comment provided by engineer. */
+"Delete…" = "Delete…";
+
+/* No comment provided by engineer. */
+"No other users" = "No other users";
+
+/* No comment provided by engineer. */
+"Add User…" = "Add User…";
+
+/* No comment provided by engineer. */
+"Other Users" = "Other Users";
+
+/* No comment provided by engineer. */
+"Users" = "Users";
+
+/* No comment provided by engineer. */
+"no members" = "no members";
+
+/* No comment provided by engineer. */
+"Groups" = "Groups";
+
+/* No comment provided by engineer. */
+"Administrators are the members of admin. Other groups are kept with dsuser group." = "Administrators are the members of admin. Other groups are kept with dsuser group.";
+
+/* No comment provided by engineer. */
+"The account service is not running." = "The account service is not running.";
+
+/* No comment provided by engineer. */
+"The account service refused." = "The account service refused.";
+
+/* No comment provided by engineer. */
+"The administrator name or password is incorrect." = "The administrator name or password is incorrect.";
+
+/* No comment provided by engineer. */
+"The request is missing a value." = "The request is missing a value.";
+
+/* No comment provided by engineer. */
+"The new password is too short." = "The new password is too short.";
+
+/* No comment provided by engineer. */
+"The old password is incorrect." = "The old password is incorrect.";
+
+/* No comment provided by engineer. */
+"There is no such user." = "There is no such user.";
+
+/* No comment provided by engineer. */
+"The password could not be saved." = "The password could not be saved.";
+
+/* No comment provided by engineer. */
+"An account name uses letters, digits, '.', '_' and '-' only." = "An account name uses letters, digits, '.', '_' and '-' only.";
+
+/* No comment provided by engineer. */
+"The password is too short." = "The password is too short.";
+
+/* No comment provided by engineer. */
+"A full name cannot hold ':' or line breaks." = "A full name cannot hold ':' or line breaks.";
+
+/* No comment provided by engineer. */
+"That account name is already taken." = "That account name is already taken.";
+
+/* No comment provided by engineer. */
+"The account could not be created." = "The account could not be created.";
+
+/* No comment provided by engineer. */
+"You can't delete the account you are logged in with." = "You can't delete the account you are logged in with.";
+
+/* No comment provided by engineer. */
+"The last administrator can't be deleted." = "The last administrator can't be deleted.";
+
+/* No comment provided by engineer. */
+"The account could not be deleted." = "The account could not be deleted.";
+
+/* No comment provided by engineer. */
+"The admin group could not be changed." = "The admin group could not be changed.";
+
+/* No comment provided by engineer. */
+"At least one administrator has to stay." = "At least one administrator has to stay.";
+
+/* No comment provided by engineer. */
+"That is not one of the system's pictures." = "That is not one of the system's pictures.";
+
+/* No comment provided by engineer. */
+"The picture could not be saved." = "The picture could not be saved.";
+
+/* No comment provided by engineer. */
+"Pictures can be PNG, JPEG or TIFF files." = "Pictures can be PNG, JPEG or TIFF files.";
+
+/* No comment provided by engineer. */
+"The request names no operation." = "The request names no operation.";
+
+/* No comment provided by engineer. */
+"The account service doesn't know that operation." = "The account service doesn't know that operation.";
+
+/* No comment provided by engineer. */
+"Software Update" = "Software Update";
+
+/* No comment provided by engineer. */
+"ClokeOS releases on GitHub" = "ClokeOS releases on GitHub";
+
+/* No comment provided by engineer. */
+"Base" = "Base";
+
+/* No comment provided by engineer. */
+"The update tool did not answer." = "The update tool did not answer.";
+
+/* No comment provided by engineer. */
+"The download failed or did not match its checksum." = "The download failed or did not match its checksum.";
+
+/* No comment provided by engineer. */
+"Checking…" = "Checking…";
+
+/* No comment provided by engineer. */
+"Status" = "Status";
+
+/* No comment provided by engineer. */
+"ClokeOS is up to date" = "ClokeOS is up to date";
+
+/* No comment provided by engineer. */
+"Download" = "Download";
+
+/* No comment provided by engineer. */
+"The update is checked against its SHA-256 while it loads." = "The update is checked against its SHA-256 while it loads.";
+
+/* No comment provided by engineer. */
+"Downloaded and verified" = "Downloaded and verified";
+
+/* No comment provided by engineer. */
+"Installing happens in Recovery, which writes the system. Restart into Recovery to finish." = "Installing happens in Recovery, which writes the system. Restart into Recovery to finish.";
+
+/* No comment provided by engineer. */
+"Error" = "Error";
+
+/* No comment provided by engineer. */
+"Try Again" = "Try Again";
+
+/* No comment provided by engineer. */
+"Installed" = "Installed";
+
+/* No comment provided by engineer. */
+"Last checked" = "Last checked";
+
+/* No comment provided by engineer. */
+"Source" = "Source";
+
+/* No comment provided by engineer. */
+"Check Now" = "Check Now";
