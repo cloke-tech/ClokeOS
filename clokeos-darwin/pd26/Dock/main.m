@@ -156,6 +156,7 @@ static BOOL ntModeWanted(void)
     BOOL running;
     BOOL start;     // NT-Modus: Startknopf
     BOOL active;    // NT-Modus: Programm im Vordergrund
+    CFAbsoluteTime launching;   // Start des Programms: das Symbol hüpft, bis es läuft (höchstens 10 s)
     pid_t pid;
     NSRect frame;
 }
@@ -219,6 +220,7 @@ static void ckDrawGlass(NSRect bar, CGFloat r, BOOL dark, NSColor *tint)
 }
 - (instancetype)initWithItems:(NSArray *)items delegate:(id<DockBarDelegate>)delegate;
 - (NSRect)barRect;
+- (void)startBounce;
 - (void)setHover:(DockItem *)item;
 @end
 
@@ -268,6 +270,24 @@ static void ckDrawGlass(NSRect bar, CGFloat r, BOOL dark, NSColor *tint)
     return self;
 }
 
+
+// Hüpf-Takt: 30 Bilder je Sekunde, solange ein Symbol startet (selektorbasiert: PDs Foundation kennt den Block-Timer vielleicht nicht)
+static NSTimer *bounceTimer;
+
+- (void)startBounce
+{
+    if (bounceTimer == nil)
+        bounceTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 / 30 target:self selector:@selector(bounceTick:) userInfo:nil repeats:YES];
+}
+
+- (void)bounceTick:(NSTimer *)t
+{
+    BOOL any = NO;
+
+    for (DockItem *item in _items) if (item->launching > 0) any = YES;
+    [self setNeedsDisplay:YES];
+    if (!any) { [t invalidate]; bounceTimer = nil; }
+}
 
 - (NSRect)barRect
 {
@@ -399,7 +419,16 @@ static void ntStartGlyph(NSRect r)
     }
 
     BOOL dark = [[NSAppearance currentDrawingAppearance] _isDark];
-    ckDrawGlass(bar, BAR_R, dark, ckGlass(dark));
+    {
+        // Tönung und feine Außenkante; Lichtsaum und Brechung am Rand kommen vom Compositor (Liquid Glass)
+        NSBezierPath *shape = [NSBezierPath bezierPathWithRoundedRect:bar xRadius:BAR_R yRadius:BAR_R];
+        [ckGlass(dark) setFill];
+        [shape fill];
+        NSBezierPath *edge = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(bar, .25, .25) xRadius:BAR_R yRadius:BAR_R];
+        [edge setLineWidth:.5];
+        [ckEdge(dark) setStroke];
+        [edge stroke];
+    }
 
     for (DockItem *item in _items) {
         NSRect r = item->frame;
@@ -414,7 +443,22 @@ static void ntStartGlyph(NSRect r)
             if (magnify) r = NSInsetRect(r, -TILE * 0.06, -TILE * 0.06);
             r.origin.y += magnify ? 6 : 2;
         }
+        // ClokeOS: Hüpfen beim Start wie bei macOS (Sprung mit abklingender Höhe, bis das Programm läuft)
+        if (item->launching > 0) {
+            CFAbsoluteTime t = CFAbsoluteTimeGetCurrent() - item->launching;
+
+            if (item->running || t > 10) item->launching = 0;
+            else r.origin.y += fabs(sin(t * 2.6 * M_PI)) * TILE * 0.34 * exp(-t * 0.12);
+        }
+        // weicher Kontaktschatten unter dem Symbol, danach das Symbol mit einer feinen inneren Lichtkante (Liquid-Glass-Material)
+        [NSGraphicsContext saveGraphicsState];
+        NSShadow *sh = [[NSShadow alloc] init];
+        [sh setShadowOffset:NSMakeSize(0, -TILE * 0.05)];
+        [sh setShadowBlurRadius:TILE * 0.12];
+        [sh setShadowColor:[NSColor colorWithCalibratedWhite:0 alpha:dark ? .45 : .22]];
+        [sh set];
         [item->icon drawInRect:r fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1];
+        [NSGraphicsContext restoreGraphicsState];
         if (item->running) {
             [[ckFg(dark) colorWithAlphaComponent:dark ? .8 : .7] setFill];
             [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(NSMidX(item->frame) - 2, NSMinY(item->frame) - 5, 4, 4)] fill];
@@ -861,6 +905,8 @@ static NSString *dockAppOfProcess(pid_t pid)
         return;
     }
     // Mac-Programme (Apples SDK) mit ClokeOS' Mac-Frameworks, sonst über PureDarwins LaunchServices
+    item->launching = CFAbsoluteTimeGetCurrent();
+    [_bar startBounce];
     if (ClokeOpenMacApp(item->path, nil)) {
         item->running = YES;
         [_bar setNeedsDisplay:YES];
@@ -868,6 +914,7 @@ static NSString *dockAppOfProcess(pid_t pid)
     }
     if (![[NSWorkspace sharedWorkspace] launchApplication:item->path]) {
         NSLog(@"Dock: could not launch %@ at %@", item->label, item->path);
+        item->launching = 0;
         return;
     }
     item->running = YES;

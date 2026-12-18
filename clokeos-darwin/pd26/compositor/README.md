@@ -7,7 +7,7 @@ built from PD's vendored Wayland. `pd26/build.sh` puts the result into the image
 
 ClokeOS changes:
 
-- `neuwld/renderer.c`: Liquid Glass after the background blur (saturation 1.35, refraction band at the edge of
+- `neuwld/renderer.c`: Liquid Glass after the background blur (saturation 1.45, inner light rim, refraction band at the edge of
   rounded glass areas). `CLOKE_GLASS=0` in the compositor's environment turns it off.
 - `pdwm.c`: publishes the focused window's geometry and pid over notify(3) (`com.clokeos.focus.geometry`,
   `com.clokeos.focus.pid`, `com.clokeos.compositor`) for the menu bar's NT mode.

@@ -111,13 +111,21 @@ static const char glass_source[] =
     " float l=p.x-rect.x; float r=rect.z-p.x; float t=p.y-rect.y; float b=rect.w-p.y; d=min(min(l,r),min(t,b));"
     " n= d==l ? vec2(1.0,0.0) : d==r ? vec2(-1.0,0.0) : d==t ? vec2(0.0,1.0) : vec2(0.0,-1.0); }"
     " vec2 q=p; if(d<edge && d>=0.0){ float k=1.0-d/edge; q+=n*edge*(1.0-sqrt(1.0-k*k))*1.1; }"
-    " vec2 o=q-p; vec2 qr=p+o*0.92; vec2 qb=p+o*1.08;"
+    " vec2 o=q-p; vec2 qr=p+o*0.97; vec2 qb=p+o*1.03;"
     " vec4 col=texture(image,vec2((q.x-map.x)*map.z,1.0-(q.y-map.y)*map.w));"
     " col.r=texture(image,vec2((qr.x-map.x)*map.z,1.0-(qr.y-map.y)*map.w)).r;"
     " col.b=texture(image,vec2((qb.x-map.x)*map.z,1.0-(qb.y-map.y)*map.w)).b;"
     " float y=dot(col.rgb,vec3(0.2126,0.7152,0.0722)); col.rgb=clamp(vec3(y)+(col.rgb-vec3(y))*sat,0.0,1.0);"
-    " float dt=-dot(n,vec2(-0.6,-0.8)); float a=(0.12+0.55*(dt>0.0?dt:-0.45*dt))*clamp(1.0-d/2.5,0.0,1.0);"
-    " col.rgb=mix(col.rgb,vec3(1.0),a); pixel=col; }\n";
+    // Kantenlicht nach dem Vorbild der KWin-Glass-Effekte und Apples Material: n zeigt nach innen, das Licht kommt von
+    // oben links (Hauptlicht) und schwächer von unten rechts. Breiter Saum exp(-d/w), darauf dünne Spiegellichter (Potenz).
+    " vec2 L1=normalize(vec2(-0.6,-0.8)); vec2 L2=-L1; float l1=max(-dot(n,L1),0.0); float l2=max(-dot(n,L2),0.0);"
+    " float lobe=l1+0.45*l2;"
+    " float glow=(0.04+0.20*lobe)*exp(-d/7.0);"
+    " float spec=(pow(l1,4.0)*0.85+pow(l2,4.0)*0.45)*exp(-d/1.3);"
+    " col.rgb=mix(col.rgb,vec3(1.0),clamp(glow+spec,0.0,0.92));"
+    // dunkler Gegenschatten knapp innerhalb des Saums gibt dem Glas Dicke
+    " col.rgb*=1.0-0.07*exp(-max(d-4.0,0.0)/10.0)*clamp(d/4.0,0.0,1.0)*(1.0-0.7*lobe);"
+    " pixel=vec4(clamp(col.rgb*1.02,0.0,1.0),col.a); }\n";
 
 // CLOKE_GLASS=0: nur die Unschärfe („Transparenz reduzieren“)
 static int glass_enabled(void)
@@ -741,7 +749,7 @@ static void blur_region(struct wld_renderer *base, pixman_region32_t *region, ui
 		glUniform1f(r->g_radius, rad);
 		float edge = (ew < eh ? ew : eh) / 6;
 		glUniform1f(r->g_edge, edge < 10 ? 10 : edge > 36 ? 36 : edge);
-		glUniform1f(r->g_sat, 1.35f);
+		glUniform1f(r->g_sat, 1.45f);
 	}
 	for (int i = 0; i < count; i++) {
 		glScissor(boxes[i].x1, th - boxes[i].y2, boxes[i].x2 - boxes[i].x1, boxes[i].y2 - boxes[i].y1);
