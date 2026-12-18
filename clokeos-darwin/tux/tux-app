@@ -172,6 +172,46 @@ def tweak():
                 f.write(text)
 
 
+BWRAP_SHIM = """#!/bin/sh
+# clokeos-tux bwrap shim: tux hat keine Namensräume, also führt dieses Skript das Programm ohne Isolation aus
+# (Mounts, Namensräume und Rechte werden ignoriert; --setenv/--unsetenv/--clearenv/--chdir wirken). Das echte bwrap
+# liegt als bwrap.real daneben.
+clear=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --) shift; break ;;
+    --bind|--bind-try|--ro-bind|--ro-bind-try|--dev-bind|--dev-bind-try|--symlink|--bind-data|--ro-bind-data|--chmod|--add-seccomp-fd) shift 3 ;;
+    --setenv) export "$2=$3"; shift 3 ;;
+    --unsetenv) unset "$2"; shift 2 ;;
+    --clearenv) clear=1; shift ;;
+    --chdir) cd "$2" 2>/dev/null; shift 2 ;;
+    --dev|--proc|--tmpfs|--dir|--mqueue|--file|--args|--uid|--gid|--hostname|--cap-add|--cap-drop|--seccomp|--sync-fd|--info-fd|--json-status-fd|--block-fd|--userns-block-fd|--userns|--userns2|--pidns|--lock-file|--exec-label|--file-label|--perms|--size|--remount-ro) shift 2 ;;
+    --version) echo "bubblewrap 0.0-clokeos-tux (no isolation)"; exit 0 ;;
+    --*) shift ;;
+    *) break ;;
+  esac
+done
+[ "$clear" = 1 ] && exec env -i "$@"
+exec "$@"
+"""
+SHIM_MARK = "clokeos-tux bwrap shim"
+
+
+def bwrap_shim():
+    # echtes bwrap scheitert unter tux an Namensräumen (/proc/<pid>/ns): Skript statt Programm, bei jedem Abgleich neu geprüft
+    real = ROOT + "/usr/bin/bwrap"
+    if not os.path.exists(real):
+        return
+    with open(real, "rb") as f:
+        head = f.read(512)
+    if SHIM_MARK.encode() in head:
+        return
+    os.replace(real, real + ".real")
+    with open(real, "w") as f:
+        f.write(BWRAP_SHIM)
+    os.chmod(real, 0o755)
+
+
 def fonts():
     # Alpine bringt keine Schrift mit: GTK-, Qt- und Terminalprogramme (foot) starten sonst nicht
     if not os.path.exists(ROOT + "/sbin/apk"):
@@ -209,6 +249,7 @@ def main(argv):
     cmd = argv[1] if len(argv) > 1 else "sync"
     if cmd == "sync":
         tweak()
+        bwrap_shim()
         if any(True for _ in desktops()):
             fonts()
         made = set()

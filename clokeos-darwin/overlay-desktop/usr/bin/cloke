@@ -530,8 +530,13 @@ def probe_caps():
             res["linux-i386"] = _probe(lc + [ld32, "--version"]) if os.path.exists(root + ld32) else \
                 (False, "tux runs 64-bit Linux programs only (32-bit x86 code needs compat-mode segments, not done), "
                         "and the Linux root has no 32-bit loader (/lib/ld-linux.so.2)")
-            res["linux-userns"] = _probe(lc + ["bwrap", "--ro-bind", "/", "/", "/bin/true"]) if os.path.exists(root + "/usr/bin/bwrap") \
-                else (False, "no bubblewrap in the Linux root (apk add bubblewrap), user namespaces untested")
+            if os.path.exists(root + "/usr/bin/bwrap"):
+                res["linux-userns"] = _probe(lc + ["bwrap", "--ro-bind", "/", "/", "/bin/true"])
+                # tux-app ersetzt bwrap durch ein Skript ohne Isolation: gilt als "läuft", aber ehrlich so beschrieben
+                if res["linux-userns"][0] and b"clokeos-tux bwrap shim" in open(root + "/usr/bin/bwrap", "rb").read(512):
+                    res["linux-userns"] = (True, "bwrap runs programs WITHOUT isolation (tux has no namespaces; shim by tux-app)")
+            else:
+                res["linux-userns"] = (False, "no bubblewrap in the Linux root (apk add bubblewrap), user namespaces untested")
     rc = layer_command("raven")
     # nicht nur die Datei: --selftest führt ein mitgeliefertes Windows-Konsolenprogramm aus (beim ersten Lauf richtet Raven den Prefix ein, unter TCG gut zwei Minuten)
     res["windows"] = _probe(rc + ["--selftest"], 900) if rc else (False, "Raven is not installed")
