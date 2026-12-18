@@ -369,7 +369,7 @@ if [ -n "$pd26" ] && [ -f "$pd26" ]; then
     -change /usr/lib/libCoreFoundation.dylib /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation "$wsl" 2>/dev/null
   printf '%s\n' "$M/appkit/ws/WSDisplay.m" "$M/appkit/ws/WSWindow.m" "$M/appkit/ws/WSMenu.m" "$M/appkit/titlebar.m" "$M/appkit/nsbundle_images.m" \
     "$M/appkit/lenient.m" "$M/appkit/layout.m" "$M/appkit/softlayers.m" "$M/appkit/appearance.m" "$M/appkit/accessibility.m" \
-    "$M/appkit/scrollinsets.m" "$M/appkit/overlayscrollers.m" "$M/appkit/recttrace.m" "$M/appkit/sysstubs.c" > "$obj/akw.list"
+    "$M/appkit/scrollinsets.m" "$M/appkit/overlayscrollers.m" "$M/appkit/recttrace.m" "$M/appkit/fundusbridge.m" "$M/appkit/sysstubs.c" > "$obj/akw.list"
   compile_all "$obj/akw" "$src/AppKit" "$obj/akw.list" "${ak[@]}" -I"$M/appkit/ws" -DCLOKE_WS=1
   BK=WS backend AppKit C "$obj/akw" "$(fwlib AppKit)" "$(fwlib Onyx2D)" "$(fwlib CoreGraphics)" "$(fwlib QuartzCore)" \
     "$fnd" "$cf" "${sys[@]}" "$pd/lib/libfontconfig.1.dylib" "$wsl" -Wl,-rpath,/usr/lib -Wl,-not_for_dyld_shared_cache

@@ -137,7 +137,9 @@ static void clk_docBeginOpenPanelForTypes(id self, SEL _cmd, NSOpenPanel *op, NS
 }
 
 static BOOL installX11(void) {
+	// X11Display (X11-Backend) oder WSDisplay (PureDarwin-26.5-Backend, appkit/ws/): je nachdem, welches Backend geladen ist
 	Class x11 = objc_getClass("X11Display");
+	if (!x11) x11 = objc_getClass("WSDisplay");
 	if (!x11) return NO;
 	class_replaceMethod(x11, @selector(implementsCustomPanelForClass:), (IMP)clk_implementsCustomPanelForClass, "c@:#");
 	class_replaceMethod(x11, @selector(savePanel:runModalForDirectory:file:), (IMP)clk_savePanel, "i@:@@@");
