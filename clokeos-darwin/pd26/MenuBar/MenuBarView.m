@@ -1081,6 +1081,8 @@ static NSAppearance *backdropAppearance(void)
     BOOL power = getenv("PD_LOGIN_SESSION") != NULL;
     item = [menu addItemWithTitle:NSLocalizedString(@"Restart\u2026", @"") action:power ? @selector(restartMachine:) : NULL keyEquivalent:@""];
     [item setTarget:self]; [item setEnabled:power];
+    item = [menu addItemWithTitle:NSLocalizedString(@"Restart in Recovery\u2026", @"") action:power ? @selector(restartRecovery:) : NULL keyEquivalent:@""];
+    [item setTarget:self]; [item setEnabled:power];
     item = [menu addItemWithTitle:NSLocalizedString(@"Shut Down\u2026", @"") action:power ? @selector(shutDownMachine:) : NULL keyEquivalent:@""];
     [item setTarget:self]; [item setEnabled:power];
 
@@ -1105,6 +1107,7 @@ static NSAppearance *backdropAppearance(void)
 }
 
 - (void)restartMachine:(id)sender { ckPowerRequest("org.puredarwin.loginwindow.restart"); }
+- (void)restartRecovery:(id)sender { ckPowerRequest("org.clokeos.loginwindow.recovery"); }
 - (void)shutDownMachine:(id)sender { ckPowerRequest("org.puredarwin.loginwindow.shutdown"); }
 
 - (void)openAbout:(id)sender

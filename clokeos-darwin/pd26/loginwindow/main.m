@@ -45,6 +45,8 @@ extern Boolean SCDynamicStoreSetConsoleUser(void *store, const char *user, uid_t
 // person at the console, whose processes carry the key, can ask
 #define POWER_RESTART_NOTIFY "org.puredarwin.loginwindow.restart"
 #define POWER_SHUTDOWN_NOTIFY "org.puredarwin.loginwindow.shutdown"
+#define POWER_RECOVERY_NOTIFY "org.clokeos.loginwindow.recovery"   // ClokeOS: Neustart in die Recovery
+#define RECOVERY_FILE "/var/db/.ClokeOSRecovery"
 uint32_t notify_register_dispatch(const char *name, int *out_token, dispatch_queue_t queue, void (^handler)(int token));
 uint32_t notify_get_state(int token, uint64_t *state64);
 
@@ -1329,7 +1331,7 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
 }
 
 // Restart or Shut Down from the session: its apps are asked to quit as on Log Out, then the machine goes down
-- (void)powerRequest:(int)token flag:(const char *)flag
+- (void)powerRequest:(int)token flag:(const char *)flag recovery:(BOOL)recovery
 {
     uint64_t state = 0;
     unsigned long long key;
@@ -1349,6 +1351,7 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
         _session = 0;
         _mark[0] = '\0';
         unlink(SESSION_FILE);
+        if (recovery) close(open(RECOVERY_FILE, O_CREAT | O_WRONLY, 0644));
         sync();
         [self power:flag];
     }];
@@ -1359,10 +1362,13 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
     int token;
 
     notify_register_dispatch(POWER_RESTART_NOTIFY, &token, dispatch_get_main_queue(), ^(int t) {
-        [self powerRequest:t flag:"-r"];
+        [self powerRequest:t flag:"-r" recovery:NO];
     });
     notify_register_dispatch(POWER_SHUTDOWN_NOTIFY, &token, dispatch_get_main_queue(), ^(int t) {
-        [self powerRequest:t flag:"-h"];
+        [self powerRequest:t flag:"-h" recovery:NO];
+    });
+    notify_register_dispatch(POWER_RECOVERY_NOTIFY, &token, dispatch_get_main_queue(), ^(int t) {
+        [self powerRequest:t flag:"-r" recovery:YES];
     });
 }
 

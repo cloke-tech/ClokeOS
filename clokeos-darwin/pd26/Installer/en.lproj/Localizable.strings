@@ -377,3 +377,11 @@
 "Read the documentation and release notes on GitHub" = "Read the documentation and release notes on GitHub";
 "Look at, erase or partition the disks" = "Look at, erase or partition the disks";
 "Run commands from the install drive" = "Run commands from the install drive";
+"Reinstall ClokeOS" = "Reinstall ClokeOS";
+"Update ClokeOS" = "Update ClokeOS";
+"Install the update you downloaded in Settings" = "Install the update you downloaded in Settings";
+"Download an update in Settings first" = "Download an update in Settings first";
+"Run commands as the administrator" = "Run commands as the administrator";
+"Restart ClokeOS" = "Restart ClokeOS";
+"Leave Recovery and start ClokeOS normally" = "Leave Recovery and start ClokeOS normally";
+"Recovery mode" = "Recovery mode";

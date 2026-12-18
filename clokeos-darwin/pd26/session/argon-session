@@ -69,7 +69,10 @@ done
 # with local accounts the screen asks who is there, the compositor stays up across logins
 loginwindow=/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow
 # ClokeOS: auf dem Installationsmedium kein Anmeldefenster, sondern Schreibtisch mit „ClokeOS installieren“
-if [ -x "$loginwindow" ] && [ ! -f /var/db/.ClokeOSRootSession ] && [ ! -f /.pd-install-media ]; then
+# ClokeOS Recovery: die Markierung /var/db/.ClokeOSRecovery (loginwindow legt sie bei „In Recovery neu starten“ an) startet das
+# installierte System wie das Installationsmedium, mit dem Installer als Recovery
+recovery=0; { [ -f /.pd-install-media ] || [ -f /var/db/.ClokeOSRecovery ]; } && recovery=1
+if [ -x "$loginwindow" ] && [ ! -f /var/db/.ClokeOSRootSession ] && [ $recovery = 0 ]; then
     while kill -0 $compositor 2>/dev/null; do
         "$loginwindow"
         echo "argon-session: loginwindow exited with status $?" >&2
@@ -107,7 +110,7 @@ fi
 
 # the install drive opens the installer too
 installer="/Applications/Install ClokeOS.app/Contents/MacOS/Installer"
-if [ -f /.pd-install-media ] && [ -x "$installer" ]; then
+if [ $recovery = 1 ] && [ -x "$installer" ]; then
     "$installer" &
 fi
 

@@ -1131,43 +1131,91 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
                         withAppBundleIdentifier:nil options:NSWorkspaceLaunchDefault additionalEventParamDescriptor:nil launchIdentifiers:NULL];
 }
 
+// Recovery-Modus: das installierte System, mit der Markierung neu gestartet (argon-session), der Installer ist dann die Recovery
+static BOOL inRecovery(void)
+{
+    return access("/var/db/.ClokeOSRecovery", F_OK) == 0;
+}
+
+// ein geladenes Datei-Update (Settings > Software Update) liegt bereit
+static BOOL updateReady(void)
+{
+    NSString *r = [NSString stringWithContentsOfFile:@"/var/tmp/clokeos-update/ready" encoding:NSUTF8StringEncoding error:NULL];
+
+    return r != nil && [r rangeOfString:@"archive="].location != NSNotFound;
+}
+
+typedef enum { HomeInstall, HomeUpdate, HomeHelp, HomeDisks, HomeTerminal, HomeRestart } HomeAction;
+
+- (NSArray *)homeRows
+{
+    NSMutableArray *a = [NSMutableArray array];
+    BOOL rec = inRecovery();
+
+    [a addObject:@[ @(HomeInstall), rec ? NSLocalizedString(@"Reinstall ClokeOS", @"") : NSLocalizedString(@"Install ClokeOS", @""),
+                    NSLocalizedString(@"Put ClokeOS on a disk in this computer", @"") ]];
+    if (rec)
+        [a addObject:@[ @(HomeUpdate), NSLocalizedString(@"Update ClokeOS", @""),
+                        updateReady() ? NSLocalizedString(@"Install the update you downloaded in Settings", @"")
+                                      : NSLocalizedString(@"Download an update in Settings first", @"") ]];
+    [a addObject:@[ @(HomeHelp), NSLocalizedString(@"Get Help Online", @""), NSLocalizedString(@"Read the documentation and release notes on GitHub", @"") ]];
+    [a addObject:@[ @(HomeDisks), NSLocalizedString(@"Disks", @""), NSLocalizedString(@"Look at, erase or partition the disks", @"") ]];
+    [a addObject:@[ @(HomeTerminal), NSLocalizedString(@"Terminal", @""), rec ? NSLocalizedString(@"Run commands as the administrator", @"")
+                                                                          : NSLocalizedString(@"Run commands from the install drive", @"") ]];
+    if (rec)
+        [a addObject:@[ @(HomeRestart), NSLocalizedString(@"Restart ClokeOS", @""), NSLocalizedString(@"Leave Recovery and start ClokeOS normally", @"") ]];
+    return a;
+}
+
 - (void)homeContinue
 {
-    switch (_homeSel) {
-    case 0: _home = NO; break;
-    case 1: [self openHelp]; break;
-    case 2: [self openApp:@"/Applications/Utilities/Disks.app"]; break;
-    default: [self openApp:@"/Applications/Utilities/Terminal.app"]; break;
+    NSArray *rows = [self homeRows];
+    HomeAction act = (HomeAction)[rows[MIN((NSUInteger)_homeSel, [rows count] - 1)][0] intValue];
+
+    switch (act) {
+    case HomeInstall: _home = NO; break;
+    case HomeHelp: [self openHelp]; break;
+    case HomeDisks: [self openApp:@"/Applications/Utilities/Disks.app"]; break;
+    case HomeTerminal: [self openApp:@"/Applications/Utilities/Terminal.app"]; break;
+    case HomeUpdate:
+        if (updateReady()) {
+            // das Update vormerken und einspielen: clokeos-update boot ersetzt die Dateien und startet neu
+            system("cp /var/tmp/clokeos-update/ready /var/tmp/clokeos-update/apply; rm -f /var/db/.ClokeOSRecovery; "
+                   "/usr/bin/python3 /usr/bin/clokeos-update boot &");
+        }
+        break;
+    case HomeRestart:
+        system("rm -f /var/db/.ClokeOSRecovery; /bin/shutdown -r &");
+        break;
     }
     [self setNeedsDisplay:YES];
 }
 
 - (void)drawHome
 {
-    NSString *titles[4] = { NSLocalizedString(@"Install ClokeOS", @""), NSLocalizedString(@"Get Help Online", @""),
-                            NSLocalizedString(@"Disks", @""), NSLocalizedString(@"Terminal", @"") };
-    NSString *subs[4] = { NSLocalizedString(@"Put ClokeOS on a disk in this computer", @""),
-                          NSLocalizedString(@"Read the documentation and release notes on GitHub", @""),
-                          NSLocalizedString(@"Look at, erase or partition the disks", @""),
-                          NSLocalizedString(@"Run commands from the install drive", @"") };
-    CGFloat w = 460, x = floor((WIN_W - w) / 2), y = 54;
-    NSRect mark = NSMakeRect(floor(WIN_W / 2 - 36), y, 72, 72);
-    NSString *head = NSLocalizedString(@"ClokeOS Recovery", @"");
+    NSArray *rows = [self homeRows];
+    NSUInteger n = [rows count];
+    CGFloat rowH = n > 4 ? 50 : 58;
+    CGFloat w = 460, x = floor((WIN_W - w) / 2), y = n > 4 ? 36 : 54;
+    CGFloat mk = n > 4 ? 56 : 72;
+    NSRect mark = NSMakeRect(floor(WIN_W / 2 - mk / 2), y, mk, mk);
+    NSString *head = inRecovery() ? NSLocalizedString(@"ClokeOS Recovery", @"") : NSLocalizedString(@"ClokeOS Recovery", @"");
     NSDictionary *ha = text(@"Inter-Bold", 24, P.fg);
     NSDictionary *va = text(@"Inter-Regular", 12.5, P.muted);
 
     [_logo drawInRect:mark fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1 respectFlipped:YES hints:nil];
-    y += 90;
+    y += mk + (n > 4 ? 14 : 18);
     [head drawAtPoint:NSMakePoint(floor((WIN_W - [head sizeWithAttributes:ha].width) / 2), y) withAttributes:ha];
-    y += 36;
-    NSString *ver = [NSString stringWithFormat:@"%@  ·  %@", _version ?: @"ClokeOS", NSLocalizedString(@"from the install drive", @"")];
+    y += 34;
+    NSString *ver = [NSString stringWithFormat:@"%@  ·  %@", _version ?: @"ClokeOS", inRecovery() ? NSLocalizedString(@"Recovery mode", @"") : NSLocalizedString(@"from the install drive", @"")];
     [ver drawAtPoint:NSMakePoint(floor((WIN_W - [ver sizeWithAttributes:va].width) / 2), y) withAttributes:va];
-    y += 44;
+    y += n > 4 ? 32 : 44;
 
-    [self card:NSMakeRect(x, y, w, 4 * 58)];
-    for (int i = 0; i < 4; i++) {
-        NSRect r = NSMakeRect(x, y + i * 58, w, 58);
-        BOOL on = i == _homeSel;
+    [self card:NSMakeRect(x, y, w, n * rowH)];
+    for (NSUInteger i = 0; i < n; i++) {
+        NSRect r = NSMakeRect(x, y + i * rowH, w, rowH);
+        BOOL on = (NSInteger)i == _homeSel;
+        BOOL dim = [rows[i][0] intValue] == HomeUpdate && !updateReady();
 
         if (on) {
             [self fillRound:NSInsetRect(r, 4, 4) radius:7 colour:rgba(201, 123, 80, 0.22)];
@@ -1179,9 +1227,9 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
             [P.cardLine setFill];
             NSRectFill(NSMakeRect(NSMinX(r) + 14, NSMinY(r), NSWidth(r) - 28, 1));
         }
-        [titles[i] drawAtPoint:NSMakePoint(NSMinX(r) + 20, NSMinY(r) + 11) withAttributes:text(@"Inter-SemiBold", 14, P.fg)];
-        [subs[i] drawAtPoint:NSMakePoint(NSMinX(r) + 20, NSMinY(r) + 32) withAttributes:text(@"Inter-Regular", 11.5, P.muted)];
-        NSInteger idx = i;
+        [rows[i][1] drawAtPoint:NSMakePoint(NSMinX(r) + 20, NSMinY(r) + (rowH > 54 ? 11 : 8)) withAttributes:text(@"Inter-SemiBold", 14, dim ? P.muted : P.fg)];
+        [rows[i][2] drawAtPoint:NSMakePoint(NSMinX(r) + 20, NSMinY(r) + (rowH > 54 ? 32 : 28)) withAttributes:text(@"Inter-Regular", 11.5, P.muted)];
+        NSInteger idx = (NSInteger)i;
         [self hit:r action:^{ if (self->_homeSel == idx) [self homeContinue]; else self->_homeSel = idx; }];
     }
     _goRect = [self button:NSLocalizedString(@"Continue", @"") rightEdge:WIN_W - 24 primary:YES enabled:YES];
