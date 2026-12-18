@@ -70,7 +70,7 @@ static NSMenu *addMenu(NSMenu *mainMenu, NSString *title)
 - (void)applicationDidFinishLaunching:(NSNotification *)note
 {
 
-    NSRect frame = NSMakeRect(0, 0, 760, 580);
+    NSRect frame = NSMakeRect(0, 0, 900, 620);
     NSString *open = PDPref(@"org.puredarwin.Settings", @"OpenPane");
     NSArray *args = [[NSProcessInfo processInfo] arguments];
 

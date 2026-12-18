@@ -17,6 +17,7 @@
 
 // sizes from the demo's settings window
 #define TB_H 38
+#define SIDE_W 214   // ClokeOS: Seitenleiste wie bei macOS 26 statt der Kachelseite
 #define PAD 22
 #define TILE_MIN 150
 #define TILE_GAP 10
@@ -341,10 +342,11 @@ uint32_t notify_cancel(int token);
 {
     if ((self = [super initWithFrame:frame]) == nil)
         return nil;
-    _pane = @"home";
+    _pane = @"appearance";
     _history = [[NSMutableArray alloc] init];
     _search = [[NSMutableString alloc] init];
     _hits = [[NSMutableArray alloc] init];
+    _sideHits = [[NSMutableArray alloc] init];
     [self setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(screenChanged:)
                                                  name:NSApplicationDidChangeScreenParametersNotification object:nil];
@@ -364,6 +366,7 @@ uint32_t notify_cancel(int token);
     [_history release];
     [_search release];
     [_hits release];
+    [_sideHits release];
     [_drag release];
     [_message release];
     [_daemons release];
@@ -475,7 +478,7 @@ static NSArray *renderChoices;
 - (void)showPane:(NSString *)pane
 {
     if (paneInfo(pane) == nil)
-        pane = @"home";
+        pane = @"appearance";
     if (![pane isEqualToString:_pane])
         [_history addObject:_pane];
     [_pane release];
@@ -502,7 +505,7 @@ static NSArray *renderChoices;
 
 - (IBAction)goHome:(id)sender
 {
-    [self showPane:@"home"];
+    [self showPane:@"appearance"];
 }
 
 - (IBAction)find:(id)sender
@@ -720,7 +723,7 @@ static void drawCapsule(NSRect b, BOOL primary)
 // the demo's card: white, rounded, a hairline ring, rows split by faint rules
 - (CGFloat)card:(NSArray *)rows at:(CGFloat)y
 {
-    CGFloat x = PAD, w = NSWidth([self bounds]) - 2 * PAD, h = 0, ry;
+    CGFloat x = PAD, w = NSWidth([self bounds]) - SIDE_W - 2 * PAD, h = 0, ry;
     NSRect box;
 
     for (NSDictionary *row in rows)
@@ -2181,7 +2184,7 @@ static NSString *mbString(double bytes)
         NSString *title = [NSString stringWithFormat:@"ClokeOS %@%@", latest, [upInfo[@"latest_codename"] length] ? [NSString stringWithFormat:@" “%@”", upInfo[@"latest_codename"]] : @""];
         NSString *notes = upInfo[@"notes"] ?: @"";
         NSString *size = mbString([upInfo[@"bytes"] doubleValue]);
-        CGFloat w = NSWidth([self bounds]) - 2 * PAD - 24;
+        CGFloat w = NSWidth([self bounds]) - SIDE_W - 2 * PAD - 24;
         NSDictionary *na = attrs(@"Inter-Regular", 12, rgb(0x6e, 0x6e, 0x6e));
         CGFloat nh = MIN(150, ceil(NSHeight([notes boundingRectWithSize:NSMakeSize(w, 2000) options:NSStringDrawingUsesLineFragmentOrigin attributes:na])) + 4);
 
@@ -2305,69 +2308,34 @@ static NSString *mbString(double bytes)
     return [self drawAboutAt:y];
 }
 
-- (NSRect)backRect
-{
-    return NSMakeRect(84, (TB_H - 22) / 2, 24, 22);
-}
-
 - (NSRect)searchRect
 {
-    return NSMakeRect(NSWidth([self bounds]) - 10 - 180, (TB_H - 24) / 2, 180, 24);
+    return NSMakeRect(12, TB_H + 2, SIDE_W - 24, 26);
 }
 
-- (NSRect)crumbHomeRect
+// Seitenleiste: Suche, darunter die Bereiche nach Gruppen, der gewählte mit dem Akzent hinterlegt
+- (void)drawSidebar
 {
-    NSSize s = [NSLocalizedString(@"Settings", @"") sizeWithAttributes:attrs(@"Inter-SemiBold", 13, rgb(0x1b, 0x1b, 0x1b))];
-
-    return NSMakeRect(NSMaxX([self backRect]) + 8, (TB_H - 20) / 2, s.width, 20);
-}
-
-- (void)drawToolbar
-{
-    NSRect b = [self bounds], search = [self searchRect], back = [self backRect];
-    NSArray *info = paneInfo(_pane);
-    NSDictionary *crumb = attrs(@"Inter-SemiBold", 13, info != nil ? rgb(0x8a, 0x7d, 0x72) : rgb(0x1b, 0x1b, 0x1b));
-    NSDictionary *crumbOn = attrs(@"Inter-SemiBold", 13, rgb(0x1b, 0x1b, 0x1b));
+    NSRect b = [self bounds], search = [self searchRect];
     NSDictionary *field = attrs(@"Inter-Regular", 12, [_search length] > 0 ? rgb(0x1b, 0x1b, 0x1b) : rgb(0x8a, 0x8a, 0x8a));
-    NSString *placeholder = [_search length] > 0 ? _search : NSLocalizedString(@"Search settings", @"");
-    CGFloat x = NSMinX([self crumbHomeRect]);
-    NSBezierPath *chev = [NSBezierPath bezierPath];
+    NSString *placeholder = [_search length] > 0 ? _search : NSLocalizedString(@"Search", @"");
+    NSString *filter = [_search lowercaseString];
+    CGFloat y;
     NSSize s;
-    int row;
 
-    for (row = 0; row < TB_H; row++) {
-        CGFloat top = darkNow() ? 0x33 : 0xf7, idle = darkNow() ? 0x2c : 0xf3;
-
-        [[NSColor colorWithCalibratedWhite:([[self window] isKeyWindow] ? top - (darkNow() ? 7.0 : 10.0) * row / (TB_H - 1) : idle) / 255.0 alpha:1] setFill];
-        NSRectFill(NSMakeRect(0, row, NSWidth(b), 1));
-    }
+    [rgb(0xe9, 0xe5, 0xe1) setFill];
+    NSRectFill(NSMakeRect(0, 0, SIDE_W, NSHeight(b)));
     [rgb(0xdc, 0xd6, 0xd0) setFill];
-    NSRectFill(NSMakeRect(0, TB_H, NSWidth(b), 1));
+    NSRectFill(NSMakeRect(SIDE_W - 1, 0, 1, NSHeight(b)));
 
-    [chev moveToPoint:NSMakePoint(NSMidX(back) + 2.5, NSMidY(back) - 5.5)];
-    [chev lineToPoint:NSMakePoint(NSMidX(back) - 3, NSMidY(back))];
-    [chev lineToPoint:NSMakePoint(NSMidX(back) + 2.5, NSMidY(back) + 5.5)];
-    [chev setLineWidth:1.7];
-    [([_history count] > 0 ? rgb(0x55, 0x55, 0x55) : rgb(0xc4, 0xc4, 0xc4)) setStroke];
-    [chev stroke];
-
-    s = [NSLocalizedString(@"Settings", @"") sizeWithAttributes:crumb];
-    [NSLocalizedString(@"Settings", @"") drawAtPoint:NSMakePoint(x, floor((TB_H - s.height) / 2)) withAttributes:crumb];
-    if (info != nil) {
-        x += s.width + 6;
-        [@"›" drawAtPoint:NSMakePoint(x, floor((TB_H - s.height) / 2)) withAttributes:attrs(@"Inter-SemiBold", 13, rgb(0xb9, 0xae, 0xa4))];
-        x += 12;
-        [info[1] drawAtPoint:NSMakePoint(x, floor((TB_H - s.height) / 2)) withAttributes:crumbOn];
-    }
-
-    [[NSColor colorWithCalibratedWhite:0 alpha:_searchActive ? 0.0 : 0.1] setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(search, -1, -1) xRadius:7 yRadius:7] fill];
+    [[NSColor colorWithCalibratedWhite:0 alpha:_searchActive ? 0.0 : 0.08] setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(search, -1, -1) xRadius:8 yRadius:8] fill];
     if (_searchActive) {
         [[accent() colorWithAlphaComponent:0.6] setFill];
-        [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(search, -2.5, -2.5) xRadius:8 yRadius:8] fill];
+        [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(search, -2.5, -2.5) xRadius:9 yRadius:9] fill];
     }
-    [[NSColor colorWithCalibratedWhite:1 alpha:darkNow() ? 0.08 : 0.9] setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:search xRadius:6 yRadius:6] fill];
+    [[NSColor colorWithCalibratedWhite:1 alpha:darkNow() ? 0.08 : 0.85] setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:search xRadius:7 yRadius:7] fill];
     [image(@"search") drawInRect:NSMakeRect(NSMinX(search) + 8, NSMidY(search) - 6, 12, 12) fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:0.55 respectFlipped:YES hints:nil];
     s = [placeholder sizeWithAttributes:field];
     [fitted(placeholder, field, NSWidth(search) - 34) drawAtPoint:NSMakePoint(NSMinX(search) + 26, NSMidY(search) - s.height / 2) withAttributes:field];
@@ -2377,31 +2345,87 @@ static NSString *mbString(double bytes)
         [rgb(0x1b, 0x1b, 0x1b) setFill];
         NSRectFill(NSMakeRect(cx, NSMidY(search) - 7, 1, 14));
     }
+
+    y = NSMaxY(search) + 10;
+    for (NSArray *section in sections()) {
+        NSMutableArray *items = [NSMutableArray array];
+
+        for (NSArray *t in section[1]) {
+            NSString *text = [[NSString stringWithFormat:@"%@ %@", t[1], t[2]] lowercaseString];
+
+            if ([filter length] == 0 || [text rangeOfString:filter].location != NSNotFound)
+                [items addObject:t];
+        }
+        if ([items count] == 0)
+            continue;
+        [section[0] drawAtPoint:NSMakePoint(18, y + 3) withAttributes:attrs(@"Inter-SemiBold", 11, rgb(0x8a, 0x8a, 0x8a))];
+        y += 22;
+        for (NSArray *t in items) {
+            NSRect r = NSMakeRect(8, y, SIDE_W - 16, 30);
+            BOOL on = [t[0] isEqualToString:_pane];
+            NSDictionary *name = attrs(@"Inter-SemiBold", 12.5, on ? [NSColor whiteColor] : rgb(0x1b, 0x1b, 0x1b));
+
+            if (on) {
+                [accent() setFill];
+                [[NSBezierPath bezierPathWithRoundedRect:r xRadius:9 yRadius:9] fill];
+            }
+            [self drawGlyph:t in:NSMakeRect(NSMinX(r) + 8, NSMinY(r) + 4, 22, 22)];
+            [fitted(t[1], name, NSWidth(r) - 46) drawAtPoint:NSMakePoint(NSMinX(r) + 38, NSMidY(r) - [t[1] sizeWithAttributes:name].height / 2) withAttributes:name];
+            SettingsHit *h = [[[SettingsHit alloc] init] autorelease];
+            h->rect = r;
+            NSString *pane = t[0];
+            h->block = [^(NSPoint p, BOOL dragging) {
+                if (dragging)
+                    return;
+                [self showPane:pane];
+            } copy];
+            [_sideHits addObject:h];
+            y += 32;
+        }
+        y += 6;
+    }
+}
+
+// Kopfzeile der Fläche rechts: der Titel des Bereichs
+- (void)drawToolbar
+{
+    NSRect b = [self bounds];
+    NSArray *info = paneInfo(_pane);
+    int row;
+
+    for (row = 0; row < TB_H; row++) {
+        CGFloat top = darkNow() ? 0x33 : 0xf7, idle = darkNow() ? 0x2c : 0xf3;
+
+        [[NSColor colorWithCalibratedWhite:([[self window] isKeyWindow] ? top - (darkNow() ? 7.0 : 10.0) * row / (TB_H - 1) : idle) / 255.0 alpha:1] setFill];
+        NSRectFill(NSMakeRect(SIDE_W, row, NSWidth(b) - SIDE_W, 1));
+    }
+    [rgb(0xdc, 0xd6, 0xd0) setFill];
+    NSRectFill(NSMakeRect(SIDE_W, TB_H, NSWidth(b) - SIDE_W, 1));
+    if (info != nil) {
+        NSDictionary *a = attrs(@"Inter-Bold", 14, rgb(0x1b, 0x1b, 0x1b));
+        [info[1] drawAtPoint:NSMakePoint(SIDE_W + PAD, floor((TB_H - [info[1] sizeWithAttributes:a].height) / 2)) withAttributes:a];
+    }
 }
 
 - (void)drawRect:(NSRect)dirty
 {
     NSRect b = [self bounds];
-    CGFloat y;
-    // PD_SETTINGS_TRACE=1 logs how long each full draw takes
-    static int trace = -1;
-    NSDate *started = [NSDate date];
-
-    if (trace < 0)
-        trace = getenv("PD_SETTINGS_TRACE") != NULL;
+    CGFloat y, cw = NSWidth(b) - SIDE_W;
 
     _dirty = dirty;
-    // a banner-only redraw keeps the tiles' click targets, it does not draw them again
-    if (!([_pane isEqualToString:@"home"] && [_search length] == 0 && NSMaxY(dirty) <= TB_H + 1 - _scroll + BANNER_H))
-        [_hits removeAllObjects];
+    [_hits removeAllObjects];
+    [_sideHits removeAllObjects];
     [[NSBezierPath bezierPathWithRoundedRect:b xRadius:8 yRadius:8] addClip];
     [rgb(0xf4, 0xf1, 0xee) setFill];
     NSRectFill(b);
 
     [NSGraphicsContext saveGraphicsState];
-    [NSBezierPath clipRect:NSMakeRect(0, TB_H + 1, NSWidth(b), NSHeight(b) - TB_H - 1)];
+    [NSBezierPath clipRect:NSMakeRect(SIDE_W, TB_H + 1, cw, NSHeight(b) - TB_H - 1)];
+    NSAffineTransform *move = [NSAffineTransform transform];
+    [move translateXBy:SIDE_W yBy:0];
+    [move concat];
     y = TB_H + 1 - _scroll;
-    y = [_pane isEqualToString:@"home"] ? [self drawHomeAt:y] : [self drawPaneAt:y];
+    y = [self drawPaneAt:y];
     _contentHeight = y + _scroll - TB_H + 10;
     if (_contentHeight > NSHeight(b) - TB_H) {
         CGFloat view = NSHeight(b) - TB_H - 1, h = MAX(24, view * view / _contentHeight);
@@ -2410,9 +2434,8 @@ static NSString *mbString(double bytes)
         CGFloat content = _contentHeight;
 
         [[NSColor colorWithCalibratedWhite:0 alpha:0.28] setFill];
-        [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(NSWidth(b) - 8, top + 2, 5, h - 4) xRadius:2.5 yRadius:2.5] fill];
-        // the knob follows the pointer from where it was grabbed, a press on the track jumps it there
-        [self hit:NSMakeRect(NSWidth(b) - 14, TB_H + 1, 14, view) block:^(NSPoint p, BOOL dragging) {
+        [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(cw - 8, top + 2, 5, h - 4) xRadius:2.5 yRadius:2.5] fill];
+        [self hit:NSMakeRect(cw - 14, TB_H + 1, 14, view) block:^(NSPoint p, BOOL dragging) {
             static CGFloat grab;
 
             if ([[NSApp currentEvent] type] == NSLeftMouseDown)
@@ -2423,31 +2446,41 @@ static NSString *mbString(double bytes)
     }
     [NSGraphicsContext restoreGraphicsState];
     [self drawToolbar];
-    if (trace)
-        NSLog(@"Settings: draw %@ %.1f ms (banner %.1f cards %.1f glyphs %.1f text %.1f)", _pane, -[started timeIntervalSinceNow] * 1000,
-              tBanner, tCard, tGlyph, tText);
-    tBanner = tCard = tGlyph = tText = 0;
+    [self drawSidebar];
 }
 
 - (void)mouseDown:(NSEvent *)event
 {
     NSPoint p = [self convertPoint:[event locationInWindow] fromView:nil];
 
-    if (p.y < TB_H) {
-        if (NSPointInRect(p, [self backRect]))
-            [self goBack:nil];
-        else if (NSPointInRect(p, [self searchRect]))
+    if (p.x < SIDE_W) {
+        if (NSPointInRect(p, [self searchRect])) {
             [self find:nil];
-        else if (paneInfo(_pane) != nil && NSPointInRect(p, [self crumbHomeRect]))
-            [self goHome:nil];
-        else
+            return;
+        }
+        if (_searchActive && [_search length] == 0) {
+            _searchActive = NO;
+            [self setNeedsDisplay:YES];
+        }
+        for (SettingsHit *h in [_sideHits reverseObjectEnumerator]) {
+            if (NSPointInRect(p, h->rect)) {
+                h->block(p, NO);
+                return;
+            }
+        }
+        if (p.y < TB_H)
             [[self window] performWindowDragWithEvent:event];
+        return;
+    }
+    if (p.y < TB_H) {
+        [[self window] performWindowDragWithEvent:event];
         return;
     }
     if (_searchActive && [_search length] == 0) {
         _searchActive = NO;
         [self setNeedsDisplay:YES];
     }
+    p.x -= SIDE_W;
     for (SettingsHit *h in [_hits reverseObjectEnumerator]) {
         if (NSPointInRect(p, h->rect)) {
             [_drag release];
@@ -2462,7 +2495,7 @@ static NSString *mbString(double bytes)
 - (void)mouseDragged:(NSEvent *)event
 {
     if (_drag != nil)
-        ((HitBlock)_drag)([self convertPoint:[event locationInWindow] fromView:nil], YES);
+        { NSPoint q = [self convertPoint:[event locationInWindow] fromView:nil]; q.x -= SIDE_W; ((HitBlock)_drag)(q, YES); }
 }
 
 - (void)mouseUp:(NSEvent *)event
@@ -2471,8 +2504,12 @@ static NSString *mbString(double bytes)
 
     [_drag release];
     _drag = nil;
-    if (drag != nil)
-        drag([self convertPoint:[event locationInWindow] fromView:nil], NO);
+    if (drag != nil) {
+        NSPoint q = [self convertPoint:[event locationInWindow] fromView:nil];
+
+        q.x -= SIDE_W;
+        drag(q, NO);
+    }
 }
 
 - (void)scrollWheel:(NSEvent *)event
@@ -2502,12 +2539,6 @@ static NSString *mbString(double bytes)
         [_search appendString:chars];
     } else {
         return;
-    }
-    // typing searches from the home tiles, as in the demo
-    if (![_pane isEqualToString:@"home"]) {
-        [_pane release];
-        _pane = @"home";
-        _scroll = 0;
     }
     [self setNeedsDisplay:YES];
 }

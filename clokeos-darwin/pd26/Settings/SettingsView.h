@@ -16,6 +16,7 @@
     CGFloat _scroll;
     CGFloat _contentHeight;
     NSMutableArray *_hits;
+    NSMutableArray *_sideHits;   // Seitenleiste: Fensterkoordinaten, die Fläche daneben hat eigene (um SIDE_W verschoben)
     id _drag;
     NSString *_message;
     NSArray *_daemons;
