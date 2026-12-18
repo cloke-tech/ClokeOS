@@ -257,6 +257,9 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
     NSString *_result;
     double _progress;
     BOOL _details;
+    BOOL _home;             // Recovery-Startseite vor den Installationsschritten
+    NSInteger _homeSel;
+    NSMutableArray *_homeItems;
 }
 @end
 
@@ -274,6 +277,7 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
     _pending = [[NSMutableString alloc] init];
     _selected = -1;
     _details = YES;
+    _home = YES;
     [self loadMachine];
     [self loadNetworks];
     _logo = [[NSImage alloc] initWithContentsOfFile:[[NSBundle mainBundle] pathForResource:@"beak-white" ofType:@"png"]];
@@ -1108,11 +1112,91 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
     return @"";
 }
 
+
+// ClokeOS Recovery: die Startseite wie bei macOS (Installieren, Hilfe online, Festplatten, Terminal), danach die Schritte
+- (void)openApp:(NSString *)path
+{
+    if (![[NSFileManager defaultManager] fileExistsAtPath:path])
+        return;
+    @try { [[NSWorkspace sharedWorkspace] launchApplication:path]; }
+    @catch (NSException *e) { NSLog(@"Recovery: %@", e); }
+}
+
+- (void)openHelp
+{
+    NSString *web = @"/Applications/Web.app";
+
+    if ([[NSFileManager defaultManager] fileExistsAtPath:web])
+        [[NSWorkspace sharedWorkspace] openURLs:@[ [NSURL URLWithString:@"https://github.com/cloke-tech/ClokeOS"] ]
+                        withAppBundleIdentifier:nil options:NSWorkspaceLaunchDefault additionalEventParamDescriptor:nil launchIdentifiers:NULL];
+}
+
+- (void)homeContinue
+{
+    switch (_homeSel) {
+    case 0: _home = NO; break;
+    case 1: [self openHelp]; break;
+    case 2: [self openApp:@"/Applications/Utilities/Disks.app"]; break;
+    default: [self openApp:@"/Applications/Utilities/Terminal.app"]; break;
+    }
+    [self setNeedsDisplay:YES];
+}
+
+- (void)drawHome
+{
+    NSString *titles[4] = { NSLocalizedString(@"Install ClokeOS", @""), NSLocalizedString(@"Get Help Online", @""),
+                            NSLocalizedString(@"Disks", @""), NSLocalizedString(@"Terminal", @"") };
+    NSString *subs[4] = { NSLocalizedString(@"Put ClokeOS on a disk in this computer", @""),
+                          NSLocalizedString(@"Read the documentation and release notes on GitHub", @""),
+                          NSLocalizedString(@"Look at, erase or partition the disks", @""),
+                          NSLocalizedString(@"Run commands from the install drive", @"") };
+    CGFloat w = 460, x = floor((WIN_W - w) / 2), y = 54;
+    NSRect mark = NSMakeRect(floor(WIN_W / 2 - 36), y, 72, 72);
+    NSString *head = NSLocalizedString(@"ClokeOS Recovery", @"");
+    NSDictionary *ha = text(@"Inter-Bold", 24, P.fg);
+    NSDictionary *va = text(@"Inter-Regular", 12.5, P.muted);
+
+    [_logo drawInRect:mark fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1 respectFlipped:YES hints:nil];
+    y += 90;
+    [head drawAtPoint:NSMakePoint(floor((WIN_W - [head sizeWithAttributes:ha].width) / 2), y) withAttributes:ha];
+    y += 36;
+    NSString *ver = [NSString stringWithFormat:@"%@  ·  %@", _version ?: @"ClokeOS", NSLocalizedString(@"from the install drive", @"")];
+    [ver drawAtPoint:NSMakePoint(floor((WIN_W - [ver sizeWithAttributes:va].width) / 2), y) withAttributes:va];
+    y += 44;
+
+    [self card:NSMakeRect(x, y, w, 4 * 58)];
+    for (int i = 0; i < 4; i++) {
+        NSRect r = NSMakeRect(x, y + i * 58, w, 58);
+        BOOL on = i == _homeSel;
+
+        if (on) {
+            [self fillRound:NSInsetRect(r, 4, 4) radius:7 colour:rgba(201, 123, 80, 0.22)];
+            [[NSColor colorWithCalibratedRed:.79 green:.48 blue:.31 alpha:.9] setStroke];
+            NSBezierPath *o = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r, 4.5, 4.5) xRadius:7 yRadius:7];
+            [o setLineWidth:1];
+            [o stroke];
+        } else if (i > 0) {
+            [P.cardLine setFill];
+            NSRectFill(NSMakeRect(NSMinX(r) + 14, NSMinY(r), NSWidth(r) - 28, 1));
+        }
+        [titles[i] drawAtPoint:NSMakePoint(NSMinX(r) + 20, NSMinY(r) + 11) withAttributes:text(@"Inter-SemiBold", 14, P.fg)];
+        [subs[i] drawAtPoint:NSMakePoint(NSMinX(r) + 20, NSMinY(r) + 32) withAttributes:text(@"Inter-Regular", 11.5, P.muted)];
+        NSInteger idx = i;
+        [self hit:r action:^{ if (self->_homeSel == idx) [self homeContinue]; else self->_homeSel = idx; }];
+    }
+    _goRect = [self button:NSLocalizedString(@"Continue", @"") rightEdge:WIN_W - 24 primary:YES enabled:YES];
+    _backRect = NSZeroRect;
+}
+
 - (void)drawRect:(NSRect)dirty
 {
     [_hits removeAllObjects];
     [P.bg setFill];
     NSRectFill([self bounds]);
+    if (_home) {
+        [self drawHome];
+        return;
+    }
     [P.side setFill];
     NSRectFill(NSMakeRect(0, 0, SIDE_W, WIN_H));
     [P.line setFill];
@@ -1356,6 +1440,10 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
             [self setNeedsDisplay:YES];
             return;
         }
+    }
+    if (_home && NSPointInRect(p, _goRect)) {
+        [self homeContinue];
+        return;
     }
     if (NSPointInRect(p, _goRect) && [self goEnabled]) {
         [self advance];

@@ -369,4 +369,11 @@
 
 /* No comment provided by engineer. */
 "Installation" = "Installation";
-
+"ClokeOS Recovery" = "ClokeOS Recovery";
+"Get Help Online" = "Get Help Online";
+"Terminal" = "Terminal";
+"Disks" = "Disks";
+"Put ClokeOS on a disk in this computer" = "Put ClokeOS on a disk in this computer";
+"Read the documentation and release notes on GitHub" = "Read the documentation and release notes on GitHub";
+"Look at, erase or partition the disks" = "Look at, erase or partition the disks";
+"Run commands from the install drive" = "Run commands from the install drive";
