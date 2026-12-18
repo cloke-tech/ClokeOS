@@ -357,6 +357,25 @@ static id font_convert_trait(id self, SEL s, NSFont *font, NSUInteger traits) {
     return ((id (*)(id, SEL, id, NSUInteger)) o_convert_trait)(self, s, font, traits);
 }
 
+/* -[NSDocument displayName]: auf dem Mac blendet der Finder die Erweiterung der Dokumente des Programms üblicherweise aus ("Jump - Tracks", nicht
+ * "Jump.logicx - Tracks"; Logic Pro setzt das Flag "Erweiterung ausblenden" beim Sichern). Ohne Finder-Flags gilt hier: Erweiterungen, die das Programm
+ * in CFBundleDocumentTypes selbst als Dokumenttyp führt, werden weggelassen. */
+static IMP o_display_name;
+static id doc_display_name(id self, SEL s) {
+    NSString *n = ((id (*)(id, SEL)) o_display_name)(self, s);
+    NSURL *u = [self respondsToSelector: @selector(fileURL)] ? [self fileURL] : nil;
+    NSString *ext = [n pathExtension];
+    if (u == nil || [ext length] == 0) return n;
+    static NSSet *mine;
+    if (mine == nil) {
+        NSMutableSet *m = [NSMutableSet set];
+        for (NSDictionary *t in [[NSBundle mainBundle] objectForInfoDictionaryKey: @"CFBundleDocumentTypes"])
+            for (NSString *e in [t objectForKey: @"CFBundleTypeExtensions"]) [m addObject: [e lowercaseString]];
+        mine = [m copy];
+    }
+    return [mine containsObject: [ext lowercaseString]] ? [n stringByDeletingPathExtension] : n;
+}
+
 static char tab_vc_key;
 static id tab_vc(id self, SEL s) { return objc_getAssociatedObject(self, &tab_vc_key); }
 static void tab_set_vc(id self, SEL s, id vc) {
@@ -698,6 +717,10 @@ __attribute__((constructor)) static void clk_modern_appkit(void) {
     {
         Method m = class_getInstanceMethod(objc_getClass("NSFontManager"), sel_registerName("convertFont:toHaveTrait:"));
         if (m) o_convert_trait = method_setImplementation(m, (IMP) font_convert_trait);
+    }
+    {
+        Method m = class_getInstanceMethod(objc_getClass("NSDocument"), @selector(displayName));
+        if (m) o_display_name = method_setImplementation(m, (IMP) doc_display_name);
     }
     class_addMethod(objc_getClass("NSWindow"), sel_registerName("backingScaleFactor"), (IMP)one_scale, "d@:");
     {
