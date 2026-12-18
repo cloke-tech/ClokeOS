@@ -189,6 +189,26 @@ of a console program take about 2 s.
     the Steam Service requires some maintenance", the login splash behind it). `steamwebhelper.exe` (CEF, x64) is started and
     restarted in a loop ("Restart webhelper process"), and its GPU process fails to start ("GpuProcessHost: The GPU process failed
     to start!"). That is the next frontier: Chromium under Raven x64 on Darwin.
+* **2026-12-18: the webhelper runs; the handshake with Steam misses its deadline under TCG.**
+  * The webhelper died at once with `0xc06d007e` (Visual C++ delay-load, module not found) for `SDL3.dll!SDL_SetAppMetadata`:
+    `AddDllDirectory`, `RemoveDllDirectory` and `SetDefaultDllDirectories` only returned 1. They now keep the folders (cookie per
+    folder) and `LoadLibraryEx` searches them for `LOAD_LIBRARY_SEARCH_USER_DIRS` and, after `SetDefaultDllDirectories`, for calls
+    without search flags (`dd64.exe` checked: not found before, found with the flag or the defaults, gone after removal). An
+    unhandled delay-load exception now names the DLL and function.
+  * New aids: `RAVEN_STDERR_FILE=<file>` appends the runtime's stderr of a process and all it starts to a file (child processes'
+    stderr is otherwise what the program gives them); `RAVEN_TRACE_NAMED` lines carry a ms time; `RAVEN_TIMEOUT_SCALE=N` stretches
+    finite waits N times (test aid for slow rigs). `steam.exe -noverifyfiles` skips the 17-minute checksum pass at each start.
+  * Steam and the webhelper talk over shared memory "streams" (`SteamChrome_MasterStream_*`, each a mutex, two events and a
+    section). The webhelper makes the master stream, Steam opens it, makes its own stream `<pid>_<n>` and signals the master event;
+    the webhelper opens that stream, makes two 25 MB client streams (`SteamChrome_ClientStream_*_Server/_Client`) and answers.
+    Under Raven every step happens, but the answer comes ~3.9 s after the request, and Steam gives up each attempt after ~2-3 s
+    of wall time (not a wait timeout: `RAVEN_TIMEOUT_SCALE` does not help), closes its objects and tries again, ~100 times, until
+    it restarts the webhelper. The time goes mostly to page faults: writing 25 MB costs ~1-1.3 s in the x86_64 VM (TCG, ~150 µs
+    per fault; `VirtualAlloc` memory the same, so not Raven's sections), the same pages filled by the kernel (`mlock`) take ~40 ms.
+    `madvise(MADV_WILLNEED)` on the guest task does not map pages (XNU pre-faults only the caller's map), and PureDarwin's
+    libSystem has neither `mach_vm_behavior_set` nor `mach_vm_wire`/`host_get_host_priv_port`. 4 vCPUs instead of 2 changed nothing.
+    On real x86 hardware the faults cost ~1 µs; the handshake is expected to fit there. Cross-process events, mutexes and sections
+    were checked with `xp32.exe`/`xp64.exe` (32→32, 32→64, 64→64).
 * Ruled out on 013f61b with 32-bit test programs (`cx32.exe`, `px32.exe`, `gp32.exe`): `WSASocketW` overlapped + completion port +
   `SetFileCompletionNotificationModes` + `ConnectEx` + `GetQueuedCompletionStatusEx` + `SO_UPDATE_CONNECT_CONTEXT` + `WSASend`/
   `WSARecv` fetch the manifest (HTTP 200, 8504 bytes); `WinHttpGetIEProxyConfigForCurrentUser` (no proxy),

@@ -1963,7 +1963,7 @@ index cab4b8d9..2bbd844b 100644
  		if (const auto status = raven::run_on_warm_host(raven::warm::identity_of(host, argc, argv)))
  			return *status;
 diff --git a/native/main.cpp b/native/main.cpp
-index 4847358c..4517252f 100644
+index 4847358c..a2dd2c1e 100644
 --- a/native/main.cpp
 +++ b/native/main.cpp
 @@ -52,8 +52,15 @@
@@ -1991,7 +1991,28 @@ index 4847358c..4517252f 100644
  	for (const auto *name : {"raven", "raven-vst.so", "raven-vsthost.exe"})
  		if (!fs::is_regular_file(runtime / name)) {
  			std::cerr << "raven: " << (runtime / name).string() << " is missing: this build has no VST 3 bridge\n";
-@@ -257,6 +264,11 @@ int main(int argc, char **argv)
+@@ -247,6 +254,20 @@ static int add_vst(int argc, char **argv)
+ 
+ int main(int argc, char **argv)
+ {
++	// RAVEN_STDERR_FILE: die Fehlerausgabe dieses Prozesses und aller, die er startet, wird an die Datei angehängt. Kindprozesse
++	// bekommen als Standardausgabe, was das Programm ihnen gibt, oft nichts: so sind Raven-Meldungen eines Hilfsprozesses zu lesen.
++	if (const char *file = std::getenv("RAVEN_STDERR_FILE"); file && *file) {
++		// "%p" im Namen steht für die Prozessnummer: jeder Prozess schreibt dann in eine eigene Datei.
++		std::string name = file;
++		if (const auto mark = name.find("%p"); mark != std::string::npos)
++			name.replace(mark, 2, std::to_string(::getpid()));
++		const int descriptor = ::open(name.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
++		if (descriptor >= 0) {
++			::dup2(descriptor, 2);
++			::close(descriptor);
++			std::fprintf(stderr, "raven: process %d (%s) writes here\n", int(::getpid()), argc > 0 ? argv[argc - 1] : "?");
++		}
++	}
+ 	// A Windows program keeps as many files, pipes and sockets open as it needs, far past the soft limit a session may start programs
+ 	// with: the limit is raised as far as the hard limit lets it, for this process and every one it starts.
+ 	if (rlimit files{}; ::getrlimit(RLIMIT_NOFILE, &files) == 0 && files.rlim_cur < files.rlim_max) {
+@@ -257,6 +278,11 @@ int main(int argc, char **argv)
  	// The guest's clock is calibrated from here to when the guest starts.
  	raven::clock_origin();
  #endif
@@ -2003,7 +2024,7 @@ index 4847358c..4517252f 100644
  	if (std::getenv("RAVEN_BACKTRACE")) {
  		// The first backtrace loads the unwinder, which allocates; a damaged heap must not stop the one taken at the fault.
  		void *frame;
-@@ -273,21 +285,52 @@ int main(int argc, char **argv)
+@@ -273,21 +299,52 @@ int main(int argc, char **argv)
  			return 2;
  		// A file is fully buffered once opened; diagnostics are read while the process runs, a line at a time.
  		std::setvbuf(stderr, nullptr, _IOLBF, 0);
@@ -2057,7 +2078,7 @@ index 4847358c..4517252f 100644
  	// Snapshots of the prefix: taken by hand, listed, and restored, the newest unless one is named.
  	if (mode == "--snapshot-prefix" || mode == "--restore-prefix" || mode == "--list-snapshots") {
  		const auto prefix = raven::NativePrefix::from_environment().root();
-@@ -485,7 +528,7 @@ int main(int argc, char **argv)
+@@ -485,7 +542,7 @@ int main(int argc, char **argv)
  			}
  			if (run_modules || run_process) {
  #ifdef RAVEN_NATIVE_CPU
@@ -2066,7 +2087,7 @@ index 4847358c..4517252f 100644
  				if (run_process) {
  					// The control panel and the file dialog of the prefix's system folders run from the runtime's own folder, as a program started
  					// by another one does (start_program): the prefix's copy may have been replaced.
-@@ -498,7 +541,7 @@ int main(int argc, char **argv)
+@@ -498,7 +555,7 @@ int main(int argc, char **argv)
  						const auto prefix_root=std::filesystem::absolute(raven::NativePrefix::from_environment().root()).lexically_normal();
  						if ((name=="control.exe" || name=="raven-picker.exe") && (folder=="system32" || folder=="syswow64") &&
  							file.string().starts_with(prefix_root.string()+"/")) {
@@ -2075,7 +2096,7 @@ index 4847358c..4517252f 100644
  							runtime_program=((folder=="syswow64" ? runtime/"x86" : runtime)/name).string();
  							argv[first_file]=runtime_program.data();
  						}
-@@ -510,7 +553,7 @@ int main(int argc, char **argv)
+@@ -510,7 +567,7 @@ int main(int argc, char **argv)
  					// its creator had.
  					// The runtime's control panel and file dialog, run from the runtime's own folder, are trusted.
  					{
@@ -2084,7 +2105,7 @@ index 4847358c..4517252f 100644
  						std::error_code error;
  						const auto image=std::filesystem::canonical(argv[first_file],error);
  						const auto name=image.filename().string();
-@@ -539,7 +582,7 @@ int main(int argc, char **argv)
+@@ -539,7 +596,7 @@ int main(int argc, char **argv)
  					// The system's own programs, libraries and tables the runtime ships, in the system directory of each width as Windows has them; a
  					// copy that is missing or differs from the runtime's is put back.
  					{
@@ -2093,7 +2114,7 @@ index 4847358c..4517252f 100644
  						for (const auto &[from, folder] : {std::pair{runtime, "system32"}, std::pair{runtime / "x86", "syswow64"}})
  							for (const char *program : {"cmd.exe", "msiexec.exe", "regsvr32.exe", "control.exe", "raven-picker.exe", "dism.exe", "fondue.exe", "regedit.exe", "mscoree.dll", "riched20.dll",
  									"msftedit.dll", "l_intl.nls", "find.exe", "findstr.exe", "more.com", "sort.exe", "where.exe", "xcopy.exe", "attrib.exe",
-@@ -549,7 +592,7 @@ int main(int argc, char **argv)
+@@ -549,7 +606,7 @@ int main(int argc, char **argv)
  								// The 64-bit Registry Editor lives in the Windows folder itself.
  								const bool windows_folder = std::string_view(program) == "regedit.exe" && std::string_view(folder) == "system32";
  								const auto source_file = from / program,
@@ -2102,7 +2123,7 @@ index 4847358c..4517252f 100644
  								if (!std::filesystem::exists(source_file, error))
  									continue;
  								if (std::filesystem::exists(target, error) && std::filesystem::file_size(target, error) == std::filesystem::file_size(source_file, error) &&
-@@ -593,9 +636,9 @@ int main(int argc, char **argv)
+@@ -593,9 +650,9 @@ int main(int argc, char **argv)
  								const auto file = from / server;
  								if (std::filesystem::exists(file, error))
  									stamp += file.string() + " " + std::to_string(std::filesystem::file_size(file, error)) + " " +
@@ -2114,7 +2135,7 @@ index 4847358c..4517252f 100644
  						std::string recorded;
  						if (std::ifstream input(marker); input)
  							recorded.assign(std::istreambuf_iterator<char>(input), {});
-@@ -604,7 +647,7 @@ int main(int argc, char **argv)
+@@ -604,7 +661,7 @@ int main(int argc, char **argv)
  							// The prefix counts as registered only when every registration succeeded; a failed one is tried again next time.
  							bool registered = true;
  							for (const char *folder : {"system32", "syswow64"}) {
@@ -2123,7 +2144,7 @@ index 4847358c..4517252f 100644
  								if (!std::filesystem::exists(program))
  									continue;
  								for (const char *server : servers) {
-@@ -614,7 +657,7 @@ int main(int argc, char **argv)
+@@ -614,7 +671,7 @@ int main(int argc, char **argv)
  										// Setup is quiet: only a failure says anything, on standard error.
  										if (const int quiet = ::open("/dev/null", O_WRONLY | O_CLOEXEC); quiet >= 0)
  											::dup2(quiet, 1);
@@ -2132,7 +2153,7 @@ index 4847358c..4517252f 100644
  										::execl(self.c_str(), self.c_str(), "--run-process", "--execution=native", "--timeout-ms=60000", path.c_str(), "--", "/s",
  											server, static_cast<char *>(nullptr));
  										::_exit(127);
-@@ -633,6 +676,15 @@ int main(int argc, char **argv)
+@@ -633,6 +690,15 @@ int main(int argc, char **argv)
  					// like an installer and that no other program started. The ten newest of these snapshots are kept.
  					const bool started_alone = !command_line_text && handle_channel_fd < 0;
  					const auto program_name = std::filesystem::path(argv[first_file]).filename().string();
@@ -2148,7 +2169,7 @@ index 4847358c..4517252f 100644
  					const bool installing = started_alone && !std::getenv("RAVEN_PREFIX_SETUP") && !std::getenv("RAVEN_NO_SNAPSHOT") &&
  						raven::installer_like(entry->image, program_name);
  					if (installing) {
-@@ -647,7 +699,7 @@ int main(int argc, char **argv)
+@@ -647,7 +713,7 @@ int main(int argc, char **argv)
  						}
  						// What the installation made belongs to the program it installed: once the installer and every program it started have
  						// ended, the prefix is compared with the snapshot. This process waits for them, and the installer runs in a child.
@@ -2157,7 +2178,7 @@ index 4847358c..4517252f 100644
  							const pid_t installer = ::fork();
  							// The programs the installer starts, the setup it unpacks among them, install with it.
  							if (installer == 0)
-@@ -673,7 +725,7 @@ int main(int argc, char **argv)
+@@ -673,7 +739,7 @@ int main(int argc, char **argv)
  								}
  								return code;
  							}
@@ -2166,7 +2187,7 @@ index 4847358c..4517252f 100644
  						}
  					}
  					// Every program takes the identity of its own executable: the program an installation recorded, or for one nothing installed
-@@ -681,7 +733,7 @@ int main(int argc, char **argv)
+@@ -681,7 +747,7 @@ int main(int argc, char **argv)
  					// own layer. An installer and the programs it starts install, the runtime's own programs and the system's serve every
  					// program, and none of them has one.
  					{
@@ -2175,7 +2196,7 @@ index 4847358c..4517252f 100644
  						std::error_code error;
  						const auto image = std::filesystem::canonical(argv[first_file], error);
  						const bool own = !error && (image.parent_path() == runtime || image.parent_path().parent_path() == runtime);
-@@ -696,7 +748,7 @@ int main(int argc, char **argv)
+@@ -696,7 +762,7 @@ int main(int argc, char **argv)
  						raven::warm_defer([root = std::filesystem::absolute(prefix.root()).lexically_normal(),
  							abstract = x11 || (!std::getenv("WAYLAND_DISPLAY") && std::getenv("DISPLAY"))] { raven::confine(root, abstract); });
  					// The libraries installed for every program, in the system directory of the program's width.
@@ -2184,7 +2205,7 @@ index 4847358c..4517252f 100644
  					// The program's own manifest names the side-by-side assemblies its libraries come from; it is read from the file, as the
  					// first libraries are found before the process exists.
  					{
-@@ -707,7 +759,7 @@ int main(int argc, char **argv)
+@@ -707,7 +773,7 @@ int main(int argc, char **argv)
  								manifest.assign(reinterpret_cast<const char *>(bytes.data()), bytes.size());
  								break;
  							}
@@ -2193,7 +2214,7 @@ index 4847358c..4517252f 100644
  							std::filesystem::absolute(argv[first_file]).parent_path());
  					}
  					// A library of the other width is passed over, as the Windows loader goes on searching past it.
-@@ -782,7 +834,7 @@ int main(int argc, char **argv)
+@@ -782,7 +848,7 @@ int main(int argc, char **argv)
  					// known once the program's launch is (below), before its libraries are loaded.
  					std::vector<std::filesystem::path> later_folders;
  					// The components for 32-bit programs are the same libraries built for 32 bits, in a directory beside the runtime.
@@ -2202,7 +2223,7 @@ index 4847358c..4517252f 100644
  					// An app of a package looks for its libraries in its package graph first: its own package, then the packages it depends on.
  					std::vector<std::filesystem::path> package_graph;
  					if (app_user_model_id)
-@@ -815,7 +867,7 @@ int main(int argc, char **argv)
+@@ -815,7 +881,7 @@ int main(int argc, char **argv)
  						// A 64-bit program built against msvcrt.dll gets the C runtime component as that library too: a runtime of its own, as
  						// msvcrt is beside ucrtbase on Windows.
  						if (!selected && name=="msvcrt.dll" && entry->image.is_64) {
@@ -2211,7 +2232,7 @@ index 4847358c..4517252f 100644
  							if (std::filesystem::exists(component))
  								return read_module(component.c_str());
  						}
-@@ -827,7 +879,7 @@ int main(int argc, char **argv)
+@@ -827,7 +893,7 @@ int main(int argc, char **argv)
  								return read_module(component.c_str());
  						if (!selected && name=="ucrtbase.dll") {
  							// A 32-bit program gets the 32-bit build of the component.
@@ -2220,7 +2241,7 @@ index 4847358c..4517252f 100644
  							if (std::filesystem::exists(component))
  								return read_module(component.c_str());
  						}
-@@ -860,7 +912,7 @@ int main(int argc, char **argv)
+@@ -860,7 +926,7 @@ int main(int argc, char **argv)
  					};
  					// The guest heap component ships beside the runtime when the build provisioned it.
  					if (entry->image.is_64 && !modules.all().contains("raven-rtl.dll")) {
@@ -2229,7 +2250,7 @@ index 4847358c..4517252f 100644
  						if (std::filesystem::exists(component))
  							modules.add("raven-rtl.dll", read_file(component.c_str()));
  					}
-@@ -1108,7 +1160,7 @@ int main(int argc, char **argv)
+@@ -1108,7 +1174,7 @@ int main(int argc, char **argv)
  		if (run_entry) {
  #ifdef RAVEN_NATIVE_CPU
  			raven::LoadedImage loaded(image, image.image_base);
@@ -3201,6 +3222,27 @@ index 7e55300a..c7646ca8 100644
  		call.ret(1);
  	});
  }
+diff --git a/native/nt/memory_api.cpp b/native/nt/memory_api.cpp
+index 8c94f7fe..10ffe4ed 100644
+--- a/native/nt/memory_api.cpp
++++ b/native/nt/memory_api.cpp
+@@ -1,3 +1,4 @@
++#include <chrono>
+ #include "host_names.h"
+ #include "firmware.h"
+ #include "composition_visual.h"
+@@ -158,8 +159,9 @@ int open_named_section(const std::u16string &name, uint64_t size, bool create, b
+ 		~Trace()
+ 		{
+ 			if (on)
+-				std::fprintf(stderr, "raven: process %d %s section \"%s\" in %s\n", int(::getpid()), descriptor < 0 ? "misses" : existed ? "opens" : "makes",
+-					upper_utf8(name).c_str(), path.c_str());
++				std::fprintf(stderr, "raven: at %lld process %d %s section \"%s\" in %s\n",
++					(long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(),
++					int(::getpid()), descriptor < 0 ? "misses" : existed ? "opens" : "makes", upper_utf8(name).c_str(), path.c_str());
+ 		}
+ 	};
+ 	int descriptor = -1;
 diff --git a/native/nt/msix.cpp b/native/nt/msix.cpp
 index 3a3dc8d5..3fe62795 100644
 --- a/native/nt/msix.cpp
@@ -3242,7 +3284,7 @@ index 4a46152e..fa277866 100644
  		void *mapped = ::mmap(nullptr, sizeof(MutexState), PROT_READ | PROT_WRITE, MAP_SHARED, descriptor, 0);
  		if (mapped == MAP_FAILED)
 diff --git a/native/nt/paths.cpp b/native/nt/paths.cpp
-index c6ecc601..df997a9a 100644
+index c6ecc601..3693e9fe 100644
 --- a/native/nt/paths.cpp
 +++ b/native/nt/paths.cpp
 @@ -16,6 +16,10 @@
@@ -3376,7 +3418,56 @@ index c6ecc601..df997a9a 100644
  	std::error_code ignored;
  	if (letter != u'c' && !std::filesystem::is_directory(root, ignored))
  		return std::nullopt;
-@@ -857,9 +924,23 @@ std::u16string NativePaths::user_name() const
+@@ -785,6 +852,28 @@ bool NativePaths::set_dll_directory(std::optional<std::u16string> path)
+ 	return true;
+ }
+ 
++uint64_t NativePaths::add_dll_directory(std::u16string_view path)
++{
++	auto folder = full(path);
++	if (folder.empty())
++		return 0;
++	while (folder.size() > 3 && (folder.back() == u'\\' || folder.back() == u'/'))
++		folder.pop_back();
++	const uint64_t cookie = next_cookie;
++	next_cookie += 0x10;
++	user_folders.emplace_back(cookie, std::move(folder));
++	return cookie;
++}
++
++bool NativePaths::remove_dll_directory(uint64_t cookie)
++{
++	const auto found = std::find_if(user_folders.begin(), user_folders.end(), [&](const auto &item) { return item.first == cookie; });
++	if (found == user_folders.end())
++		return false;
++	user_folders.erase(found);
++	return true;
++}
++
+ std::optional<NativePaths::Resolved> NativePaths::find_library(std::u16string_view image_path, std::u16string_view name,
+ 	bool wide, uint32_t flags) const
+ {
+@@ -795,6 +884,9 @@ std::optional<NativePaths::Resolved> NativePaths::find_library(std::u16string_vi
+ 	const auto program = full(image_path);
+ 	const auto application = program.substr(0, program.find_last_of(u'\\'));
+ 	uint32_t search = flags & 0x1f00;
++	// Ohne eigene Suchflags gelten die von SetDefaultDllDirectories.
++	if (!search && !(flags & 0x8))
++		search = default_search & 0x1f00;
+ 	if (search & 0x1000) search |= 0xe00;
+ 	std::vector<std::u16string> folders;
+ 	if (!search || (search & 0x200)) {
+@@ -802,6 +894,9 @@ std::optional<NativePaths::Resolved> NativePaths::find_library(std::u16string_vi
+ 		folders.push_back(application);
+ 	}
+ 	if ((!search || (search & 0x400)) && dll_folder && !dll_folder->empty()) folders.push_back(*dll_folder);
++	if (search & 0x400)
++		for (const auto &[cookie, folder] : user_folders)
++			folders.push_back(folder);
+ 	if (!search || (search & 0x800)) folders.push_back(system_directory(wide));
+ 	if (!search) {
+ 		folders.push_back(u"C:\\Windows\\System");
+@@ -857,9 +952,23 @@ std::u16string NativePaths::user_name() const
  std::u16string NativePaths::user_profile() const
  {
  	const auto profile = u"C:\\Users\\" + user_name();
@@ -3401,6 +3492,32 @@ index c6ecc601..df997a9a 100644
  	return profile;
  }
  
+diff --git a/native/nt/paths.h b/native/nt/paths.h
+index b589ffe5..abb8c5ec 100644
+--- a/native/nt/paths.h
++++ b/native/nt/paths.h
+@@ -35,6 +35,11 @@ public:
+ 	bool set_current(std::u16string_view path);
+ 	bool set_dll_directory(std::optional<std::u16string> path);
+ 	const std::optional<std::u16string> &dll_directory() const { return dll_folder; }
++	// AddDllDirectory/RemoveDllDirectory: die Ordner, die LOAD_LIBRARY_SEARCH_USER_DIRS durchsucht, je mit dem Cookie, das der Aufruf
++	// zurückgab. SetDefaultDllDirectories legt fest, was LoadLibraryEx ohne Suchflags durchsucht (0: die Standardreihenfolge).
++	uint64_t add_dll_directory(std::u16string_view path);
++	bool remove_dll_directory(uint64_t cookie);
++	void set_default_dll_directories(uint32_t flags) { default_search = flags; }
+ 	// Full drive-qualified path without "." or ".." parts and with backslashes; empty when the text is not a path.
+ 	std::u16string full(std::u16string_view path) const;
+ 	struct Resolved {
+@@ -125,6 +130,9 @@ private:
+ 	std::u16string directory;
+ 	mutable std::mutex directory_lock;
+ 	std::optional<std::u16string> dll_folder;
++	std::vector<std::pair<uint64_t, std::u16string>> user_folders;
++	uint64_t next_cookie = 0x7f0000001000;
++	uint32_t default_search = 0;
+ 	bool wow64 = false, redirecting = true;
+ 	std::function<std::vector<std::u16string>()> package_roots;
+ 	std::function<std::u16string()> search_path;
 diff --git a/native/nt/prefix.cpp b/native/nt/prefix.cpp
 index 8d550297..8aeaa9d8 100644
 --- a/native/nt/prefix.cpp
@@ -3518,6 +3635,49 @@ index 603827eb..46479089 100644
  	// Maps a Windows path to the prefix: drive letters become drive_<letter>, bare names live in the Windows directory.
  	std::optional<std::filesystem::path> resolve(std::string_view windows_path) const;
  	// Copies the libraries the runtime ships into System32 and SysWOW64, where programs that open them as files look for them.
+diff --git a/native/nt/process_api.cpp b/native/nt/process_api.cpp
+index cd55d120..a0b00084 100644
+--- a/native/nt/process_api.cpp
++++ b/native/nt/process_api.cpp
+@@ -453,10 +453,34 @@ void register_process_api(ApiRegistry &registry, KernelContext &context)
+ 		call.store<uint32_t>(call[1], !pseudo && context.objects.inherit(call[0]) ? 1 : 0);
+ 		call.ret(1);
+ 	});
+-	// The search path for dependent libraries is not restricted by anything Raven resolves, so the request is accepted as it stands.
+-	registry.add("SetDefaultDllDirectories", 1, [](ApiCall &call) { call.ret(1); });
+-	registry.add("AddDllDirectory", 1, [](ApiCall &call) { call.ret(1); });
+-	registry.add("RemoveDllDirectory", 1, [](ApiCall &call) { call.ret(1); });
++	// SetDefaultDllDirectories nimmt nur die LOAD_LIBRARY_SEARCH_*-Flags an (Anwendung, Benutzerordner, System32, Standard);
++	// AddDllDirectory trägt einen vollen Pfad ein und gibt sein Cookie zurück, RemoveDllDirectory nimmt ihn wieder heraus.
++	registry.add("SetDefaultDllDirectories", 1, [&context](ApiCall &call) {
++		const uint32_t flags = call.u32(0);
++		if (!flags || (flags & ~0x1e00U)) {
++			call.fail(87);
++			return;
++		}
++		context.paths.set_default_dll_directories(flags);
++		call.ret(1);
++	});
++	registry.add("AddDllDirectory", 1, [&context](ApiCall &call) {
++		const auto path = call[0] ? call.wide(call[0]) : std::u16string();
++		const bool absolute = path.size() >= 3 && path[1] == u':' && (path[2] == u'\\' || path[2] == u'/');
++		const uint64_t cookie = absolute ? context.paths.add_dll_directory(path) : 0;
++		if (!cookie) {
++			call.fail(87);
++			return;
++		}
++		call.ret(cookie);
++	});
++	registry.add("RemoveDllDirectory", 1, [&context](ApiCall &call) {
++		if (!context.paths.remove_dll_directory(call[0])) {
++			call.fail(87);
++			return;
++		}
++		call.ret(1);
++	});
+ 	// Safe search mode moves the current directory after the system ones for SearchPath; Raven's search already finds the same files, so a
+ 	// valid request (enable or disable, perhaps permanent) is accepted and anything else is refused as Windows refuses it.
+ 	registry.add("SetSearchPathMode", 1, [](ApiCall &call) {
 diff --git a/native/nt/process_info_api.cpp b/native/nt/process_info_api.cpp
 index 0de14888..99dc9f99 100644
 --- a/native/nt/process_info_api.cpp
@@ -3661,6 +3821,43 @@ index d1daa04b..5b300768 100644
  		const auto data = std::find(data_exports.begin(), data_exports.end(), exports[index]);
  		const size_t entry = numbered ? slot_of[index] - 1 : index;
  		put(functions + entry * 4, data == data_exports.end() ? rva(code) : rva(data_start + size_t(data - data_exports.begin()) * 16));
+diff --git a/native/nt/seh.cpp b/native/nt/seh.cpp
+index d5dbb2c2..970c19be 100644
+--- a/native/nt/seh.cpp
++++ b/native/nt/seh.cpp
+@@ -463,6 +463,32 @@ public:
+ 		const auto *module = unwinder.module_at(context_rip(origin));
+ 		std::fprintf(stderr, "raven: unhandled exception %08x at %llx (%s+%llx)\n", code, (unsigned long long)context_rip(origin),
+ 			module ? module->name.c_str() : "unknown", module ? (unsigned long long)(context_rip(origin) - module->loaded.base()) : 0ULL);
++		// Visual C++ Delay-Load (0xc06d007e Modul fehlt, 0xc06d007f Funktion fehlt): ExceptionInformation[0] zeigt auf DelayLoadInfo,
++		// dort stehen der Name der DLL (bei 24) und, nach fImportByName (bei 32), der Name der Funktion (bei 40).
++		if ((code == 0xc06d007e || code == 0xc06d007f) && record.size() >= 0x28) {
++			try {
++				uint64_t info = 0;
++				std::memcpy(&info, record.data() + 0x20, 8);
++				const auto fields = context.process.read_memory(info, 48);
++				uint64_t dll = 0, by_name = 0, procedure = 0;
++				std::memcpy(&dll, fields.data() + 24, 8);
++				std::memcpy(&by_name, fields.data() + 32, 4);
++				std::memcpy(&procedure, fields.data() + 40, 8);
++				const auto text = [&](uint64_t address) {
++					std::string name;
++					const auto bytes = context.process.read_memory(address, 128);
++					for (const auto byte : bytes) {
++						if (!byte)
++							break;
++						name.push_back(char(byte));
++					}
++					return name;
++				};
++				std::fprintf(stderr, "raven: delay-load of %s!%s failed\n", text(dll).c_str(),
++					by_name ? text(procedure).c_str() : ("#" + std::to_string(procedure & 0xffff)).c_str());
++			} catch (const std::exception &) {
++			}
++		}
+ 		// Code outside every module is most often a call through a null or freed pointer: the return address on top of the stack names
+ 		// the caller.
+ 		if (!module) {
 diff --git a/native/nt/service_api.cpp b/native/nt/service_api.cpp
 index beeb7c2d..410b715c 100644
 --- a/native/nt/service_api.cpp
@@ -3679,10 +3876,17 @@ index beeb7c2d..410b715c 100644
  	std::string line;
  	if (!std::getline(stat, line))
 diff --git a/native/nt/shared_file.h b/native/nt/shared_file.h
-index 5e35c635..1a86c88f 100644
+index 5e35c635..2117982f 100644
 --- a/native/nt/shared_file.h
 +++ b/native/nt/shared_file.h
-@@ -13,13 +13,19 @@
+@@ -1,5 +1,6 @@
+ #pragma once
+ 
++#include <chrono>
+ #include "host_names.h"
+ #include "session.h"
+ #include "text.h"
+@@ -13,13 +14,19 @@
  #include <fcntl.h>
  #include <filesystem>
  #include <functional>
@@ -3702,7 +3906,7 @@ index 5e35c635..1a86c88f 100644
  #include <thread>
  #include <unistd.h>
  
-@@ -61,6 +67,21 @@ inline std::atomic<uint32_t> *shared_changes()
+@@ -61,6 +68,21 @@ inline std::atomic<uint32_t> *shared_changes()
  	return word;
  }
  
@@ -3724,7 +3928,7 @@ index 5e35c635..1a86c88f 100644
  // Wakes the processes that sleep on a shared object's word (KernelObject::wait_word).
  inline void wake_word(std::atomic<uint32_t> *word)
  {
-@@ -81,12 +102,15 @@ inline bool wait_words(const std::vector<std::atomic<uint32_t> *> &words, const
+@@ -81,12 +103,15 @@ inline bool wait_words(const std::vector<std::atomic<uint32_t> *> &words, const
  	const long result = ::syscall(SYS_futex_waitv, entries, count, 0, until, CLOCK_MONOTONIC);
  	return result >= 0 || errno != ENOSYS;
  }
@@ -3741,7 +3945,7 @@ index 5e35c635..1a86c88f 100644
  	}
  }
  
-@@ -104,7 +128,7 @@ inline void listen_shared_changes()
+@@ -104,7 +129,7 @@ inline void listen_shared_changes()
  		std::thread([word] {
  			for (;;) {
  				const uint32_t seen = word->load();
@@ -3750,6 +3954,38 @@ index 5e35c635..1a86c88f 100644
  				if (const int descriptor = shared_change_listener.load(); descriptor >= 0) {
  					const uint64_t one = 1;
  					[[maybe_unused]] const auto written = ::write(descriptor, &one, sizeof one);
+@@ -219,8 +244,9 @@ public:
+ 			~Trace()
+ 			{
+ 				if (on)
+-					std::fprintf(stderr, "raven: process %d %s %s \"%s\" in %s\n", int(::getpid()), error ? "misses" : existed ? "opens" : "makes", kind,
+-						name.c_str(), path.c_str());
++					std::fprintf(stderr, "raven: at %lld process %d %s %s \"%s\" in %s\n",
++						(long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(),
++						int(::getpid()), error ? "misses" : existed ? "opens" : "makes", kind, name.c_str(), path.c_str());
+ 			}
+ 		} const trace{traced, kind, upper, file->path, existed, error};
+ 		file->size = size;
+diff --git a/native/nt/thread_api.cpp b/native/nt/thread_api.cpp
+index c0240184..e0105fbc 100644
+--- a/native/nt/thread_api.cpp
++++ b/native/nt/thread_api.cpp
+@@ -531,6 +531,15 @@ void register_thread_api(ApiRegistry &registry, KernelContext &context)
+ 	// the wait really did.
+ 	const auto wait = [wait_for, &objects, &threads](ApiCall &call, const std::vector<uint64_t> &handles, bool all, uint32_t milliseconds,
+ 				  bool alertable) -> uint32_t {
++		// RAVEN_TIMEOUT_SCALE=N streckt endliche Wartezeiten des Programms um das N-fache: ein Prüfmittel für langsame Prüfstände
++		// (emulierte VM), auf denen Programme mit knappen Fristen sonst nur an der Geschwindigkeit scheitern.
++		static const uint32_t scale = [] {
++			const char *text = std::getenv("RAVEN_TIMEOUT_SCALE");
++			const int value = text ? std::atoi(text) : 1;
++			return uint32_t(std::clamp(value, 1, 100));
++		}();
++		if (scale > 1 && milliseconds && milliseconds != UINT32_MAX)
++			milliseconds = uint32_t(std::min<uint64_t>(uint64_t(milliseconds) * scale, UINT32_MAX - 1));
+ 		if (!traced_waits_from() || milliseconds < *traced_waits_from())
+ 			return wait_for(call, handles, all, milliseconds, alertable);
+ 		const auto start = std::chrono::steady_clock::now();
 diff --git a/native/nt/threads.cpp b/native/nt/threads.cpp
 index 649d1a7d..6f0ef6a6 100644
 --- a/native/nt/threads.cpp
