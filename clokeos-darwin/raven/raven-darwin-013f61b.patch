@@ -1451,8 +1451,29 @@ index a5b8621a..d5faaede 100644
  	result.shown_within=[this](uint64_t handle,std::array<int32_t,4> area) { state->on_screen[handle]=area; };
  	result.translucent=[this](uint64_t handle,bool alpha) {
  		if (alpha) state->translucent.insert(handle);
+diff --git a/native/desktop/window_manager.cpp b/native/desktop/window_manager.cpp
+index 9ef752b8..5d29cdb8 100644
+--- a/native/desktop/window_manager.cpp
++++ b/native/desktop/window_manager.cpp
+@@ -44,6 +44,16 @@ uint64_t NativeWindows::window_at(int32_t x, int32_t y)
+ {
+ 	if (pointer_away && x == cursor_x && y == cursor_y)
+ 		return 0;
++	// ClokeOS: Unter Wayland stapelt der Compositor die Fenster selbst, und Ravens Reihenfolge kann davon abweichen (Steams Dialog
++	// "Steam Service Error" liegt sichtbar über dem Anmeldefenster, das Raven als oberstes führte). An der Stelle des Zeigers gilt
++	// das Fenster, in dem der Compositor den Zeiger gemeldet hat: VGUI2 prüft mit WindowFromPoint(GetCursorPos()), ob ein Klick
++	// seinem Fenster gilt, und verwarf ihn sonst.
++	if (!pointer_away && pointer_root && x == cursor_x && y == cursor_y) {
++		const auto *record = std::as_const(objects).window(pointer_root);
++		if (record && record->visible && !(record->style & 0x08000000U) && x >= record->outer.left && y >= record->outer.top &&
++			x < record->outer.right && y < record->outer.bottom)
++			return pointer_child(pointer_root, x, y);
++	}
+ 	auto roots = top_level_windows();
+ 	for (auto root = roots.rbegin(); root != roots.rend(); ++root) {
+ 		const auto *record = std::as_const(objects).window(*root);
 diff --git a/native/desktop/windows.cpp b/native/desktop/windows.cpp
-index a9cbee82..f963f34f 100644
+index a9cbee82..2c98fc05 100644
 --- a/native/desktop/windows.cpp
 +++ b/native/desktop/windows.cpp
 @@ -91,9 +91,62 @@ void NativeWindows::set_call(std::function<NativeResult(uint64_t,std::span<const
@@ -1531,7 +1552,15 @@ index a9cbee82..f963f34f 100644
  	// Without a display the frame has nowhere to go and is dropped; the window lives on as on a screen that is switched off.
  	if (!presentation.present) return;
  	// A window without area shows nothing, as on Windows. Office sizes the shadows of its dialogs and menus only through
-@@ -1900,7 +1959,7 @@ uint64_t NativeWindows::retrieve(std::span<const uint64_t> args,bool blocking,
+@@ -1662,6 +1721,7 @@ void NativeWindows::receive(const DesktopEvent &event)
+ 	direct_input.pointer_x=x; direct_input.pointer_y=y; direct_input.have_position=true;
+ 	direct_buttons();
+ 	mouse_buttons=buttons; cursor_x=int32_t(x); cursor_y=int32_t(y);
++	pointer_root=objects.window_root(event.window);
+ 	if (raw_mouse.registered && raw_mouse.no_legacy) return;
+ 	if (frame_drag.window) {
+ 		// The drag of a tool window's caption follows the pointer until the button goes up, wherever the pointer is over the program.
+@@ -1900,7 +1960,7 @@ uint64_t NativeWindows::retrieve(std::span<const uint64_t> args,bool blocking,
  			if ((flags & 1U) && ((value.message>=0x200 && value.message<=0x20e) || (value.message>=0x2a0 && value.message<=0x2a3)))
  				mouse_keys(vk_state,value.wparam);
  			if (flags & 1U) retrieved[me]={value.time,value.x,value.y};
@@ -1540,7 +1569,7 @@ index a9cbee82..f963f34f 100644
  			if (value.message!=0x12) {
  				// Keyboard and mouse hooks may swallow the message; the get-message hook only observes it.
  				if (has_hook(2) && (value.message>=0x100 && value.message<=0x105) && (flags & 1U) &&
-@@ -1940,6 +1999,7 @@ uint64_t NativeWindows::retrieve(std::span<const uint64_t> args,bool blocking,
+@@ -1940,6 +2000,7 @@ uint64_t NativeWindows::retrieve(std::span<const uint64_t> args,bool blocking,
  			queue_status(me,seen,true);
  			return 1;
  		}
@@ -1548,7 +1577,7 @@ index a9cbee82..f963f34f 100644
  		if (!blocking) { queue_status(me,seen,true); mark_quiet(me); return 0; }
  		if (std::chrono::steady_clock::now()>=deadline) throw NativeResult{NativeStop::timeout,0,0,0};
  		// RAVEN_DUMP_WINDOWS lists the windows once, after nine seconds or after as many seconds as its value names.
-@@ -2042,7 +2102,7 @@ std::optional<uint64_t> NativeWindows::peek_shared(std::span<const uint64_t> arg
+@@ -2042,7 +2103,7 @@ std::optional<uint64_t> NativeWindows::peek_shared(std::span<const uint64_t> arg
  	if (value.message==0x0f) paint_cursor=value.window;
  	else if (flags & 1U) {
  		retrieved[me]={value.time,value.x,value.y};
@@ -1557,7 +1586,7 @@ index a9cbee82..f963f34f 100644
  		else quits.erase(me);
  	}
  	status_bits(me,seen,true);
-@@ -2489,7 +2549,7 @@ uint64_t NativeWindows::default_message(std::span<const uint64_t> args)
+@@ -2489,7 +2550,7 @@ uint64_t NativeWindows::default_message(std::span<const uint64_t> args)
  		// The extended form (NCCALCSIZE_PARAMS) starts with the proposed window rectangle, which becomes the client rectangle.
  		auto rect=process.read_memory(args[3],16);
  		// The client area is the window rectangle minus what AdjustWindowRectEx adds for this style.
@@ -1567,10 +1596,19 @@ index a9cbee82..f963f34f 100644
  		for (size_t index=0;index<4;++index)
  			put(rect,index*4,uint32_t(int32_t(read(rect,index*4,4))-edges[index]),4);
 diff --git a/native/desktop/windows.h b/native/desktop/windows.h
-index 63a81fb3..4b166e11 100644
+index 63a81fb3..a940cc60 100644
 --- a/native/desktop/windows.h
 +++ b/native/desktop/windows.h
-@@ -503,6 +503,7 @@ private:
+@@ -401,6 +401,8 @@ private:
+ 	int32_t cursor_x=0,cursor_y=0;
+ 	// The pointer left every window of this program for another program's.
+ 	bool pointer_away=false;
++	// ClokeOS: das Host-Fenster, in dem der Compositor den Zeiger zuletzt gemeldet hat (oberstes Fenster an der Cursor-Stelle).
++	uint64_t pointer_root=0;
+ 	uint64_t focus=0,active=0;
+ 	bool activating=false,has_queued_activation=false;
+ 	uint64_t queued_activation=0;
+@@ -503,6 +505,7 @@ private:
  		DesktopRect caption, menu_bar, close, maximize, minimize, icon;
  	};
  	FrameLayout frame_layout(const DesktopWindow &window) const;
@@ -1578,7 +1616,7 @@ index 63a81fb3..4b166e11 100644
  	std::vector<DesktopRect> menu_bar_items(const DesktopWindow &window);
  	void paint_nonclient(uint64_t window);
  	void paint_modern_frame(uint64_t handle,const DesktopWindow &window,const FrameLayout &layout,paint::Canvas &canvas,bool is_active,int32_t width,
-@@ -559,6 +560,10 @@ private:
+@@ -559,6 +562,10 @@ private:
  	// any application name; the windows a program allowed dark mode and the app mode it prefers (0 default, 1 allow dark, 2 force dark,
  	// 3 force light).
  	bool themed() const;
@@ -1589,7 +1627,7 @@ index 63a81fb3..4b166e11 100644
  	std::map<uint64_t, std::string> themes;
  	std::set<uint64_t> dark_themes;
  	std::map<uint64_t, uint64_t> window_themes;
-@@ -699,10 +704,12 @@ private:
+@@ -699,10 +706,12 @@ private:
  	uint64_t current_cursor=desktop_stock_cursor;
  	// Mouse capture and timers belong to the initial guest thread's input state.
  	uint64_t capture=0;
@@ -1981,7 +2019,7 @@ index cab4b8d9..2bbd844b 100644
  		if (const auto status = raven::run_on_warm_host(raven::warm::identity_of(host, argc, argv)))
  			return *status;
 diff --git a/native/main.cpp b/native/main.cpp
-index 4847358c..0d88aa99 100644
+index 4847358c..4f6f4760 100644
 --- a/native/main.cpp
 +++ b/native/main.cpp
 @@ -52,8 +52,15 @@
@@ -2009,7 +2047,7 @@ index 4847358c..0d88aa99 100644
  	for (const auto *name : {"raven", "raven-vst.so", "raven-vsthost.exe"})
  		if (!fs::is_regular_file(runtime / name)) {
  			std::cerr << "raven: " << (runtime / name).string() << " is missing: this build has no VST 3 bridge\n";
-@@ -247,6 +254,37 @@ static int add_vst(int argc, char **argv)
+@@ -247,6 +254,66 @@ static int add_vst(int argc, char **argv)
  
  int main(int argc, char **argv)
  {
@@ -2030,6 +2068,35 @@ index 4847358c..0d88aa99 100644
 +		if (!named)
 +			::setenv("RAVEN_TIMEOUT_SCALE", "1", 1);
 +	}
++	// RAVEN_PROGRAM_ONLY=<name.exe> mit RAVEN_PROGRAM_ONLY_VARS=VAR1,VAR2: diese Variablen gelten nur in dem genannten Programm, etwa
++	// RAVEN_TRACE_MSG nur für steam.exe, ohne dass jeder Kindprozess (Dutzende webhelper) mitschreibt.
++	if (const char *only = std::getenv("RAVEN_PROGRAM_ONLY"); only && *only) {
++		std::string wanted = only;
++		for (auto &character : wanted)
++			character = char(std::tolower(static_cast<unsigned char>(character)));
++		bool named = false;
++		for (int index = 1; index < argc && !named; ++index) {
++			std::string text = argv[index];
++			for (auto &character : text)
++				character = char(std::tolower(static_cast<unsigned char>(character)));
++			const auto slash = text.find_last_of("/\\");
++			named = (slash == std::string::npos ? text : text.substr(slash + 1)) == wanted;
++		}
++		if (!named)
++			if (const char *names = std::getenv("RAVEN_PROGRAM_ONLY_VARS")) {
++				std::string list = names;
++				size_t start = 0;
++				while (start <= list.size()) {
++					const auto comma = list.find(',', start);
++					const auto name = list.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
++					if (!name.empty())
++						::unsetenv(name.c_str());
++					if (comma == std::string::npos)
++						break;
++					start = comma + 1;
++				}
++			}
++	}
 +	// RAVEN_STDERR_FILE: die Fehlerausgabe dieses Prozesses und aller, die er startet, wird an die Datei angehängt. Kindprozesse
 +	// bekommen als Standardausgabe, was das Programm ihnen gibt, oft nichts: so sind Raven-Meldungen eines Hilfsprozesses zu lesen.
 +	if (const char *file = std::getenv("RAVEN_STDERR_FILE"); file && *file) {
@@ -2047,7 +2114,7 @@ index 4847358c..0d88aa99 100644
  	// A Windows program keeps as many files, pipes and sockets open as it needs, far past the soft limit a session may start programs
  	// with: the limit is raised as far as the hard limit lets it, for this process and every one it starts.
  	if (rlimit files{}; ::getrlimit(RLIMIT_NOFILE, &files) == 0 && files.rlim_cur < files.rlim_max) {
-@@ -257,6 +295,11 @@ int main(int argc, char **argv)
+@@ -257,6 +324,11 @@ int main(int argc, char **argv)
  	// The guest's clock is calibrated from here to when the guest starts.
  	raven::clock_origin();
  #endif
@@ -2059,7 +2126,7 @@ index 4847358c..0d88aa99 100644
  	if (std::getenv("RAVEN_BACKTRACE")) {
  		// The first backtrace loads the unwinder, which allocates; a damaged heap must not stop the one taken at the fault.
  		void *frame;
-@@ -273,21 +316,52 @@ int main(int argc, char **argv)
+@@ -273,21 +345,52 @@ int main(int argc, char **argv)
  			return 2;
  		// A file is fully buffered once opened; diagnostics are read while the process runs, a line at a time.
  		std::setvbuf(stderr, nullptr, _IOLBF, 0);
@@ -2113,7 +2180,7 @@ index 4847358c..0d88aa99 100644
  	// Snapshots of the prefix: taken by hand, listed, and restored, the newest unless one is named.
  	if (mode == "--snapshot-prefix" || mode == "--restore-prefix" || mode == "--list-snapshots") {
  		const auto prefix = raven::NativePrefix::from_environment().root();
-@@ -485,7 +559,7 @@ int main(int argc, char **argv)
+@@ -485,7 +588,7 @@ int main(int argc, char **argv)
  			}
  			if (run_modules || run_process) {
  #ifdef RAVEN_NATIVE_CPU
@@ -2122,7 +2189,7 @@ index 4847358c..0d88aa99 100644
  				if (run_process) {
  					// The control panel and the file dialog of the prefix's system folders run from the runtime's own folder, as a program started
  					// by another one does (start_program): the prefix's copy may have been replaced.
-@@ -498,7 +572,7 @@ int main(int argc, char **argv)
+@@ -498,7 +601,7 @@ int main(int argc, char **argv)
  						const auto prefix_root=std::filesystem::absolute(raven::NativePrefix::from_environment().root()).lexically_normal();
  						if ((name=="control.exe" || name=="raven-picker.exe") && (folder=="system32" || folder=="syswow64") &&
  							file.string().starts_with(prefix_root.string()+"/")) {
@@ -2131,7 +2198,7 @@ index 4847358c..0d88aa99 100644
  							runtime_program=((folder=="syswow64" ? runtime/"x86" : runtime)/name).string();
  							argv[first_file]=runtime_program.data();
  						}
-@@ -510,7 +584,7 @@ int main(int argc, char **argv)
+@@ -510,7 +613,7 @@ int main(int argc, char **argv)
  					// its creator had.
  					// The runtime's control panel and file dialog, run from the runtime's own folder, are trusted.
  					{
@@ -2140,7 +2207,7 @@ index 4847358c..0d88aa99 100644
  						std::error_code error;
  						const auto image=std::filesystem::canonical(argv[first_file],error);
  						const auto name=image.filename().string();
-@@ -539,7 +613,7 @@ int main(int argc, char **argv)
+@@ -539,7 +642,7 @@ int main(int argc, char **argv)
  					// The system's own programs, libraries and tables the runtime ships, in the system directory of each width as Windows has them; a
  					// copy that is missing or differs from the runtime's is put back.
  					{
@@ -2149,7 +2216,7 @@ index 4847358c..0d88aa99 100644
  						for (const auto &[from, folder] : {std::pair{runtime, "system32"}, std::pair{runtime / "x86", "syswow64"}})
  							for (const char *program : {"cmd.exe", "msiexec.exe", "regsvr32.exe", "control.exe", "raven-picker.exe", "dism.exe", "fondue.exe", "regedit.exe", "mscoree.dll", "riched20.dll",
  									"msftedit.dll", "l_intl.nls", "find.exe", "findstr.exe", "more.com", "sort.exe", "where.exe", "xcopy.exe", "attrib.exe",
-@@ -549,7 +623,7 @@ int main(int argc, char **argv)
+@@ -549,7 +652,7 @@ int main(int argc, char **argv)
  								// The 64-bit Registry Editor lives in the Windows folder itself.
  								const bool windows_folder = std::string_view(program) == "regedit.exe" && std::string_view(folder) == "system32";
  								const auto source_file = from / program,
@@ -2158,7 +2225,7 @@ index 4847358c..0d88aa99 100644
  								if (!std::filesystem::exists(source_file, error))
  									continue;
  								if (std::filesystem::exists(target, error) && std::filesystem::file_size(target, error) == std::filesystem::file_size(source_file, error) &&
-@@ -593,9 +667,9 @@ int main(int argc, char **argv)
+@@ -593,9 +696,9 @@ int main(int argc, char **argv)
  								const auto file = from / server;
  								if (std::filesystem::exists(file, error))
  									stamp += file.string() + " " + std::to_string(std::filesystem::file_size(file, error)) + " " +
@@ -2170,7 +2237,7 @@ index 4847358c..0d88aa99 100644
  						std::string recorded;
  						if (std::ifstream input(marker); input)
  							recorded.assign(std::istreambuf_iterator<char>(input), {});
-@@ -604,7 +678,7 @@ int main(int argc, char **argv)
+@@ -604,7 +707,7 @@ int main(int argc, char **argv)
  							// The prefix counts as registered only when every registration succeeded; a failed one is tried again next time.
  							bool registered = true;
  							for (const char *folder : {"system32", "syswow64"}) {
@@ -2179,7 +2246,7 @@ index 4847358c..0d88aa99 100644
  								if (!std::filesystem::exists(program))
  									continue;
  								for (const char *server : servers) {
-@@ -614,7 +688,7 @@ int main(int argc, char **argv)
+@@ -614,7 +717,7 @@ int main(int argc, char **argv)
  										// Setup is quiet: only a failure says anything, on standard error.
  										if (const int quiet = ::open("/dev/null", O_WRONLY | O_CLOEXEC); quiet >= 0)
  											::dup2(quiet, 1);
@@ -2188,7 +2255,7 @@ index 4847358c..0d88aa99 100644
  										::execl(self.c_str(), self.c_str(), "--run-process", "--execution=native", "--timeout-ms=60000", path.c_str(), "--", "/s",
  											server, static_cast<char *>(nullptr));
  										::_exit(127);
-@@ -633,6 +707,15 @@ int main(int argc, char **argv)
+@@ -633,6 +736,15 @@ int main(int argc, char **argv)
  					// like an installer and that no other program started. The ten newest of these snapshots are kept.
  					const bool started_alone = !command_line_text && handle_channel_fd < 0;
  					const auto program_name = std::filesystem::path(argv[first_file]).filename().string();
@@ -2204,7 +2271,7 @@ index 4847358c..0d88aa99 100644
  					const bool installing = started_alone && !std::getenv("RAVEN_PREFIX_SETUP") && !std::getenv("RAVEN_NO_SNAPSHOT") &&
  						raven::installer_like(entry->image, program_name);
  					if (installing) {
-@@ -647,7 +730,7 @@ int main(int argc, char **argv)
+@@ -647,7 +759,7 @@ int main(int argc, char **argv)
  						}
  						// What the installation made belongs to the program it installed: once the installer and every program it started have
  						// ended, the prefix is compared with the snapshot. This process waits for them, and the installer runs in a child.
@@ -2213,7 +2280,7 @@ index 4847358c..0d88aa99 100644
  							const pid_t installer = ::fork();
  							// The programs the installer starts, the setup it unpacks among them, install with it.
  							if (installer == 0)
-@@ -673,7 +756,7 @@ int main(int argc, char **argv)
+@@ -673,7 +785,7 @@ int main(int argc, char **argv)
  								}
  								return code;
  							}
@@ -2222,7 +2289,7 @@ index 4847358c..0d88aa99 100644
  						}
  					}
  					// Every program takes the identity of its own executable: the program an installation recorded, or for one nothing installed
-@@ -681,7 +764,7 @@ int main(int argc, char **argv)
+@@ -681,7 +793,7 @@ int main(int argc, char **argv)
  					// own layer. An installer and the programs it starts install, the runtime's own programs and the system's serve every
  					// program, and none of them has one.
  					{
@@ -2231,7 +2298,7 @@ index 4847358c..0d88aa99 100644
  						std::error_code error;
  						const auto image = std::filesystem::canonical(argv[first_file], error);
  						const bool own = !error && (image.parent_path() == runtime || image.parent_path().parent_path() == runtime);
-@@ -696,7 +779,7 @@ int main(int argc, char **argv)
+@@ -696,7 +808,7 @@ int main(int argc, char **argv)
  						raven::warm_defer([root = std::filesystem::absolute(prefix.root()).lexically_normal(),
  							abstract = x11 || (!std::getenv("WAYLAND_DISPLAY") && std::getenv("DISPLAY"))] { raven::confine(root, abstract); });
  					// The libraries installed for every program, in the system directory of the program's width.
@@ -2240,7 +2307,7 @@ index 4847358c..0d88aa99 100644
  					// The program's own manifest names the side-by-side assemblies its libraries come from; it is read from the file, as the
  					// first libraries are found before the process exists.
  					{
-@@ -707,7 +790,7 @@ int main(int argc, char **argv)
+@@ -707,7 +819,7 @@ int main(int argc, char **argv)
  								manifest.assign(reinterpret_cast<const char *>(bytes.data()), bytes.size());
  								break;
  							}
@@ -2249,7 +2316,7 @@ index 4847358c..0d88aa99 100644
  							std::filesystem::absolute(argv[first_file]).parent_path());
  					}
  					// A library of the other width is passed over, as the Windows loader goes on searching past it.
-@@ -782,7 +865,7 @@ int main(int argc, char **argv)
+@@ -782,7 +894,7 @@ int main(int argc, char **argv)
  					// known once the program's launch is (below), before its libraries are loaded.
  					std::vector<std::filesystem::path> later_folders;
  					// The components for 32-bit programs are the same libraries built for 32 bits, in a directory beside the runtime.
@@ -2258,7 +2325,7 @@ index 4847358c..0d88aa99 100644
  					// An app of a package looks for its libraries in its package graph first: its own package, then the packages it depends on.
  					std::vector<std::filesystem::path> package_graph;
  					if (app_user_model_id)
-@@ -815,7 +898,7 @@ int main(int argc, char **argv)
+@@ -815,7 +927,7 @@ int main(int argc, char **argv)
  						// A 64-bit program built against msvcrt.dll gets the C runtime component as that library too: a runtime of its own, as
  						// msvcrt is beside ucrtbase on Windows.
  						if (!selected && name=="msvcrt.dll" && entry->image.is_64) {
@@ -2267,7 +2334,7 @@ index 4847358c..0d88aa99 100644
  							if (std::filesystem::exists(component))
  								return read_module(component.c_str());
  						}
-@@ -827,7 +910,7 @@ int main(int argc, char **argv)
+@@ -827,7 +939,7 @@ int main(int argc, char **argv)
  								return read_module(component.c_str());
  						if (!selected && name=="ucrtbase.dll") {
  							// A 32-bit program gets the 32-bit build of the component.
@@ -2276,7 +2343,7 @@ index 4847358c..0d88aa99 100644
  							if (std::filesystem::exists(component))
  								return read_module(component.c_str());
  						}
-@@ -860,7 +943,7 @@ int main(int argc, char **argv)
+@@ -860,7 +972,7 @@ int main(int argc, char **argv)
  					};
  					// The guest heap component ships beside the runtime when the build provisioned it.
  					if (entry->image.is_64 && !modules.all().contains("raven-rtl.dll")) {
@@ -2285,7 +2352,7 @@ index 4847358c..0d88aa99 100644
  						if (std::filesystem::exists(component))
  							modules.add("raven-rtl.dll", read_file(component.c_str()));
  					}
-@@ -1108,7 +1191,7 @@ int main(int argc, char **argv)
+@@ -1108,7 +1220,7 @@ int main(int argc, char **argv)
  		if (run_entry) {
  #ifdef RAVEN_NATIVE_CPU
  			raven::LoadedImage loaded(image, image.image_base);
@@ -3770,7 +3837,7 @@ index 0de14888..99dc9f99 100644
  				call.ret(0);
  			} catch (const ApiFault &) {
 diff --git a/native/nt/providers.cpp b/native/nt/providers.cpp
-index d1daa04b..629eb169 100644
+index d1daa04b..7091d4d3 100644
 --- a/native/nt/providers.cpp
 +++ b/native/nt/providers.cpp
 @@ -59,6 +59,9 @@
@@ -3875,6 +3942,16 @@ index d1daa04b..629eb169 100644
  			bool tracing = false;
  			static const char *const trace_selection = std::getenv("RAVEN_TRACE_API");
  			static const char *const trace_program = std::getenv("RAVEN_TRACE_PROGRAM");
+@@ -2984,7 +3033,8 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
+ 			}
+ 			// RAVEN_TRACE_API_ON names a file: while it exists every call is traced, checked at most ten times a second.
+ 			static const char *const trace_switch = std::getenv("RAVEN_TRACE_API_ON");
+-			if (trace_switch && !tracing) {
++			// ClokeOS: auch der Schalter gilt nur im Programm aus RAVEN_TRACE_PROGRAM, wenn es eines nennt.
++			if (trace_switch && !tracing && (!trace_program || equal_fold(from_utf8(entry.name), from_utf8(trace_program)))) {
+ 				static auto checked = std::chrono::steady_clock::time_point{};
+ 				static bool switched = false;
+ 				if (const auto now = std::chrono::steady_clock::now(); now - checked > std::chrono::milliseconds(100)) {
 diff --git a/native/nt/seh.cpp b/native/nt/seh.cpp
 index d5dbb2c2..970c19be 100644
 --- a/native/nt/seh.cpp

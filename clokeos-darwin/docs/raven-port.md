@@ -209,6 +209,31 @@ of a console program take about 2 s.
     libSystem has neither `mach_vm_behavior_set` nor `mach_vm_wire`/`host_get_host_priv_port`. 4 vCPUs instead of 2 changed nothing.
     On real x86 hardware the faults cost ~1 µs; the handshake is expected to fit there. Cross-process events, mutexes and sections
     were checked with `xp32.exe`/`xp64.exe` (32→32, 32→64, 64→64).
+* **2026-12-18 (later): the handshake succeeds; Steam shows its own windows, a click on them is not acted on.**
+  * Section views are now pre-faulted: `map_file` sends `madvise(MADV_WILLNEED)` to the guest task, and the Darwin syscall layer
+    turns that into `mach_vm_wire` (host_priv MIG message 418, built by hand because PD's libSystem has no stub; Raven runs as
+    root, so `mach_host_self()` is host_priv) with read/write and then unwires it again. The pages stay mapped. A 25 MB named
+    section now takes ~150 ms to map and 3 ms to write (was ~500 ms); `RAVEN_PREFAULT_VIEWS=0` turns it off (views up to 64 MB).
+    `VirtualAlloc` memory is not pre-faulted.
+  * The scheduler (one Mach thread for all guest threads, no time slices) now runs a thread whose wait was ended by a signal
+    before the threads that compute, and keeps that for 100 ms (`RAVEN_WOKEN_FIRST=0` turns it off). Cross-process event
+    wakes were checked with `ev64.exe` (5 of 5 sets seen by a 500 ms polling waiter).
+  * `RAVEN_TRACE_CPU` lines now name the process (`raven: cpu pid N at ...`) and count calls through every provider. In the
+    webhelper almost all time went to waits; the reply to Steam was late because of CPU contention under TCG, not one slow call.
+  * `RAVEN_TIMEOUT_SCALE_PROGRAM=steam.exe` limits `RAVEN_TIMEOUT_SCALE` to one program. With `RAVEN_TIMEOUT_SCALE=8` for
+    steam.exe only, Steam opens the webhelper's client streams (first successful handshake, ~9 minutes after start in the
+    x86_64 TCG VM). `RAVEN_PROGRAM_ONLY=<exe>` + `RAVEN_PROGRAM_ONLY_VARS=A,B` unsets variables in other programs (only for
+    the first process: children get their environment through Raven's environment descriptor). `RAVEN_TRACE_API_ON` now
+    also honours `RAVEN_TRACE_PROGRAM`.
+  * After the handshake Steam shows its login backdrop (logo window) and the native "Steam Service Error" dialog ("The Steam
+    Service on your machine requires some maintenance"). `-cef-disable-gpu -cef-disable-gpu-compositing` keeps CEF from
+    starting the GPU process (it failed: "The GPU process failed to start!"). Steam still restarts the webhelper every
+    ~4-5 minutes. `RAVEN_TRACE_MSG` shows that mouse moves, `WM_LBUTTONDOWN` and `WM_LBUTTONUP` reach the dialog at the
+    CANCEL button (hover highlight works), but the dialog stays open; `capture` is 0 on button up.
+  * Cause: VGUI2 (`vgui2_s.dll`, Steam's dialog toolkit) checks each mouse message with `WindowFromPoint(GetCursorPos())`.
+    Raven answered from its own stacking, where the login backdrop was above the dialog; under Wayland the compositor stacks
+    the windows itself and showed the dialog on top. `WindowFromPoint` at the cursor position now answers with the host window
+    the compositor last reported the pointer in (when it covers the point); other points still use Raven's stacking.
 * Ruled out on 013f61b with 32-bit test programs (`cx32.exe`, `px32.exe`, `gp32.exe`): `WSASocketW` overlapped + completion port +
   `SetFileCompletionNotificationModes` + `ConnectEx` + `GetQueuedCompletionStatusEx` + `SO_UPDATE_CONNECT_CONTEXT` + `WSASend`/
   `WSARecv` fetch the manifest (HTTP 200, 8504 bytes); `WinHttpGetIEProxyConfigForCurrentUser` (no proxy),
