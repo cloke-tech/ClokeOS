@@ -10,7 +10,8 @@ version=4.0
 out="${1:-$HOME/ClokeOS-work/dist/pd26-$version}"
 mkdir -p "$out"
 img="$out/clokeos-$version-x86_64.img"
-CLOKEOS_INSTALL_MEDIA=1 "$here/build.sh" "$base" "$img"
+upd="$out/clokeos-$version-update-x86_64.tar.xz"
+CLOKEOS_INSTALL_MEDIA=1 CLOKEOS_UPDATE_TAR="$upd" "$here/build.sh" "$base" "$img"
 # Kernel Collection mit ClokeOS-Korrekturen (pd26/kernel.sh, Touchpad). Nur auf Wunsch:
 # in der VM startet er, auf echter Hardware ist er noch ungeprüft (docs/pd26.md)
 if [ -n "${CLOKEOS_KERNEL:-}" ]; then
@@ -23,4 +24,10 @@ fi
 echo "Packen"
 xz -T0 -6 -k -f "$img"
 (cd "$out" && shasum -a 256 "$(basename "$img").xz" > SHA256SUMS)
+# Manifest für Softwareupdate und Wiederherstellung (ein Format, Schlüssel update= = Datei-Update des Systembaums)
+rawsize=$(xz -l --robot "$upd" | awk '$1 == "totals" { print $5 }')
+{
+  echo "version=$version"; echo "build=${CLOKEOS_BUILD:-4A1}"; echo "codename=Venus"; echo "arch=x86_64"
+  echo "update=$(basename "$upd") $rawsize $(stat -f %z "$upd") $(shasum -a 256 "$upd" | cut -d' ' -f1)"
+} > "$out/clokeos-x86_64.txt"
 ls -la "$out"

@@ -864,3 +864,6 @@
 
 /* No comment provided by engineer. */
 "Check Now" = "Jetzt prüfen";
+"Restart and Update" = "Neu starten und aktualisieren";
+"The files are replaced while the computer starts. Your documents stay." = "Die Dateien werden beim Start ersetzt. Deine Dokumente bleiben.";
+"The update is set. Restart the computer to install it." = "Das Update ist vorgemerkt. Starte den Computer neu, um es einzuspielen.";

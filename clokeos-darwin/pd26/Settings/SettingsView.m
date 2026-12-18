@@ -2042,6 +2042,7 @@ static NSDictionary *upInfo;
 static NSString *upError;
 static double upProgress;
 static NSDate *upChecked;
+static BOOL upScheduled;   // Update vorgemerkt, wird beim nächsten Start eingespielt
 
 static NSString *upTool(void)
 {
@@ -2199,10 +2200,25 @@ static NSString *mbString(double bytes)
         break;
     case UpReady:
         [rows addObject:[self valueRow:NSLocalizedString(@"Status", @"") value:NSLocalizedString(@"Downloaded and verified", @"")]];
-        [rows addObject:[self row:ROW_MIN draw:^(NSRect r) {
-            [self drawLabel:NSLocalizedString(@"Installing happens in Recovery, which writes the system. Restart into Recovery to finish.", @"")
-                        sub:nil in:NSMakeRect(NSMinX(r) + 12, NSMinY(r), NSWidth(r) - 24, NSHeight(r)) code:NO];
-        }]];
+        if ([upInfo[@"mode"] isEqualToString:@"update"]) {
+            if (upScheduled)
+                [rows addObject:[self row:ROW_MIN draw:^(NSRect r) {
+                    [self drawLabel:NSLocalizedString(@"The update is set. Restart the computer to install it.", @"")
+                                sub:nil in:NSMakeRect(NSMinX(r) + 12, NSMinY(r), NSWidth(r) - 24, NSHeight(r)) code:NO];
+                }]];
+            else
+                [rows addObject:[self buttonRow:NSLocalizedString(@"Restart and Update", @"")
+                                           note:NSLocalizedString(@"The files are replaced while the computer starts. Your documents stay.", @"") primary:YES action:^{
+                    upRun(@"apply", ^(NSString *line) {}, ^(int status) {
+                        if (status == 0) upScheduled = YES;
+                        [self setNeedsDisplay:YES];
+                    });
+                }]];
+        } else
+            [rows addObject:[self row:ROW_MIN draw:^(NSRect r) {
+                [self drawLabel:NSLocalizedString(@"Installing happens in Recovery, which writes the system. Restart into Recovery to finish.", @"")
+                            sub:nil in:NSMakeRect(NSMinX(r) + 12, NSMinY(r), NSWidth(r) - 24, NSHeight(r)) code:NO];
+            }]];
         break;
     case UpFailed:
         [rows addObject:[self valueRow:NSLocalizedString(@"Error", @"") value:upError ?: @"?"]];

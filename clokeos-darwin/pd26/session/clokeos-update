@@ -2,17 +2,22 @@
 # ClokeOS: Softwareupdate über GitHub (cloke-tech/ClokeOS, öffentliche Releases).
 #
 #   clokeos-update check      prüft, ob ein neueres Release da ist; eine JSON-Zeile auf stdout
+#   clokeos-update apply      merkt das geladene Update vor und startet neu; eingespielt wird beim nächsten Start
+#   clokeos-update boot       (root, LaunchDaemon org.clokeos.update-apply) spielt ein vorgemerktes Update ein und startet neu
 #   clokeos-update download   lädt die Abbilder des neuesten Releases nach /var/tmp/clokeos-update und prüft die SHA-256
 #                             (Fortschritt: "progress <geladen> <gesamt>" je Sekunde, am Ende "done")
 #
 # Dasselbe Manifest (clokeos-<arch>.txt) liest die Wiederherstellung beim Installieren, es gibt nur ein Format.
-# Eingespielt wird nach einem Neustart in die Wiederherstellung (die schreibt das System); hier wird nur geladen und geprüft.
+# Datei-Update (Schlüssel update=): ein xz-Archiv des Systembaums. Es wird beim nächsten Start vor der Anmeldung über das System
+# gelegt (jede Datei erst unter neuem Namen, dann ersetzt, so bleibt auch ein laufendes Programm heil). Benutzerdaten, /var und
+# /Users stehen nicht im Archiv. Abbild-Updates (esp/system/recovery) schreibt weiter die Wiederherstellung.
 # Zum Testen ohne GitHub: CLOKEOS_RELEASES_URL (Ordner mit clokeos-<arch>.txt) und CLOKEOS_RELEASES_API (JSON des Releases).
-import hashlib, json, os, platform, re, subprocess, sys, time
+import hashlib, json, lzma, os, platform, re, subprocess, sys, tarfile, time
 
 REPO = "cloke-tech/ClokeOS"
 URL = os.environ.get("CLOKEOS_RELEASES_URL", f"https://github.com/{REPO}/releases/latest/download")
 API = os.environ.get("CLOKEOS_RELEASES_API", f"https://api.github.com/repos/{REPO}/releases/latest")
+ROOT = os.environ.get("CLOKEOS_UPDATE_ROOT", "/")   # Ziel des Einspielens; nur zum Testen anders
 DEST = os.environ.get("CLOKEOS_UPDATE_DIR", "/var/tmp/clokeos-update")
 ARCH = "arm64" if platform.machine() in ("arm64", "aarch64") else "x86_64"
 
@@ -45,7 +50,7 @@ def manifest():
     m = {"images": {}}
     for l in curl(f"{URL}/clokeos-{ARCH}.txt").decode().splitlines():
         k, _, v = l.partition("=")
-        if k in ("esp", "system", "recovery"):
+        if k in ("esp", "system", "recovery", "update"):
             n, raw, packed, sha = v.split()
             m["images"][k] = {"name": n, "raw": int(raw), "packed": int(packed), "sha": sha}
         elif v:
@@ -58,8 +63,9 @@ def check():
     out = {"current": cur, "codename": cname, "arch": ARCH, "available": False}
     try:
         m = manifest()
+        imgs = {"update": m["images"]["update"]} if "update" in m["images"] else m["images"]
         out.update(latest=m.get("version", ""), latest_codename=m.get("codename", ""), build=m.get("build", ""),
-                   bytes=sum(i["packed"] for i in m["images"].values()))
+                   bytes=sum(i["packed"] for i in imgs.values()), mode="update" if "update" in m["images"] else "images")
         out["available"] = vkey(out["latest"]) > vkey(cur)
         try:
             rel = json.loads(curl(API, timeout=20))
@@ -73,6 +79,8 @@ def check():
 
 def download():
     m = manifest()
+    if "update" in m["images"]:
+        m["images"] = {"update": m["images"]["update"]}
     os.makedirs(DEST, exist_ok=True)
     total = sum(i["packed"] for i in m["images"].values())
     done = 0
@@ -94,8 +102,74 @@ def download():
             os.remove(path)
             sys.exit(f"Prüfsumme von {i['name']} stimmt nicht")
         done += i["packed"]
-    open(os.path.join(DEST, "ready"), "w").write(f"version={m.get('version','')}\narch={ARCH}\n")
+    u = m["images"].get("update")
+    open(os.path.join(DEST, "ready"), "w").write(f"version={m.get('version','')}\narch={ARCH}\n" +
+                                                 (f"archive={u['name']}\nsha={u['sha']}\n" if u else ""))
     print("done", flush=True)
+
+
+def apply():
+    # vormerken: das Archiv muss geladen und geprüft sein (ready); ein Neustart versucht es, sonst startet der Nutzer selbst neu
+    ready = os.path.join(DEST, "ready")
+    if not os.path.exists(ready) or "archive=" not in open(ready).read():
+        sys.exit("Es ist kein Datei-Update geladen")
+    open(os.path.join(DEST, "apply"), "w").write(open(ready).read())
+    print("scheduled", flush=True)
+    subprocess.run(["sync"])
+    for cmd in (["/sbin/shutdown", "-r", "now"], ["/sbin/reboot"]):
+        if os.path.exists(cmd[0]) and subprocess.run(cmd, capture_output=True).returncode == 0:
+            break
+
+
+def boot():
+    marker = os.path.join(DEST, "apply")
+    if not os.path.exists(marker):
+        return
+    info = dict(l.strip().partition("=")[::2] for l in open(marker))
+    arch = [info["archive"]] if os.path.exists(os.path.join(DEST, info.get("archive", "-"))) else []
+    log = open(os.path.join(ROOT, "var/log/clokeos-update.log") if ROOT != "/" else "/var/log/clokeos-update.log", "a")
+    def say(t): log.write(f"{time.strftime('%F %T')} {t}\n"); log.flush()
+    if not arch:
+        say("kein Archiv"); os.remove(marker); return
+    path = os.path.join(DEST, arch[0])
+    if sha(path) != info.get("sha"):
+        os.remove(marker); say("Prüfsumme stimmt nicht"); return
+    # Marke zuerst weg: stürzt das Einspielen ab, bleibt das System startbar und es gibt keine Schleife
+    os.remove(marker)
+    say(f"spiele {arch[0]} ein ({info.get('version','?')})")
+    n = 0
+    with tarfile.open(path, "r:xz") as tf:
+        for m in tf:
+            dst = os.path.normpath(ROOT + "/" + m.name)
+            if os.path.basename(dst).startswith("._"):
+                continue
+            if m.isdir():
+                os.makedirs(dst, exist_ok=True)
+                os.chmod(dst, m.mode & 0o7777)
+                continue
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            tmp = dst + ".clokeos-new"
+            if m.issym():
+                if os.path.lexists(tmp): os.remove(tmp)
+                os.symlink(m.linkname, tmp)
+            elif m.isreg():
+                with tf.extractfile(m) as src, open(tmp, "wb") as out:
+                    while True:
+                        b = src.read(1 << 20)
+                        if not b: break
+                        out.write(b)
+                os.chmod(tmp, m.mode & 0o7777)
+                if ROOT == "/": os.chown(tmp, 0, 0)
+            else:
+                continue
+            os.replace(tmp, dst)
+            n += 1
+    say(f"{n} Dateien eingespielt")
+    for f in os.listdir(DEST):
+        os.remove(os.path.join(DEST, f))
+    subprocess.run(["sync"])
+    if ROOT == "/":
+        subprocess.run(["/sbin/reboot"])
 
 
 def sha(path):
@@ -106,7 +180,7 @@ def sha(path):
     return h.hexdigest()
 
 
-if __name__ == "__main__" and len(sys.argv) == 2 and sys.argv[1] in ("check", "download"):
-    check() if sys.argv[1] == "check" else download()
+if __name__ == "__main__" and len(sys.argv) == 2 and sys.argv[1] in ("check", "download", "apply", "boot"):
+    {"check": check, "download": download, "apply": apply, "boot": boot}[sys.argv[1]]()
 else:
     sys.exit(__doc__)
