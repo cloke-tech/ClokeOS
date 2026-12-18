@@ -133,6 +133,29 @@ static id c_sel_text_bg(Class c, SEL s) {
     return o_sel_text_bg ? ((id (*)(Class, SEL)) o_sel_text_bg)(c, s) : nil;
 }
 
+/* Dunkle Darstellung: Cocotrons Popup-Rahmen ist ein heller Verlauf, der Titel steht aber in der hellen Textfarbe des Dunkelmodus – weißer Text auf
+ * weißem Feld (Logic Pros Inspektor). Dunkel: Fläche in dunklem Grau mit feinem Rand und hellen Auf-/Ab-Pfeilen. */
+static IMP o_popup_bezel;
+static void popup_bezel(id self, SEL s, NSRect frame, NSView *view) {
+    if (!dark()) { ((void (*)(id, SEL, NSRect, id)) o_popup_bezel)(self, s, frame, view); return; }
+    NSRect r = NSInsetRect(frame, 0.5, 0.5);
+    NSBezierPath *bp = [NSBezierPath bezierPathWithRoundedRect: r xRadius: 4 yRadius: 4];
+    [[NSColor colorWithCalibratedWhite: 0.30 alpha: 1] setFill];
+    [bp fill];
+    [[NSColor colorWithCalibratedWhite: 0.42 alpha: 1] setStroke];
+    [bp stroke];
+    if ([(NSPopUpButtonCell *) self arrowPosition] == NSPopUpNoArrow) return;
+    NSRect a = ((NSRect (*)(id, SEL, NSRect)) objc_msgSend)(self, sel_registerName("_arrowRectForRect:"), frame);
+    CGFloat cx = NSMidX(a), cy = NSMidY(a);
+    BOOL flipped = [view isFlipped];
+    CGFloat up = flipped ? -1 : 1;
+    NSBezierPath *t = [NSBezierPath bezierPath];
+    [t moveToPoint: NSMakePoint(cx - 3, cy + up * 1.5)]; [t lineToPoint: NSMakePoint(cx, cy + up * 4.5)]; [t lineToPoint: NSMakePoint(cx + 3, cy + up * 1.5)]; [t closePath];
+    [t moveToPoint: NSMakePoint(cx - 3, cy - up * 1.5)]; [t lineToPoint: NSMakePoint(cx, cy - up * 4.5)]; [t lineToPoint: NSMakePoint(cx + 3, cy - up * 1.5)]; [t closePath];
+    [[NSColor colorWithCalibratedWhite: 0.85 alpha: 1] setFill];
+    [t fill];
+}
+
 static IMP replace_class(Class meta, SEL s, IMP imp, const char *types) {
     Method m = class_getInstanceMethod(meta, s);
     if (m) return method_setImplementation(m, imp);
@@ -165,6 +188,10 @@ __attribute__((constructor)) static void clk_appearance_init(void) {
     Class CM = object_getClass([NSColor class]);
     for (size_t i = 0; i < sizeof dark_colors / sizeof *dark_colors; i++)
         dark_orig[i] = replace_class(CM, sel_registerName(dark_colors[i].sel), (IMP) c_dark, "@@:");
+    {
+        Method pm = class_getInstanceMethod([NSPopUpButtonCell class], @selector(drawBezelWithFrame:inView:));
+        if (pm) o_popup_bezel = method_setImplementation(pm, (IMP) popup_bezel);
+    }
     o_alt_rows = replace_class(CM, @selector(controlAlternatingRowBackgroundColors), (IMP) c_alt, "@@:");
     o_alt_content = replace_class(CM, sel_registerName("alternatingContentBackgroundColors"), (IMP) c_alt, "@@:");
     o_sel_text_bg = replace_class(CM, @selector(selectedTextBackgroundColor), (IMP) c_sel_text_bg, "@@:");
