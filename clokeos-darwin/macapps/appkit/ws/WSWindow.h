@@ -27,7 +27,11 @@
     BOOL _hasTitlebarValues;
     CGPoint _lastMotionPos;
     NSString *_title;
+    uint32_t _tbSig[12];     /* Stichprobe nach dem letzten Zeichnen der Titelleiste (flushBuffer) */
+    int _tbSigN;
+    BOOL _tbSigValid;
 }
+- (int) titlebarSignature: (uint32_t *) sig;
 
 - (instancetype) initWithDelegate: (NSWindow *) delegate;
 - (int) windowID;

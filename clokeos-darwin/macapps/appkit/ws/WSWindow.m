@@ -291,6 +291,30 @@ static void wsSetRGB(CGContextRef c, int rgb, CGFloat a) {
     CGContextSetRGBFillColor(c, ((rgb >> 16) & 255) / 255.0, ((rgb >> 8) & 255) / 255.0, (rgb & 255) / 255.0, a);
 }
 
+- (int) titlebarSignature: (uint32_t *) sig {
+    int n = 0;
+    BOOL key = [_delegate isKeyWindow];
+    NSString *title = [_delegate title];
+    sig[n++] = (uint32_t) [title hash] ^ (key ? 0x9e3779b9u : 0) ^ (uint32_t) _styleMask;
+    sig[n++] = (uint32_t) _frame.size.width ^ ((uint32_t) _frame.size.height << 16);
+    sig[n++] = _hasTitlebarValues ? (uint32_t) (_titlebar[2] ^ (_titlebar[4] << 8) ^ (_titlebar[1] << 16)) : 0xffffffffu;
+    if (_pixels && _pixelsW > 8 && _pixelsH > 8) {
+        const uint32_t *px = (const uint32_t *) _pixels;
+        CGFloat sc = _frame.size.width > 0 ? (CGFloat) _pixelsW / _frame.size.width : 1;
+        CGFloat own = WSTitlebarHeightForStyle(_styleMask);
+        int row = (int) (own * sc / 2); if (row >= _pixelsH) row = _pixelsH - 1;
+        for (int i = 0; i < 3; i++) {
+            NSPoint p = [self buttonCenter: i];
+            int x = (int) (p.x * sc); if (x < 0) x = 0; if (x >= _pixelsW) x = _pixelsW - 1;
+            sig[n++] = px[(size_t) row * _pixelsW + x];
+        }
+        sig[n++] = px[(size_t) row * _pixelsW + _pixelsW / 2];
+        sig[n++] = px[(size_t) row * _pixelsW + _pixelsW / 3];
+        sig[n++] = px[(size_t) (own * sc + 2 < _pixelsH ? own * sc + 2 : _pixelsH - 1) * _pixelsW + 4];
+    }
+    return n;
+}
+
 - (void) drawTitlebar {
     CGContextRef c = (CGContextRef)_context;
     CGFloat W = _frame.size.width, H = _frame.size.height, own = WSTitlebarHeightForStyle(_styleMask);
@@ -386,8 +410,16 @@ static void wsSetRGB(CGContextRef c, int rgb, CGFloat a) {
     if (_context == nil || !_visible) return;
     O2ContextFlush(_context);
     if (_styleMask & NSTitledWindowMask) {
-        [self drawTitlebar];
-        O2ContextFlush(_context);
+        /* Die Titelleiste (fetter Titel, sechs Ellipsen) ist teuer und wurde bei jedem Flush neu gemalt, bei Logic Pros Bounce-Anzeige also pro Bild.
+         * Neu gezeichnet wird nur noch, wenn sich Zustand oder Stichprobenpixel (Ampel, Titelmitte, Leistenfarbe) gegenüber dem letzten Zeichnen
+         * geändert haben – der Puffer bleibt zwischen Flushes erhalten, überschreibt der Inhalt die Leiste, weichen die Pixel ab. */
+        uint32_t sig[12]; int ns = [self titlebarSignature: sig];
+        if (!_tbSigValid || ns != _tbSigN || memcmp(sig, _tbSig, ns * sizeof(uint32_t)) != 0) {
+            [self drawTitlebar];
+            O2ContextFlush(_context);
+            _tbSigN = [self titlebarSignature: _tbSig];
+            _tbSigValid = YES;
+        }
     }
     if (getenv("CLOKE_WS_TRACE") && _pixels) {
         const uint32_t *px = _pixels;
