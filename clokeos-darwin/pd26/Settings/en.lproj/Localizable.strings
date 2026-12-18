@@ -866,4 +866,4 @@
 "Check Now" = "Check Now";
 "Restart and Update" = "Restart and Update";
 "The files are replaced while the computer starts. Your documents stay." = "The files are replaced while the computer starts. Your documents stay.";
-"The update is set. Restart the computer to install it." = "The update is set. Restart the computer to install it.";
+"The update is set. If the computer does not restart by itself, restart it to install the update." = "The update is set. If the computer does not restart by itself, restart it to install the update.";

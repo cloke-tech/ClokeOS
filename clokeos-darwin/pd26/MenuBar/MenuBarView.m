@@ -161,6 +161,19 @@ static void lookoutCentred(NSString *text, NSDictionary *attrs, CGFloat midX, CG
 }
 @end
 
+// ClokeOS: Neustart oder Ausschalten aus der Sitzung: loginwindow (root) hört auf diese Meldung, mit dem Schlüssel der Sitzung als Status
+static void ckPowerRequest(const char *name)
+{
+    const char *k = getenv("PD_LOGIN_SESSION");
+    int token;
+
+    if (k == NULL || notify_register_check(name, &token) != NOTIFY_STATUS_OK)
+        return;
+    notify_set_state(token, strtoull(k, NULL, 16));
+    notify_post(name);
+    notify_cancel(token);
+}
+
 @implementation LookoutView
 
 - (BOOL)isFlipped
@@ -1063,8 +1076,13 @@ static NSAppearance *backdropAppearance(void)
     item = [menu addItemWithTitle:@"Terminal" action:@selector(openTerminal:) keyEquivalent:@""];
     [item setTarget:self];
     [menu addItem:[NSMenuItem separatorItem]];
-    for (NSString *title in @[ NSLocalizedString(@"Sleep", @""), NSLocalizedString(@"Restart\u2026", @""), NSLocalizedString(@"Shut Down\u2026", @"") ])
-        [[menu addItemWithTitle:title action:NULL keyEquivalent:@""] setEnabled:NO];
+    [[menu addItemWithTitle:NSLocalizedString(@"Sleep", @"") action:NULL keyEquivalent:@""] setEnabled:NO];
+    // Neustart und Ausschalten gehen über loginwindow und gibt es nur in einer Sitzung, die es gestartet hat
+    BOOL power = getenv("PD_LOGIN_SESSION") != NULL;
+    item = [menu addItemWithTitle:NSLocalizedString(@"Restart\u2026", @"") action:power ? @selector(restartMachine:) : NULL keyEquivalent:@""];
+    [item setTarget:self]; [item setEnabled:power];
+    item = [menu addItemWithTitle:NSLocalizedString(@"Shut Down\u2026", @"") action:power ? @selector(shutDownMachine:) : NULL keyEquivalent:@""];
+    [item setTarget:self]; [item setEnabled:power];
 
     // a session loginwindow started belongs to a person, the root desktop has nobody to log out
     if (getuid() != 0) {
@@ -1085,6 +1103,9 @@ static NSAppearance *backdropAppearance(void)
 {
     kill(0, SIGTERM);
 }
+
+- (void)restartMachine:(id)sender { ckPowerRequest("org.puredarwin.loginwindow.restart"); }
+- (void)shutDownMachine:(id)sender { ckPowerRequest("org.puredarwin.loginwindow.shutdown"); }
 
 - (void)openAbout:(id)sender
 {

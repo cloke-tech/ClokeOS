@@ -310,6 +310,16 @@ static NSArray *paneInfo(NSString *pane)
     return nil;
 }
 
+#if __has_include(<notify.h>)
+#include <notify.h>
+#else
+#define NOTIFY_STATUS_OK 0
+uint32_t notify_post(const char *name);
+uint32_t notify_register_check(const char *name, int *out_token);
+uint32_t notify_set_state(int token, uint64_t state64);
+uint32_t notify_cancel(int token);
+#endif
+
 @interface SettingsHit : NSObject {
 @public
     NSRect rect;
@@ -2036,6 +2046,19 @@ static NSString *clokeVersionString(void)
 }
 
 // Softwareupdate: clokeos-update (pd26/session) fragt die öffentlichen Releases auf GitHub; Zustand liegt hier, die Seite zeichnet ihn
+// ClokeOS: Neustart oder Ausschalten aus der Sitzung: loginwindow (root) hört auf diese Meldung, mit dem Schlüssel der Sitzung als Status
+static void ckPowerRequest(const char *name)
+{
+    const char *k = getenv("PD_LOGIN_SESSION");
+    int token;
+
+    if (k == NULL || notify_register_check(name, &token) != NOTIFY_STATUS_OK)
+        return;
+    notify_set_state(token, strtoull(k, NULL, 16));
+    notify_post(name);
+    notify_cancel(token);
+}
+
 typedef enum { UpIdle, UpChecking, UpCurrent, UpAvailable, UpDownloading, UpReady, UpFailed } UpState;
 static UpState upState = UpIdle;
 static NSDictionary *upInfo;
@@ -2203,14 +2226,17 @@ static NSString *mbString(double bytes)
         if ([upInfo[@"mode"] isEqualToString:@"update"]) {
             if (upScheduled)
                 [rows addObject:[self row:ROW_MIN draw:^(NSRect r) {
-                    [self drawLabel:NSLocalizedString(@"The update is set. Restart the computer to install it.", @"")
+                    [self drawLabel:NSLocalizedString(@"The update is set. If the computer does not restart by itself, restart it to install the update.", @"")
                                 sub:nil in:NSMakeRect(NSMinX(r) + 12, NSMinY(r), NSWidth(r) - 24, NSHeight(r)) code:NO];
                 }]];
             else
                 [rows addObject:[self buttonRow:NSLocalizedString(@"Restart and Update", @"")
                                            note:NSLocalizedString(@"The files are replaced while the computer starts. Your documents stay.", @"") primary:YES action:^{
                     upRun(@"apply", ^(NSString *line) {}, ^(int status) {
-                        if (status == 0) upScheduled = YES;
+                        if (status == 0) {
+                            upScheduled = YES;
+                            ckPowerRequest("org.puredarwin.loginwindow.restart");   // loginwindow beendet die Sitzung und startet neu
+                        }
                         [self setNeedsDisplay:YES];
                     });
                 }]];
