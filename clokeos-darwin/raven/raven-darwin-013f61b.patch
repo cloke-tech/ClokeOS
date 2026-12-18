@@ -198,7 +198,7 @@ index c42ab881..b819df58 100644
  .section .note.GNU-stack,"",@progbits
 +#endif
 diff --git a/native/cpu/native_cpu.cpp b/native/cpu/native_cpu.cpp
-index 2fc3898f..2caf8c39 100644
+index 2fc3898f..a92d4d39 100644
 --- a/native/cpu/native_cpu.cpp
 +++ b/native/cpu/native_cpu.cpp
 @@ -19,12 +19,18 @@
@@ -300,7 +300,7 @@ index 2fc3898f..2caf8c39 100644
 +	cpu_tallies[cpu_current].total += std::chrono::duration<double, std::milli>(now - cpu_since).count();
 +	cpu_since = now;
 +	cpu_printed = now;
-+	std::string line = "raven: cpu at " + std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(
++	std::string line = "raven: cpu pid " + std::to_string(::getpid()) + " at " + std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(
 +		std::chrono::system_clock::now().time_since_epoch()).count()) + " ms:";
 +	for (auto &[id, tally] : cpu_tallies) {
 +		char part[96];
@@ -546,7 +546,25 @@ index 2fc3898f..2caf8c39 100644
  	// The trusted syscall gate uses the Linux x64 ABI for both PE architectures.
  	iovec vector{reinterpret_cast<void *>(scratch + 80), 1};
  	msghdr message{};
-@@ -2160,8 +2333,13 @@ void NativeProcess::discard_memory(uint64_t address, size_t size)
+@@ -1989,6 +2162,17 @@ uint64_t NativeProcess::map_file(int descriptor, size_t size, uint64_t offset, b
+ 			state->child->stop();
+ 			throw std::runtime_error("host returned an invalid shared mapping address");
+ 		}
++#ifdef __APPLE__
++		// ClokeOS: Eine Ansicht geteilten Speichers bis 64 MiB blendet der Kernel vorab ein (MADV_WILLNEED, mach_guest.cpp). Programme
++		// beschreiben solche Puffer meist ganz; Seite für Seite kostet das in einer emulierten VM ~1 s je 25 MB, so verpasste Steams
++		// webhelper die Frist seines Verbindungsaufbaus. RAVEN_PREFAULT_VIEWS=0 schaltet es ab.
++		static const bool prefault = [] {
++			const char *text = std::getenv("RAVEN_PREFAULT_VIEWS");
++			return !text || std::string_view(text) != "0";
++		}();
++		if (prefault && size <= (uint64_t(64) << 20))
++			memory_syscall(SYS_madvise, aligned, size, MADV_WILLNEED);
++#endif
+ 		if (aligned > reserved)
+ 			memory_syscall(SYS_munmap, reserved, aligned - reserved);
+ 		if (reserved + size + granularity > aligned + size)
+@@ -2160,8 +2344,13 @@ void NativeProcess::discard_memory(uint64_t address, size_t size)
  		return;
  	}
  	// MADV_DONTNEED leaves shared pages as they are. The host's view is always writable, as MADV_REMOVE needs, whatever the guest's is.
@@ -560,7 +578,7 @@ index 2fc3898f..2caf8c39 100644
  }
  
  void NativeProcess::share_memory(uint64_t address, size_t size)
-@@ -2462,7 +2640,7 @@ void NativeProcess::watch_write(uint64_t address)
+@@ -2462,7 +2651,7 @@ void NativeProcess::watch_write(uint64_t address)
  	state->require_stopped();
  	const pid_t pid = state->child->pid();
  	const auto poke = [&](size_t index, uint64_t value) {
@@ -569,7 +587,7 @@ index 2fc3898f..2caf8c39 100644
  		if (agent::request(PTRACE_POKEUSER, pid, reinterpret_cast<void *>(offset), reinterpret_cast<void *>(value)) == -1)
  			throw std::runtime_error("cannot program the debug registers");
  	};
-@@ -2747,6 +2925,13 @@ static std::string waited_wrong(const char *what, pid_t task)
+@@ -2747,6 +2936,13 @@ static std::string waited_wrong(const char *what, pid_t task)
  	return std::string(what) + " " + std::to_string(task) + (agent::held(task) ? " held" : " traced") + ": " + std::strerror(error);
  }
  
@@ -583,7 +601,7 @@ index 2fc3898f..2caf8c39 100644
  int NativeProcess::wait_task(pid_t task, std::chrono::steady_clock::time_point deadline, const std::function<bool()> &interrupted,
  	const uint64_t *block)
  {
-@@ -2825,13 +3010,26 @@ int NativeProcess::wait_task(pid_t task, std::chrono::steady_clock::time_point d
+@@ -2825,13 +3021,26 @@ int NativeProcess::wait_task(pid_t task, std::chrono::steady_clock::time_point d
  		}
  	}
  }
@@ -610,7 +628,7 @@ index 2fc3898f..2caf8c39 100644
  void NativeProcess::hand_task(pid_t task)
  {
  	// A task in the agent's hands has no tracer to change.
-@@ -2862,7 +3060,13 @@ void NativeProcess::hand_task(pid_t task)
+@@ -2862,7 +3071,13 @@ void NativeProcess::hand_task(pid_t task)
  		throw std::runtime_error("cannot hand a native guest task to its host thread: " + std::string(std::strerror(errno)));
  	forget_registers();
  }
@@ -624,7 +642,7 @@ index 2fc3898f..2caf8c39 100644
  void NativeProcess::adopt_task(pid_t task)
  {
  	if (agent::held(task))
-@@ -2890,6 +3094,7 @@ void NativeProcess::adopt_task(pid_t task)
+@@ -2890,6 +3105,7 @@ void NativeProcess::adopt_task(pid_t task)
  	trace(PTRACE_SETREGS, task, &registers);
  	forget_registers();
  }
@@ -632,7 +650,7 @@ index 2fc3898f..2caf8c39 100644
  
  static int wait_own_task(pid_t task)
  {
-@@ -3050,10 +3255,16 @@ void NativeProcess::set_task_xstate(pid_t task, std::span<const uint8_t> xstate)
+@@ -3050,10 +3266,16 @@ void NativeProcess::set_task_xstate(pid_t task, std::span<const uint8_t> xstate)
  		throw std::runtime_error("host cannot set native XSTATE");
  }
  
@@ -649,7 +667,7 @@ index 2fc3898f..2caf8c39 100644
  
  pid_t NativeProcess::administrative_task() const
  {
-@@ -3313,6 +3524,11 @@ NativeResult NativeProcess::begin_call(uint64_t address, std::span<const uint64_
+@@ -3313,6 +3535,11 @@ NativeResult NativeProcess::begin_call(uint64_t address, std::span<const uint64_
  		throw std::runtime_error("native call exceeds initial argument limit");
  	if (!state->covers(address, 1, PROT_EXEC))
  		throw std::runtime_error("native entry is outside executable image memory");
@@ -661,7 +679,7 @@ index 2fc3898f..2caf8c39 100644
  	state->child->set_timeout(timeout);
  	if (state->mode == NativeMode::x86)
  		return begin_x86_call(address, arguments, stack_ceiling, timeout);
-@@ -3606,7 +3822,10 @@ NativeResult NativeProcess::resume_task(std::chrono::milliseconds timeout)
+@@ -3606,7 +3833,10 @@ NativeResult NativeProcess::resume_task(std::chrono::milliseconds timeout)
  			}
  			forget_registers();
  		} else {
@@ -672,7 +690,7 @@ index 2fc3898f..2caf8c39 100644
  		}
  		// The slice belongs to this resume only; a later wait for a memory operation of the runtime must not see it expire.
  		child.clear_slice();
-@@ -3779,7 +3998,7 @@ NativeResult NativeProcess::resume_task(std::chrono::milliseconds timeout)
+@@ -3779,7 +4009,7 @@ NativeResult NativeProcess::resume_task(std::chrono::milliseconds timeout)
  	state->side().debug_print_fault=signal==SIGSEGV && info.si_code==SI_KERNEL && registers.rax==1;
  	if (signal == SIGTRAP && info.si_code == TRAP_HWBKPT) {
  		// Reading the stop reason is enough; DR6 must be cleared or the next trap reports a stale cause.
@@ -681,7 +699,7 @@ index 2fc3898f..2caf8c39 100644
  	}
  	const bool breakpoint = signal == SIGTRAP && (info.si_code == TRAP_BRKPT || info.si_code == SI_KERNEL);
  	if (breakpoint && registers.rip == (x86 ? state->return_gate : child.gate) + 1) {
-@@ -4300,7 +4519,7 @@ void NativeProcess::return_api(uint64_t value)
+@@ -4300,7 +4530,7 @@ void NativeProcess::return_api(uint64_t value)
  	user_regs_struct registers{};
  	trace(PTRACE_GETREGS, state->child->pid(), &registers);
  	if (state->mode == NativeMode::x86) {
@@ -1963,7 +1981,7 @@ index cab4b8d9..2bbd844b 100644
  		if (const auto status = raven::run_on_warm_host(raven::warm::identity_of(host, argc, argv)))
  			return *status;
 diff --git a/native/main.cpp b/native/main.cpp
-index 4847358c..a2dd2c1e 100644
+index 4847358c..0d88aa99 100644
 --- a/native/main.cpp
 +++ b/native/main.cpp
 @@ -52,8 +52,15 @@
@@ -1991,10 +2009,27 @@ index 4847358c..a2dd2c1e 100644
  	for (const auto *name : {"raven", "raven-vst.so", "raven-vsthost.exe"})
  		if (!fs::is_regular_file(runtime / name)) {
  			std::cerr << "raven: " << (runtime / name).string() << " is missing: this build has no VST 3 bridge\n";
-@@ -247,6 +254,20 @@ static int add_vst(int argc, char **argv)
+@@ -247,6 +254,37 @@ static int add_vst(int argc, char **argv)
  
  int main(int argc, char **argv)
  {
++	// RAVEN_TIMEOUT_SCALE_PROGRAM=<name.exe>: die Streckung der Wartezeiten (RAVEN_TIMEOUT_SCALE) gilt nur für dieses Programm; die
++	// anderen Prozesse, auch seine Kinder, warten so lange, wie sie es verlangen.
++	if (const char *only = std::getenv("RAVEN_TIMEOUT_SCALE_PROGRAM"); only && *only && std::getenv("RAVEN_TIMEOUT_SCALE")) {
++		std::string wanted = only;
++		for (auto &character : wanted)
++			character = char(std::tolower(static_cast<unsigned char>(character)));
++		bool named = false;
++		for (int index = 1; index < argc && !named; ++index) {
++			std::string text = argv[index];
++			for (auto &character : text)
++				character = char(std::tolower(static_cast<unsigned char>(character)));
++			const auto slash = text.find_last_of("/\\");
++			named = (slash == std::string::npos ? text : text.substr(slash + 1)) == wanted;
++		}
++		if (!named)
++			::setenv("RAVEN_TIMEOUT_SCALE", "1", 1);
++	}
 +	// RAVEN_STDERR_FILE: die Fehlerausgabe dieses Prozesses und aller, die er startet, wird an die Datei angehängt. Kindprozesse
 +	// bekommen als Standardausgabe, was das Programm ihnen gibt, oft nichts: so sind Raven-Meldungen eines Hilfsprozesses zu lesen.
 +	if (const char *file = std::getenv("RAVEN_STDERR_FILE"); file && *file) {
@@ -2012,7 +2047,7 @@ index 4847358c..a2dd2c1e 100644
  	// A Windows program keeps as many files, pipes and sockets open as it needs, far past the soft limit a session may start programs
  	// with: the limit is raised as far as the hard limit lets it, for this process and every one it starts.
  	if (rlimit files{}; ::getrlimit(RLIMIT_NOFILE, &files) == 0 && files.rlim_cur < files.rlim_max) {
-@@ -257,6 +278,11 @@ int main(int argc, char **argv)
+@@ -257,6 +295,11 @@ int main(int argc, char **argv)
  	// The guest's clock is calibrated from here to when the guest starts.
  	raven::clock_origin();
  #endif
@@ -2024,7 +2059,7 @@ index 4847358c..a2dd2c1e 100644
  	if (std::getenv("RAVEN_BACKTRACE")) {
  		// The first backtrace loads the unwinder, which allocates; a damaged heap must not stop the one taken at the fault.
  		void *frame;
-@@ -273,21 +299,52 @@ int main(int argc, char **argv)
+@@ -273,21 +316,52 @@ int main(int argc, char **argv)
  			return 2;
  		// A file is fully buffered once opened; diagnostics are read while the process runs, a line at a time.
  		std::setvbuf(stderr, nullptr, _IOLBF, 0);
@@ -2078,7 +2113,7 @@ index 4847358c..a2dd2c1e 100644
  	// Snapshots of the prefix: taken by hand, listed, and restored, the newest unless one is named.
  	if (mode == "--snapshot-prefix" || mode == "--restore-prefix" || mode == "--list-snapshots") {
  		const auto prefix = raven::NativePrefix::from_environment().root();
-@@ -485,7 +542,7 @@ int main(int argc, char **argv)
+@@ -485,7 +559,7 @@ int main(int argc, char **argv)
  			}
  			if (run_modules || run_process) {
  #ifdef RAVEN_NATIVE_CPU
@@ -2087,7 +2122,7 @@ index 4847358c..a2dd2c1e 100644
  				if (run_process) {
  					// The control panel and the file dialog of the prefix's system folders run from the runtime's own folder, as a program started
  					// by another one does (start_program): the prefix's copy may have been replaced.
-@@ -498,7 +555,7 @@ int main(int argc, char **argv)
+@@ -498,7 +572,7 @@ int main(int argc, char **argv)
  						const auto prefix_root=std::filesystem::absolute(raven::NativePrefix::from_environment().root()).lexically_normal();
  						if ((name=="control.exe" || name=="raven-picker.exe") && (folder=="system32" || folder=="syswow64") &&
  							file.string().starts_with(prefix_root.string()+"/")) {
@@ -2096,7 +2131,7 @@ index 4847358c..a2dd2c1e 100644
  							runtime_program=((folder=="syswow64" ? runtime/"x86" : runtime)/name).string();
  							argv[first_file]=runtime_program.data();
  						}
-@@ -510,7 +567,7 @@ int main(int argc, char **argv)
+@@ -510,7 +584,7 @@ int main(int argc, char **argv)
  					// its creator had.
  					// The runtime's control panel and file dialog, run from the runtime's own folder, are trusted.
  					{
@@ -2105,7 +2140,7 @@ index 4847358c..a2dd2c1e 100644
  						std::error_code error;
  						const auto image=std::filesystem::canonical(argv[first_file],error);
  						const auto name=image.filename().string();
-@@ -539,7 +596,7 @@ int main(int argc, char **argv)
+@@ -539,7 +613,7 @@ int main(int argc, char **argv)
  					// The system's own programs, libraries and tables the runtime ships, in the system directory of each width as Windows has them; a
  					// copy that is missing or differs from the runtime's is put back.
  					{
@@ -2114,7 +2149,7 @@ index 4847358c..a2dd2c1e 100644
  						for (const auto &[from, folder] : {std::pair{runtime, "system32"}, std::pair{runtime / "x86", "syswow64"}})
  							for (const char *program : {"cmd.exe", "msiexec.exe", "regsvr32.exe", "control.exe", "raven-picker.exe", "dism.exe", "fondue.exe", "regedit.exe", "mscoree.dll", "riched20.dll",
  									"msftedit.dll", "l_intl.nls", "find.exe", "findstr.exe", "more.com", "sort.exe", "where.exe", "xcopy.exe", "attrib.exe",
-@@ -549,7 +606,7 @@ int main(int argc, char **argv)
+@@ -549,7 +623,7 @@ int main(int argc, char **argv)
  								// The 64-bit Registry Editor lives in the Windows folder itself.
  								const bool windows_folder = std::string_view(program) == "regedit.exe" && std::string_view(folder) == "system32";
  								const auto source_file = from / program,
@@ -2123,7 +2158,7 @@ index 4847358c..a2dd2c1e 100644
  								if (!std::filesystem::exists(source_file, error))
  									continue;
  								if (std::filesystem::exists(target, error) && std::filesystem::file_size(target, error) == std::filesystem::file_size(source_file, error) &&
-@@ -593,9 +650,9 @@ int main(int argc, char **argv)
+@@ -593,9 +667,9 @@ int main(int argc, char **argv)
  								const auto file = from / server;
  								if (std::filesystem::exists(file, error))
  									stamp += file.string() + " " + std::to_string(std::filesystem::file_size(file, error)) + " " +
@@ -2135,7 +2170,7 @@ index 4847358c..a2dd2c1e 100644
  						std::string recorded;
  						if (std::ifstream input(marker); input)
  							recorded.assign(std::istreambuf_iterator<char>(input), {});
-@@ -604,7 +661,7 @@ int main(int argc, char **argv)
+@@ -604,7 +678,7 @@ int main(int argc, char **argv)
  							// The prefix counts as registered only when every registration succeeded; a failed one is tried again next time.
  							bool registered = true;
  							for (const char *folder : {"system32", "syswow64"}) {
@@ -2144,7 +2179,7 @@ index 4847358c..a2dd2c1e 100644
  								if (!std::filesystem::exists(program))
  									continue;
  								for (const char *server : servers) {
-@@ -614,7 +671,7 @@ int main(int argc, char **argv)
+@@ -614,7 +688,7 @@ int main(int argc, char **argv)
  										// Setup is quiet: only a failure says anything, on standard error.
  										if (const int quiet = ::open("/dev/null", O_WRONLY | O_CLOEXEC); quiet >= 0)
  											::dup2(quiet, 1);
@@ -2153,7 +2188,7 @@ index 4847358c..a2dd2c1e 100644
  										::execl(self.c_str(), self.c_str(), "--run-process", "--execution=native", "--timeout-ms=60000", path.c_str(), "--", "/s",
  											server, static_cast<char *>(nullptr));
  										::_exit(127);
-@@ -633,6 +690,15 @@ int main(int argc, char **argv)
+@@ -633,6 +707,15 @@ int main(int argc, char **argv)
  					// like an installer and that no other program started. The ten newest of these snapshots are kept.
  					const bool started_alone = !command_line_text && handle_channel_fd < 0;
  					const auto program_name = std::filesystem::path(argv[first_file]).filename().string();
@@ -2169,7 +2204,7 @@ index 4847358c..a2dd2c1e 100644
  					const bool installing = started_alone && !std::getenv("RAVEN_PREFIX_SETUP") && !std::getenv("RAVEN_NO_SNAPSHOT") &&
  						raven::installer_like(entry->image, program_name);
  					if (installing) {
-@@ -647,7 +713,7 @@ int main(int argc, char **argv)
+@@ -647,7 +730,7 @@ int main(int argc, char **argv)
  						}
  						// What the installation made belongs to the program it installed: once the installer and every program it started have
  						// ended, the prefix is compared with the snapshot. This process waits for them, and the installer runs in a child.
@@ -2178,7 +2213,7 @@ index 4847358c..a2dd2c1e 100644
  							const pid_t installer = ::fork();
  							// The programs the installer starts, the setup it unpacks among them, install with it.
  							if (installer == 0)
-@@ -673,7 +739,7 @@ int main(int argc, char **argv)
+@@ -673,7 +756,7 @@ int main(int argc, char **argv)
  								}
  								return code;
  							}
@@ -2187,7 +2222,7 @@ index 4847358c..a2dd2c1e 100644
  						}
  					}
  					// Every program takes the identity of its own executable: the program an installation recorded, or for one nothing installed
-@@ -681,7 +747,7 @@ int main(int argc, char **argv)
+@@ -681,7 +764,7 @@ int main(int argc, char **argv)
  					// own layer. An installer and the programs it starts install, the runtime's own programs and the system's serve every
  					// program, and none of them has one.
  					{
@@ -2196,7 +2231,7 @@ index 4847358c..a2dd2c1e 100644
  						std::error_code error;
  						const auto image = std::filesystem::canonical(argv[first_file], error);
  						const bool own = !error && (image.parent_path() == runtime || image.parent_path().parent_path() == runtime);
-@@ -696,7 +762,7 @@ int main(int argc, char **argv)
+@@ -696,7 +779,7 @@ int main(int argc, char **argv)
  						raven::warm_defer([root = std::filesystem::absolute(prefix.root()).lexically_normal(),
  							abstract = x11 || (!std::getenv("WAYLAND_DISPLAY") && std::getenv("DISPLAY"))] { raven::confine(root, abstract); });
  					// The libraries installed for every program, in the system directory of the program's width.
@@ -2205,7 +2240,7 @@ index 4847358c..a2dd2c1e 100644
  					// The program's own manifest names the side-by-side assemblies its libraries come from; it is read from the file, as the
  					// first libraries are found before the process exists.
  					{
-@@ -707,7 +773,7 @@ int main(int argc, char **argv)
+@@ -707,7 +790,7 @@ int main(int argc, char **argv)
  								manifest.assign(reinterpret_cast<const char *>(bytes.data()), bytes.size());
  								break;
  							}
@@ -2214,7 +2249,7 @@ index 4847358c..a2dd2c1e 100644
  							std::filesystem::absolute(argv[first_file]).parent_path());
  					}
  					// A library of the other width is passed over, as the Windows loader goes on searching past it.
-@@ -782,7 +848,7 @@ int main(int argc, char **argv)
+@@ -782,7 +865,7 @@ int main(int argc, char **argv)
  					// known once the program's launch is (below), before its libraries are loaded.
  					std::vector<std::filesystem::path> later_folders;
  					// The components for 32-bit programs are the same libraries built for 32 bits, in a directory beside the runtime.
@@ -2223,7 +2258,7 @@ index 4847358c..a2dd2c1e 100644
  					// An app of a package looks for its libraries in its package graph first: its own package, then the packages it depends on.
  					std::vector<std::filesystem::path> package_graph;
  					if (app_user_model_id)
-@@ -815,7 +881,7 @@ int main(int argc, char **argv)
+@@ -815,7 +898,7 @@ int main(int argc, char **argv)
  						// A 64-bit program built against msvcrt.dll gets the C runtime component as that library too: a runtime of its own, as
  						// msvcrt is beside ucrtbase on Windows.
  						if (!selected && name=="msvcrt.dll" && entry->image.is_64) {
@@ -2232,7 +2267,7 @@ index 4847358c..a2dd2c1e 100644
  							if (std::filesystem::exists(component))
  								return read_module(component.c_str());
  						}
-@@ -827,7 +893,7 @@ int main(int argc, char **argv)
+@@ -827,7 +910,7 @@ int main(int argc, char **argv)
  								return read_module(component.c_str());
  						if (!selected && name=="ucrtbase.dll") {
  							// A 32-bit program gets the 32-bit build of the component.
@@ -2241,7 +2276,7 @@ index 4847358c..a2dd2c1e 100644
  							if (std::filesystem::exists(component))
  								return read_module(component.c_str());
  						}
-@@ -860,7 +926,7 @@ int main(int argc, char **argv)
+@@ -860,7 +943,7 @@ int main(int argc, char **argv)
  					};
  					// The guest heap component ships beside the runtime when the build provisioned it.
  					if (entry->image.is_64 && !modules.all().contains("raven-rtl.dll")) {
@@ -2250,7 +2285,7 @@ index 4847358c..a2dd2c1e 100644
  						if (std::filesystem::exists(component))
  							modules.add("raven-rtl.dll", read_file(component.c_str()));
  					}
-@@ -1108,7 +1174,7 @@ int main(int argc, char **argv)
+@@ -1108,7 +1191,7 @@ int main(int argc, char **argv)
  		if (run_entry) {
  #ifdef RAVEN_NATIVE_CPU
  			raven::LoadedImage loaded(image, image.image_base);
@@ -3735,10 +3770,20 @@ index 0de14888..99dc9f99 100644
  				call.ret(0);
  			} catch (const ApiFault &) {
 diff --git a/native/nt/providers.cpp b/native/nt/providers.cpp
-index d1daa04b..5b300768 100644
+index d1daa04b..629eb169 100644
 --- a/native/nt/providers.cpp
 +++ b/native/nt/providers.cpp
-@@ -1835,6 +1835,36 @@ std::vector<uint8_t> moved_provider(std::vector<uint8_t> bytes, uint64_t base)
+@@ -59,6 +59,9 @@
+ #include <set>
+ #include <unordered_set>
+ 
++extern bool raven_trace_cpu;
++void raven_cpu_api(std::string_view name);
++
+ namespace raven {
+ 
+ // A whole host file in one read: libraries such as a browser's main DLL run to hundreds of megabytes, and reading them a character at
+@@ -1835,6 +1838,36 @@ std::vector<uint8_t> moved_provider(std::vector<uint8_t> bytes, uint64_t base)
  	return bytes;
  }
  
@@ -3775,7 +3820,7 @@ index d1daa04b..5b300768 100644
  std::vector<uint8_t> runtime_provider(std::string_view name, uint64_t base,
  	std::span<const std::string_view> exports, bool x86, std::span<const std::string_view> data_exports,
  	std::span<const std::pair<std::string_view, uint16_t>> ordinal_exports, bool fast_paths)
-@@ -1946,7 +1976,14 @@ std::vector<uint8_t> runtime_provider(std::string_view name, uint64_t base,
+@@ -1946,7 +1979,14 @@ std::vector<uint8_t> runtime_provider(std::string_view name, uint64_t base,
  	const size_t queued_start = blocks_start + block_size;
  	const size_t queued_end = queued_start + queued_count * queued_prelude_size;
  	const size_t services_start = service_count ? (queued_end + 63) & ~size_t(63) : queued_end;
@@ -3791,7 +3836,7 @@ index d1daa04b..5b300768 100644
  	std::vector<uint8_t> bytes((end + 511) & ~size_t(511));
  	const auto rva = [](size_t offset) { return 0x1000 + offset - 0x200; };
  	const auto put = [&](size_t offset, uint64_t value, size_t width = 4) {
-@@ -1999,7 +2036,7 @@ std::vector<uint8_t> runtime_provider(std::string_view name, uint64_t base,
+@@ -1999,7 +2039,7 @@ std::vector<uint8_t> runtime_provider(std::string_view name, uint64_t base,
  	text(module_name, name);
  	size_t cursor = module_name + name.size() + 1;
  	size_t fast_next = 0, served_next = 0, clock_next = 0, commit_next = 0, strings_next = strings_start, blocks_next = blocks_start;
@@ -3800,7 +3845,7 @@ index d1daa04b..5b300768 100644
  	for (size_t index = 0; index < exports.size(); ++index) {
  		size_t code = 0x200 + index * 16;
  		const uint32_t service = x86 ? 0 : nt_service_number(name, exports[index]);
-@@ -2015,6 +2052,8 @@ std::vector<uint8_t> runtime_provider(std::string_view name, uint64_t base,
+@@ -2015,6 +2055,8 @@ std::vector<uint8_t> runtime_provider(std::string_view name, uint64_t base,
  			code = services_next;
  			services_next += service_room;
  			std::copy(raven_nt_syscall, raven_nt_syscall_end, bytes.begin() + ptrdiff_t(code));
@@ -3809,7 +3854,7 @@ index d1daa04b..5b300768 100644
  			put(code + size_t(raven_nt_syscall_service - raven_nt_syscall) - 4, service);
  			put(code + size_t(raven_nt_syscall_flag - raven_nt_syscall) - 4, service_page);
  			if (calls) {
-@@ -2095,6 +2134,11 @@ std::vector<uint8_t> runtime_provider(std::string_view name, uint64_t base,
+@@ -2095,6 +2137,11 @@ std::vector<uint8_t> runtime_provider(std::string_view name, uint64_t base,
  			const auto prelude = queued_prelude(int32_t(served) - int32_t(code), *call);
  			std::copy(prelude.begin(), prelude.end(), bytes.begin() + ptrdiff_t(code));
  		}
@@ -3821,6 +3866,15 @@ index d1daa04b..5b300768 100644
  		const auto data = std::find(data_exports.begin(), data_exports.end(), exports[index]);
  		const size_t entry = numbered ? slot_of[index] - 1 : index;
  		put(functions + entry * 4, data == data_exports.end() ? rva(code) : rva(data_start + size_t(data - data_exports.begin()) * 16));
+@@ -2974,6 +3021,8 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
+ 				throw ProcessExit{code,result.instruction};
+ 			}
+ 			// RAVEN_TRACE_API is 1 for every call or a comma-separated list of API names to follow.
++			if (::raven_trace_cpu)
++				::raven_cpu_api(api_name);
+ 			bool tracing = false;
+ 			static const char *const trace_selection = std::getenv("RAVEN_TRACE_API");
+ 			static const char *const trace_program = std::getenv("RAVEN_TRACE_PROGRAM");
 diff --git a/native/nt/seh.cpp b/native/nt/seh.cpp
 index d5dbb2c2..970c19be 100644
 --- a/native/nt/seh.cpp
@@ -3987,7 +4041,7 @@ index c0240184..e0105fbc 100644
  			return wait_for(call, handles, all, milliseconds, alertable);
  		const auto start = std::chrono::steady_clock::now();
 diff --git a/native/nt/threads.cpp b/native/nt/threads.cpp
-index 649d1a7d..6f0ef6a6 100644
+index 649d1a7d..860090ed 100644
 --- a/native/nt/threads.cpp
 +++ b/native/nt/threads.cpp
 @@ -35,6 +35,9 @@
@@ -4000,7 +4054,46 @@ index 649d1a7d..6f0ef6a6 100644
  namespace raven {
  
  // Each host thread serves one guest thread for its whole life (see host_main), and the first one the main thread.
-@@ -621,6 +624,8 @@ void NativeThreads::switch_to(GuestThread &next)
+@@ -559,6 +562,38 @@ std::shared_ptr<GuestThread> NativeThreads::pick(bool include_current, bool only
+ 	for (size_t index = 0; index < count; ++index)
+ 		if (threads[index].get() == running)
+ 			start = index;
++#ifdef __APPLE__
++	// ClokeOS: Ohne Zeitscheiben teilen sich alle Gast-Threads einen Mach-Thread in fester Reihenfolge. Ein Thread, dessen Wait ein
++	// Signal beendet hat, geht vor die rechnenden, wie Windows einen geweckten Thread kurz anhebt, und behält den Vorrang 100 ms: ein
++	// Thread, der auf eine Anfrage eines anderen Prozesses antwortet (Steams webhelper), stand sonst hinter jedem Arbeiter-Thread an,
++	// Aufruf für Aufruf, und verpasste die Frist des Fragenden.
++	static const bool woken_first = [] {
++		const char *text = std::getenv("RAVEN_WOKEN_FIRST");
++		return !text || std::string_view(text) != "0";
++	}();
++	if (woken_first && count > 1) {
++		for (size_t step = 1; step <= count; ++step) {
++			const auto &thread = threads[(start + step) % count];
++			if (thread.get() == running && !include_current)
++				continue;
++			if (thread->suspend_count > 0)
++				continue;
++			if (thread->state == GuestThread::State::ready && now < thread->input_until)
++				return thread;
++		}
++		for (size_t step = 1; step <= count; ++step) {
++			const auto &thread = threads[(start + step) % count];
++			if (thread.get() == running && !include_current)
++				continue;
++			if (thread->suspend_count > 0 || thread->state != GuestThread::State::waiting)
++				continue;
++			if (thread->can_go_on() && !(thread->wake && now >= *thread->wake)) {
++				thread->input_until = std::max(thread->input_until, now + std::chrono::milliseconds(100));
++				return thread;
++			}
++		}
++	}
++#endif
+ 	// A thread that computes until its slice is taken away, as a compiler working in the background, shares one processor here with
+ 	// the threads that draw and answer the pointer. Those go first: the computing thread runs when none of them can, or once it has
+ 	// been kept waiting for a few slices.
+@@ -621,6 +656,8 @@ void NativeThreads::switch_to(GuestThread &next)
  	process.load_thread(next.snapshot);
  	environment.set_current(next.teb);
  	running = &next;
@@ -4009,7 +4102,7 @@ index 649d1a7d..6f0ef6a6 100644
  	if (previous.state == GuestThread::State::running)
  		previous.state = GuestThread::State::ready;
  	next.state = GuestThread::State::running;
-@@ -1159,7 +1164,11 @@ bool NativeThreads::hand_over_to(const std::vector<Waiter> &waited)
+@@ -1159,7 +1196,11 @@ bool NativeThreads::hand_over_to(const std::vector<Waiter> &waited)
  		if ((any && settled) || none || now - started >= std::chrono::milliseconds(100))
  			break;
  		const timespec nap{0, 100000};
@@ -4021,7 +4114,7 @@ index 649d1a7d..6f0ef6a6 100644
  	}
  	handing.fetch_sub(1, std::memory_order_acq_rel);
  	{
-@@ -1304,7 +1313,11 @@ void NativeThreads::moved()
+@@ -1304,7 +1345,11 @@ void NativeThreads::moved()
  {
  	moves.fetch_add(1, std::memory_order_release);
  	if (handing.load(std::memory_order_acquire))
@@ -4033,7 +4126,7 @@ index 649d1a7d..6f0ef6a6 100644
  }
  
  void NativeThreads::install(GuestThread &me)
-@@ -1471,8 +1484,12 @@ uint32_t NativeThreads::sleep_on_words(GuestThread &me, const std::vector<std::s
+@@ -1471,8 +1516,12 @@ uint32_t NativeThreads::sleep_on_words(GuestThread &me, const std::vector<std::s
  // Whether the kernel can sleep on several words at once (futex_waitv, Linux 5.16): an empty list is refused as invalid where it can.
  bool NativeThreads::can_wait_words()
  {
@@ -4046,7 +4139,7 @@ index 649d1a7d..6f0ef6a6 100644
  }
  
  std::optional<uint32_t> NativeThreads::wait_shared_beside(const std::vector<std::shared_ptr<KernelObject>> &held,
-@@ -2279,7 +2296,11 @@ uint32_t NativeThreads::wait_in_line(const std::vector<uint32_t> &table, bool al
+@@ -2279,7 +2328,11 @@ uint32_t NativeThreads::wait_in_line(const std::vector<uint32_t> &table, bool al
  static void signal_calls(GuestThread &thread)
  {
  	thread.calls.fetch_add(1);
@@ -5352,10 +5445,10 @@ index 00000000..dc34388b
 +}
 diff --git a/native/platform/mach_guest.cpp b/native/platform/mach_guest.cpp
 new file mode 100644
-index 00000000..0814ebd8
+index 00000000..b3a5b2d9
 --- /dev/null
 +++ b/native/platform/mach_guest.cpp
-@@ -0,0 +1,903 @@
+@@ -0,0 +1,962 @@
 +// ClokeOS: guest-process control on XNU, see mach_guest.h
 +#ifdef __APPLE__
 +#include "platform/mach_guest.h"
@@ -5531,6 +5624,62 @@ index 00000000..0814ebd8
 +	}
 +	if (!child) { errno = ESRCH; return -1; }
 +	return child->write_memory(reinterpret_cast<uint64_t>(remote->iov_base), local->iov_base, local->iov_len);
++}
++
++// mach_vm_wire (host_priv-Subsystem, Nachricht 418): PureDarwins libSystem exportiert den MIG-Aufruf nicht, so wird die Nachricht
++// hier gebaut wie mig sie baut. Als root ist der Host-Port der privilegierte. Verdrahten und gleich wieder Lösen lässt den Kernel jede
++// Seite einmal einblenden: ein Fehler je Seite kostet in einer emulierten VM ~150 µs, das Verdrahten von 25 MB ~110 ms.
++static kern_return_t prefault_pages(mach_port_t task, uint64_t address, uint64_t size)
++{
++	const auto wire = [&](vm_prot_t access) -> kern_return_t {
++#pragma pack(push, 4)
++		struct Request {
++			mach_msg_header_t head;
++			mach_msg_body_t body;
++			mach_msg_port_descriptor_t task;
++			NDR_record_t ndr;
++			mach_vm_address_t address;
++			mach_vm_size_t size;
++			vm_prot_t access;
++		};
++		struct Reply {
++			mach_msg_header_t head;
++			NDR_record_t ndr;
++			kern_return_t result;
++			mach_msg_trailer_t trailer;
++		};
++#pragma pack(pop)
++		union {
++			Request in;
++			Reply out;
++		} message{};
++		message.in.body.msgh_descriptor_count = 1;
++		message.in.task.name = task;
++		message.in.task.disposition = MACH_MSG_TYPE_COPY_SEND;
++		message.in.task.type = MACH_MSG_PORT_DESCRIPTOR;
++		message.in.ndr = NDR_record;
++		message.in.address = address;
++		message.in.size = size;
++		message.in.access = access;
++		message.in.head.msgh_local_port = mig_get_reply_port();
++		message.in.head.msgh_bits = MACH_MSGH_BITS_COMPLEX | MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
++		message.in.head.msgh_remote_port = mach_host_self();
++		message.in.head.msgh_id = 418;
++		const auto sent = mach_msg(&message.in.head, MACH_SEND_MSG | MACH_RCV_MSG, sizeof(Request), sizeof(Reply),
++			message.in.head.msgh_local_port, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
++		if (sent != MACH_MSG_SUCCESS) {
++			if (sent == MACH_SEND_INVALID_REPLY || sent == MACH_RCV_INVALID_NAME || sent == MACH_RCV_PORT_DIED)
++				mig_dealloc_reply_port(message.in.head.msgh_local_port);
++			return sent;
++		}
++		if (message.out.head.msgh_id != 418 + 100)
++			return MIG_REPLY_MISMATCH;
++		return message.out.result;
++	};
++	const auto result = wire(VM_PROT_READ | VM_PROT_WRITE);
++	if (result == KERN_SUCCESS)
++		wire(VM_PROT_NONE);
++	return result;
 +}
 +
 +namespace raven {
@@ -6203,6 +6352,9 @@ index 00000000..0814ebd8
 +		return 0;
 +	}
 +	case SYS_madvise: {
++		// MADV_WILLNEED: die Seiten werden im Gast-Task vorab eingeblendet (verdrahten und gleich wieder lösen, siehe prefault_pages).
++		if (a3 == MADV_WILLNEED)
++			return prefault_pages(task, a1, a2) == KERN_SUCCESS ? 0 : uint64_t(-EINVAL);
 +		// MADV_DONTNEED: the pages read as zero again
 +		mach_vm_address_t where = a1;
 +		mach_vm_size_t size = a2;
