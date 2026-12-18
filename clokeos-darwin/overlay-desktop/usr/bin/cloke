@@ -1270,6 +1270,10 @@ def do_install(p):
                 cmd = linux_cmd(native_cmd(p, "install"), True)
                 print("Running:", " ".join(cmd))
                 rc = call(cmd)
+                if rc != 0:
+                    # apk meldet Exit 1 auch bei harmlosen Indexfehlern (z. B. "Reinstalling busybox"): zählt, wenn das Paket danach da ist
+                    if call(linux_cmd(["/sbin/apk", "info", "-e", p.name], False)) == 0:
+                        rc = 0
                 if rc == 0:
                     linux_apps_sync()
                 return rc, p.version, ""

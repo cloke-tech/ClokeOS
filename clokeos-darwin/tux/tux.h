@@ -24,6 +24,7 @@
 // Seitengröße, die dem Linux-Programm gemeldet wird (AT_PAGESZ): die des Darwin-Kerns,
 // 16 KiB auf arm64 und 4 KiB auf x86_64
 extern size_t tux_page;
+void tux_touch(void *addr, size_t len, int prot);   // Seiten nach mprotect einmal anfassen (arm64: Seitenfehler löschen x18)
 
 // Zustand des Linux-Prozesses
 extern char tux_root[PATH_MAX];        // Wurzel, standardmäßig /TUX

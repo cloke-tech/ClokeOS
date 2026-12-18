@@ -156,7 +156,10 @@ try {
 TWEAKS = [
     ("/usr/lib/firefox", "/usr/lib/firefox/defaults/pref/clokeos.js",
      'pref("general.config.filename", "clokeos.cfg");\npref("general.config.obscure_value", 0);\n'
-     'pref("general.config.sandbox_enabled", false);\n'),
+     'pref("general.config.sandbox_enabled", false);\n'
+     # fork-Kinder verlieren unter Darwin arm64 x18 (Linux-Code hält Werte darin); exec-Kinder behalten es: ohne Forkserver
+     # startet Firefox seine Prozesse per exec
+     'pref("dom.ipc.forkserver.enable", false);\n'),
     ("/usr/lib/firefox", "/usr/lib/firefox/clokeos.cfg", FIREFOX_CFG),
 ]
 

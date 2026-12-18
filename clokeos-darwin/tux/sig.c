@@ -205,6 +205,21 @@ __attribute__((used)) void tux_crash(int sig, siginfo_t *si, void *uc)
 		}
 #endif
 #ifdef TUX_ARM64
+		{   // Stapel nach Rücksprungadressen in ausführbaren Regionen absuchen (Rahmenzeiger sind bei Linux-Code unzuverlässig)
+			uint64_t *sp0 = (uint64_t *)u->uc_mcontext->__ss.__sp;
+			int shown = 0;
+			for (int k = 0; k < 400 && shown < 14; k++) {
+				uint64_t v = sp0[k];
+				if (v < 0x100000000ULL || v > 0x7fffffffffffULL || (v & 3)) continue;
+				mach_vm_address_t a2 = v; mach_vm_size_t sz = 0; vm_region_basic_info_data_64_t inf; mach_msg_type_number_t c2 = VM_REGION_BASIC_INFO_COUNT_64; mach_port_t o2;
+				if (mach_vm_region(mach_task_self(), &a2, &sz, VM_REGION_BASIC_INFO_64, (vm_region_info_t)&inf, &c2, &o2) != KERN_SUCCESS || a2 > v || !(inf.protection & VM_PROT_EXECUTE)) continue;
+				uint64_t o = 0; const char *g = tux_map_find(v, &o);
+				fprintf(stderr, "tux:   Stapel[%d] %llx in %s +%llx\n", k, (unsigned long long)v, g ? g : "?", (unsigned long long)o);
+				shown++;
+			}
+		}
+#endif
+#ifdef TUX_ARM64
 		for (unsigned k = 0; k < 32; k++) {   // die letzten Haltepunkte, ältester zuerst
 			struct tux_ring *e = &tux_ring[(tux_ring_n + k) & 31];
 			if (e->pc) fprintf(stderr, "tux:   brk %04x pc=%llx x8=%llu x0=%llx x1=%llx\n", e->imm, (unsigned long long)e->pc, (unsigned long long)e->x8, (unsigned long long)e->x0, (unsigned long long)e->x1);

@@ -518,6 +518,7 @@ static int map_elf(const char *hostpath, elfinfo *ei)
 		if (!p) p = PROT_NONE;
 		if (mprotect(base + lo + i * tux_page, tux_page, p) != 0 && tux_trace)
 			fprintf(stderr, "tux: mprotect %p: %s\n", base + lo + i * tux_page, strerror(errno));
+		else tux_touch(base + lo + i * tux_page, tux_page, p);
 	}
 	free(prot);
 	ei->entry = (uint64_t)base + eh.entry;
@@ -648,6 +649,11 @@ int tux_exec(const char *guest_path, char **argv, char **envp, int depth)
 		}
 	}
 	uint64_t sp = build_stack(&prog, ip, canon, argv, envp);
+	if (tux_trace && getenv("TUX_TRACE_ENV")) {
+		for (int i = 0; argv[i]; i++) fprintf(stderr, "tux:   argv[%d]=%.120s\n", i, argv[i]);
+		for (int i = 0; envp && envp[i]; i++) fprintf(stderr, "tux:   env %.140s\n", envp[i]);
+		for (int f = 0; f < 16; f++) if (fcntl(f, F_GETFD) >= 0) fprintf(stderr, "tux:   fd %d offen\n", f);
+	}
 	if (tux_trace) fprintf(stderr, "tux: starte %s entry=%llx sp=%llx base=%llx\n", canon, (unsigned long long)entry,
 	    (unsigned long long)sp, (unsigned long long)prog.base);
 	tux_enter(entry, sp);

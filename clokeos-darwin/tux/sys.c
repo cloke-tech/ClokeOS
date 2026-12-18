@@ -625,6 +625,16 @@ static long open_host(const char *host, int flags, mode_t mode)
 
 // ---------------------------------------------------------------------------------------------
 // Hauptschalter
+// Darwin löscht x18 bei jeder Rückkehr aus einer Ausnahme (Seitenfehler, Zeitgeber). Nach mprotect hat jede Seite beim ersten
+// Zugriff einen Minor-Fault; Linux-Code (musl find_sym) hält x18 dann gerade. Deshalb Seiten vorab einmal lesen.
+void tux_touch(void *addr, size_t len, int prot)
+{
+#ifdef TUX_ARM64
+	if (!(prot & PROT_READ) || len > ((size_t)1 << 30)) return;
+	for (size_t o = 0; o < len; o += tux_page) (void)*(volatile uint8_t *)((uint8_t *)addr + o);
+#endif
+}
+
 static long sys_mmap(uint64_t addr, uint64_t len, int prot, int flags, int fd, int64_t off)
 {
 	if (!len) return -tux_errno(EINVAL);
@@ -636,7 +646,21 @@ static long sys_mmap(uint64_t addr, uint64_t len, int prot, int flags, int fd, i
 	void *want = (void *)addr;
 	if (flags & 0x100000) { hf &= ~MAP_FIXED; }   // MAP_FIXED_NOREPLACE
 	if (flags & 0x20) {
+#ifdef TUX_ARM64
+		// Darwin arm64 verweigert Lesen+Schreiben+Ausführen (EACCES) ohne MAP_JIT; JIT-Compiler (SpiderMonkey) brauchen es
+		if ((prot & (PROT_WRITE | PROT_EXEC)) == (PROT_WRITE | PROT_EXEC)) {
+			// MAP_JIT verträgt weder MAP_FIXED noch MAP_SHARED: Adresse nur als Wunsch, bei Abweichung scheitern (Firefox probiert weiter)
+			int fixed = (hf & MAP_FIXED) != 0;
+			hf = (hf & ~(MAP_SHARED | MAP_FIXED)) | MAP_PRIVATE | 0x800;
+			if (fixed && addr) munmap(want, len);   // MAP_FIXED ersetzt, was dort liegt (z. B. eine PROT_NONE-Reservierung)
+			void *jp = tux_mmap(want, len, prot, hf | MAP_ANON);
+			if (jp == MAP_FAILED) return ERR();
+			(void)fixed;   // Abweichung vom Wunsch ist erlaubt: Aufrufer (SpiderMonkey) prüft und probiert weiter
+			return (long)jp;
+		}
+#endif
 		void *p = tux_mmap(want, len, prot, hf | MAP_ANON);
+		if (p == MAP_FAILED && tux_trace) fprintf(stderr, "tux: mmap anon want=%p len=%llx prot=%d hf=%x -> %s\n", want, (unsigned long long)len, prot, hf | MAP_ANON, strerror(errno));
 		if (p == MAP_FAILED) return ERR();
 		if ((flags & 0x100000) && addr && p != want) { munmap(p, len); return -tux_errno(EEXIST); }
 		return (long)p;
@@ -661,6 +685,7 @@ static long sys_mmap(uint64_t addr, uint64_t len, int prot, int flags, int fd, i
 	}
 	if (prot & PROT_EXEC) tux_patch_range(p, got);
 	if (mprotect(p, len, prot) != 0) { int e = errno; munmap(p, len); errno = e; return ERR(); }
+	tux_touch(p, len, prot);
 	return (long)p;
 }
 
@@ -673,7 +698,9 @@ static long sys_mprotect(uint64_t addr, uint64_t len, int prot)
 		mprotect((void *)addr, len, PROT_READ | PROT_WRITE);
 		tux_patch_range((void *)addr, len);
 	}
-	return E(mprotect((void *)addr, len, prot));
+	long r = E(mprotect((void *)addr, len, prot));
+	if (r == 0) tux_touch((void *)addr, len, prot);
+	return r;
 }
 
 static long fcntl_l2d(int fd, long cmd, long arg)
@@ -705,7 +732,13 @@ static long fcntl_l2d(int fd, long cmd, long arg)
 		// schreibgeschütztes Shared Memory einblendet). Erzwungen werden sie nicht.
 		uint32_t seals = 0;
 		ssize_t n = fgetxattr(fd, "org.clokeos.tux.seals", &seals, sizeof seals, 0, 0);
-		if (n != sizeof seals) return -tux_errno(EINVAL);   // keine memfd
+		if (n != sizeof seals) {
+			// keine memfd von tux (z. B. POSIX-shm-Datei oder Datei aus einem anderen tux-Lauf): reguläre Dateien gelten als
+			// versiegelt, sonst lehnt Firefox die Übergabe ("Shared memory PlatformHandle is not safe to map") ab
+			struct stat sb;
+			if (fstat(fd, &sb) == 0 && S_ISREG(sb.st_mode)) return cmd == 1034 ? 0xf : 0;
+			return -tux_errno(EINVAL);
+		}
 		if (cmd == 1034) return seals;
 		if (seals & 1) return -tux_errno(EPERM);              // F_SEAL_SEAL
 		seals |= (uint32_t)arg;
@@ -853,8 +886,9 @@ long tux_syscall(tux_regs *r)
 	if (tux_cur()->vf) tux_vfork_after(r, v);
 	if (tux_trace > 1) fprintf(stderr, "tux[%d.%ld]:   -> %ld\n", getpid(), (long)tux_cur()->tid, v);
 	else if (tux_trace_nr_on && r->nr < 512 && tux_trace_nr[r->nr])   // TUX_TRACE_NR: nur ausgewählte Aufrufe, eine Zeile
-		fprintf(stderr, "tux[%d.%ld]: syscall %ld(%llx, %llx, %llx) -> %ld\n", getpid(), (long)tux_cur()->tid, (long)r->nr,
-		    (unsigned long long)r->a[0], (unsigned long long)r->a[1], (unsigned long long)r->a[2], v);
+		fprintf(stderr, "tux[%d.%ld]: syscall %ld(%llx, %llx, %llx, %llx, %llx, %llx) -> %ld\n", getpid(), (long)tux_cur()->tid, (long)r->nr,
+		    (unsigned long long)r->a[0], (unsigned long long)r->a[1], (unsigned long long)r->a[2], (unsigned long long)r->a[3],
+		    (unsigned long long)r->a[4], (unsigned long long)r->a[5], v);
 	if (tux_trace_nr_on && r->nr == N_execve && v < 0 && r->a[0]) fprintf(stderr, "tux[%d]:   execve \"%.200s\" schlug fehl\n", getpid(), (const char *)r->a[0]);
 	return v;
 }
