@@ -972,7 +972,9 @@ static NSString *dockAppOfProcess(pid_t pid)
     [_view setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
     [_view setPicture:[self chosenPicture]];
     [_desktop setContentView:_view];
-    [self makeDock];
+    // ClokeOS Recovery (Markierung oder Installationsmedium): nur der Schreibtisch, kein Dock
+    if (access("/var/db/.ClokeOSRecovery", F_OK) != 0 && access("/.pd-install-media", F_OK) != 0)
+        [self makeDock];
     [self placeDesktop:nil];
 }
 

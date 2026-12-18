@@ -254,7 +254,7 @@ static NSString *fitted(NSString *text, NSDictionary *a, CGFloat width)
 
 // macOS's AppleAccentColor numbers, in the demo's swatch order
 static const struct { int value; int r, g, b; } accents[] = {
-    { 4, 0x2f, 0x6f, 0xdb }, { 5, 0x9b, 0x4f, 0xd1 }, { 6, 0xe0, 0x45, 0x7b }, { 0, 0xe5, 0x48, 0x3f },
+    { 4, 0x2f, 0x6f, 0xdb }, { 5, 0x7c, 0x5c, 0xf0 }, { 6, 0xe0, 0x45, 0x7b }, { 0, 0xe5, 0x48, 0x3f },
     { 1, 0xf0, 0x8a, 0x24 }, { 2, 0xf2, 0xc2, 0x30 }, { 3, 0x4c, 0xae, 0x4f }, { -1, 0x8c, 0x8c, 0x8c },
 };
 
@@ -262,7 +262,7 @@ static int accentValue(void)
 {
     id v = PDGlobalPref(@"AppleAccentColor");
 
-    return v != nil ? [v intValue] : 4;
+    return v != nil ? [v intValue] : 5;   // ClokeOS: Standardakzent lila (macOS-Wert 5)
 }
 
 static NSColor *accent(void)
@@ -945,7 +945,7 @@ static void drawCapsule(NSRect b, BOOL primary)
                 [self hit:NSInsetRect(dot, -3, -3) block:^(NSPoint p, BOOL dragging) {
                     if (dragging)
                         return;
-                    PDSetGlobalPref(@"AppleAccentColor", value == 4 ? nil : @(value));
+                    PDSetGlobalPref(@"AppleAccentColor", value == 5 ? nil : @(value));
                     [self setNeedsDisplay:YES];
                 }];
                 x += 16 + 8;

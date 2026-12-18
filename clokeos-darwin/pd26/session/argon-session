@@ -102,11 +102,14 @@ menubar=$!
 # ClokeOS: PDs Finder -desktop (ab 2026.12) noch aus, er zeichnet ein eigenes Schreibtischbild
 finder=
 
-if [ $# -eq 0 ]; then
-    set -- /Applications/Utilities/Terminal.app/Contents/MacOS/Terminal
+# Recovery: kein Terminal-Fenster zum Start, das Terminal gibt es in der Recovery-Liste
+if [ $recovery = 0 ]; then
+    if [ $# -eq 0 ]; then
+        set -- /Applications/Utilities/Terminal.app/Contents/MacOS/Terminal
+    fi
+    # the first app is only the opening window, quitting it must leave the desktop running
+    "$@" &
 fi
-# the first app is only the opening window, quitting it must leave the desktop running
-"$@" &
 
 # the install drive opens the installer too
 installer="/Applications/Install ClokeOS.app/Contents/MacOS/Installer"

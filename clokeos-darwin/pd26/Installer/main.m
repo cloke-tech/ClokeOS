@@ -113,10 +113,10 @@ static void loadPalette(void)
         [*c retain];
 }
 
-// the accent the default Sunset wallpaper brings
+// ClokeOS: der lila Akzent des Schnabel-Zeichens
 static NSColor *accent(void)
 {
-    return rgb(0xcf, 0x5f, 0x3c);
+    return rgb(0x7c, 0x5c, 0xf0);
 }
 
 typedef enum { StepIntro, StepLicence, StepNetwork, StepDestination, StepType, StepInstall, StepDone, StepCount } Step;
@@ -690,7 +690,7 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
     CGFloat x = [self contentX], w = [self contentW];
     NSRect banner = NSMakeRect(x, y, w, 96);
     NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:banner xRadius:10 yRadius:10];
-    NSGradient *g = [[NSGradient alloc] initWithStartingColor:rgb(0xc9, 0x7b, 0x50) endingColor:rgb(0xb8, 0x45, 0x46)];
+    NSGradient *g = [[NSGradient alloc] initWithStartingColor:rgb(0x8f, 0x6f, 0xf4) endingColor:rgb(0x4c, 0x3a, 0xb6)];
     [g drawInBezierPath:p angle:-20];
     [g release];
     // the beak large and faint off the right edge, then the beak beside the release
@@ -1147,6 +1147,49 @@ static BOOL updateReady(void)
 
 typedef enum { HomeInstall, HomeUpdate, HomeHelp, HomeDisks, HomeTerminal, HomeRestart } HomeAction;
 
+
+// Symbole der Liste wie bei macOS Recovery: die Dock-Symbole der Programme, für Installieren und Neustart eigene Kacheln
+static NSImage *homeIcon(int action)
+{
+    static NSImage *cache[8];
+    NSString *names[] = { nil, @"appstore", @"web", @"disks", @"terminal", nil };
+
+    if (action < 0 || action > 5)
+        return nil;
+    if (cache[action] != nil)
+        return cache[action];
+    if (names[action] != nil)
+        cache[action] = [[NSImage alloc] initWithContentsOfFile:
+            [NSString stringWithFormat:@"/System/Library/CoreServices/Dock.app/Contents/Resources/%@.png", names[action]]];
+    if (cache[action] == nil) {
+        // eigene Kachel: Verlauf in der Farbe des Installers (Installieren) oder grau (Neustart), mit weißem Zeichen
+        BOOL install = action == 0;
+        cache[action] = [[NSImage imageWithSize:NSMakeSize(128, 128) flipped:NO drawingHandler:^BOOL(NSRect r) {
+            NSBezierPath *tile = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r, 8, 8) xRadius:28 yRadius:28];
+            NSGradient *g = install ? [[[NSGradient alloc] initWithStartingColor:rgb(0x9a, 0x7c, 0xf7) endingColor:rgb(0x4c, 0x3a, 0xb6)] autorelease]
+                                    : [[[NSGradient alloc] initWithStartingColor:rgb(0xa9, 0xa6, 0xb6) endingColor:rgb(0x55, 0x52, 0x66)] autorelease];
+            [g drawInBezierPath:tile angle:-90];
+            [[NSColor whiteColor] setStroke];
+            NSBezierPath *p = [NSBezierPath bezierPath];
+            [p setLineWidth:9];
+            [p setLineCapStyle:NSRoundLineCapStyle];
+            if (install) {
+                // Pfeil nach unten in eine Schale
+                [p moveToPoint:NSMakePoint(64, 92)]; [p lineToPoint:NSMakePoint(64, 46)];
+                [p moveToPoint:NSMakePoint(44, 64)]; [p lineToPoint:NSMakePoint(64, 44)]; [p lineToPoint:NSMakePoint(84, 64)];
+                [p moveToPoint:NSMakePoint(38, 34)]; [p lineToPoint:NSMakePoint(90, 34)];
+            } else {
+                // Kreispfeil
+                [p appendBezierPathWithArcWithCenter:NSMakePoint(64, 64) radius:26 startAngle:60 endAngle:350 clockwise:NO];
+                [p moveToPoint:NSMakePoint(86, 100)]; [p lineToPoint:NSMakePoint(90, 80)]; [p lineToPoint:NSMakePoint(70, 84)];
+            }
+            [p stroke];
+            return YES;
+        }] retain];
+    }
+    return cache[action];
+}
+
 - (NSArray *)homeRows
 {
     NSMutableArray *a = [NSMutableArray array];
@@ -1218,8 +1261,8 @@ typedef enum { HomeInstall, HomeUpdate, HomeHelp, HomeDisks, HomeTerminal, HomeR
         BOOL dim = [rows[i][0] intValue] == HomeUpdate && !updateReady();
 
         if (on) {
-            [self fillRound:NSInsetRect(r, 4, 4) radius:7 colour:rgba(201, 123, 80, 0.22)];
-            [[NSColor colorWithCalibratedRed:.79 green:.48 blue:.31 alpha:.9] setStroke];
+            [self fillRound:NSInsetRect(r, 4, 4) radius:7 colour:rgba(124, 92, 240, 0.24)];
+            [[NSColor colorWithCalibratedRed:.55 green:.42 blue:.97 alpha:.9] setStroke];
             NSBezierPath *o = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r, 4.5, 4.5) xRadius:7 yRadius:7];
             [o setLineWidth:1];
             [o stroke];
@@ -1227,8 +1270,11 @@ typedef enum { HomeInstall, HomeUpdate, HomeHelp, HomeDisks, HomeTerminal, HomeR
             [P.cardLine setFill];
             NSRectFill(NSMakeRect(NSMinX(r) + 14, NSMinY(r), NSWidth(r) - 28, 1));
         }
-        [rows[i][1] drawAtPoint:NSMakePoint(NSMinX(r) + 20, NSMinY(r) + (rowH > 54 ? 11 : 8)) withAttributes:text(@"Inter-SemiBold", 14, dim ? P.muted : P.fg)];
-        [rows[i][2] drawAtPoint:NSMakePoint(NSMinX(r) + 20, NSMinY(r) + (rowH > 54 ? 32 : 28)) withAttributes:text(@"Inter-Regular", 11.5, P.muted)];
+        CGFloat ic = rowH - 12;
+        [homeIcon([rows[i][0] intValue]) drawInRect:NSMakeRect(NSMinX(r) + 18, NSMinY(r) + 6, ic, ic) fromRect:NSZeroRect
+                                          operation:NSCompositeSourceOver fraction:dim ? .5 : 1 respectFlipped:YES hints:nil];
+        [rows[i][1] drawAtPoint:NSMakePoint(NSMinX(r) + 26 + ic, NSMinY(r) + (rowH > 54 ? 11 : 8)) withAttributes:text(@"Inter-SemiBold", 14, dim ? P.muted : P.fg)];
+        [rows[i][2] drawAtPoint:NSMakePoint(NSMinX(r) + 26 + ic, NSMinY(r) + (rowH > 54 ? 32 : 28)) withAttributes:text(@"Inter-Regular", 11.5, P.muted)];
         NSInteger idx = (NSInteger)i;
         [self hit:r action:^{ if (self->_homeSel == idx) [self homeContinue]; else self->_homeSel = idx; }];
     }
