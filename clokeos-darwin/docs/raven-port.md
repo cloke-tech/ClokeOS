@@ -234,6 +234,17 @@ of a console program take about 2 s.
     Raven answered from its own stacking, where the login backdrop was above the dialog; under Wayland the compositor stacks
     the windows itself and showed the dialog on top. `WindowFromPoint` at the cursor position now answers with the host window
     the compositor last reported the pointer in (when it covers the point); other points still use Raven's stacking.
+  * Second cause, and a general one: on Darwin all guest threads of a process take turns on one Mach thread, and
+    `NativeChild::set_slice` was empty, so there were no time slices. A thread that computes without calling the runtime kept
+    every other thread off the processor; Steam's main thread (the message loop of the dialog) did not run for minutes while
+    a chromehtml/tier0 worker computed. Found by sampling the guest from outside (`task_for_pid` + `thread_get_state`, module
+    names from the PE export directory; the 720-byte stack showed a fresh worker thread, not the main thread). Now `wait()`
+    returns -2 when the slice ends, `interrupt_slice()` stops the guest thread with `thread_suspend` and reports it as a
+    SIGSTOP stop with the registers from `thread_get_state`; the next CONT sets them (only if the runtime changed them: a
+    32-bit thread in compatibility mode would otherwise be put into 64-bit mode) and resumes the thread. An exception the
+    guest raised just before wins. `sp64.exe`/`sp32.exe` (a thread spins 3 s, the main thread counts `Sleep(10)` rounds):
+    168/152 rounds; before, the main thread never came back. Regressions checked: hallo32, th232, fs32, tm32, ev64, ce64,
+    xp32→xp64. `RAVEN_SAMPLE_GUEST` should now work on Darwin too (not checked).
 * Ruled out on 013f61b with 32-bit test programs (`cx32.exe`, `px32.exe`, `gp32.exe`): `WSASocketW` overlapped + completion port +
   `SetFileCompletionNotificationModes` + `ConnectEx` + `GetQueuedCompletionStatusEx` + `SO_UPDATE_CONNECT_CONTEXT` + `WSASend`/
   `WSARecv` fetch the manifest (HTTP 200, 8504 bytes); `WinHttpGetIEProxyConfigForCurrentUser` (no proxy),

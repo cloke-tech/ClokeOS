@@ -198,7 +198,7 @@ index c42ab881..b819df58 100644
  .section .note.GNU-stack,"",@progbits
 +#endif
 diff --git a/native/cpu/native_cpu.cpp b/native/cpu/native_cpu.cpp
-index 2fc3898f..a92d4d39 100644
+index 2fc3898f..c72e084a 100644
 --- a/native/cpu/native_cpu.cpp
 +++ b/native/cpu/native_cpu.cpp
 @@ -19,12 +19,18 @@
@@ -690,7 +690,42 @@ index 2fc3898f..a92d4d39 100644
  		}
  		// The slice belongs to this resume only; a later wait for a memory operation of the runtime must not see it expire.
  		child.clear_slice();
-@@ -3779,7 +4009,7 @@ NativeResult NativeProcess::resume_task(std::chrono::milliseconds timeout)
+@@ -3618,6 +3848,34 @@ NativeResult NativeProcess::resume_task(std::chrono::milliseconds timeout)
+ 			status = child.wait(state->poll_served ? &state->poll_served : nullptr);
+ 			child.clear_slice();
+ 		}
++#ifdef __APPLE__
++		if (status == -2) {
++			// ClokeOS: der Mach-Gast wird mit thread_suspend angehalten (interrupt_slice); stand er schon in einer eigenen Ausnahme,
++			// gilt diese wie sonst.
++			++state->slice_interrupts;
++			child.clear_slice();
++			status = child.interrupt_slice();
++			if (status == ((SIGSTOP << 8) | 0x7f)) {
++				state->side().stopped = true;
++				forget_registers();
++				if (sampling) {
++					user_regs_struct where{};
++					trace(PTRACE_GETREGS, child.pid(), &where);
++					state->sampler(where.rip);
++				}
++				const bool wanted = state->slice.count() > 0 && state->slice_yield && state->slice_wanted && state->slice_wanted();
++				if (wanted && std::chrono::steady_clock::now() - state->slice_started >= state->slice && !inside_served_stub()) {
++					++state->slice_yield_requests;
++					state->slice_yield();
++					state->slice_started = std::chrono::steady_clock::now();
++				} else if (!wanted) {
++					state->slice_started = std::chrono::steady_clock::now();
++				}
++				continue;
++			}
++			forget_registers();
++		}
++#endif
+ 		if (status == -2) {
+ 			++state->slice_interrupts;
+ 			// The guest ran a whole slice without a stop of its own: interrupt it where it is and let another thread have the processor.
+@@ -3779,7 +4037,7 @@ NativeResult NativeProcess::resume_task(std::chrono::milliseconds timeout)
  	state->side().debug_print_fault=signal==SIGSEGV && info.si_code==SI_KERNEL && registers.rax==1;
  	if (signal == SIGTRAP && info.si_code == TRAP_HWBKPT) {
  		// Reading the stop reason is enough; DR6 must be cleared or the next trap reports a stale cause.
@@ -699,7 +734,7 @@ index 2fc3898f..a92d4d39 100644
  	}
  	const bool breakpoint = signal == SIGTRAP && (info.si_code == TRAP_BRKPT || info.si_code == SI_KERNEL);
  	if (breakpoint && registers.rip == (x86 ? state->return_gate : child.gate) + 1) {
-@@ -4300,7 +4530,7 @@ void NativeProcess::return_api(uint64_t value)
+@@ -4300,7 +4558,7 @@ void NativeProcess::return_api(uint64_t value)
  	user_regs_struct registers{};
  	trace(PTRACE_GETREGS, state->child->pid(), &registers);
  	if (state->mode == NativeMode::x86) {
@@ -5522,10 +5557,10 @@ index 00000000..dc34388b
 +}
 diff --git a/native/platform/mach_guest.cpp b/native/platform/mach_guest.cpp
 new file mode 100644
-index 00000000..b3a5b2d9
+index 00000000..3ee65044
 --- /dev/null
 +++ b/native/platform/mach_guest.cpp
-@@ -0,0 +1,962 @@
+@@ -0,0 +1,1003 @@
 +// ClokeOS: guest-process control on XNU, see mach_guest.h
 +#ifdef __APPLE__
 +#include "platform/mach_guest.h"
@@ -5963,7 +5998,11 @@ index 00000000..b3a5b2d9
 +		const auto now = std::chrono::steady_clock::now();
 +		if (now >= deadline)
 +			return -1;
-+		const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
++		if (slice_on && now >= slice_until)
++			return -2;
++		auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
++		if (slice_on)
++			left = std::min<long long>(left, std::chrono::duration_cast<std::chrono::milliseconds>(slice_until - now).count() + 1);
 +		receive(mach_msg_timeout_t(std::clamp<long long>(left, 1, 20)));
 +	}
 +	std::unique_lock lock(mutex);
@@ -5987,12 +6026,49 @@ index 00000000..b3a5b2d9
 +	return (event.signal << 8) | 0x7f;
 +}
 +
++int NativeChild::interrupt_slice()
++{
++	slice_on = false;
++	if (thread == MACH_PORT_NULL || pending)
++		return wait();
++	if (thread_suspend(thread) != KERN_SUCCESS)
++		return wait();
++	// Eine Ausnahme, die der Thread kurz vorher selbst ausgelöst hat, geht vor: er steht dann ohnehin in ihr.
++	if (events.empty())
++		receive(0);
++	if (!events.empty()) {
++		thread_resume(thread);
++		return wait();
++	}
++	x86_thread_state64_t state{};
++	mach_msg_type_number_t count = x86_THREAD_STATE64_COUNT;
++	if (thread_get_state(thread, x86_THREAD_STATE64, reinterpret_cast<thread_state_t>(&state), &count) != KERN_SUCCESS) {
++		thread_resume(thread);
++		return wait();
++	}
++	held_state = state;
++	state_changed = false;
++	pending = true;
++	suspended = true;
++	last_signal = SIGSTOP;
++	last_code = 0;
++	last_address = 0;
++	return (SIGSTOP << 8) | 0x7f;
++}
++
 +void NativeChild::reply(kern_return_t result)
 +{
 +	if (!pending)
 +		return;
 +	pending = false;
 +	armed = false;
++	if (suspended) {
++		suspended = false;
++		if (state_changed)
++			thread_set_state(thread, x86_THREAD_STATE64, reinterpret_cast<thread_state_t>(&held_state), x86_THREAD_STATE64_COUNT);
++		thread_resume(thread);
++		return;
++	}
 +	mach_msg_header_t request;
 +	std::memcpy(&request, pending_message.data(), sizeof request);
 +	ExceptionReply answer{};
@@ -6490,10 +6566,10 @@ index 00000000..b3a5b2d9
 +#endif
 diff --git a/native/platform/mach_guest.h b/native/platform/mach_guest.h
 new file mode 100644
-index 00000000..4e886eeb
+index 00000000..f9c44b21
 --- /dev/null
 +++ b/native/platform/mach_guest.h
-@@ -0,0 +1,212 @@
+@@ -0,0 +1,235 @@
 +// ClokeOS: the guest-process control of cpu/native_cpu.cpp on XNU. Raven drives its x86-64 guest with ptrace (stops, registers,
 +// memory, injected system calls); here the same operations are made from a Mach task port and exception messages, and
 +// ptrace() and the wait statuses are emulated on top of them so that native_cpu.cpp stays as it is.
@@ -6642,9 +6718,25 @@ index 00000000..4e886eeb
 +	void pause_task() {}
 +	int execution_descriptor() const { return -1; }
 +	void drain_execution() {}
-+	void set_slice(std::chrono::steady_clock::duration) {}
-+	void ensure_slice(std::chrono::steady_clock::time_point) {}
-+	void clear_slice() {}
++	// ClokeOS: Zeitscheiben. Alle Gast-Threads eines Prozesses laufen nacheinander auf einem Mach-Thread; ohne Unterbrechung hielt
++	// ein rechnender Thread (Steams chromehtml-Arbeiter) den Haupt-Thread mit der Nachrichtenschleife minutenlang an. wait() meldet
++	// -2, wenn die Scheibe abläuft; interrupt_slice() hält den Thread dann mit thread_suspend an.
++	void set_slice(std::chrono::steady_clock::duration length)
++	{
++		slice_on = true;
++		slice_until = std::chrono::steady_clock::now() + length;
++	}
++	void ensure_slice(std::chrono::steady_clock::time_point until)
++	{
++		if (!slice_on || until < slice_until) {
++			slice_on = true;
++			slice_until = until;
++		}
++	}
++	void clear_slice() { slice_on = false; }
++	// Hält den laufenden Gast-Thread an: (SIGSTOP << 8) | 0x7f, wenn er mitten in seinem Code steht (die Register gelten dann wie bei
++	// einer Ausnahme, CONT setzt sie und lässt ihn weiterlaufen), sonst der Status seines eigenen Halts, der zuerst kam.
++	int interrupt_slice();
 +
 +	// the emulated ptrace operations
 +	long request(enum __ptrace_request request, void *address, void *data);
@@ -6694,7 +6786,14 @@ index 00000000..4e886eeb
 +	// Antwort zurück. Lesen und Setzen kostet so keinen Kernelaufruf; unter TCG waren das zwei bis drei je API-Aufruf.
 +	x86_thread_state64_t held_state{};
 +	void get_state(x86_thread_state64_t &state) const { state = held_state; }
-+	void set_state(const x86_thread_state64_t &state) { held_state = state; }
++	void set_state(const x86_thread_state64_t &state) { held_state = state; state_changed = true; }
++	// setzt die Laufzeit die Register eines angehaltenen Threads nicht neu, bleibt sein Zustand unberührt (ein 32-Bit-Thread im
++	// Kompatibilitätsmodus fiele sonst durch thread_set_state in den 64-Bit-Modus)
++	bool state_changed = false;
++	bool slice_on = false;
++	std::chrono::steady_clock::time_point slice_until;
++	// der Thread steht durch interrupt_slice() still, nicht durch eine Ausnahme: keine Nachricht zu beantworten
++	bool suspended = false;
 +	std::vector<uint8_t> pending_message;
 +	int last_signal = 0, last_code = 0;
 +	uint64_t last_address = 0;
