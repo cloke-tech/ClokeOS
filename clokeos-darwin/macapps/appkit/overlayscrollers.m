@@ -161,7 +161,8 @@ static void sv_reflect(NSScrollView *self, SEL _cmd, NSClipView *clip) {
     ((void (*)(id, SEL, id)) o_reflect)(self, _cmd, clip);
     if (clip != [self contentView]) return;
     NSPoint p = [clip bounds].origin;
-    NSValue *old = objc_getAssociatedObject(self, &k_lastpt);
+    /* retain: setAssociatedObject unten gibt den alten Wert frei, bevor er gelesen wird (Absturz in Logic Pros Bounce-Fenster) */
+    NSValue *old = [[objc_getAssociatedObject(self, &k_lastpt) retain] autorelease];
     objc_setAssociatedObject(self, &k_lastpt, [NSValue valueWithPoint: p], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (!old) return;   /* erstes Anordnen: nichts zeigen */
     NSPoint q = [old pointValue];

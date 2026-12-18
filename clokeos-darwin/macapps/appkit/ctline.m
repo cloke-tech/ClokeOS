@@ -472,3 +472,10 @@ void CTRunGetBaseAdvancesAndOrigins(CTRunRef run, CFRange range, CGSize *adv, CG
     range = clamp(run, range);
     if (origins) for (CFIndex i = 0; i < range.length; i++) origins[i] = CGPointZero;
 }
+
+/* Schriftregistrierung gibt es hier nicht: die Platzhalter aus usr/lib/sov (Trap-Marken, nicht ausführbar) ließen Logic Pro beim ersten
+ * Menütext (WsGLEasyMenuItem) abstürzen. Eigene Funktionen im CoreText selbst gehen den Re-Exporten vor; sie bejahen still. */
+bool clk_ct_regurls(CFArrayRef urls, int scope, bool enabled, void *handler) __asm("_CTFontManagerRegisterFontURLs");
+bool clk_ct_regurls(CFArrayRef urls, int scope, bool enabled, void *handler) { return true; }
+bool clk_ct_regforurls(CFArrayRef urls, int scope, CFArrayRef *errors) __asm("_CTFontManagerRegisterFontsForURLs");
+bool clk_ct_regforurls(CFArrayRef urls, int scope, CFArrayRef *errors) { if (errors) *errors = NULL; return true; }
