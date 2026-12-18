@@ -1753,7 +1753,8 @@ compositor_view_destroy(struct compositor_view *view)
 struct compositor_view *
 compositor_view(struct view *view)
 {
-	return view->impl == &view_impl ? (struct compositor_view *)view : NULL;
+	// ClokeOS: Oberflächen ohne View (z.B. Subsurface eines Linux-Clients) dürfen nicht abstürzen
+	return view && view->impl == &view_impl ? (struct compositor_view *)view : NULL;
 }
 
 void
