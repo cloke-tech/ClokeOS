@@ -245,6 +245,14 @@ of a console program take about 2 s.
     guest raised just before wins. `sp64.exe`/`sp32.exe` (a thread spins 3 s, the main thread counts `Sleep(10)` rounds):
     168/152 rounds; before, the main thread never came back. Regressions checked: hallo32, th232, fs32, tm32, ev64, ce64,
     xp32→xp64. `RAVEN_SAMPLE_GUEST` should now work on Darwin too (not checked).
+  * `thread_suspend` acts asynchronously: the thread can still raise an exception, whose message then arrived after the
+    runtime looked and was taken by the next runtime call as its own ("native GS base call stopped outside its gate"). Now
+    `thread_get_state` (which stops a foreign thread synchronously) runs first, then the port is checked; a thread found right
+    after a trap instruction (`syscall`, `int`, `sysenter`, `int3`) is let run and interrupted again after a 2 ms slice.
+    `sp264.exe`/`sp232.exe` (spinner + a thread doing `Sleep(0)`/`ReadFile` in a loop + main thread) ran 6 times without error.
+  * Third cause: `GetClassWord` always returned 0. VGUI2 compares `GetClassWord(WindowFromPoint(cursor), GCW_ATOM)` with its
+    window class's atom; now `GCW_ATOM` and the class extra words are answered. **With all three fixes the CANCEL click closes
+    the "Steam Service Error" dialog** and Steam goes on (login backdrop with the Steam logo; then `Module32Next` scans).
 * Ruled out on 013f61b with 32-bit test programs (`cx32.exe`, `px32.exe`, `gp32.exe`): `WSASocketW` overlapped + completion port +
   `SetFileCompletionNotificationModes` + `ConnectEx` + `GetQueuedCompletionStatusEx` + `SO_UPDATE_CONNECT_CONTEXT` + `WSASend`/
   `WSARecv` fetch the manifest (HTTP 200, 8504 bytes); `WinHttpGetIEProxyConfigForCurrentUser` (no proxy),

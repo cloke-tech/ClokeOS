@@ -198,7 +198,7 @@ index c42ab881..b819df58 100644
  .section .note.GNU-stack,"",@progbits
 +#endif
 diff --git a/native/cpu/native_cpu.cpp b/native/cpu/native_cpu.cpp
-index 2fc3898f..c72e084a 100644
+index 2fc3898f..3d89a35a 100644
 --- a/native/cpu/native_cpu.cpp
 +++ b/native/cpu/native_cpu.cpp
 @@ -19,12 +19,18 @@
@@ -690,7 +690,7 @@ index 2fc3898f..c72e084a 100644
  		}
  		// The slice belongs to this resume only; a later wait for a memory operation of the runtime must not see it expire.
  		child.clear_slice();
-@@ -3618,6 +3848,34 @@ NativeResult NativeProcess::resume_task(std::chrono::milliseconds timeout)
+@@ -3618,6 +3848,41 @@ NativeResult NativeProcess::resume_task(std::chrono::milliseconds timeout)
  			status = child.wait(state->poll_served ? &state->poll_served : nullptr);
  			child.clear_slice();
  		}
@@ -701,6 +701,13 @@ index 2fc3898f..c72e084a 100644
 +			++state->slice_interrupts;
 +			child.clear_slice();
 +			status = child.interrupt_slice();
++			// hinter einem Trap angetroffen: der Gast bekam eine kurze neue Scheibe, danach wird wieder angehalten
++			for (int again = 0; status == -2 && again < 1000; ++again)
++				status = child.interrupt_slice();
++			if (status == -2) {
++				child.clear_slice();
++				status = child.wait();
++			}
 +			if (status == ((SIGSTOP << 8) | 0x7f)) {
 +				state->side().stopped = true;
 +				forget_registers();
@@ -725,7 +732,7 @@ index 2fc3898f..c72e084a 100644
  		if (status == -2) {
  			++state->slice_interrupts;
  			// The guest ran a whole slice without a stop of its own: interrupt it where it is and let another thread have the processor.
-@@ -3779,7 +4037,7 @@ NativeResult NativeProcess::resume_task(std::chrono::milliseconds timeout)
+@@ -3779,7 +4044,7 @@ NativeResult NativeProcess::resume_task(std::chrono::milliseconds timeout)
  	state->side().debug_print_fault=signal==SIGSEGV && info.si_code==SI_KERNEL && registers.rax==1;
  	if (signal == SIGTRAP && info.si_code == TRAP_HWBKPT) {
  		// Reading the stop reason is enough; DR6 must be cleared or the next trap reports a stale cause.
@@ -734,7 +741,7 @@ index 2fc3898f..c72e084a 100644
  	}
  	const bool breakpoint = signal == SIGTRAP && (info.si_code == TRAP_BRKPT || info.si_code == SI_KERNEL);
  	if (breakpoint && registers.rip == (x86 ? state->return_gate : child.gate) + 1) {
-@@ -4300,7 +4558,7 @@ void NativeProcess::return_api(uint64_t value)
+@@ -4300,7 +4565,7 @@ void NativeProcess::return_api(uint64_t value)
  	user_regs_struct registers{};
  	trace(PTRACE_GETREGS, state->child->pid(), &registers);
  	if (state->mode == NativeMode::x86) {
@@ -1486,6 +1493,37 @@ index a5b8621a..d5faaede 100644
  	result.shown_within=[this](uint64_t handle,std::array<int32_t,4> area) { state->on_screen[handle]=area; };
  	result.translucent=[this](uint64_t handle,bool alpha) {
  		if (alpha) state->translucent.insert(handle);
+diff --git a/native/desktop/window_long.cpp b/native/desktop/window_long.cpp
+index 098b8f56..44730e3a 100644
+--- a/native/desktop/window_long.cpp
++++ b/native/desktop/window_long.cpp
+@@ -272,6 +272,26 @@ void NativeWindows::register_long_api(ApiRegistry &registry)
+ 		registry.add(name, 2, [=](ApiCall &call) { class_long(call, false, false); });
+ 	for (const auto *name : {"GetClassLongPtrW", "GetClassLongPtrA"})
+ 		registry.add(name, 2, [=](ApiCall &call) { class_long(call, false, true); });
++	// ClokeOS: GetClassWord las immer 0. Steams VGUI2 vergleicht GetClassWord(WindowFromPoint(Cursor), GCW_ATOM) mit dem Atom seiner
++	// Fensterklasse und verwarf jeden Klick, weil das Fenster unter dem Cursor so nie seines war.
++	registry.add("GetClassWord", 2, [this](ApiCall &call) {
++		const auto *window = std::as_const(objects).window(call[0]);
++		if (!window) {
++			call.fail(1400);
++			return;
++		}
++		const auto *definition = std::as_const(objects).window_class(window->class_id);
++		const int32_t index = call.i32(1);
++		if (index == -32) {
++			call.ret(uint16_t(definition->atom));
++			return;
++		}
++		if (index >= 0 && size_t(index) + 2 <= definition->extra.size()) {
++			call.ret(uint64_t(definition->extra[index]) | uint64_t(definition->extra[index + 1]) << 8);
++			return;
++		}
++		call.fail(1413);
++	});
+ 	for (const auto *name : {"SetClassLongW", "SetClassLongA"})
+ 		registry.add(name, 3, [=](ApiCall &call) { class_long(call, true, false); });
+ 	for (const auto *name : {"SetClassLongPtrW", "SetClassLongPtrA"})
 diff --git a/native/desktop/window_manager.cpp b/native/desktop/window_manager.cpp
 index 9ef752b8..5d29cdb8 100644
 --- a/native/desktop/window_manager.cpp
@@ -3314,6 +3352,19 @@ index 0b79ee8b..4b118e1a 100644
  		roots.push_back(bundled);
  #ifdef RAVEN_FONT_DIRECTORY
  	else if (std::filesystem::is_directory(RAVEN_FONT_DIRECTORY, error))
+diff --git a/native/nt/host_api.cpp b/native/nt/host_api.cpp
+index 3dfade6a..89d63370 100644
+--- a/native/nt/host_api.cpp
++++ b/native/nt/host_api.cpp
+@@ -1598,7 +1598,7 @@ void register_host_api(ApiRegistry &registry, KernelContext &context)
+ 		call.ret(int64_t(call[0]) == int64_t(call[1]));
+ 	});
+ 	registry.add("GetWindowDpiAwarenessContext", 1, [](ApiCall &call) { call.ret(uint64_t(-2)); });
+-	registry.add("GetClassWord", 2, [](ApiCall &call) { call.ret(0); });
++	// ClokeOS: GetClassWord kommt aus desktop/window_long.cpp (GCW_ATOM: VGUI2 erkennt daran seine eigenen Fenster).
+ 	// The cursor is whatever the program set last; none is shown by the host.
+ 	registry.add("GetCursor", 0, [](ApiCall &call) { call.ret(0); });
+ 	// The root of a path's volume: the drive letter and a separator.
 diff --git a/native/nt/interfaces.cpp b/native/nt/interfaces.cpp
 index 0d0c557c..108f79a3 100644
 --- a/native/nt/interfaces.cpp
@@ -5557,10 +5608,10 @@ index 00000000..dc34388b
 +}
 diff --git a/native/platform/mach_guest.cpp b/native/platform/mach_guest.cpp
 new file mode 100644
-index 00000000..3ee65044
+index 00000000..310e2ed8
 --- /dev/null
 +++ b/native/platform/mach_guest.cpp
-@@ -0,0 +1,1003 @@
+@@ -0,0 +1,1028 @@
 +// ClokeOS: guest-process control on XNU, see mach_guest.h
 +#ifdef __APPLE__
 +#include "platform/mach_guest.h"
@@ -6033,7 +6084,14 @@ index 00000000..3ee65044
 +		return wait();
 +	if (thread_suspend(thread) != KERN_SUCCESS)
 +		return wait();
-+	// Eine Ausnahme, die der Thread kurz vorher selbst ausgelöst hat, geht vor: er steht dann ohnehin in ihr.
++	// thread_suspend wirkt nicht sofort: der Thread kann noch eine Ausnahme auslösen und auf ihre Antwort warten. thread_get_state
++	// hält einen fremden Thread synchron an (thread_stop); danach ist eine solche Nachricht schon eingereiht. Eine Nachricht, die erst
++	// nach dem Nachsehen ankäme, hielte der nächste Aufruf der Laufzeit für seine eigene.
++	{
++		x86_thread_state64_t probe{};
++		mach_msg_type_number_t probe_count = x86_THREAD_STATE64_COUNT;
++		thread_get_state(thread, x86_THREAD_STATE64, reinterpret_cast<thread_state_t>(&probe), &probe_count);
++	}
 +	if (events.empty())
 +		receive(0);
 +	if (!events.empty()) {
@@ -6045,6 +6103,24 @@ index 00000000..3ee65044
 +	if (thread_get_state(thread, x86_THREAD_STATE64, reinterpret_cast<thread_state_t>(&state), &count) != KERN_SUCCESS) {
 +		thread_resume(thread);
 +		return wait();
++	}
++	// Steht der Thread gleich hinter einem Trap (syscall, int, sysenter, int3), ist er sehr wahrscheinlich im Kern und seine Ausnahme
++	// unterwegs: ihre Nachricht hielte sonst der nächste Aufruf der Laufzeit für seine eigene. Er läuft weiter, und nach einer kurzen
++	// neuen Scheibe wird es noch einmal versucht.
++	{
++		uint8_t before[2] = {};
++		if (state.__rip >= 2 && read_memory(state.__rip - 2, before, 2) == 2 &&
++			((before[0] == 0x0f && (before[1] == 0x05 || before[1] == 0x34)) || before[0] == 0xcd || before[1] == 0xcc)) {
++			static const bool trace = std::getenv("RAVEN_TRACE_STOPS") != nullptr;
++			if (trace)
++				std::fprintf(stderr, "raven: slice ended right after a trap at %llx\n", (unsigned long long)state.__rip);
++			thread_resume(thread);
++			set_slice(std::chrono::milliseconds(2));
++			const int status = wait();
++			if (status != -2)
++				slice_on = false;
++			return status;
++		}
 +	}
 +	held_state = state;
 +	state_changed = false;
