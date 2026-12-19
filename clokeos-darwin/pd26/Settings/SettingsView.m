@@ -27,7 +27,7 @@
 #define BANNER_H 116
 #define LINE_SCROLL 24
 #define WALL_COLS 4
-#define WALL_COUNT 14
+#define WALL_COUNT 15
 // Höhe der Hintergrundtafel: 4 Spalten, Bilder im Seitenverhältnis 1 : 0,62
 static CGFloat wallpaperGridHeight(CGFloat width)
 {
@@ -979,8 +979,8 @@ static void drawCapsule(NSRect b, BOOL primary)
     y = [self title:NSLocalizedString(@"Wallpaper", @"") at:y];
     y = [self card:@[
         [self row:wallpaperGridHeight(NSWidth([self bounds]) - SIDE_W - 2 * PAD) draw:^(NSRect r) {
-            // ClokeOS: alle Hintergründe, „ClokeOS“ folgt hell oder dunkel, dazu die 13 Bilder von Pixel Makes Art
-            NSMutableArray *walls = [NSMutableArray arrayWithObject:@"ClokeOS"];
+            // ClokeOS: alle Hintergründe: das ClokeOS-Bild (folgt hell oder dunkel) und seine dunkle Fassung, dazu 13 Bilder von Pixel Makes Art
+            NSMutableArray *walls = [NSMutableArray arrayWithObjects:@"ClokeOS", @"ClokeOS Dark", nil];   // „ClokeOS“ folgt hell/dunkel, danach die dunkle Fassung fest
             CGFloat gap = 10, w = floor((NSWidth(r) - 24 - (WALL_COLS - 1) * gap) / WALL_COLS), th = floor(w * 0.62);
 
             for (int n = 1; n <= 13; n++)
