@@ -1,0 +1,8 @@
+# ClokeOS: sshd nur mit Schlüsseln und ohne Root-Anmeldung (PureDarwin erlaubt standardmäßig beides mit Passwort).
+# Schlüssel gehören nach ~/.ssh/authorized_keys des Kontos.
+AuthorizedKeysFile	.ssh/authorized_keys
+Subsystem	sftp	/libexec/sftp-server
+PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+SetEnv DYLD_INSERT_LIBRARIES=/usr/lib/libobjc.A.dylib

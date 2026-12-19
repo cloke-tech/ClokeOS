@@ -227,7 +227,7 @@ for t in mke2fs e2fsck tune2fs resize2fs; do args+=("$e2/$t=/sbin/$t"); done
 # Installationsmedium (pd26/release.sh): CLOKEOS_INSTALL_MEDIA=1 legt /.pd-install-media an, dann startet der Installer
 if [ -n "${CLOKEOS_INSTALL_MEDIA:-}" ]; then : > "$stage/install-media"; args+=("$stage/install-media=/.pd-install-media"); fi
 fi
-args+=("$stage/loginwindow.app=/System/Library/CoreServices/loginwindow.app" "$here/session/clokeos-update=/usr/bin/clokeos-update" "$here/session/org.clokeos.update-apply.plist=/System/Library/LaunchDaemons/org.clokeos.update-apply.plist"
+args+=("$stage/loginwindow.app=/System/Library/CoreServices/loginwindow.app" "$here/session/clokeos-update=/usr/bin/clokeos-update" "$here/session/sshd_config=/etc/ssh/sshd_config" "$here/session/org.clokeos.update-apply.plist=/System/Library/LaunchDaemons/org.clokeos.update-apply.plist"
        "$here/session/argon-session=/usr/libexec/argon-session" "$here/session/pd-user-session=/usr/libexec/pd-user-session"
        "$here/session/pd-set-hostname=/usr/libexec/pd-set-hostname" "$here/session/hosts=/etc/hosts"
        "$stage/clokeos-release=/etc/clokeos-release" "$top/overlay/usr/bin/clokefetch=/usr/bin/clokefetch"
