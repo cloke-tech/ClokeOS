@@ -4,7 +4,7 @@ ClokeOS is an operating system built on the Darwin kernel (XNU), with a cape as 
 
 > **ClokeOS 4.0 "Venus" (alpha) is out.** It is a new base: [PureDarwin](https://github.com/PureDarwin/PureDarwin) 2026.12 (Darwin 25.5, xnu-12377) with a Wayland desktop, for **x86_64 PCs and virtual machines** (arm64 follows). It is an alpha: it boots and installs in a VM and the touchpad of an HP 15s works, but Wi-Fi on that laptop and Intel graphics are not finished. See [What's new in 4.0 (alpha)](#whats-new-in-40-alpha) and the [4.0 release](https://github.com/cloke-tech/ClokeOS/releases/tag/v4.0-alpha.1). The text below describes 3.0 unless it says otherwise.
 
-**Download:** the [latest release](https://github.com/cloke-tech/ClokeOS/releases/latest) has USB installers for PCs (offline and online), a ready-made SSD image and installer images for virtual machines (x86_64 and arm64). See [Installing ClokeOS](#installing-clokeos).
+**Download:** the **4.0 alpha** image (x86_64, one image for USB stick and VM) is on the [releases page](https://github.com/cloke-tech/ClokeOS/releases/tag/v4.0-alpha.1). The [latest stable release](https://github.com/cloke-tech/ClokeOS/releases/latest) (3.0) has USB installers for PCs (offline and online), a ready-made SSD image and installer images for virtual machines (x86_64 and arm64). See [Installing ClokeOS](#installing-clokeos).
 
 ![ClokeOS desktop: Fundus (Thunar) and Terminal over the papercut wallpaper, the Dock below, a glass menu bar on top](clokeos-darwin/screenshots/desktop.png)
 
