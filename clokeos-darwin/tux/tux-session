@@ -1,7 +1,7 @@
 #!/bin/sh
 # tux-session [ensure|stop|status]: Dienste, die Linux-Programme neben dem Wayland-Socket erwarten (docs/pd26.md, "Linux apps: what is missing").
 #   D-Bus-Sitzungsbus   $XDG_RUNTIME_DIR/bus                 (dbus-daemon aus /TUX, --nofork: ein fork() ohne exec verliert x18)
-#   PulseAudio          $XDG_RUNTIME_DIR/pulse/native        (mit einem stummen Ausgang "tux-null", bis eine Audio-Brücke zum Mac da ist)
+#   PulseAudio          $XDG_RUNTIME_DIR/pulse/native        (Ausgang "tux-mac" ist ein Null-Sink mit Zeittakt; parec liest dessen Monitor und schiebt rohes PCM s16le/48000/2 per TCP an den Ton-Empfänger des Macs, tools/audio_sink.py)
 # Gestartet wird nur, was im Linux-Baum installiert ist; ein zweiter Aufruf tut nichts, wenn die Sockets schon da sind.
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH   # aus Launchpad/Dock gestartet ist PATH oft leer
 root="${TUX_ROOT:-/TUX}"
@@ -11,6 +11,9 @@ rt="${XDG_RUNTIME_DIR:-/var/run/user/$uid}"
 case "$HOME" in /Users/*|/tmp*) ;; *) HOME=/tmp/tux-home; mkdir -p "$HOME" ;; esac
 export HOME XDG_RUNTIME_DIR="$rt"
 log="${TUX_SESSION_LOG:-/tmp/tux-session.log}"
+
+audio_host="${TUX_AUDIO_HOST:-10.0.2.2}"   # der Mac aus Sicht der QEMU-VM
+audio_port="${TUX_AUDIO_PORT:-8733}"
 
 alive() { [ -S "$1" ] && return 0; return 1; }
 
@@ -24,8 +27,17 @@ start_pulse() {
     [ -x "$root/usr/bin/pulseaudio" ] || return 0
     alive "$rt/pulse/native" && return 0
     ( /usr/bin/tux -r "$root" /usr/bin/pulseaudio --daemonize=no -n --exit-idle-time=-1 \
-        --load="module-native-protocol-unix" --load="module-null-sink sink_name=tux-null" \
+        --load="module-native-protocol-unix auth-anonymous=1" \
+        --load="module-null-sink sink_name=tux-mac rate=48000 channels=2 format=s16le" \
         </dev/null >>"$log" 2>&1 & )
+    start_audio_pump
+}
+# Monitor des Sinks -> TCP zum Mac. Ein Null-Sink läuft im Takt der Uhr; ein Pipe-Sink würde so schnell schreiben, wie der Leser liest.
+# Ohne Empfänger schlägt nc fehl und wird nach 2 s neu versucht.
+start_audio_pump() {
+    [ -x "$root/usr/bin/parec" ] && [ -x "$root/bin/busybox" ] || return 0
+    pgrep -f "parec -d tux-mac" >/dev/null 2>&1 && return 0
+    ( /bin/sh -c "while :; do PULSE_SERVER=unix:$rt/pulse/native /usr/bin/tux -r '$root' /bin/sh -c \"parec -d tux-mac.monitor --format=s16le --rate=48000 --channels=2 --latency-msec=40 | busybox nc $audio_host $audio_port\" >/dev/null 2>&1; sleep 2; done" </dev/null >>"$log" 2>&1 & )
 }
 wait_for() {   # höchstens 10 s auf einen Socket warten
     n=0
@@ -40,7 +52,7 @@ ensure)
     [ -x "$root/usr/bin/pulseaudio" ] && wait_for "$rt/pulse/native"
     exit 0 ;;
 stop)
-    pkill -f 'dbus-daemon --session' 2>/dev/null; pkill -f 'usr/bin/pulseaudio' 2>/dev/null
+    pkill -f 'dbus-daemon --session' 2>/dev/null; pkill -f 'usr/bin/pulseaudio' 2>/dev/null; pkill -f 'busybox nc' 2>/dev/null; pkill -f 'parec -d' 2>/dev/null
     rm -f "$rt/bus" "$rt/pulse/native"; exit 0 ;;
 status)
     for s in bus pulse/native; do if alive "$rt/$s"; then echo "$s: up"; else echo "$s: down"; fi; done ;;

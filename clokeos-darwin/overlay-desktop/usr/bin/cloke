@@ -446,7 +446,7 @@ CAPS = {
     "linux-userns": "Linux sandboxes (Flatpak, Steam runtime: bubblewrap / user namespaces)",
     "linux-opengl": "Linux OpenGL / OpenGL ES (software, Mesa llvmpipe)",
     "linux-vulkan": "Linux Vulkan (software, Mesa lavapipe)",
-    "linux-audio": "Linux audio (PulseAudio under tux; sound out of the VM needs a bridge)",
+    "linux-audio": "Linux audio (PulseAudio under tux, streamed to the Mac by tux-session)",
     "linux-dbus": "Linux D-Bus session bus (notifications, portals, GTK/Qt apps)",
     "windows": "Windows programs (Raven)",
 }
@@ -564,7 +564,7 @@ def probe_caps():
                 except (OSError, subprocess.TimeoutExpired):
                     st = ""
                 res["linux-dbus"] = ("bus: up" in st, "session bus is up" if "bus: up" in st else "tux-session ensure starts it (apk add dbus)")
-                res["linux-audio"] = ("pulse/native: up" in st, "PulseAudio runs (null sink, no sound out of the VM yet)" if "pulse/native: up" in st else "tux-session ensure starts it (apk add pulseaudio)")
+                res["linux-audio"] = ("pulse/native: up" in st, "PulseAudio runs (PCM goes to the Mac: run.sh with CLOKEOS_VM_AUDIO=1)" if "pulse/native: up" in st else "tux-session ensure starts it (apk add pulseaudio)")
             else:
                 for k in ("linux-dbus", "linux-audio"):
                     res[k] = (False, "tux-session is not installed")
