@@ -77,7 +77,21 @@ The prototype has the boot screen with the cape logo (key **V** shows a verbose 
 
 ## Installing ClokeOS
 
-### On a PC (x86_64, USB stick)
+### ClokeOS 4.0 alpha (x86_64)
+
+1. Download `clokeos-4.0-x86_64.img.xz` from the [4.0 alpha release](https://github.com/cloke-tech/ClokeOS/releases/tag/v4.0-alpha.1), check it against `SHA256SUMS` and unpack it (`xz -dk`). The image is 6.5 GB unpacked.
+2. Write it to a USB stick of at least 8 GB (balenaEtcher, or on a Mac `sudo dd if=clokeos-4.0-x86_64.img of=/dev/rdiskN bs=4m`; everything on the stick is erased), or attach it to a VM as a UEFI disk, for example `qemu-system-x86_64 -machine q35 -accel hvf -cpu host -m 4G -smp 2 -bios <OVMF.fd> -drive file=clokeos-4.0-x86_64.img,format=raw -device virtio-gpu-pci -device qemu-xhci -device usb-kbd -device usb-tablet`.
+3. Start it in UEFI mode (Secure Boot off, SATA in AHCI mode). It boots into ClokeOS Recovery; choose "Install ClokeOS" and a target disk. **The disk is erased.**
+4. Restart without the stick. The setup assistant asks for language, region, account and look.
+
+After installing, Settings, Software Update checks GitHub for newer releases. The alpha is a pre-release and is not offered to 3.0 systems. Known problems: Wi-Fi on the HP 15s and Intel graphics (see [What's new in 4.0](#whats-new-in-40-alpha)).
+
+The sections below describe the **3.0** line (PureDarwin 20.5, CloakServer on X11) unless they say otherwise.
+
+### ClokeOS 3.0 (stable)
+
+
+#### On a PC (x86_64, USB stick)
 
 There are two sticks:
 
