@@ -198,7 +198,7 @@ for c in "${lsrc[@]}"; do
   o="$w/lkpi/$(basename "$c" .c).o"
   clang "${vis[@]}" "${lkpi[@]}" "${compat[@]}" "${names[@]}" -include "$W/pd/fbsd-extra/pd_lkpi_pre.h" \
     -Werror=implicit-function-declaration -DFBSD_DRIVER=1 -D_XOPEN_SOURCE -DPD_FBSD_SHARED=1 -DPD_LKPI_WLAN_DEFS=1 \
-    -DLINUXKPI_VERSION=61400 "${dbg[@]}" '-DKBUILD_MODNAME="linuxkpi"' -c "$c" -o "$o"
+    -DLINUXKPI_VERSION=61400 ${dbg[@]+"${dbg[@]}"} '-DKBUILD_MODNAME="linuxkpi"' -c "$c" -o "$o"
   lobjs+=("$o")
 done
 clang "${vis[@]}" -I"$W/haiku/freebsd_iflib/compat" "${compat[@]}" "${names[@]}" -DFBSD_DRIVER=1 -D_XOPEN_SOURCE \
