@@ -444,6 +444,10 @@ CAPS = {
     "linux-glibc": "Linux programs built for glibc (most binaries outside Alpine)",
     "linux-i386": "32-bit Linux programs (Steam client)",
     "linux-userns": "Linux sandboxes (Flatpak, Steam runtime: bubblewrap / user namespaces)",
+    "linux-opengl": "Linux OpenGL / OpenGL ES (software, Mesa llvmpipe)",
+    "linux-vulkan": "Linux Vulkan (software, Mesa lavapipe)",
+    "linux-audio": "Linux audio (PulseAudio under tux; sound out of the VM needs a bridge)",
+    "linux-dbus": "Linux D-Bus session bus (notifications, portals, GTK/Qt apps)",
     "windows": "Windows programs (Raven)",
 }
 
@@ -505,7 +509,7 @@ def probe_caps():
     lc = layer_command("linux")
     if not lc:
         why = "no Linux layer: neither tux with an Alpine root (/TUX) nor CLOKE_LINUX_LAYER"
-        for k in ("linux", "linux-glibc", "linux-i386", "linux-userns"):
+        for k in ("linux", "linux-glibc", "linux-i386", "linux-userns", "linux-opengl", "linux-vulkan", "linux-audio", "linux-dbus"):
             res[k] = (False, why)
     else:
         res["linux"] = _probe(lc + ["/bin/true"])
@@ -513,7 +517,7 @@ def probe_caps():
         if res["linux"][0]:
             res["linux"] = (True, f"{' '.join(lc)} runs Linux programs")
         if not res["linux"][0]:
-            for k in ("linux-glibc", "linux-i386", "linux-userns"):
+            for k in ("linux-glibc", "linux-i386", "linux-userns", "linux-opengl", "linux-vulkan", "linux-audio", "linux-dbus"):
                 res[k] = (False, "Linux layer does not run: " + res["linux"][1])
         else:
             # glibc: ein echtes glibc-Programm (versionierte Symbole, __libc_start_main) aus dem Image starten;
@@ -530,6 +534,40 @@ def probe_caps():
             res["linux-i386"] = _probe(lc + [ld32, "--version"]) if os.path.exists(root + ld32) else \
                 (False, "tux runs 64-bit Linux programs only (32-bit x86 code needs compat-mode segments, not done), "
                         "and the Linux root has no 32-bit loader (/lib/ld-linux.so.2)")
+            # Grafik, Ton und Bus: nur prüfen, was im Linux-Baum installiert ist (apk add mesa-demos vulkan-tools mesa-dri-gallium
+            # mesa-vulkan-swrast dbus pulseaudio); EGL ohne Fenster reicht, es braucht keinen Compositor
+            ei = root + "/usr/bin/eglinfo"
+            if os.path.exists(ei):
+                ok, why = _probe(lc + ["/usr/bin/eglinfo", "-p", "surfaceless", "-B"], 90)
+                try:
+                    r = subprocess.run(lc + ["/usr/bin/eglinfo", "-p", "surfaceless", "-B"], capture_output=True, timeout=90)
+                    m = [l for l in r.stdout.decode(errors="replace").splitlines() if "renderer" in l.lower()]
+                    res["linux-opengl"] = ("llvmpipe" in " ".join(m), (m[0].strip() if m else why)[:160])
+                except (OSError, subprocess.TimeoutExpired):
+                    res["linux-opengl"] = (False, why)
+            else:
+                res["linux-opengl"] = (False, "no eglinfo in the Linux root (apk add mesa-demos mesa-dri-gallium mesa-egl)")
+            vi = root + "/usr/bin/vulkaninfo"
+            if os.path.exists(vi):
+                try:
+                    r = subprocess.run(lc + ["/usr/bin/vulkaninfo", "--summary"], capture_output=True, timeout=90)
+                    m = [l for l in r.stdout.decode(errors="replace").splitlines() if "deviceName" in l]
+                    res["linux-vulkan"] = (bool(m), (m[0].strip() if m else "vulkaninfo found no device")[:160])
+                except (OSError, subprocess.TimeoutExpired):
+                    res["linux-vulkan"] = (False, "vulkaninfo timed out")
+            else:
+                res["linux-vulkan"] = (False, "no vulkaninfo in the Linux root (apk add vulkan-tools mesa-vulkan-swrast)")
+            if os.path.exists("/usr/bin/tux-session"):
+                ok, why = _probe(["/usr/bin/tux-session", "status"])
+                try:
+                    st = subprocess.run(["/usr/bin/tux-session", "status"], capture_output=True, timeout=30).stdout.decode()
+                except (OSError, subprocess.TimeoutExpired):
+                    st = ""
+                res["linux-dbus"] = ("bus: up" in st, "session bus is up" if "bus: up" in st else "tux-session ensure starts it (apk add dbus)")
+                res["linux-audio"] = ("pulse/native: up" in st, "PulseAudio runs (null sink, no sound out of the VM yet)" if "pulse/native: up" in st else "tux-session ensure starts it (apk add pulseaudio)")
+            else:
+                for k in ("linux-dbus", "linux-audio"):
+                    res[k] = (False, "tux-session is not installed")
             if os.path.exists(root + "/usr/bin/bwrap"):
                 res["linux-userns"] = _probe(lc + ["bwrap", "--ro-bind", "/", "/", "/bin/true"])
                 # tux-app ersetzt bwrap durch ein Skript ohne Isolation: gilt als "läuft", aber ehrlich so beschrieben

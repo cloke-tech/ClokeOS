@@ -241,6 +241,31 @@ long tux_futex(uint32_t *uaddr, int op, uint32_t val, const struct timespec *to,
 		pthread_mutex_unlock(&fm);
 		return c;
 	}
+	// Prioritätsvererbende Mutexe (PulseAudio, SDL und andere): der Wert am Futex ist die Thread-ID des Besitzers,
+	// Bit 31 heißt "es wartet jemand". Ohne Vererbung der Priorität, aber mit der gleichen Zusage nach außen.
+	case 6: case 8: {                                                                            // LOCK_PI, TRYLOCK_PI
+		uint32_t me = (uint32_t)tux_cur()->tid;
+		for (;;) {
+			uint32_t v = 0;
+			if (__atomic_compare_exchange_n(uaddr, &v, me, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) return 0;
+			if ((v & 0x3fffffff) == me) return -tux_errno(EDEADLK);
+			if (cmd == 8) return -tux_errno(EAGAIN);
+			if (!(v & 0x80000000u)) {
+				if (!__atomic_compare_exchange_n(uaddr, &v, v | 0x80000000u, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) continue;
+				v |= 0x80000000u;
+			}
+			long r = futex_wait(uaddr, v, to, 1, CLOCK_REALTIME, ~0u);
+			if (r == -tux_errno(ETIMEDOUT)) return r;
+		}
+	}
+	case 7: {                                                                                    // UNLOCK_PI
+		if ((__atomic_load_n(uaddr, __ATOMIC_SEQ_CST) & 0x3fffffff) != (uint32_t)tux_cur()->tid) return -tux_errno(EPERM);
+		__atomic_store_n(uaddr, 0, __ATOMIC_SEQ_CST);
+		pthread_mutex_lock(&fm);
+		wake_locked(uaddr, 1, ~0u);
+		pthread_mutex_unlock(&fm);
+		return 0;
+	}
 	default: return -tux_errno(ENOSYS);
 	}
 }

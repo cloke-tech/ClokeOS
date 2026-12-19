@@ -8,8 +8,8 @@ stage="$1"; cmds="$2"
 [ -f "$ALPINE_TGZ" ] || { echo "Fehlt: $ALPINE_TGZ (fetch.sh)" >&2; exit 1; }
 "$here/tux/build.sh" "$CLOKE_ARCH" >/dev/null
 mkdir -p "$stage/usr/bin" "$stage/TUX" "$stage/share/applications" "$stage/share/mime"
-cp "$WORK/out/tux-$CLOKE_ARCH/tux" "$here/tux/tux-run" "$here/tux/tux-open" "$stage/usr/bin/"
-chmod 755 "$stage/usr/bin/tux" "$stage/usr/bin/tux-run" "$stage/usr/bin/tux-open"
+cp "$WORK/out/tux-$CLOKE_ARCH/tux" "$here/tux/tux-run" "$here/tux/tux-open" "$here/tux/tux-session" "$stage/usr/bin/"
+chmod 755 "$stage/usr/bin/tux" "$stage/usr/bin/tux-run" "$stage/usr/bin/tux-open" "$stage/usr/bin/tux-session"
 cp "$here/tux/tux.desktop" "$stage/share/applications/"
 tar -xzf "$ALPINE_TGZ" -C "$stage/TUX"
 printf 'set_inode_field /TUX/tmp mode 041777\nset_inode_field /TUX/root mode 040700\n' >> "$cmds"

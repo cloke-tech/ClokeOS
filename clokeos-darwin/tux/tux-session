@@ -1,0 +1,48 @@
+#!/bin/sh
+# tux-session [ensure|stop|status]: Dienste, die Linux-Programme neben dem Wayland-Socket erwarten (docs/pd26.md, "Linux apps: what is missing").
+#   D-Bus-Sitzungsbus   $XDG_RUNTIME_DIR/bus                 (dbus-daemon aus /TUX, --nofork: ein fork() ohne exec verliert x18)
+#   PulseAudio          $XDG_RUNTIME_DIR/pulse/native        (mit einem stummen Ausgang "tux-null", bis eine Audio-Brücke zum Mac da ist)
+# Gestartet wird nur, was im Linux-Baum installiert ist; ein zweiter Aufruf tut nichts, wenn die Sockets schon da sind.
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH   # aus Launchpad/Dock gestartet ist PATH oft leer
+root="${TUX_ROOT:-/TUX}"
+uid=$(id -u)
+rt="${XDG_RUNTIME_DIR:-/var/run/user/$uid}"
+[ -d "$rt" ] || rt=/var/run/user/0
+case "$HOME" in /Users/*|/tmp*) ;; *) HOME=/tmp/tux-home; mkdir -p "$HOME" ;; esac
+export HOME XDG_RUNTIME_DIR="$rt"
+log="${TUX_SESSION_LOG:-/tmp/tux-session.log}"
+
+alive() { [ -S "$1" ] && return 0; return 1; }
+
+start_bus() {
+    [ -x "$root/usr/bin/dbus-daemon" ] || return 0
+    alive "$rt/bus" && return 0
+    rm -f "$rt/bus"
+    ( /usr/bin/tux -r "$root" /usr/bin/dbus-daemon --session --nofork --address="unix:path=$rt/bus" </dev/null >>"$log" 2>&1 & )
+}
+start_pulse() {
+    [ -x "$root/usr/bin/pulseaudio" ] || return 0
+    alive "$rt/pulse/native" && return 0
+    ( /usr/bin/tux -r "$root" /usr/bin/pulseaudio --daemonize=no -n --exit-idle-time=-1 \
+        --load="module-native-protocol-unix" --load="module-null-sink sink_name=tux-null" \
+        </dev/null >>"$log" 2>&1 & )
+}
+wait_for() {   # höchstens 10 s auf einen Socket warten
+    n=0
+    while [ $n -lt 20 ]; do alive "$1" && return 0; sleep 0.5; n=$((n+1)); done
+    return 1
+}
+
+case "${1:-ensure}" in
+ensure)
+    start_bus; start_pulse
+    [ -x "$root/usr/bin/dbus-daemon" ] && wait_for "$rt/bus"
+    [ -x "$root/usr/bin/pulseaudio" ] && wait_for "$rt/pulse/native"
+    exit 0 ;;
+stop)
+    pkill -f 'dbus-daemon --session' 2>/dev/null; pkill -f 'usr/bin/pulseaudio' 2>/dev/null
+    rm -f "$rt/bus" "$rt/pulse/native"; exit 0 ;;
+status)
+    for s in bus pulse/native; do if alive "$rt/$s"; then echo "$s: up"; else echo "$s: down"; fi; done ;;
+*) echo "usage: tux-session [ensure|stop|status]" >&2; exit 2 ;;
+esac

@@ -1218,6 +1218,13 @@ static long syscall_inner(tux_regs *r)
 	case N_msync: return E(msync((void *)a0, a1, (int)a2));
 	case N_madvise: return 0;
 	case N_mincore: {   // Darwin: gleiche Bedeutung von Bit 0 (Seite im Speicher), unbelegt -> ENOMEM wie Linux
+		// __PAGEZERO ist unter Darwin ein Mapping ohne Rechte: mincore meldet dort Erfolg, Linux ENOMEM. Mesas EGL prüft so,
+		// ob das erste Feld von wl_egl_window ein Zeiger ist (Version 3 -> Seite 0), und griff sonst ins Leere.
+#ifdef TUX_ARM64
+		if (a0 < 0x100000000UL) return -tux_errno(ENOMEM);
+#else
+		if (a0 < 0x1000UL) return -tux_errno(ENOMEM);
+#endif
 		if (mincore((void *)a0, a1, (char *)a2) != 0) return ERR();
 		for (size_t i = 0, n = (a1 + tux_page - 1) / tux_page; i < n; i++) ((unsigned char *)a2)[i] &= 1;
 		return 0;

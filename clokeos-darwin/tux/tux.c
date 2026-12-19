@@ -713,6 +713,21 @@ static void bundle_mode(int *argcp, char ***argvp)
 		} else if (!access("/var/run/user/0/wayland-0", F_OK))
 			setenv("WAYLAND_DISPLAY", "/var/run/user/0/wayland-0", 1);   // der Compositor läuft als root, sein Socket liegt in dessen Verzeichnis
 	}
+	// Sitzungsdienste (D-Bus, PulseAudio) für Programme aus Launchpad und Dock: tux-session startet, was im Linux-Baum
+	// installiert ist, und kehrt zurück, sobald die Sockets da sind (ohne installierte Dienste sofort)
+	if (!access("/usr/bin/tux-session", X_OK) && system("/usr/bin/tux-session ensure") == 0) {
+		const char *rt = getenv("XDG_RUNTIME_DIR");
+		char rtb[64], path[160];
+		if (!rt) { snprintf(rtb, sizeof rtb, "/var/run/user/%d", (int)getuid()); rt = rtb; }
+		snprintf(path, sizeof path, "%s/bus", rt);
+		if (!access(path, F_OK)) { snprintf(path, sizeof path, "unix:path=%s/bus", rt); setenv("DBUS_SESSION_BUS_ADDRESS", path, 0); }
+		snprintf(path, sizeof path, "%s/pulse/native", rt);
+		if (!access(path, F_OK)) { snprintf(path, sizeof path, "unix:%s/pulse/native", rt); setenv("PULSE_SERVER", path, 0); }
+	}
+	// Grafik: es gibt kein /dev/dri, Mesa soll gleich die Software-Wege (llvmpipe, lavapipe) nehmen statt erst GBM/Zink zu probieren
+	// (das kostet Zeit und gibt Warnungen aus). Wer eine andere Wahl trifft, behält sie.
+	setenv("LIBGL_ALWAYS_SOFTWARE", "1", 0);
+	setenv("__GLX_VENDOR_LIBRARY_NAME", "mesa", 0);
 	*argcp = n;
 	*argvp = nv;
 }
