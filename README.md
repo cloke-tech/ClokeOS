@@ -2,9 +2,24 @@
 
 ClokeOS is an operating system built on the Darwin kernel (XNU), with a cape as its logo. Its default look is macOS-like, but the goal is one system with three worlds: **Mac** (apps from macOS on Darling's frameworks), **Windows** (a Windows-like interface today, `.exe` programs through Raven) and **Linux** (programs in a tree of their own at `/TUX`). What works today and what is still planned is listed under [One system, three worlds](#one-system-three-worlds). **New in 3.0:** [Logic Pro runs on ClokeOS](#whats-new-in-30) (arm64), Windows programs such as Notepad++ run through Raven (x86_64 and arm64), and the x86-to-arm translation is up to 180 times faster.
 
+> **ClokeOS 4.0 "Venus" (alpha) is out.** It is a new base: [PureDarwin](https://github.com/PureDarwin/PureDarwin) 2026.12 (Darwin 25.5, xnu-12377) with a Wayland desktop, for **x86_64 PCs and virtual machines** (arm64 follows). It is an alpha: it boots and installs in a VM and the touchpad of an HP 15s works, but Wi-Fi on that laptop and Intel graphics are not finished. See [What's new in 4.0 (alpha)](#whats-new-in-40-alpha) and the [4.0 release](https://github.com/cloke-tech/ClokeOS/releases/tag/v4.0-alpha.1). The text below describes 3.0 unless it says otherwise.
+
 **Download:** the [latest release](https://github.com/cloke-tech/ClokeOS/releases/latest) has USB installers for PCs (offline and online), a ready-made SSD image and installer images for virtual machines (x86_64 and arm64). See [Installing ClokeOS](#installing-clokeos).
 
 ![ClokeOS desktop: Fundus (Thunar) and Terminal over the papercut wallpaper, the Dock below, a glass menu bar on top](clokeos-darwin/screenshots/desktop.png)
+
+## What's new in 4.0 (alpha)
+
+**One image for live system and installer** (`clokeos-4.0-x86_64.img.xz`, about 0.4 GB packed): write it to a USB stick or start it in a VM (UEFI). It boots into **ClokeOS Recovery** with "Install ClokeOS", Get Help Online, Disks and Terminal; installing puts the system on a disk and the setup assistant asks for language, region, account and look on first start.
+
+- **Desktop:** a Wayland compositor with a Liquid Glass look (blurred glass with a light rim and refraction at the edges, in the style of recent macOS), a new Dock (icon shadows, bounce on launch), the glass menu bar, Launchpad, Fundus, Cloke Store, the NT mode (Windows-like taskbar) and 14 wallpapers (ClokeOS light and dark and 13 pictures by Pixel Makes Art).
+- **Settings** with a sidebar and search like recent macOS, a purple accent, wallpapers, users, displays, network, sound, power and more.
+- **Software Update over GitHub:** Settings checks the newest published release, downloads it, checks its SHA-256 and replaces the system files at the next start ("Restart and Update"). Only *published, non-pre-release* versions count as "latest", so this alpha does not update anyone by itself. The update has no signature yet.
+- **Recovery:** "Restart in Recovery..." in the ClokeOS menu restarts into a desktop without Dock and menu clutter that shows the Recovery window (Reinstall, Update, Help, Disks, Terminal, Restart). Restart and Shut Down in the menu go through the login window.
+- **Compatibility layers (experimental, from the 3.0 line):** Mac programs on Darling's frameworks, Linux programs through `tux` (OpenGL ES and GL in software, D-Bus, PulseAudio without sound), Windows programs through Raven.
+- **Real hardware:** the touchpad of an HP 15s (Intel LPSS I2C) works with the ClokeOS kernel; Realtek Wi-Fi (rtw88) is in but joining a network still fails on the HP.
+
+**Known limits of the alpha:** Wi-Fi on the HP 15s (RTL8821CE) and Intel graphics (framebuffer only, no acceleration) are not finished; sleep is not available; the menu entries Restart, Shut Down and Restart in Recovery were not clicked through on real hardware; the updater and installer are tested in a VM only; there is no arm64 image yet. SSH is on but key-only and root cannot log in. Back up before installing, the installer erases the disk you choose.
 
 ## What's new in 3.0
 
