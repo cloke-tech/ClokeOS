@@ -171,6 +171,11 @@ args+=("$top/overlay-desktop/usr/bin/clokeos-install-homebrew=/usr/bin/clokeos-i
 [ ! -x "$stage/raven/usr/libexec/raven/raven" ] || args+=("$stage/raven/usr/libexec/raven=/usr/libexec/raven" "$top/overlay-desktop/usr/bin/raven=/usr/bin/raven")
 [ ! -d "$stage/raven/Applications/Raven.app" ] || args+=("$stage/raven/Applications/Raven.app=/Applications/Raven.app")
 for f in "$pics"/*.jpg; do args+=("$f=/System/Library/Desktop Pictures/$(basename "$f")"); done
+# kleine Vorschaubilder für Einstellungen (320 px), "ClokeOS" zeigt das helle Bild
+rm -rf "$stage/thumbs"; mkdir -p "$stage/thumbs"
+for f in "$pics"/*.jpg; do sips -s format jpeg -s formatOptions 70 -Z 320 "$f" --out "$stage/thumbs/$(basename "$f")" >/dev/null; done
+cp "$stage/thumbs/ClokeOS Light.jpg" "$stage/thumbs/ClokeOS.jpg"
+for f in "$stage/thumbs"/*.jpg; do args+=("$f=/System/Library/Desktop Pictures/.thumbnails/$(basename "$f")"); done
 args+=("$stage/bin/MenuBar=/System/Library/CoreServices/MenuBar.app/Contents/MacOS/MenuBar")
 for f in "$mb"/*.png; do args+=("$f=/System/Library/CoreServices/MenuBar.app/Contents/Resources/$(basename "$f")"); done
 if [ -d "$stage/mac/Library/ClokeOS/MacFrameworks/AppKit.framework" ]; then

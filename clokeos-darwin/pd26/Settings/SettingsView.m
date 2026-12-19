@@ -26,6 +26,16 @@
 #define CARD_R 9
 #define BANNER_H 116
 #define LINE_SCROLL 24
+#define WALL_COLS 4
+#define WALL_COUNT 14
+// Höhe der Hintergrundtafel: 4 Spalten, Bilder im Seitenverhältnis 1 : 0,62
+static CGFloat wallpaperGridHeight(CGFloat width)
+{
+    CGFloat w = floor((width - 24 - 24 - (WALL_COLS - 1) * 10) / WALL_COLS);
+    int rows = (WALL_COUNT + WALL_COLS - 1) / WALL_COLS;
+
+    return 24 + rows * floor(w * 0.62) + (rows - 1) * 10;
+}
 
 typedef void (^HitBlock)(NSPoint p, BOOL dragging);
 typedef void (^DrawBlock)(NSRect r);
@@ -879,7 +889,7 @@ static void drawCapsule(NSRect b, BOOL primary)
 - (CGFloat)drawAppearanceAt:(CGFloat)y
 {
     NSString *look = PDGlobalPref(@"AppleInterfaceStyle") ? @"dark" : [PDGlobalPref(@"AppleInterfaceStyleSwitchesAutomatically") boolValue] ? @"auto" : @"light";
-    NSString *wall = PDPref(PDDockDomain, @"DesktopPicture") ?: @"Sunset";
+    NSString *wall = PDPref(PDDockDomain, @"DesktopPicture") ?: @"ClokeOS";
     CGFloat size = PDPref(PDDockDomain, @"TileSize") ? [PDPref(PDDockDomain, @"TileSize") doubleValue] : 48;
     BOOL magnify = PDPref(PDDockDomain, @"Magnify") ? [PDPref(PDDockDomain, @"Magnify") boolValue] : YES;
 
@@ -968,12 +978,15 @@ static void drawCapsule(NSRect b, BOOL primary)
 
     y = [self title:NSLocalizedString(@"Wallpaper", @"") at:y];
     y = [self card:@[
-        [self row:126 draw:^(NSRect r) {
-            NSArray *walls = @[ NSLocalizedString(@"Sunset", @""), NSLocalizedString(@"Lagoon", @""), NSLocalizedString(@"Dusk", @""), NSLocalizedString(@"Graphite", @"") ];
-            CGFloat gap = 10, w = floor((NSWidth(r) - 24 - 3 * gap) / 4);
+        [self row:wallpaperGridHeight(NSWidth([self bounds]) - SIDE_W - 2 * PAD) draw:^(NSRect r) {
+            // ClokeOS: alle Hintergründe, „ClokeOS“ folgt hell oder dunkel, dazu die 13 Bilder von Pixel Makes Art
+            NSMutableArray *walls = [NSMutableArray arrayWithObject:@"ClokeOS"];
+            CGFloat gap = 10, w = floor((NSWidth(r) - 24 - (WALL_COLS - 1) * gap) / WALL_COLS), th = floor(w * 0.62);
 
+            for (int n = 1; n <= 13; n++)
+                [walls addObject:[NSString stringWithFormat:@"ClokeOS Art %02d", n]];
             for (NSUInteger i = 0; i < [walls count]; i++) {
-                NSRect t = NSMakeRect(NSMinX(r) + 12 + i * (w + gap), NSMinY(r) + 12, w, NSHeight(r) - 24);
+                NSRect t = NSMakeRect(NSMinX(r) + 12 + (i % WALL_COLS) * (w + gap), NSMinY(r) + 12 + (i / WALL_COLS) * (th + gap), w, th);
                 NSString *name = walls[i];
 
                 if ([wall isEqualToString:name]) {
@@ -982,13 +995,13 @@ static void drawCapsule(NSRect b, BOOL primary)
                 }
                 [NSGraphicsContext saveGraphicsState];
                 [[NSBezierPath bezierPathWithRoundedRect:t xRadius:7 yRadius:7] addClip];
-                // the small copies Dock installs, decoding four full pictures would stall every redraw
+                // kleine Kopien (build.sh legt sie in .thumbnails), 14 ganze Bilder zu decodieren würde jede Darstellung bremsen
                 drawFilled(image([NSString stringWithFormat:@"/System/Library/Desktop Pictures/.thumbnails/%@.jpg", name]), t);
                 [NSGraphicsContext restoreGraphicsState];
                 [self hit:t block:^(NSPoint p, BOOL dragging) {
                     if (dragging)
                         return;
-                    PDSetPref(PDDockDomain, @"DesktopPicture", name);
+                    PDSetPref(PDDockDomain, @"DesktopPicture", [name isEqualToString:@"ClokeOS"] ? nil : name);
                     [self setNeedsDisplay:YES];
                 }];
             }
