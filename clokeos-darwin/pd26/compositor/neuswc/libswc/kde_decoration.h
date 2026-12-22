@@ -24,9 +24,15 @@
 #ifndef SWC_KDE_DECORATION_H
 #define SWC_KDE_DECORATION_H
 
+struct surface;
+struct window;
 struct wl_display;
 
 struct wl_global *
 kde_decoration_manager_create(struct wl_display *display);
+
+// a surface became a toplevel, draw its title bar if the client asked for the server's
+void
+kde_decoration_adopt(struct surface *surface, struct window *window);
 
 #endif

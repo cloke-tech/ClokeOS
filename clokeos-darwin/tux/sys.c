@@ -631,6 +631,13 @@ long tux_exec_argv(const char *path, char **argv, char **nargv, int max, char *c
 	nargv[k++] = tux_cwd;
 	nargv[k++] = "-0";
 	nargv[k++] = argv && argv[0] ? argv[0] : (char *)path;
+	int vf = tux_cur()->vf != NULL, ds = vf ? tux_pdeath_vf : tux_pdeath_sig;
+	if (ds) {
+		static __thread char pd[32];
+		snprintf(pd, sizeof pd, "%d:%d", ds, vf ? getpid() : getppid());
+		nargv[k++] = "-P";
+		nargv[k++] = pd;
+	}
 	nargv[k++] = "--";
 	nargv[k++] = canon;
 	if (argv) for (int i = 1; argv[i] && k < max - 2; i++) nargv[k++] = argv[i];
@@ -1265,7 +1272,14 @@ static long syscall_inner(tux_regs *r)
 		return 0;
 	}
 	case N_close_range: {
-		for (unsigned long f = a0; f <= a1 && f < 1024; f++) close((int)f);
+		if (a0 > a1) return -tux_errno(EINVAL);
+		for (unsigned long f = a0; f <= a1 && f < 1024; f++) {
+			// CLOSE_RANGE_CLOEXEC: nur vormerken. glib und glycin (GTKs Bildlader) geben danach noch Nummern an ihr Kind weiter
+			if (a2 & 4) {
+				int o = fcntl((int)f, F_GETFD);
+				if (o >= 0) fcntl((int)f, F_SETFD, o | FD_CLOEXEC);
+			} else { tux_fdx_close((int)f); close((int)f); }
+		}
 		return 0;
 	}
 	case N_ppoll: {
@@ -1425,7 +1439,9 @@ static long syscall_inner(tux_regs *r)
 			if (dslot) strlcpy(dslot->name, (const char *)a1, sizeof(dslot->name));
 			return 0;
 		case 16: memcpy((void *)a1, "tux\0\0\0\0\0", 8); return 0;   // PR_GET_NAME
-		case 1: case 36: case 38: return 0;                // PDEATHSIG, CHILD_SUBREAPER, NO_NEW_PRIVS
+		case 1: return tux_pdeath_set((int)a1);            // PR_SET_PDEATHSIG
+		case 2: *(int *)a1 = tux_pdeath_sig; return 0;     // PR_GET_PDEATHSIG
+		case 36: case 38: return 0;                        // CHILD_SUBREAPER, NO_NEW_PRIVS
 		default: return -tux_errno(EINVAL);
 		}
 	}

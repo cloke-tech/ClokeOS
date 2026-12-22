@@ -24,6 +24,7 @@
 #include "xdg_shell.h"
 #include "compositor.h"
 #include "internal.h"
+#include "kde_decoration.h"
 #include "screen.h"
 #include "seat.h"
 #include "surface.h"
@@ -586,6 +587,7 @@ xdg_toplevel_new(struct wl_client *client, uint32_t version, uint32_t id,
 	wl_resource_set_implementation(toplevel->resource, &toplevel_impl, toplevel,
 	                               &destroy_toplevel);
 	window_manage(&toplevel->window);
+	kde_decoration_adopt(xdg_surface->surface, &toplevel->window);
 
 	return toplevel;
 

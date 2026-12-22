@@ -508,11 +508,23 @@ typedef NS_ENUM(NSInteger, FKGlyph) { FKGlyphBack, FKGlyphForward, FKGlyphIcons,
 @end
 
 // Leiste oben: Hintergrund und Kapseln hinter den Knopfgruppen (wie in der Finder-Leiste von macOS 27)
+// Ohne sichtbare Titelleiste ziehen Kopfzeile und freier Rand der Seitenleiste das Fenster, Doppelklick zoomt (wie im Finder)
+static void fkTitlebarMouseDown(NSView *v, NSEvent *e) {
+	NSWindow *w = [v window];
+	if ([e clickCount] == 2) [w performZoom:nil];
+	else if ([w respondsToSelector:@selector(performWindowDragWithEvent:)]) [w performWindowDragWithEvent:e];
+}
+
 @interface FKHeaderView : NSView
 @property (strong) NSArray *pills;   // NSValue (NSRect)
 @end
 @implementation FKHeaderView
 - (BOOL)isFlipped { return YES; }
+- (void)mouseDown:(NSEvent *)e { fkTitlebarMouseDown(self, e); }
+- (NSView *)hitTest:(NSPoint)p {   // der Titel ist nur Beschriftung, PureDarwins NSTextField behielte den Klick
+	NSView *v = [super hitTest:p];
+	return [v isKindOfClass:[NSTextField class]] && ![(NSTextField *)v isEditable] ? self : v;
+}
 - (void)drawRect:(NSRect)dirty {
 	for (NSValue *v in self.pills) pill([v rectValue], fkPill());
 	if ([self.pills count]) {   // Trennstrich in der Zurück/Vor-Kapsel
@@ -582,6 +594,7 @@ typedef NS_ENUM(NSInteger, FKGlyph) { FKGlyphBack, FKGlyphForward, FKGlyphIcons,
 @end
 
 static void fkRunDrag(FKItemsView *src, NSEvent *ev, NSPoint startInWindow, NSInteger grabbed);
+static BOOL fkCompositorDrags(void);
 static NSMutableArray *gClipboard;
 static BOOL gClipboardCut;
 
@@ -622,18 +635,23 @@ static NSString *fkClipboardPath(NSString *path) {
 	return nil;
 }
 
-// cut: ob die Dateien aus Fundus stammen und dort ausgeschnitten wurden
-static NSArray *fkClipboardGet(BOOL *cut) {
-	NSPasteboard *pb = [NSPasteboard generalPasteboard];
-	*cut = gClipboardCut;
-	if (!pb) return gClipboard;
+static NSArray *fkPathsOn(NSPasteboard *pb) {
 	NSMutableArray *out = [NSMutableArray array];
-	NSArray *names = fkClipboardHasFiles() ? [pb propertyListForType:NSFilenamesPboardType] : nil;
+	NSArray *names = [pb propertyListForType:NSFilenamesPboardType];
 	if ([names isKindOfClass:[NSArray class]])
 		for (NSString *n in names) {
 			NSString *p = fkClipboardPath(n);
 			if (p) [out addObject:p];
 		}
+	return out;
+}
+
+// cut: ob die Dateien aus Fundus stammen und dort ausgeschnitten wurden
+static NSArray *fkClipboardGet(BOOL *cut) {
+	NSPasteboard *pb = [NSPasteboard generalPasteboard];
+	*cut = gClipboardCut;
+	if (!pb) return gClipboard;
+	NSArray *out = fkClipboardHasFiles() ? fkPathsOn(pb) : @[];
 	if (![out isEqualToArray:gClipboard ?: @[]]) *cut = NO;
 	return out;
 }
@@ -714,6 +732,7 @@ static NSArray *fkClipboardGet(BOOL *cut) {
 	return -1;
 }
 - (void)mouseDown:(NSEvent *)e {
+	if ([self rowAtPoint:[self convertPoint:[e locationInWindow] fromView:nil]] < 0) { fkTitlebarMouseDown(self, e); return; }
 	NSInteger i = [self rowAtPoint:[self convertPoint:[e locationInWindow] fromView:nil]];
 	if (i >= 0) [self.browser goTo:self.rows[i][@"path"]];
 }
@@ -1258,6 +1277,7 @@ static NSArray *fkClipboardGet(BOOL *cut) {
 	[super viewDidMoveToWindow];
 	if ([self window] && _purpose == FKPurposeWindow && [[self window] respondsToSelector:@selector(clk_setXdndHandler:)])
 		[[self window] performSelector:@selector(clk_setXdndHandler:) withObject:self];
+	if ([self window] && _purpose == FKPurposeWindow && fkCompositorDrags()) [self registerForDraggedTypes:@[ NSFilenamesPboardType ]];
 }
 
 - (BOOL)isFlipped { return YES; }
@@ -1918,7 +1938,7 @@ typedef struct {
 	FKItemsView *items;   // Hervorhebung in einer Elementansicht
 	FKSidebarView *side;  // … oder in der Seitenleiste
 	NSInteger index;      // Eintrag/Zeile (-1 = Ordner der Ansicht)
-	__unsafe_unretained NSString *dir;   // Zielordner (nil = kein Ziel)
+	NSString *dir;        // Zielordner (nil = kein Ziel)
 	BOOL app, trash;
 } fk_drop;
 static BOOL fkPerformDrop(fk_drop cur, NSArray *paths, BOOL copying);
@@ -1933,9 +1953,10 @@ static void fkSetHighlight(fk_drop *d, BOOL on) {
 }
 
 // Ziel am Bildschirmpunkt. Nur Fundus-Fenster dieses Programms; ein fremdes Fenster darüber verdeckt sie.
-static fk_drop fkDropAt(NSPoint screen, NSArray *paths, NSWindow *dragWin) {
+// over: Fenster, das das Fenstersystem schon als Ziel nennt (nil: selbst suchen)
+static fk_drop fkDropAt(NSPoint screen, NSArray *paths, NSWindow *dragWin, NSWindow *over) {
 	fk_drop d = { nil, nil, -1, nil, NO, NO };
-	NSInteger num = [NSWindow windowNumberAtPoint:screen belowWindowWithWindowNumber:0];
+	NSInteger num = over ? [over windowNumber] : [NSWindow windowNumberAtPoint:screen belowWindowWithWindowNumber:0];
 	if (num && num == [dragWin windowNumber]) num = [NSWindow windowNumberAtPoint:screen belowWindowWithWindowNumber:num];
 	NSWindow *w = num ? [NSApp windowWithWindowNumber:num] : nil;
 	FKBrowserView *b = w ? fkBrowserIn([w contentView]) : nil;
@@ -2013,6 +2034,91 @@ static void fkShapeDragWindow(NSWindow *dw, FKDragImageView *iv) {
 	}
 }
 
+static BOOL fkSameDrop(fk_drop *a, fk_drop *b) {
+	return a->items == b->items && a->side == b->side && a->index == b->index && (a->dir == b->dir || [a->dir isEqualToString:b->dir]);
+}
+
+// Zeiger über Fundus-Fenstern: Ziel hervorheben, am Rand scrollen, federnde Ordner öffnen
+static void fkHover(fk_drop *cur, NSTimeInterval *since, NSPoint screen, NSArray *paths, NSWindow *dragWin, NSWindow *over) {
+	if (cur->items) {
+		NSPoint pi = [cur->items convertPoint:[[cur->items window] convertScreenToBase:screen] fromView:nil];
+		if ([cur->items fkAutoscrollTo:pi]) *since = [NSDate timeIntervalSinceReferenceDate];
+	}
+	fk_drop d = fkDropAt(screen, paths, dragWin, over);
+	if (!fkSameDrop(&d, cur)) {
+		fkSetHighlight(cur, NO);
+		*cur = d;
+		fkSetHighlight(cur, YES);
+		*since = [NSDate timeIntervalSinceReferenceDate];
+	}
+	// Federnde Ordner (Finder): kurz über einem Ordner oder Seitenleisten-Eintrag warten öffnet ihn im selben Fenster
+	BOOL springy = cur->dir && !cur->app && !cur->trash && ((cur->items && cur->index >= 0) || cur->side);
+	if (!springy || [NSDate timeIntervalSinceReferenceDate] - *since <= 0.9) return;
+	FKBrowserView *b = cur->items ? cur->items.browser : cur->side.browser;
+	NSString *dir = [cur->dir copy];
+	for (int k = 0; k < 2; k++) {   // zweimal aufblinken wie im Finder
+		fkSetHighlight(cur, NO); [[b window] displayIfNeeded]; usleep(70000);
+		fkSetHighlight(cur, YES); [[b window] displayIfNeeded]; usleep(70000);
+	}
+	fkSetHighlight(cur, NO);
+	[b goTo:dir];
+	*cur = fkDropAt(screen, paths, dragWin, over);
+	fkSetHighlight(cur, YES);
+	*since = [NSDate timeIntervalSinceReferenceDate];
+}
+
+static void fkReloadDir(NSString *dir) {
+	for (NSWindow *w in [NSApp windows]) {
+		FKBrowserView *b = fkBrowserIn([w contentView]);
+		if (b && [b.directory isEqualToString:dir]) [b reload];
+	}
+}
+
+// PureDarwins AppKit: Ziehen über die Fenster aller Programme führt der Compositor (wl_data_device), auch zu Linux-Programmen
+static BOOL fkCompositorDrags(void) {
+	return [NSPasteboard respondsToSelector:NSSelectorFromString(@"_pdDragOfferPasteboard")];
+}
+
+static NSArray *gDragPaths;   // eigenes Ziehen läuft: diese Pfade
+
+// AppKit zieht zuerst selbst und gibt erst außerhalb aller eigenen Fenster an den Compositor ab; ein fremdes Fenster vor
+// Fundus bemerkt es dabei nicht. Darum beginnt das Ziehen hier an einem Punkt weit draußen: der Compositor führt es von
+// Anfang an und kennt die Reihenfolge aller Fenster. Fundus selbst ist dann ein Ziel wie jedes andere (NSDragging unten).
+static void fkRunCompositorDrag(FKItemsView *src, FKDragImageView *iv, NSArray *paths, NSUInteger mods, CGFloat offX, CGFloat offY) {
+	NSSize size = [iv bounds].size;
+	NSBitmapImageRep *bm = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:(NSInteger)size.width pixelsHigh:(NSInteger)size.height
+	                       bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+	NSGraphicsContext *gc = [NSGraphicsContext graphicsContextWithBitmapImageRep:bm];
+	[NSGraphicsContext saveGraphicsState];
+	[NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithGraphicsPort:[gc graphicsPort] flipped:YES]];
+	NSAffineTransform *flip = [NSAffineTransform transform];
+	[flip translateXBy:0 yBy:size.height];
+	[flip scaleXBy:1 yBy:-1];
+	[flip concat];
+	[iv drawRect:[iv bounds]];
+	[NSGraphicsContext restoreGraphicsState];
+	NSImage *img = [[NSImage alloc] initWithSize:size];
+	[img addRepresentation:bm];
+
+	NSPasteboard *pb = [NSPasteboard pasteboardWithName:NSDragPboard];
+	[pb declareTypes:@[ NSFilenamesPboardType, NSPasteboardTypeString ] owner:nil];
+	[pb setPropertyList:paths forType:NSFilenamesPboardType];
+	[pb setString:[paths componentsJoinedByString:@"\n"] forType:NSPasteboardTypeString];
+
+	NSPoint out = NSMakePoint(-30000, -30000);
+	NSEvent *ev = [NSEvent mouseEventWithType:NSLeftMouseDragged location:out modifierFlags:mods timestamp:[[NSApp currentEvent] timestamp]
+	                             windowNumber:[[src window] windowNumber] context:nil eventNumber:0 clickCount:1 pressure:1];
+	gDragPaths = paths;
+	[[src window] dragImage:img at:NSMakePoint(out.x - offX, out.y + offY - size.height) offset:NSZeroSize event:ev pasteboard:pb source:src slideBack:NO];
+	gDragPaths = nil;
+	// ein fremdes Ziel kann verschoben haben, manche erst kurz nach dem Loslassen
+	NSString *dir = [paths[0] stringByDeletingLastPathComponent];
+	fkReloadDir(dir);
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+		if (![[NSFileManager defaultManager] fileExistsAtPath:paths[0]]) fkReloadDir(dir);
+	});
+}
+
 static void fkRunDrag(FKItemsView *src, NSEvent *ev, NSPoint startInWindow, NSInteger grabbed) {
 	NSWindow *sw = [src window];
 	NSArray *paths = [src.browser selectedPaths];
@@ -2032,6 +2138,10 @@ static void fkRunDrag(FKItemsView *src, NSEvent *ev, NSPoint startInWindow, NSIn
 	// Abstand Zeiger -> linke obere Ecke des Ziehbilds (Bildschirm: y nach oben)
 	CGFloat offX = grabInView.x - NSMinX(iconInView) + NSMinX(iv.iconRect);
 	CGFloat offY = grabInView.y - NSMinY(iconInView) + NSMinY(iv.iconRect);
+	if (fkCompositorDrags()) {
+		fkRunCompositorDrag(src, iv, paths, [ev modifierFlags], offX, offY);
+		return;
+	}
 	NSWindow *dw = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, size.width, size.height) styleMask:NSBorderlessWindowMask
 	                                             backing:NSBackingStoreBuffered defer:NO];
 	[dw setOpaque:NO];
@@ -2069,33 +2179,7 @@ static void fkRunDrag(FKItemsView *src, NSEvent *ev, NSPoint startInWindow, NSIn
 			place(screen);
 			if (first) { [dw orderFront:nil]; [dw display]; }   // gleich zeichnen: sonst zeigte das Fenster kurz alten Inhalt
 			first = NO;
-			// Rand-Scrollen in der Ansicht unter dem Zeiger
-			if (cur.items) {
-				NSPoint pi = [cur.items convertPoint:[[cur.items window] convertScreenToBase:screen] fromView:nil];
-				if ([cur.items fkAutoscrollTo:pi]) hoverSince = [NSDate timeIntervalSinceReferenceDate];
-			}
-			fk_drop d = fkDropAt(screen, paths, dw);
-			if (d.items != cur.items || d.side != cur.side || d.index != cur.index || (d.dir != cur.dir && ![d.dir isEqualToString:cur.dir])) {
-				fkSetHighlight(&cur, NO);
-				cur = d;
-				fkSetHighlight(&cur, YES);
-				hoverSince = [NSDate timeIntervalSinceReferenceDate];
-			}
-			// Federnde Ordner (Finder): kurz über einem Ordner oder Seitenleisten-Eintrag warten öffnet ihn im selben Fenster
-			BOOL springy = cur.dir && !cur.app && !cur.trash && ((cur.items && cur.index >= 0) || cur.side);
-			if (springy && [NSDate timeIntervalSinceReferenceDate] - hoverSince > 0.9) {
-				FKBrowserView *b = cur.items ? cur.items.browser : cur.side.browser;
-				NSString *dir = [cur.dir copy];
-				for (int k = 0; k < 2; k++) {   // zweimal aufblinken wie im Finder
-					fkSetHighlight(&cur, NO); [[b window] displayIfNeeded]; usleep(70000);
-					fkSetHighlight(&cur, YES); [[b window] displayIfNeeded]; usleep(70000);
-				}
-				fkSetHighlight(&cur, NO);
-				[b goTo:dir];
-				cur = fkDropAt(screen, paths, dw);
-				fkSetHighlight(&cur, YES);
-				hoverSince = [NSDate timeIntervalSinceReferenceDate];
-			}
+			fkHover(&cur, &hoverSince, screen, paths, dw, nil);
 		}
 		if (canX && !cur.dir) {
 			NSInteger (*upd)(id, SEL, NSArray *, NSPoint, BOOL, NSWindow *) = (NSInteger (*)(id, SEL, NSArray *, NSPoint, BOOL, NSWindow *))objc_msgSend;
@@ -2116,11 +2200,7 @@ static void fkRunDrag(FKItemsView *src, NSEvent *ev, NSPoint startInWindow, NSIn
 		BOOL ok = ((BOOL (*)(id, SEL))objc_msgSend)(NSApp, @selector(clk_xdndDrop));
 		TR("xdnd abgelegt: %d", ok);
 		// bewegt das Ziel (Dock-Papierkorb), zeigt die Quelle das neu
-		NSString *srcDir = [paths[0] stringByDeletingLastPathComponent];
-		for (NSWindow *w in [NSApp windows]) {
-			FKBrowserView *b = fkBrowserIn([w contentView]);
-			if (b && [b.directory isEqualToString:srcDir]) [b reload];
-		}
+		fkReloadDir([paths[0] stringByDeletingLastPathComponent]);
 		return;
 	}
 	if (xstate) [NSApp performSelector:@selector(clk_xdndCancel)];
@@ -2180,8 +2260,8 @@ static fk_drop gIn = { nil, nil, -1, nil, NO, NO };
 
 @implementation FKBrowserView (ClokeXdndTarget)
 - (NSInteger)clk_xdndOverScreenPoint:(NSPoint)p copy:(BOOL)c {
-	fk_drop d = fkDropAt(p, @[], nil);
-	if (d.items != gIn.items || d.side != gIn.side || d.index != gIn.index || (d.dir != gIn.dir && ![d.dir isEqualToString:gIn.dir])) {
+	fk_drop d = fkDropAt(p, @[], nil, nil);
+	if (!fkSameDrop(&d, &gIn)) {
 		fkSetHighlight(&gIn, NO);
 		gIn = d;
 		fkSetHighlight(&gIn, YES);
@@ -2197,9 +2277,65 @@ static fk_drop gIn = { nil, nil, -1, nil, NO, NO };
 	[[self window] displayIfNeeded];
 }
 - (BOOL)clk_xdndDropFiles:(NSArray *)paths atScreenPoint:(NSPoint)p copy:(BOOL)c {
-	fk_drop d = fkDropAt(p, paths, nil);   // jetzt mit den Pfaden: nicht in den eigenen Ordner
+	fk_drop d = fkDropAt(p, paths, nil, nil);   // jetzt mit den Pfaden: nicht in den eigenen Ordner
 	if (!d.dir || ![paths count]) return NO;
 	TR("xdnd: %lu Datei(en) nach %s", (unsigned long)[paths count], [d.dir UTF8String]);
 	return fkPerformDrop(d, paths, !d.trash && (c || fkCopies(paths, d.dir, 0)));
+}
+@end
+
+// Dasselbe über NSDragging (PureDarwins AppKit). Aktualisierungen kommen nur bei Bewegung, darum scrollt und federt ein Timer.
+static NSArray *gInPaths;
+static NSTimer *gInTimer;
+static NSTimeInterval gInSince;
+static NSPoint gInPoint;
+static __weak NSWindow *gInWindow;
+
+@implementation FKItemsView (ClokeDragSource)
+- (NSDragOperation)draggingSourceOperationMaskForLocal:(BOOL)local {
+	if ([NSEvent modifierFlags] & NSAlternateKeyMask) return NSDragOperationCopy;
+	return NSDragOperationCopy | NSDragOperationMove | NSDragOperationGeneric;
+}
+@end
+
+@implementation FKBrowserView (ClokeDragTarget)
+- (BOOL)fkInCopies:(id<NSDraggingInfo>)info {
+	if (!([info draggingSourceOperationMask] & NSDragOperationMove)) return YES;
+	return fkCopies(gInPaths, gIn.dir, [NSEvent modifierFlags]);
+}
+- (void)fkInTick:(NSTimer *)t {
+	fkHover(&gIn, &gInSince, gInPoint, gInPaths, nil, gInWindow);
+}
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)info {
+	gInWindow = [info draggingDestinationWindow];
+	gInPoint = [gInWindow convertBaseToScreen:[info draggingLocation]];
+	fkHover(&gIn, &gInSince, gInPoint, gInPaths, nil, gInWindow);
+	if (!gIn.dir || ![gInPaths count]) return NSDragOperationNone;
+	if (gIn.trash) return [info draggingSourceOperationMask] & NSDragOperationMove ? NSDragOperationMove : NSDragOperationNone;
+	return gIn.app || [self fkInCopies:info] ? NSDragOperationCopy : NSDragOperationMove;
+}
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)info {
+	// die Pfade gleich lesen: am Volume hängt, ob bewegt oder kopiert wird, und die Quelle verlässt sich auf die Antwort
+	gInPaths = gDragPaths ?: fkPathsOn([info draggingPasteboard]);
+	gInSince = [NSDate timeIntervalSinceReferenceDate];
+	[gInTimer invalidate];
+	gInTimer = [NSTimer timerWithTimeInterval:0.05 target:self selector:@selector(fkInTick:) userInfo:nil repeats:YES];
+	for (NSString *mode in @[ NSDefaultRunLoopMode, NSEventTrackingRunLoopMode ]) [[NSRunLoop currentRunLoop] addTimer:gInTimer forMode:mode];
+	return [self draggingUpdated:info];
+}
+- (void)fkInEnd {
+	[gInTimer invalidate];
+	gInTimer = nil;
+	gInPaths = nil;
+	[self clk_xdndExited];
+}
+- (void)draggingExited:(id<NSDraggingInfo>)info { [self fkInEnd]; }
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)info {
+	fk_drop d = gIn;
+	NSArray *paths = gInPaths;
+	BOOL copying = d.dir && !d.trash && !d.app && [self fkInCopies:info];
+	[self fkInEnd];
+	TR("abgelegt: %lu Datei(en) nach %s, kopieren %d", (unsigned long)[paths count], [d.dir UTF8String], copying);
+	return d.dir && [paths count] && fkPerformDrop(d, paths, copying);
 }
 @end

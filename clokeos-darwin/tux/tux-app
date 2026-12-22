@@ -184,6 +184,7 @@ while [ $# -gt 0 ]; do
     --setenv) export "$2=$3"; shift 3 ;;
     --unsetenv) unset "$2"; shift 2 ;;
     --clearenv) clear=1; shift ;;
+    --die-with-parent) die="TUX_PDEATHSIG=9"; shift ;;   # tux beendet das Programm mit dem Elternprozess
     --chdir) cd "$2" 2>/dev/null; shift 2 ;;
     --dev|--proc|--tmpfs|--dir|--mqueue|--file|--args|--uid|--gid|--hostname|--cap-add|--cap-drop|--seccomp|--sync-fd|--info-fd|--json-status-fd|--block-fd|--userns-block-fd|--userns|--userns2|--pidns|--lock-file|--exec-label|--file-label|--perms|--size|--remount-ro) shift 2 ;;
     --version) echo "bubblewrap 0.0-clokeos-tux (no isolation)"; exit 0 ;;
@@ -191,7 +192,8 @@ while [ $# -gt 0 ]; do
     *) break ;;
   esac
 done
-[ "$clear" = 1 ] && exec env -i "$@"
+[ "$clear" = 1 ] && exec env -i $die "$@"
+[ -n "$die" ] && export $die
 exec "$@"
 """
 SHIM_MARK = "clokeos-tux bwrap shim"
@@ -203,10 +205,11 @@ def bwrap_shim():
     if not os.path.exists(real):
         return
     with open(real, "rb") as f:
-        head = f.read(512)
-    if SHIM_MARK.encode() in head:
+        old = f.read(8192)
+    if old == BWRAP_SHIM.encode():
         return
-    os.replace(real, real + ".real")
+    if SHIM_MARK.encode() not in old[:512]:   # sonst eine ältere Fassung der Hülle: nur ersetzen
+        os.replace(real, real + ".real")
     with open(real, "w") as f:
         f.write(BWRAP_SHIM)
     os.chmod(real, 0o755)

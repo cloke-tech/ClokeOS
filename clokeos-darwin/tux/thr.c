@@ -37,8 +37,49 @@ void tux_threads_init(void)
 }
 
 // Im Kind nach fork(): nur der aufrufende Thread lebt weiter
+int tux_pdeath_sig, tux_forked;
+__thread int tux_pdeath_vf;
+static pid_t pdeath_parent;
+
+// Darwin kennt kein solches Signal. Einmal je Sekunde nach dem Elternprozess sehen: ein kqueue ginge ohne Warten, sein
+// Deskriptor wäre aber für das Programm sichtbar, und close_range schlösse ihn.
+static void *pdeath_thread(void *arg)
+{
+	(void)arg;
+	while (getppid() == pdeath_parent) sleep(1);
+	int s = tux_pdeath_sig ? tux_sig_l2d(tux_pdeath_sig) : 0;
+	if (s > 0) kill(getpid(), s);
+	return NULL;
+}
+
+void tux_pdeath_start(int sig, pid_t parent)
+{
+	static int running;
+	tux_pdeath_sig = sig;
+	if (!sig || running) return;
+	running = 1;
+	pdeath_parent = parent;
+	sigset_t all, old;
+	sigfillset(&all);
+	pthread_sigmask(SIG_SETMASK, &all, &old);
+	pthread_t t;
+	if (!pthread_create(&t, NULL, pdeath_thread, NULL)) pthread_detach(t);
+	pthread_sigmask(SIG_SETMASK, &old, NULL);
+}
+
+long tux_pdeath_set(int sig)
+{
+	if (sig < 0 || sig > 64) return -tux_errno(EINVAL);
+	// nach fork folgt fast immer execve, dort beginnt die Wache; ohne execve bleibt es dann ohne Wirkung
+	if (tux_forked) tux_pdeath_sig = sig;
+	else tux_pdeath_start(sig, getppid());
+	return 0;
+}
+
 void tux_threads_after_fork(void)
 {
+	tux_forked = 1;
+	tux_pdeath_sig = 0;
 	tux_fork_child = 1;   // tux.c: Rückkehr aus dem Handler ohne sigreturn
 	tux_sock_after_fork();   // sock.c: festgehaltene Socket-Kopien
 	pthread_mutex_init(&tl, NULL);

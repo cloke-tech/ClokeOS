@@ -75,6 +75,12 @@ void tux_vfork_end(tux_thr *t);
 void tux_vfork_altstack(tux_thr *t);
 void tux_thread_altstack(tux_thr *t);
 extern __thread struct tux_vfork *tux_pending_vf;
+// PR_SET_PDEATHSIG: Signal, wenn der Elternprozess endet; gilt über execve hinweg (Option -P), nicht über fork (thr.c)
+extern int tux_pdeath_sig;       // Linux-Nummer, 0 = aus
+extern __thread int tux_pdeath_vf;   // dasselbe für ein vfork-Kind, das sich den Speicher mit dem Elternprozess teilt
+extern int tux_forked;           // Kind von fork() ohne execve
+long tux_pdeath_set(int sig);
+void tux_pdeath_start(int sig, pid_t parent);
 long tux_exec_argv(const char *path, char **argv, char **nargv, int max, char *canon);
 uint64_t tux_cur_tls(void);
 const char *tux_map_find(uint64_t a, uint64_t *off);

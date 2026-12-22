@@ -22,18 +22,58 @@
  */
 
 #include "kde_decoration.h"
+#include "pd_decoration.h"
+#include "surface.h"
+#include "xdg_shell.h"
 #include "util.h"
 
 #include "server-decoration-server-protocol.h"
+#include <stdbool.h>
+#include <stdlib.h>
 #include <wayland-server.h>
+
+struct kde_decoration {
+	struct wl_resource *resource;
+	struct surface *surface;
+	struct wl_listener surface_destroy_listener;
+	bool server;
+	struct wl_list link;
+};
+
+static struct wl_list decorations = {&decorations, &decorations};
 
 static void
 request_mode(struct wl_client *client, struct wl_resource *resource,
              uint32_t mode)
 {
-	/* Server is required to send back the mode requested by
-	 * the client, we just don't plan to do anything with it. */
+	struct kde_decoration *decoration = wl_resource_get_user_data(resource);
+	struct window *window;
+
+	/* Server is required to send back the mode requested by the client. */
 	org_kde_kwin_server_decoration_send_mode(resource, mode);
+
+	// GTK 3 asks this way, for the server's title bar unless the program draws a header bar itself. It may ask before
+	// the surface is a toplevel, then kde_decoration_adopt gets it
+	decoration->server = mode == ORG_KDE_KWIN_SERVER_DECORATION_MODE_SERVER;
+	if (!decoration->server || !decoration->surface)
+		return;
+	window = xdg_toplevel_window(decoration->surface->role);
+	if (window)
+		pd_decoration_window_wanted(window);
+}
+
+void
+kde_decoration_adopt(struct surface *surface, struct window *window)
+{
+	struct kde_decoration *decoration;
+
+	wl_list_for_each(decoration, &decorations, link)
+	{
+		if (decoration->surface == surface && decoration->server) {
+			pd_decoration_window_wanted(window);
+			return;
+		}
+	}
 }
 
 static const struct org_kde_kwin_server_decoration_interface decoration_impl = {
@@ -42,21 +82,54 @@ static const struct org_kde_kwin_server_decoration_interface decoration_impl = {
 };
 
 static void
-create(struct wl_client *client, struct wl_resource *resource, uint32_t id,
-       struct wl_resource *toplevel_resource)
+handle_surface_destroy(struct wl_listener *listener, void *data)
 {
-	struct wl_resource *decoration;
+	struct kde_decoration *decoration =
+	    wl_container_of(listener, decoration, surface_destroy_listener);
 
-	decoration =
-	    wl_resource_create(client, &org_kde_kwin_server_decoration_interface,
-	                       wl_resource_get_version(resource), id);
+	wl_list_remove(&decoration->surface_destroy_listener.link);
+	decoration->surface = NULL;
+}
+
+static void
+decoration_destroy(struct wl_resource *resource)
+{
+	struct kde_decoration *decoration = wl_resource_get_user_data(resource);
+
+	if (decoration->surface)
+		wl_list_remove(&decoration->surface_destroy_listener.link);
+	wl_list_remove(&decoration->link);
+	free(decoration);
+}
+
+static void
+create(struct wl_client *client, struct wl_resource *resource, uint32_t id,
+       struct wl_resource *surface_resource)
+{
+	struct kde_decoration *decoration;
+
+	decoration = calloc(1, sizeof(*decoration));
 	if (!decoration) {
 		wl_resource_post_no_memory(resource);
 		return;
 	}
-	wl_resource_set_implementation(decoration, &decoration_impl, NULL, NULL);
+	decoration->resource =
+	    wl_resource_create(client, &org_kde_kwin_server_decoration_interface,
+	                       wl_resource_get_version(resource), id);
+	if (!decoration->resource) {
+		free(decoration);
+		wl_resource_post_no_memory(resource);
+		return;
+	}
+	decoration->surface = wl_resource_get_user_data(surface_resource);
+	decoration->surface_destroy_listener.notify = handle_surface_destroy;
+	wl_resource_add_destroy_listener(surface_resource,
+	                                 &decoration->surface_destroy_listener);
+	wl_list_insert(&decorations, &decoration->link);
+	wl_resource_set_implementation(decoration->resource, &decoration_impl,
+	                               decoration, decoration_destroy);
 	org_kde_kwin_server_decoration_send_mode(
-	    decoration, ORG_KDE_KWIN_SERVER_DECORATION_MANAGER_MODE_SERVER);
+	    decoration->resource, ORG_KDE_KWIN_SERVER_DECORATION_MODE_SERVER);
 }
 
 static const struct org_kde_kwin_server_decoration_manager_interface

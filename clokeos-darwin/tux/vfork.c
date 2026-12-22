@@ -201,6 +201,7 @@ int tux_vfork_syscall(tux_regs *r, long *ret)
 		*ret = 0;
 		return 1;
 	}
+	if (nr == N_prctl && a[0] == 1) { tux_pdeath_vf = (int)a[1]; *ret = 0; return 1; }   // PR_SET_PDEATHSIG
 	if (nr == N_setsid) { vf->flags |= POSIX_SPAWN_SETSID; *ret = getpid(); return 1; }
 	if (nr == N_setpgid && (a[0] == 0 || (pid_t)a[0] == getpid())) {
 		vf->flags |= POSIX_SPAWN_SETPGROUP;

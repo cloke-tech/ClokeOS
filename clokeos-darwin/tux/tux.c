@@ -810,6 +810,7 @@ int main(int argc, char **argv)
 	bundle_mode(&argc, &argv);
 	int i = 1;
 	const char *argv0 = NULL, *cwd = NULL;
+	int pd_sig = 0, pd_parent = 0;
 	if (getenv("TUX_ROOT")) strlcpy(tux_root, getenv("TUX_ROOT"), sizeof tux_root);
 	if (getenv("TUX_TRACE")) tux_trace = atoi(getenv("TUX_TRACE"));
 	if (getenv("TUX_TRACE_NR")) {
@@ -840,6 +841,7 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "-r") && i + 1 < argc) strlcpy(tux_root, argv[++i], sizeof tux_root);
 		else if (!strcmp(argv[i], "-C") && i + 1 < argc) cwd = argv[++i];
 		else if (!strcmp(argv[i], "-0") && i + 1 < argc) argv0 = argv[++i];
+		else if (!strcmp(argv[i], "-P") && i + 1 < argc) sscanf(argv[++i], "%d:%d", &pd_sig, &pd_parent);   // Signal:Elternprozess
 		else if (!strcmp(argv[i], "-t")) tux_trace = 1;
 		else usage();
 	}
@@ -870,6 +872,8 @@ int main(int argc, char **argv)
 	tux_ldt_init();
 	install_trap();
 	tux_signals_init();
+	if (!pd_sig && getenv("TUX_PDEATHSIG")) { pd_sig = atoi(getenv("TUX_PDEATHSIG")); pd_parent = getppid(); }   // bwrap-Hülle (tux-app)
+	if (pd_sig) tux_pdeath_start(pd_sig, pd_parent);
 	{
 		// Arbeitsordner des Aufrufers: unterhalb der Wurzel gilt der Linux-Pfad, bei /tmp, /Users usw. der des Macs
 		char hc[PATH_MAX];

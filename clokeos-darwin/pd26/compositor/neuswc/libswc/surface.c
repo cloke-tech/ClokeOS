@@ -442,6 +442,8 @@ surface_new(struct wl_client *client, uint32_t version, uint32_t id)
 
 	/* Initialize the surface. */
 	surface->pending.commit = 0;
+	surface->pending.x = 0;
+	surface->pending.y = 0;
 	wl_signal_init(&surface->signal.commit);
 	surface->view = NULL;
 	surface->view_handler.impl = &view_handler_impl;

@@ -48,6 +48,7 @@ struct drag {
 	struct compositor_view *icon;
 	struct surface *icon_surface;
 	struct wl_listener icon_destroy_listener;
+	struct wl_listener icon_commit_listener;
 	int32_t icon_x, icon_y;
 
 	struct compositor_view *focus;
@@ -179,6 +180,7 @@ drag_end(struct drag *drag)
 	drag_leave_focus(drag);
 	if (drag->icon) {
 		wl_list_remove(&drag->icon_destroy_listener.link);
+		wl_list_remove(&drag->icon_commit_listener.link);
 		compositor_view_destroy(drag->icon);
 	}
 	if (drag->source)
@@ -262,8 +264,26 @@ handle_icon_destroy(struct wl_listener *listener, void *data)
 
 	(void)data;
 	wl_list_remove(&drag->icon_destroy_listener.link);
+	wl_list_remove(&drag->icon_commit_listener.link);
 	compositor_view_destroy(drag->icon);
 	drag->icon = NULL;
+}
+
+// GTK gives the icon its picture, and an input region, only after the drag started
+static void
+handle_icon_commit(struct wl_listener *listener, void *data)
+{
+	struct drag *drag = wl_container_of(listener, drag, icon_commit_listener);
+	struct surface *icon = drag->icon_surface;
+
+	(void)data;
+	pixman_region32_clear(&icon->state.input);
+	// each attach moves the icon by its offset, relative to where it was
+	drag->icon_x += icon->pending.x;
+	drag->icon_y += icon->pending.y;
+	icon->pending.x = 0;
+	icon->pending.y = 0;
+	drag_move_icon(drag, swc.seat->pointer->x, swc.seat->pointer->y);
 }
 
 static void
@@ -305,11 +325,18 @@ start_drag(struct wl_client *client, struct wl_resource *resource,
 		if (!icon->view && (drag->icon = compositor_create_view(icon))) {
 			drag->icon_surface = icon;
 			// the icon's attach offset places it relative to the pointer
-			drag->icon_x = icon->pending.x;
-			drag->icon_y = icon->pending.y;
+			if (!(icon->pending.commit & SURFACE_COMMIT_ATTACH)) {
+				drag->icon_x = icon->pending.x;
+				drag->icon_y = icon->pending.y;
+				icon->pending.x = 0;
+				icon->pending.y = 0;
+			}
+			drag->icon_commit_listener.notify = handle_icon_commit;
+			wl_signal_add(&icon->signal.commit, &drag->icon_commit_listener);
 			drag->icon_destroy_listener.notify = handle_icon_destroy;
 			wl_resource_add_destroy_listener(icon_resource, &drag->icon_destroy_listener);
 			compositor_view_set_stack_layer(drag->icon, STACK_LAYER_OVERLAY, true);
+			drag_move_icon(drag, pointer->x, pointer->y);
 			compositor_view_show(drag->icon);
 		}
 	}
