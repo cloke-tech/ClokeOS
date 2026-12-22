@@ -1,24 +1,33 @@
 #!/usr/bin/env python3
-"""Korrekturen am rtw88-Treiber für PureDarwin (von wifi.sh aufgerufen): wifi-fixes.py <rtw88-Ordner> <debug 0|1>
+"""WLAN-Korrekturen (Realtek rtw88, LinuxKPI) an einem PureDarwin-Checkout: wifi-fixes.py <pd-checkout> <debug 0|1>
 
 Befund am HP 15s (RTL8821CE): Während eines Scans wird empfangen, nach der Auth-Nachricht kommt nur noch das ACK und dann
 zwei Sekunden lang kein Interrupt, auch keine Beacons. Der Empfang steht also ganz.
 
-1. ASPM: Linux schützt den 8821CE vor PCIe-L1, wenn die Bridge darüber von Intel ist. PureDarwin zeigt den Treibern keine
+1. Antenne: Der RTL8821CE teilt sie sich mit Bluetooth. Ohne Bluetooth-Treiber (PD hat keinen für die Koexistenz) bekommt
+   der Chip sie nur in kurzen Fenstern. Deshalb gilt er als reine WLAN-Platine.
+2. Aufwachen: Nach einem Scan schaltet rtw88 im Leerlauf (IPS) die Hardware ab und braucht ein "nicht mehr idle" von
+   LinuxKPI. Das kam nur beim ersten Anlegen des Kanalkontexts; jetzt auch, wenn er schon da ist.
+3. ASPM: Linux schützt den 8821CE vor PCIe-L1, wenn die Bridge darüber von Intel ist. PureDarwin zeigt den Treibern keine
    Bridges, der Schutz greift nie. Deshalb L1 und CLKREQ in beiden Stellen (PCIe-Konfiguration, Realteks LINK_CFG) ausschalten.
-2. IPS/Deep-LPS: Der Chip bleibt an, statt sich zwischen Scan und Anmeldung abzuschalten.
-3. Kanal: vor der Auth-Nachricht den Kanal sicher einstellen (das tat sonst nur das Aufwachen aus IPS).
-4. Wächter: Alle 20 ms nachsehen, ob Empfangsdaten oder Interrupts liegen geblieben sind, und sie dann abarbeiten.
-Mit debug=1 zusätzlich: Zustand des Chips in den zwei Sekunden nach jeder Auth-Nachricht, und jede zweite Anmeldung läuft
-ohne RF-Kalibrierung (sie läuft nur vor der Auth-Nachricht, nie beim Scannen).
+4. IPS/Deep-LPS: Der Chip bleibt an, statt sich zwischen Scan und Anmeldung abzuschalten.
+5. Kanal: vor der Auth-Nachricht den Kanal sicher einstellen (das tat sonst nur das Aufwachen aus IPS).
+6. Wächter: Alle 20 ms nachsehen, ob Empfangsdaten oder Interrupts liegen geblieben sind, und sie dann abarbeiten.
+
+Mit debug=1 zusätzlich Meldungen von net80211, LinuxKPI und rtw88 von Anfang an (PD zeigt keine sysctl-Schalter der
+Treiber), der Zustand des Chips in den zwei Sekunden nach jeder Auth-Nachricht, und jede zweite Anmeldung läuft ohne
+RF-Kalibrierung (sie läuft nur vor der Auth-Nachricht, nie beim Scannen).
 """
+import re
 import sys
 
-d, debug = sys.argv[1], sys.argv[2] == "1"
+top, debug = sys.argv[1], sys.argv[2] == "1"
+d = f"{top}/src/Kernel/Extensions/Wireless/PDFBSDrtw88/rtw88"
+lkpi = f"{top}/src/Kernel/fbsdkpi/freebsd/linuxkpi/common/src"
 
 
-def patch(name, *pairs):
-    p = f"{d}/{name}"
+def patch(name, *pairs, folder=d):
+    p = f"{folder}/{name}"
     s = open(p).read()
     for a, b in pairs:
         if s.count(a) != 1:
@@ -26,6 +35,95 @@ def patch(name, *pairs):
         s = s.replace(a, b)
     open(p, "w").write(s)
 
+
+patch("main.c", ("\twifi_only = !rtwdev->efuse.btcoex;\n",
+                 "\twifi_only = true;\t/* ClokeOS: Antenne dem WLAN, kein Bluetooth-Koexistenz-Treiber */\n"))
+patch("linux_80211.c", ("\tif (vif->bss_conf.chanctx_conf == chanctx_conf) {\n\t\tif (!changed_set) {",
+                        "\tif (vif->bss_conf.chanctx_conf == chanctx_conf) {\n\t\t/* ClokeOS: Chip nach IPS wieder aufwecken */\n"
+                        "\t\tlkpi_hw_conf_idle(hw, false);\n\t\tif (!changed_set) {"), folder=lkpi)
+
+if debug:
+    # LinuxKPI: TRACE, TRACEOK, SCAN, TRACE_STA, TRACE_MO, TRACE_TX(+DUMP), TRACE_RX(+DUMP) ohne Beacons; rtw88: PCI, FW, PS,
+    # HW_SCAN, STATE, UNEXP. printf und hexdump der Kexte landen nicht im Log, kprintf schon
+    patch("main.c", ("unsigned int rtw_debug_mask;", "unsigned int rtw_debug_mask = 0x80030411;"))
+    p = f"{lkpi}/linux_80211.c"
+    s = re.sub(r"(?<![A-Za-z0-9_])printf\(", "kprintf(", open(p).read())
+    open(p, "w").write("#define LINUXKPI_DEBUG_80211 1\n" + s)
+    HEX = r'''#include "linux_80211.h"
+
+static void
+lkpi_dbg_hex_(const void *p, int len, const char *pre, int fl)
+{
+	static const char h[] = "0123456789abcdef";
+	const unsigned char *b = p;
+	char line[200];
+	int i, n = 0;
+
+	if (len > 64)
+		len = 64;
+	for (i = 0; i < len; i++) {
+		line[n++] = h[b[i] >> 4];
+		line[n++] = h[b[i] & 15];
+		if ((i & 3) == 3)
+			line[n++] = ' ';
+	}
+	line[n] = 0;
+	kprintf("%s%d: %s\n", pre, len, line);
+}
+'''
+    patch("linux_80211.c", ("int linuxkpi_debug_80211;", "int linuxkpi_debug_80211 = 0x113370;"),
+          ('#include "linux_80211.h"\n', HEX),
+          ('hexdump(mtod(m, const void *), m->m_len, "RAW TX (plain) ", 0);',
+           'lkpi_dbg_hex_(mtod(m, const void *), m->m_len, "RAW TX (plain) ", 0);'),
+          ('hexdump(mtod(m, const void *), m->m_len, "RX (raw) ", 0);',
+           'lkpi_dbg_hex_(mtod(m, const void *), m->m_len, "RX (raw) ", 0);'), folder=lkpi)
+    # der fertige Frame direkt vor dem Treiber, an beiden Stellen
+    s = open(p).read()
+    s = re.sub(r"^(\t+)(lkpi_80211_mo_tx\(hw, &control, skb\);)", r'\1lkpi_dbg_hex_(skb->data, skb->len, "TX skb ", 0);\n\1\2', s, flags=re.M)
+    assert s.count('"TX skb "') == 2
+    open(p, "w").write(s)
+    patch("pci.c",
+          # warum schlägt das Senden fehl (Ring voll / DMA-Fehler), und kommen Interrupts an?
+          ("\t\treturn -ENOSPC;\n\n\tpkt_desc = skb_push",
+           '\t\t{ rtw_info(rtwdev, "tx ring %d voll wp %u rp %u len %u\\n", (int)queue, ring->r.wp, ring->r.rp, ring->r.len); '
+           "return -ENOSPC; }\n\n\tpkt_desc = skb_push"),
+          ("\tif (dma_mapping_error(&rtwpci->pdev->dev, dma))\n\t\treturn -EBUSY;\n\n\t/* after this we got dma mapped",
+           "\tif (dma_mapping_error(&rtwpci->pdev->dev, dma)) {\n"
+           '\t\trtw_info(rtwdev, "tx dma_map fehlgeschlagen dma %llx len %u\\n", (unsigned long long)dma, (unsigned)skb->len);\n'
+           "\t\treturn -EBUSY;\n\t}\n\n\t/* after this we got dma mapped"),
+          ("\trtw_pci_irq_recognized(rtwdev, rtwpci, irq_status);\n\n\tif (irq_status[0] & IMR_MGNTDOK)",
+           "\trtw_pci_irq_recognized(rtwdev, rtwpci, irq_status);\n"
+           '\t{ static unsigned n; if (++n <= 60 || n % 100 == 0) rtw_info(rtwdev, "irq #%u st %08x %08x %08x %08x\\n", n, '
+           "irq_status[0], irq_status[1], irq_status[2], irq_status[3]); }\n\n\tif (irq_status[0] & IMR_MGNTDOK)"),
+          ("static irqreturn_t rtw_pci_interrupt_handler(int irq, void *dev)\n{",
+           "static irqreturn_t rtw_pci_interrupt_handler(int irq, void *dev)\n{\n"
+           '\t{ static unsigned h; if (++h <= 20) { struct rtw_dev *d_ = dev; rtw_info(d_, "irq-handler #%u\\n", h); } }'),
+          # welche Frames liefert der Chip, und wie sieht der Deskriptor der Auth-Nachricht aus?
+          ("\t\trtw_rx_query_rx_desc(rtwdev, rx_desc, &pkt_stat, &rx_status);\n",
+           "\t\trtw_rx_query_rx_desc(rtwdev, rx_desc, &pkt_stat, &rx_status);\n"
+           "\t\t{ static unsigned rn; u8 *q = rx_desc + pkt_desc_sz + pkt_stat.drv_info_sz + pkt_stat.shift; "
+           "if (pkt_stat.pkt_len >= 2 && q[0] != 0x80 && ++rn <= 300) "
+           'rtw_info(rtwdev, "rx len %u c2h %d crc %d fc %02x%02x\\n", (unsigned)pkt_stat.pkt_len, (int)pkt_stat.is_c2h, '
+           "(int)pkt_stat.crc_err, q[0], q[1]); }\n"),
+          ("\trtw_tx_fill_tx_desc(rtwdev, pkt_info, skb);\n\tdma = dma_map_single(",
+           "\trtw_tx_fill_tx_desc(rtwdev, pkt_info, skb);\n"
+           "\tif (pkt_desc[tx_pkt_desc_sz] == 0xb0) { __le32 *w = (__le32 *)pkt_desc; "
+           'rtw_info(rtwdev, "txdesc %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x\\n", '
+           + ", ".join(f"le32_to_cpu(w[{i}])" for i in range(12)) + "); }\n\tdma = dma_map_single("))
+    # Register beim Senden der Auth-Nachricht; laufen start/stop, und wird ein Frame verworfen, weil der Treiber nicht läuft?
+    patch("tx.c", ("\trtw_tx_pkt_info_update(rtwdev, &pkt_info, control->sta, skb);\n",
+                   '\tif (skb->len >= 2 && skb->data[0] == 0xb0) rtw_info(rtwdev, "tx auth: rcr %08x kanal %u mac %08x bssid %08x\\n", '
+                   "rtw_read32(rtwdev, 0x0608), (unsigned)rtwdev->hal.current_channel, rtw_read32(rtwdev, 0x0610), "
+                   "rtw_read32(rtwdev, 0x0618));\n\trtw_tx_pkt_info_update(rtwdev, &pkt_info, control->sta, skb);\n"))
+    patch("mac80211.c",
+          ("\tif (!test_bit(RTW_FLAG_RUNNING, rtwdev->flags)) {\n\t\tieee80211_free_txskb(hw, skb);",
+           "\tif (!test_bit(RTW_FLAG_RUNNING, rtwdev->flags)) {\n"
+           '\t\trtw_info(rtwdev, "tx verworfen, Treiber laeuft nicht\\n");\n\t\tieee80211_free_txskb(hw, skb);'),
+          ("\tmutex_lock(&rtwdev->mutex);\n\trtw_core_stop(rtwdev);",
+           '\trtw_info(rtwdev, "ops_stop\\n");\n\tmutex_lock(&rtwdev->mutex);\n\trtw_core_stop(rtwdev);'),
+          ("\tmutex_lock(&rtwdev->mutex);\n\tret = rtw_core_start(rtwdev);\n\tmutex_unlock(&rtwdev->mutex);",
+           "\tmutex_lock(&rtwdev->mutex);\n\tret = rtw_core_start(rtwdev);\n\tmutex_unlock(&rtwdev->mutex);\n"
+           '\trtw_info(rtwdev, "ops_start ret %d\\n", ret);'))
 
 patch("pci.h", ("\tbool rx_no_aspm;\n",
                 "\tbool rx_no_aspm;\n\tstruct delayed_work pd_poll;\t/* ClokeOS: Wächter */\n\tu8 pd_rx_stuck, pd_irq_stuck;\n"

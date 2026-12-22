@@ -1,7 +1,7 @@
-diff --git a/PDACPII2C.cpp b/PDACPII2C.cpp
-index d888ef23..73fbe2bd 100644
---- a/PDACPII2C.cpp
-+++ b/PDACPII2C.cpp
+diff --git a/src/Kernel/Extensions/Platform/PDACPIPlatform/PDACPII2C.cpp b/src/Kernel/Extensions/Platform/PDACPIPlatform/PDACPII2C.cpp
+index f9c44ec..9ecdaf1 100644
+--- a/src/Kernel/Extensions/Platform/PDACPIPlatform/PDACPII2C.cpp
++++ b/src/Kernel/Extensions/Platform/PDACPIPlatform/PDACPII2C.cpp
 @@ -10,6 +10,7 @@
  // a controller nub with its registers, and a child per device with reg, compatible and hid-descr-addr
  
@@ -164,3 +164,14 @@ index d888ef23..73fbe2bd 100644
          kprintf("PDACPIPlatform: i2c controller %s has no registers\n", path);
          return NULL;
      }
+@@ -150,6 +289,10 @@ static IOService *pd_i2c_controller(uacpi_namespace_node *ctrl, const char *path
+         strlcpy(name, hid->value, sizeof(name));
+         uacpi_free_id_string(hid);
+     }
++    // ClokeOS: der über PCI gefundene Controller des HP hat keine ACPI-Kennung und hieße nur "i2c"; PDDesignWareI2C bindet sich
++    // aber nur an Intel-/AMD-Namen. INT33C3 ist ein DesignWare-Kern von Intel, die Takt-Zähler kommen von der Firmware
++    if (strcmp(name, "i2c") == 0)
++        strlcpy(name, "INT33C3", sizeof(name));
+ 
+     IOPlatformDevice *dev = new IOPlatformDevice;
+     if (dev == NULL || !dev->init()) {
