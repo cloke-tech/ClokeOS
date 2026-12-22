@@ -157,8 +157,45 @@ CTLineRef CTLineCreateWithAttributedString(CFAttributedStringRef s) {
     }
     return s ? (CTLineRef) make_line((NSAttributedString *) s) : NULL;
 }
+/* Wie bei Apple: passt die Zeile, dieselbe zurück; passt nicht einmal das Kürzungszeichen (oder ohne Zeichen kein Buchstabe), NULL. */
 CTLineRef CTLineCreateTruncatedLine(CTLineRef line, double width, CTLineTruncationType type, CTLineRef token) {
-    return line ? (CTLineRef) [LINE(line) retain] : NULL;   /* nicht gekürzt */
+    if (!line) return NULL;
+    ClkCTLine *l = LINE(line);
+    if (l->width <= width) return (CTLineRef) [l retain];
+    double room = width - (token ? LINE(token)->width : 0);
+    if (room < 0) return NULL;
+    CFIndex n = 0, head = 0, tail = 0, i = 0;   /* behaltene Zeichen vorn und hinten */
+    for (ClkCTRun *r in l->runs) n += r->count;
+    CGFloat *adv = calloc(n + 1, sizeof(CGFloat));
+    for (ClkCTRun *r in l->runs)
+        for (CFIndex k = 0; k < r->count; k++) adv[i++] = r->advances[k].width;
+    if (type == kCTLineTruncationStart) {
+        while (tail < n && adv[n - 1 - tail] <= room) room -= adv[n - 1 - tail++];
+    } else if (type == kCTLineTruncationMiddle) {
+        for (BOOL front = YES; head + tail < n; front = !front) {
+            CGFloat a = front ? adv[head] : adv[n - 1 - tail];
+            if (a > room) break;
+            room -= a;
+            if (front) head++; else tail++;
+        }
+    } else {
+        while (head < n && adv[head] <= room) room -= adv[head++];
+    }
+    free(adv);
+    if (!token && head + tail == 0) return NULL;
+    NSString *text = [l->string string];
+    if (head > 0 && head < n) head = [text rangeOfComposedCharacterSequenceAtIndex: head].location;   /* keine halben Zeichen */
+    if (tail > 0 && tail < n) {
+        NSRange c = [text rangeOfComposedCharacterSequenceAtIndex: n - tail];
+        if (c.location != (NSUInteger) (n - tail)) tail = n - NSMaxRange(c);
+    }
+    NSMutableAttributedString *m = [[NSMutableAttributedString alloc] init];
+    if (head) [m appendAttributedString: [l->string attributedSubstringFromRange: NSMakeRange(0, head)]];
+    if (token && LINE(token)->string) [m appendAttributedString: LINE(token)->string];
+    if (tail) [m appendAttributedString: [l->string attributedSubstringFromRange: NSMakeRange(n - tail, tail)]];
+    ClkCTLine *cut = make_line(m);
+    [m release];
+    return (CTLineRef) cut;
 }
 CTLineRef CTLineCreateJustifiedLine(CTLineRef line, CGFloat factor, double width) {
     return line ? (CTLineRef) [LINE(line) retain] : NULL;

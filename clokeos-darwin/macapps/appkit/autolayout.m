@@ -83,6 +83,7 @@ static int trace(void) {
     BOOL updated, needsUpdate, member;
     float hug[2], comp[2];       /* 0 = Vorgabe der Klasse */
     CGFloat pmlw;                /* preferredMaxLayoutWidth */
+    CGFloat autow;               /* umbrechende Beschriftung ohne pmlw: Breite aus der ersten Lösung (0 = passt in eine Zeile) */
 }
 @end
 @implementation CLKViewAL
@@ -411,10 +412,11 @@ static CGFloat size_by_control(NSView *v, CGFloat regular, CGFloat small, CGFloa
     CGFloat h = MAX(lh, ceil(ts.height));
     CGFloat w = half_up(ts.width);
     CLKViewAL *st = vstate(self, NO);
-    if (st && st->pmlw > 0 && w > st->pmlw) {
+    CGFloat maxw = st ? (st->pmlw > 0 ? st->pmlw : st->autow) : 0;
+    if (maxw > 0 && w > maxw) {
         /* umbrechende Beschriftung: Breite begrenzen, Zeilen grob schätzen */
-        CGFloat lines = ceil(w / st->pmlw);
-        w = st->pmlw;
+        CGFloat lines = ceil(w / maxw);
+        w = maxw;
         h = lines * lh;
     }
     return NSMakeSize(w, h);
@@ -451,6 +453,7 @@ static id size_to_content(NSView *v) {
     [t setEditable: NO]; [t setSelectable: NO]; [t setBezeled: NO]; [t setBordered: NO]; [t setDrawsBackground: NO];
     [t setFont: [NSFont systemFontOfSize: [NSFont systemFontSize]]];
     [t setTextColor: [NSColor controlTextColor]];
+    [[t cell] setLineBreakMode: NSLineBreakByClipping];   /* wie bei Apple einzeilig; wrappingLabelWithString: stellt um */
     [t setContentHuggingPriority: 251 forOrientation: 0];
     return size_to_content(t);
 }
@@ -807,6 +810,24 @@ static void set_member(engine *e, BOOL f) {
     for (int i = 0; i < e->nn; i++) if (e->n[i].view) vstate(e->n[i].obj, YES)->member = f;
 }
 
+/* Umbrechende Beschriftungen ohne preferredMaxLayoutWidth: wie bei Apple bestimmt die erste Lösung die Breite, daraus folgt die Höhe für
+ * eine zweite. YES = eine Breite hat sich geändert, noch einmal lösen. */
+static BOOL wrap_pass(engine *e) {
+    BOOL again = NO;
+    for (int i = 0; i < e->nn; i++) {
+        alnode *n = &e->n[i];
+        if (!n->view || n->root || n->tamic || ![n->obj isKindOfClass: [NSTextField class]] || ctl_kind(n->obj) != K_LABEL) continue;
+        NSTextFieldCell *c = [n->obj cell];
+        if (![c wraps] || [c usesSingleLineMode] || [c lineBreakMode] > NSLineBreakByCharWrapping) continue;
+        CLKViewAL *s = vstate(n->obj, YES);
+        if (s->pmlw > 0) continue;
+        CGFloat w = n->rr - n->rl - n->il - n->ir, one = half_up([[c attributedStringValue] size].width);
+        CGFloat want = w > 20 && one > w + 0.5 ? w : 0;
+        if (fabs(want - s->autow) > 0.5) { s->autow = want; again = YES; }
+    }
+    return again;
+}
+
 /* löst den Baum unter root; MODE_WINDOW/MODE_VIEW setzen die Rahmen, MODE_FIT liefert nur die Größe. Rückgabe: Größe der Wurzel */
 static NSSize solve_tree(NSView *root, int mode, BOOL *any) {
     NSMutableArray *cs = [NSMutableArray array], *gs = [NSMutableArray array];
@@ -888,6 +909,16 @@ static NSSize solve_tree(NSView *root, int mode, BOOL *any) {
         if (W < 0) W = 0;
         if (H < 0) H = 0;
         n->rl = rnd(L); n->rt = rnd(T); n->rr = rnd(L + W); n->rb = rnd(T + H);
+    }
+    static int g_wrap;
+    if (mode != MODE_FIT && g_wrap < 2 && wrap_pass(e)) {
+        al_free(e->s);
+        free(e->n);
+        CFRelease(e->map);
+        g_wrap++;
+        result = solve_tree(root, mode, any);
+        g_wrap--;
+        return result;
     }
     result = NSMakeSize(e->n[r].rr - e->n[r].rl, e->n[r].rb - e->n[r].rt);
     if (mode == MODE_FIT) {

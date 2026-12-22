@@ -13,6 +13,10 @@ static void *ck_ivar(id o, const char *name) {
 }
 #define CK_IV(o, T, n) (*(T *)ck_ivar((o), #n))
 
+/* Auto Layout (appkit/autolayout.m): Bedingungen, translatesAutoresizingMaskIntoConstraints, Prioritäten. Diese Fassung ersetzt die aus
+ * nib.subproj/NSCustomView.m samt deren Korrektur (NSCustomView.m.sed) und muss den Aufruf deshalb selbst enthalten. */
+void CLKCustomViewDecoded(NSCoder *coder, id placeholder, NSView *view);
+
 static id ck_customViewInitWithCoder(NSCustomView *self, SEL _cmd, NSCoder *coder) {
     if (![coder allowsKeyedCoding]) return self;
     NSString *className = [(NSKeyedUnarchiver *)coder decodeObjectForKey:@"NSClassName"];
@@ -45,6 +49,7 @@ static id ck_customViewInitWithCoder(NSCustomView *self, SEL _cmd, NSCoder *code
     [CK_IV(self, NSMutableArray *, _subviews) removeAllObjects];
     [newView setWantsLayer:[coder decodeBoolForKey:@"NSViewIsLayerTreeHost"]];
     [newView setLayerContentsRedrawPolicy:[coder decodeIntegerForKey:@"NSViewLayerContentsRedrawPolicy"]];
+    CLKCustomViewDecoded(coder, self, newView);
     [self release];
     return (NSCustomView *)newView;
 }

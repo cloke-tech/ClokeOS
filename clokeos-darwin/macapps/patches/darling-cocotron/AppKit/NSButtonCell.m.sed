@@ -17,3 +17,14 @@
 }
 # ClokeOS: CLOKE_BUTTON_TRACE=1 meldet für die ersten 60 Knöpfe mit Bild: Titel, Bild, Bildrechteck, Rahmen der Ansicht (Fehlersuche)
 s/^        \[self drawImage: image withFrame: rect inView: controlView\];$/        {\n            static int clk_trace = -1, clk_n;\n            if (clk_trace < 0) clk_trace = getenv("CLOKE_BUTTON_TRACE") != NULL;\n            if (clk_trace \&\& clk_n++ < 60)\n                NSLog(@"[clokeos-button] %@ \\"%@\\" image=%@ %@ rect=%@ view=%@ flipped=%d", [self class], [self title], image ? NSStringFromSize([image size]) : @"nil", image, NSStringFromRect(rect), NSStringFromRect([controlView frame]), (int) [controlView isFlipped]);\n        }\n        [self drawImage: image withFrame: rect inView: controlView];/
+# ClokeOS: Der "textured"-Zweig malt jeden Titel schwarz mit hellem Schatten und wirft dabei die Attribute weg. Nur noch für berandete Knöpfe
+# mit einfachem Titel im hellen Erscheinungsbild; sonst gelten die Farben des Titels (Logic Pro: "Version 12.3" im Startfenster ist ein
+# randloser Knopf mit grauem attributedTitle und stand schwarz auf dunklem Grund).
+s/^        if \(isTextured && \[title length\]\) \{$/        if (isTextured \&\& [self isBordered] \&\& !clkButtonDark() \&\&\n            ![_titleOrAttributedTitle isKindOfClass: [NSAttributedString class]] \&\& [title length]) {/
+/^#import <Foundation\/NSKeyedArchiver.h>$/a\
+#import <objc/message.h>\
+static BOOL clkButtonDark(void) {\
+    Class c = NSClassFromString(@"NSAppearance");\
+    SEL s = NSSelectorFromString(@"_clokeIsDark");\
+    return [c respondsToSelector: s] && ((BOOL (*)(id, SEL)) objc_msgSend)(c, s);\
+}
