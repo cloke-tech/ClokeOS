@@ -12,6 +12,7 @@
 #include <fcntl.h>
 #include <mach/mach.h>
 #include <mach/mach_time.h>
+#include <mach/mach_vm.h>
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
 #include <pthread.h>
@@ -61,7 +62,7 @@ static char self_exe[1024];
 
 // --- Gastspeicher: Host-Speicher, in jede Unicorn-Maschine (ein Gast-Thread = eine Maschine) per uc_mem_map_ptr eingeblendet ---
 typedef struct { uint64_t g, n; uint8_t *h; } Reg;
-static Reg regs[2048]; static int nregs;
+static Reg regs[16384]; static int nregs;
 #define NTH 512   // gleichzeitig lebende Gast-Threads
 static uc_engine *engs[NTH]; static int neng;
 static pthread_mutex_t big = PTHREAD_MUTEX_INITIALIZER;
@@ -72,7 +73,7 @@ static void unmap_locked(uint64_t g, uint64_t n) {
 		if (r.g >= ue || b <= g) continue;
 		uint64_t s = r.g > g ? r.g : g, e = b < ue ? b : ue;
 		for (int k = 0; k < neng; k++) uc_mem_unmap(engs[k], s, e - s);
-		if (r.g < s) { regs[i].n = s - r.g; if (b > e && nregs < 2048) regs[nregs++] = (Reg){e, b - e, r.h + (e - r.g)}; }
+		if (r.g < s) { regs[i].n = s - r.g; if (b > e && nregs < 16384) regs[nregs++] = (Reg){e, b - e, r.h + (e - r.g)}; }
 		else if (b > e) regs[i] = (Reg){e, b - e, r.h + (e - r.g)};
 		else regs[i].n = 0;
 	}
@@ -105,6 +106,16 @@ static uint64_t free_take(uint64_t n, uint64_t align) {
 	}
 	return 0;
 }
+static void dump_regions(uint64_t lo, uint64_t hi) {  // Diagnose: Host-Regionen im Bereich ausgeben
+	mach_vm_address_t a = lo;
+	while (a < hi) {
+		mach_vm_size_t sz = 0; vm_region_basic_info_data_64_t bi; mach_msg_type_number_t cnt = VM_REGION_BASIC_INFO_COUNT_64; mach_port_t on = 0;
+		mach_vm_address_t at = a;
+		if (mach_vm_region(mach_task_self(), &at, &sz, VM_REGION_BASIC_INFO_64, (vm_region_info_t)&bi, &cnt, &on) != KERN_SUCCESS) { fprintf(stderr, "    Region ab %#llx: keine weitere\n", (unsigned long long)a); break; }
+		fprintf(stderr, "    Region %#llx-%#llx prot %d/%d shared %d\n", (unsigned long long)at, (unsigned long long)(at + sz), bi.protection, bi.max_protection, bi.shared);
+		a = at + sz;
+	}
+}
 static void unmap_range(uint64_t g, uint64_t n) {
 	pthread_mutex_lock(&big); unmap_locked(g, n);
 	if (n && g >= MMAP_BASE && g + n <= mmap_next) free_add(g, n);
@@ -121,7 +132,7 @@ static uc_err map_range(uint64_t g, uint64_t n) {
 	uc_err e = h == MAP_FAILED ? UC_ERR_NOMEM : UC_ERR_OK;
 #endif
 	for (int i = 0; !e && i < neng; i++) e = uc_mem_map_ptr(engs[i], g, n, UC_PROT_ALL, h);  // Gastspeicher bleibt RWX (wie bei ucrun)
-	if (!e && nregs < 2048) regs[nregs++] = (Reg){g, n, h};
+	if (!e && nregs < 16384) regs[nregs++] = (Reg){g, n, h};
 	pthread_mutex_unlock(&big);
 	return e;
 }
@@ -130,15 +141,32 @@ static uint32_t *g2h32(uint64_t a) {
 	for (int i = nregs - 1; i >= 0; i--) if (a >= regs[i].g && a + 4 <= regs[i].g + regs[i].n) { p = (uint32_t *)(regs[i].h + (a - regs[i].g)); break; }
 	pthread_mutex_unlock(&big); return p;
 }
+static uint64_t range_busy(uint64_t g, uint64_t n) {  // liegt im Bereich schon Gastspeicher? 0 oder das Ende der störenden Region
+	uint64_t r = 0; pthread_mutex_lock(&big);
+	for (int i = 0; i < nregs && !r; i++) if (regs[i].g < g + n && g < regs[i].g + regs[i].n) r = regs[i].g + regs[i].n;
+	pthread_mutex_unlock(&big); return r;
+}
 static uint64_t gmap_align(uint64_t addr, uint64_t len, int fixed, uint64_t align) {
 	len = (len + PAGE - 1) & ~(PAGE - 1);
 	if (align < PAGE) align = PAGE;
 	if (!fixed || !addr) {
 		pthread_mutex_lock(&big); addr = free_take(len, align); pthread_mutex_unlock(&big);
-		if (!addr) { addr = (mmap_next + align - 1) & ~(align - 1); mmap_next = addr + len + PAGE; }
+		if (!addr) {
+			addr = (mmap_next + align - 1) & ~(align - 1);
+			for (uint64_t e; (e = range_busy(addr, len)); ) addr = (e + PAGE + align - 1) & ~(align - 1);  // fest angelegte Bereiche hinter mmap_next überspringen
+			mmap_next = addr + len + PAGE;
+		}
 	} else { addr &= ~(PAGE - 1); pthread_mutex_lock(&big); free_remove(addr, len); pthread_mutex_unlock(&big); }
 	if (map_range(addr, len)) return 0;
 	return addr;
+}
+// vm_allocate/vm_map wie im Kern: ohne ANYWHERE (1) genau an der Adresse; ist dort etwas und fehlt OVERWRITE (0x4000), KERN_NO_SPACE (= 0 hier).
+// libmalloc vergrößert Blöcke auf gut Glück an Ort und Stelle und verlässt sich auf den Fehler.
+static uint64_t gmap_vm(uint64_t want, uint64_t len, uint64_t mask, uint64_t flags) {
+	if (flags & 1) return gmap_align(0, len, 0, mask + 1);
+	uint64_t g = want & ~(PAGE - 1), n = (len + PAGE - 1) & ~(PAGE - 1);
+	if (!g || (!(flags & 0x4000) && range_busy(g, n))) return 0;
+	return gmap_align(g, n, 1, PAGE);
 }
 static uint64_t gmap(uint64_t addr, uint64_t len, int fixed) { return gmap_align(addr, len, fixed, PAGE); }
 static int gstr(uint64_t a, char *b, size_t n) {
@@ -359,8 +387,13 @@ static void wq_start_pending(void);
 // außen (Zeitgeber, Signal-Handler) mitten im Block angeforderter Halt führt Ladebefehle wie "ldr x8, [x8]" deshalb zweimal aus (die Basis ist dann schon
 // überschrieben). Darum fordert nur ein Block-Hook den Halt an: er läuft vor dem ersten Befehl des Blocks, dort ist der Zustand genau.
 static void backtrace_guest(uc_engine *u, uint64_t pc);
+typedef struct UlW { uint64_t addr, val; int woke; struct UlW *next; } UlW;
+static UlW *ulq_head, *ulq_tail;
+static uint32_t dead[256]; static int ndead;
 static volatile uint64_t heart_nr; static void *heart(void *p) { (void)p; uint64_t last = 0; for (;;) { sleep(15); fprintf(stderr, "a64run: Herzschlag: %lu Systemaufrufe (+%lu), zuletzt Nr. %llu\n", nsys, nsys - last, (unsigned long long)heart_nr); last = nsys;
-	if (getenv("A64_HEART")[0] == '2') for (int q = 0; q < NTH; q++) { Th *t = eth[q]; if (!t || !t->u) continue; uint64_t pc = 0; uc_reg_read(t->u, UC_ARM64_REG_PC, &pc); fprintf(stderr, "a64run: Thread %llu:\n", (unsigned long long)t->tid); backtrace_guest(t->u, pc); } } return 0; }
+	if (getenv("A64_HEART")[0] == '2') for (int q = 0; q < NTH; q++) { Th *t = eth[q]; if (!t || !t->u) continue; uint64_t pc = 0; uc_reg_read(t->u, UC_ARM64_REG_PC, &pc); fprintf(stderr, "a64run: Thread %llu:\n", (unsigned long long)t->tid); backtrace_guest(t->u, pc); }
+		for (UlW *q = ulq_head; q; q = q->next) { uint32_t *pp = g2h32(q->addr); fprintf(stderr, "a64run: ulock-Wartender: Adresse %#llx Wert %#llx jetzt %#x\n", (unsigned long long)q->addr, (unsigned long long)q->val, pp ? *pp : 0); }
+		for (int i = 0; i < ndead && i < 256; i++) fprintf(stderr, "a64run: tot: %#x\n", dead[i]); } return 0; }
 static volatile int stop_flag;
 static void on_block(uc_engine *u, uint64_t addr, uint32_t size, void *ud) { (void)addr; (void)size; (void)ud; if (stop_flag) { stop_flag = 0; uc_emu_stop(u); } }
 static void *slice_timer(void *p) { (void)p; for (;;) { usleep(slice_us); stop_flag = 1; } return 0; }
@@ -457,10 +490,7 @@ static uc_err run_engine(Th *t) {
 
 // --- __ulock_wait/wake: Warteschlange je Adresse (FIFO); Ergebnis = Zahl der übrigen Wartenden ---
 static pthread_mutex_t wmx = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t wcv = PTHREAD_COND_INITIALIZER;
-static uint32_t dead[256]; static int ndead;
-static int is_dead(uint32_t v) { for (int i = 0; i < ndead; i++) if (dead[i] == v) return 1; return 0; }
-typedef struct UlW { uint64_t addr, val; int woke; struct UlW *next; } UlW;
-static UlW *ulq_head, *ulq_tail;
+static int is_dead(uint32_t v) { for (int i = 0; i < ndead && i < 256; i++) if ((dead[i] | 3) == (v | 3)) return 1; return 0; }
 static void deadline_after(struct timespec *ts, uint64_t us) { clock_gettime(CLOCK_REALTIME, ts); ts->tv_sec += us / 1000000; ts->tv_nsec += (us % 1000000) * 1000; if (ts->tv_nsec >= 1000000000) { ts->tv_sec++; ts->tv_nsec -= 1000000000; } }
 static int ts_before(const struct timespec *a, const struct timespec *b) { return a->tv_sec < b->tv_sec || (a->tv_sec == b->tv_sec && a->tv_nsec < b->tv_nsec); }
 // wartet in Stücken von 20 ms (Signale, Tod des Eigners); 0 = geweckt, sonst errno
@@ -821,9 +851,9 @@ static void wq_spawn(uint64_t pp, const void *kev, int nkev, int manager) {
 	if (!base) return;
 	uint64_t self = base + PAGE + WQ_STACK, low = base + PAGE;  // Wache | Stapel | pthread-Struktur (wie im Kern: x2 = unteres Stapelende, x0 = pthread)
 	uint64_t evp = self - 4096;
-	static uint64_t next_tid = 100000, nport = 0x6000;
+	static uint64_t next_tid = 100000, nport = 0x20000003;  // wie echte Mach-Port-Namen: Bits 0 und 1 gesetzt (siehe bsdthread_create)
 	Th *t = calloc(1, sizeof *t); t->pc = wq_entry; t->tid = __atomic_fetch_add(&next_tid, 1, __ATOMIC_SEQ_CST);
-	uint64_t port = reuse_port ? reuse_port : __atomic_fetch_add(&nport, 1, __ATOMIC_SEQ_CST);
+	uint64_t port = reuse_port ? reuse_port : __atomic_fetch_add(&nport, 4, __ATOMIC_SEQ_CST);
 	uint64_t flags = WQF_NEWSPI | WQF_TSD | (reuse_port ? 0x20000u : 0);
 	if (manager == 1) flags |= WQF_KEVENT | WQF_MANAGER;
 	else { uint64_t q = (pp >> 8) & 0x7f; int idx = 4; for (int i = 0; i < 7; i++) if (q & (1u << i)) { idx = i + 1; break; } flags |= WQF_PRIO_QOS | idx; if (manager == 2) flags |= WQF_WORKLOOP; }  // Dienstgüte als Bit 8..14 -> Index 1..6
@@ -913,13 +943,16 @@ static void do_syscall(uc_engine *u, uint32_t intno, void *ud) {
 		case 29: res = 0x403; break;   // host_self_trap
 		case 10: {                     // _kernelrpc_mach_vm_allocate_trap(task, *addr, size, flags)
 			uint64_t want = 0; uc_mem_read(uc, a[1], &want, 8);
-			uint64_t g = gmap((a[3] & 1) ? 0 : want, a[2], !(a[3] & 1) && want);
+			uint64_t g = gmap_vm(want, a[2], 0, a[3]);
+			if (warn) fprintf(stderr, "a64run: vm_allocate Größe %#llx Flags %#llx -> %#llx\n", (unsigned long long)a[2], (unsigned long long)a[3], (unsigned long long)g);
 			if (!g) { res = 3; break; }
 			uc_mem_write(uc, a[1], &g, 8); break; }
 		case 89: { uint32_t tb[2] = {1, 1}; uc_mem_write(uc, a[0], tb, 8); break; }  // mach_timebase_info_trap
 		case 15: {                     // _kernelrpc_mach_vm_map_trap(task, *addr, size, mask, flags, prot)
-			uint64_t g = gmap_align(0, a[2], 0, a[3] + 1);
+			uint64_t want = 0; uc_mem_read(uc, a[1], &want, 8);
+			uint64_t g = gmap_vm(want, a[2], a[3], a[4]);
 			if (!g) { res = 3; break; }
+			if (warn) fprintf(stderr, "a64run: vm_map Größe %#llx Maske %#llx -> %#llx\n", (unsigned long long)a[2], (unsigned long long)a[3], (unsigned long long)g);
 			uc_mem_write(uc, a[1], &g, 8); break; }
 		case 16: { mach_port_t nm = 0; res = mach_port_allocate(mach_task_self(), (mach_port_right_t)a[1], &nm);  // mach_port_allocate_trap(task, right, *name): echter Port des Host-Prozesses
 			if (!res) { rport_add(nm); uint32_t n32 = nm; uc_mem_write(uc, a[2], &n32, 4); } break; }
@@ -942,7 +975,7 @@ static void do_syscall(uc_engine *u, uint32_t intno, void *ud) {
 			static mach_timebase_info_data_t tb; if (!tb.denom) mach_timebase_info(&tb);
 			res = mk_timer_arm((mach_port_t)a[0], mach_absolute_time() + dl * tb.denom / tb.numer); break; }
 		case 94: { if (!rport_has((uint32_t)a[0])) { res = 4; break; } uint64_t r = 0; res = mk_timer_cancel((mach_port_t)a[0], &r); if (a[1]) { uint64_t z = 0; uc_mem_write(uc, a[1], &z, 8); } break; }
-		case 12: unmap_range(a[1] & ~(PAGE - 1), (a[2] + PAGE - 1) & ~(PAGE - 1)); break;  // mach_vm_deallocate
+		case 12: if (warn) fprintf(stderr, "a64run: vm_deallocate %#llx Länge %#llx\n", (unsigned long long)a[1], (unsigned long long)a[2]); unmap_range(a[1] & ~(PAGE - 1), (a[2] + PAGE - 1) & ~(PAGE - 1)); break;  // mach_vm_deallocate
 		case 14: break;                // mach_vm_protect: Gastspeicher bleibt RWX
 		case 33: res = sem_signal((uint32_t)a[0], 0); break;        // semaphore_signal_trap
 		case 34: res = sem_signal((uint32_t)a[0], 1); break;        // semaphore_signal_all_trap
@@ -1025,6 +1058,7 @@ static void do_syscall(uc_engine *u, uint32_t intno, void *ud) {
 	}
 	if (nr == 197) {  // mmap(addr, len, prot, flags, fd, off): anonym oder Datei (Inhalt wird kopiert)
 		uint64_t g = gmap(a[0], a[1], (a[3] & MAP_FIXED) != 0);
+		if (warn) fprintf(stderr, "a64run: mmap Adresse %#llx Länge %#llx Flags %#llx -> %#llx\n", (unsigned long long)a[0], (unsigned long long)a[1], (unsigned long long)a[3], (unsigned long long)g);
 		if (!g) { err = ENOMEM; res = ENOMEM; goto done; }
 #ifdef A64_STELA
 		if (!(a[3] & MAP_ANON)) {  // Datei: echtes Host-Mapping über die Gastregion (Gastadresse = Host-Adresse), ohne Kopie; geteilt (wl_shm-Puffer) oder privat (copy-on-write)
@@ -1136,7 +1170,9 @@ static void do_syscall(uc_engine *u, uint32_t intno, void *ud) {
 		goto done;
 	}
 	if (nr == 360) {  // bsdthread_create(func, arg, stack, pthread, flags): neue Unicorn-Maschine + Host-Thread, Startzustand wie vom Kernel
-		uint64_t port = 0x2000 + nsys;
+		// Thread-Port: Bits 0 und 1 müssen gesetzt sein wie bei echten Mach-Port-Namen. os_unfair_lock und libpthread nehmen Bit 0 des Besitzer-Ports als
+		// Marke "keine Wartenden"; mit einer geraden Nummer unterbleibt beim Freigeben der Weckruf und die übrigen Wartenden schlafen für immer.
+		static uint64_t next_port = 0x10000003; uint64_t port = __atomic_fetch_add(&next_port, 4, __ATOMIC_SEQ_CST);
 		static uint64_t next_tid = 2; Th *t = calloc(1, sizeof *t); t->pc = thread_entry; t->tid = __atomic_fetch_add(&next_tid, 1, __ATOMIC_SEQ_CST);
 		t->sp = (a[2] - 128) & ~15ULL; t->x[0] = a[3]; t->x[1] = port; t->x[2] = a[0]; t->x[3] = a[1]; t->x[4] = a[2]; t->x[5] = a[4] | 0x10000000;
 		t->tpidr = a[3] + tsd_offset;
@@ -1145,7 +1181,7 @@ static void do_syscall(uc_engine *u, uint32_t intno, void *ud) {
 		pthread_create(&pt, &pa, thread_main, t); res = a[3]; goto done;
 	}
 	if (nr == 361) {  // bsdthread_terminate(stackaddr, freesize, port, joinsem): Gast-Thread endet, pthread_join wird über ulock geweckt
-		pthread_mutex_lock(&wmx); if (ndead < 256) dead[ndead++] = (uint32_t)a[2]; pthread_mutex_unlock(&wmx); ulock_wake_all_waiters();
+		pthread_mutex_lock(&wmx); dead[ndead++ & 255] = (uint32_t)a[2]; pthread_mutex_unlock(&wmx); ulock_wake_all_waiters();
 		if (a[1]) unmap_range(a[0] & ~(PAGE - 1), a[1] & ~(PAGE - 1));  // wie der Kern: den freigegebenen Teil des Thread-Stapels entfernen
 		if (cth) cth->done = 1; uc_emu_stop(uc); res = 0; goto done;
 	}
@@ -1296,6 +1332,7 @@ static void do_syscall(uc_engine *u, uint32_t intno, void *ud) {
 	if (nr == 39) { res = getppid(); goto done; }
 	if (nr == 37) { res = kill((pid_t)a[0], (int)a[1]); if (res < 0) { err = errno; res = errno; } goto done; }
 	if (nr == 372) { res = cth ? cth->tid : 1; goto done; }  // thread_selfid: je Gast-Thread eine eigene Nummer (rekursive Mutexe vergleichen sie)
+	if (nr == 73 && warn) fprintf(stderr, "a64run: munmap %#llx Länge %#llx\n", (unsigned long long)a[0], (unsigned long long)a[1]);
 	if (nr == 73) { unmap_range(a[0] & ~(PAGE - 1), (a[1] + PAGE - 1) & ~(PAGE - 1)); res = 0; goto done; }
 	if (nr == 74) { res = 0; goto done; }   // mprotect: Gastspeicher bleibt RWX
 	const Sc *s = 0;
@@ -1336,6 +1373,7 @@ done:
 static bool on_fault(uc_engine *u, uc_mem_type t, uint64_t addr, int size, int64_t val, void *ud) {
 	(void)u; (void)val; (void)ud;
 	if (cth) cth->fault_addr = addr;
+	if (warn && !(gsa[11].handler > 1)) dump_regions(addr & ~0xfffffULL, (addr & ~0xfffffULL) + 0x100000);
 	if (!(gsa[11].handler > 1)) fprintf(stderr, "a64run: Zugriff auf nicht abgebildeten Gastspeicher: Art %d, Adresse %#llx, Größe %d\n", (int)t, (unsigned long long)addr, size);
 	if (getenv("A64_DQ") && !(gsa[11].handler > 1)) { uint64_t sp = 0, dq = 0; uc_reg_read(u, UC_ARM64_REG_SP, &sp); if (!uc_mem_read(u, sp + 0x1b0, &dq, 8) && dq) { uint64_t w[16] = {0}; uc_mem_read(u, dq, w, sizeof w); fprintf(stderr, "    DQ %#llx:", (unsigned long long)dq); for (int i = 0; i < 16; i++) fprintf(stderr, " %llx", (unsigned long long)w[i]); fprintf(stderr, "\n"); } }
 	if (getenv("A64_WARN") && !(gsa[11].handler > 1)) { uint64_t r[8], sp = 0, lr = 0; for (int i = 0; i < 8; i++) uc_reg_read(u, UC_ARM64_REG_X0 + i, &r[i]); uc_reg_read(u, UC_ARM64_REG_SP, &sp); uc_reg_read(u, UC_ARM64_REG_X30, &lr);
