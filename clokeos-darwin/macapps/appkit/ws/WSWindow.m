@@ -40,6 +40,11 @@ static void wsFill(struct wsRPCWindow *d, int code, int windowID, O2Rect f, NSUI
     d->level = level;
 }
 
+@interface WSWindow (Bildtakt)
+- (void) cancelFlushTimer;
+- (void) scheduleFlushAfter: (double) delay;
+@end
+
 @implementation WSWindow
 
 - (instancetype) initWithDelegate: (NSWindow *) delegate {
@@ -98,6 +103,7 @@ static void wsFill(struct wsRPCWindow *d, int code, int windowID, O2Rect f, NSUI
 }
 
 - (void) invalidate {
+    [self cancelFlushTimer];
     [_context release];
     _context = nil;
     [self unmapPixels];
@@ -215,6 +221,7 @@ static void wsFill(struct wsRPCWindow *d, int code, int windowID, O2Rect f, NSUI
     ClokeTitlebarPublish(_delegate);
     [self sendStateWithTitle: YES];
     /* libWindowServer zeigt das Fenster erst mit dem nächsten Bild */
+    _flushEnd = 0;
     if (_context) [self flushBuffer];
 }
 
@@ -406,8 +413,58 @@ static void wsSetRGB(CGContextRef c, int rgb, CGFloat a) {
 
 /* --- Bild ----------------------------------------------------------------------------------------------------------------- */
 
+/* Wie der WindowServer von macOS fasst flushBuffer Bilder zusammen: höchstens etwa 60 pro Sekunde, der Rest kommt gesammelt über einen Zeitgeber.
+ * Logic Pro flusht das ganze Fenster viel öfter, als der Compositor zeichnen kann. libWindowServer hat drei Puffer; sind alle unterwegs, wartet es bis
+ * zu 100 ms und verwirft das Bild dann stillschweigend. Ohne Bremse stand der Hauptthread damit nur noch in windowFreeFrame.
+ * Der Abstand wächst mit den Kosten des letzten Bildes, und ein vermutlich verworfenes Bild wird nachgeholt. */
+#define WS_FRAME_GAP (1.0 / 60)
+#define WS_FRAME_GAP_MAX 0.5
+#define WS_FRAME_DROPPED 0.095
+
+static double wsNow(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec + t.tv_nsec / 1e9;
+}
+
+static void wsFlushTimer(CFRunLoopTimerRef timer, void *info) {
+    WSWindow *w = [(WSWindow *)info retain];
+    [w cancelFlushTimer];
+    [w presentNow];
+    [w release];
+}
+
+- (void) cancelFlushTimer {
+    CFRunLoopTimerRef t = _flushTimer;
+    _flushTimer = NULL;
+    if (t) { CFRunLoopTimerInvalidate(t); CFRelease(t); }
+}
+
+- (void) scheduleFlushAfter: (double) delay {
+    if (_flushTimer) return;
+    CFRunLoopTimerContext c = {0, self, NULL, NULL, NULL};
+    _flushTimer = CFRunLoopTimerCreate(NULL, CFAbsoluteTimeGetCurrent() + delay, 0, 0, 0, wsFlushTimer, &c);
+    CFRunLoopRef rl = CFRunLoopGetMain();
+    CFRunLoopAddTimer(rl, _flushTimer, kCFRunLoopCommonModes);
+    CFRunLoopAddTimer(rl, _flushTimer, kCFRunLoopDefaultMode);
+    CFRunLoopAddTimer(rl, _flushTimer, (CFStringRef)NSModalPanelRunLoopMode);
+    CFRunLoopAddTimer(rl, _flushTimer, (CFStringRef)NSEventTrackingRunLoopMode);
+}
+
 - (void) flushBuffer {
     if (_context == nil || !_visible) return;
+    double wait = _flushEnd + _flushGap - wsNow();
+    if (wait > 0) {
+        [self scheduleFlushAfter: wait];
+        return;
+    }
+    [self cancelFlushTimer];
+    [self presentNow];
+}
+
+- (void) presentNow {
+    if (_context == nil || !_visible) return;
+    double start = wsNow();
     O2ContextFlush(_context);
     if (_styleMask & NSTitledWindowMask) {
         /* Die Titelleiste (fetter Titel, sechs Ellipsen) ist teuer und wurde bei jedem Flush neu gemalt, bei Logic Pros Bounce-Anzeige also pro Bild.
@@ -430,7 +487,11 @@ static void wsSetRGB(CGContextRef c, int rgb, CGFloat a) {
     }
     struct wsRPCWindow d;
     wsFill(&d, kWSWindowFlush, _windowID, _frame, _styleMask, NORMAL, nil, _level);
+    double rpc = wsNow();
     _windowServerRPC(&d, sizeof(d), NULL, NULL);
+    _flushEnd = wsNow();
+    _flushGap = MIN(MAX(WS_FRAME_GAP, 2 * (_flushEnd - start)), WS_FRAME_GAP_MAX);
+    if (_flushEnd - rpc >= WS_FRAME_DROPPED) [self scheduleFlushAfter: _flushGap];
 }
 
 /* --- Ereignisse des Compositors ------------------------------------------------------------------------------------------- */

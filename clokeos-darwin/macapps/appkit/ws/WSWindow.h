@@ -30,7 +30,10 @@
     uint32_t _tbSig[12];     /* Stichprobe nach dem letzten Zeichnen der Titelleiste (flushBuffer) */
     int _tbSigN;
     BOOL _tbSigValid;
+    double _flushEnd, _flushGap;   /* Ende des letzten Bildes, Abstand bis zum nächsten (flushBuffer) */
+    CFRunLoopTimerRef _flushTimer; /* gesetzt, solange ein Bild aussteht */
 }
+- (void) presentNow;
 - (int) titlebarSignature: (uint32_t *) sig;
 
 - (instancetype) initWithDelegate: (NSWindow *) delegate;
