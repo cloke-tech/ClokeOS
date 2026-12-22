@@ -2,6 +2,7 @@ install_headers('swc.h')
 
 libswc_src = files(
   'bindings.c',
+  'clipboard.c',
   'compositor.c',
   'data.c',
   'data_device.c',
@@ -11,6 +12,7 @@ libswc_src = files(
   'kde_decoration.c',
   'keyboard.c',
   'layer_shell.c',
+  'linux_client.c',
   'output_management.c',
   'background_effect.c',
   'window_position.c',

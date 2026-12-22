@@ -29,10 +29,14 @@
 
 enum { DATA_DEVICE_EVENT_SELECTION_CHANGED };
 
+struct clip;
+
 struct data_device {
 	/* The data source corresponding to the current selection. */
 	struct wl_resource *selection;
 	struct wl_listener selection_destroy_listener;
+	/* Kopie der letzten Auswahl, gilt, sobald selection NULL ist (clipboard.c) */
+	struct clip *clip;
 
 	struct wl_signal event_signal;
 	struct wl_list resources;

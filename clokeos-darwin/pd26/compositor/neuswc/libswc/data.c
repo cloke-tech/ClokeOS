@@ -24,6 +24,8 @@
 #include "data.h"
 #include "util.h"
 
+#include "clipboard.h"
+
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -41,6 +43,9 @@ struct data {
 	bool dropped;
 	void (*finished)(void *context);
 	void *finished_context;
+
+	// Kopie des Inhalts, wenn die Quelle die Zwischenablage ist
+	struct clip *clip;
 };
 
 static uint32_t
@@ -100,6 +105,10 @@ offer_receive(struct wl_client *client, struct wl_resource *offer,
 		return;
 	}
 
+	/* Ist die Kopie fertig, antwortet sie. xwayland-satellite behält seine Quelle auch, wenn das X11-Programm dahinter
+	 * beendet ist, und schickte dann nichts. */
+	if (clip_ready(data->clip) && clip_send(data->clip, mime_type, fd))
+		return;
 	wl_data_source_send_send(data->source, mime_type, fd);
 	close(fd);
 }
@@ -204,6 +213,7 @@ data_destroy(struct wl_resource *source)
 		wl_resource_set_destructor(offer, NULL);
 	}
 
+	clip_release(data->clip);
 	free(data);
 }
 
@@ -226,6 +236,7 @@ data_source_new(struct wl_client *client, uint32_t version, uint32_t id)
 	data->dropped = false;
 	data->finished = NULL;
 	data->finished_context = NULL;
+	data->clip = NULL;
 
 	data->source =
 	    wl_resource_create(client, &wl_data_source_interface, version, id);
@@ -259,6 +270,28 @@ data_offer_new(struct wl_client *client, struct wl_resource *source,
 	wl_list_insert(&data->offers, wl_resource_get_link(offer));
 
 	return offer;
+}
+
+void
+data_source_set_clip(struct wl_resource *source, struct clip *clip)
+{
+	struct data *data = wl_resource_get_user_data(source);
+
+	clip_release(data->clip);
+	data->clip = clip_retain(clip);
+}
+
+bool
+data_source_offers(struct wl_resource *source, const char *mime_type)
+{
+	struct data *data = wl_resource_get_user_data(source);
+	char **offered;
+
+	wl_array_for_each(offered, &data->mime_types) {
+		if (strcmp(*offered, mime_type) == 0)
+			return true;
+	}
+	return false;
 }
 
 void

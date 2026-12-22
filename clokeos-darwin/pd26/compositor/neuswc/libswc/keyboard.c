@@ -28,9 +28,11 @@
 #include "keyboard.h"
 #include "compositor.h"
 #include "internal.h"
+#include "linux_client.h"
 #include "surface.h"
 #include "swc.h"
 #include "util.h"
+#include "window.h"
 
 #include <assert.h>
 #include <fcntl.h>
@@ -47,6 +49,52 @@
 __attribute__((visibility("default")))
 int32_t swc_repeat_rate = 40, swc_repeat_delay = 500;
 
+/* Linux-Programme kennen Cmd nicht, ihre Kürzel liegen auf Strg. Der Compositor übersetzt nur auf dem Weg zum Client,
+ * sein eigener Zustand behält Cmd. In einem Terminal bricht Strg+C den Befehl ab, dort heißt Kopieren Strg+Umschalt+C. */
+enum { KEY_CTRL_LEFT = 29, KEY_META_LEFT = 125, KEY_META_RIGHT = 126 };
+
+static uint32_t
+key_for_client(struct keyboard *keyboard, uint32_t key)
+{
+	return keyboard->cmd_is_ctrl && (key == KEY_META_LEFT || key == KEY_META_RIGHT) ? KEY_CTRL_LEFT : key;
+}
+
+static bool
+focus_is_terminal(struct keyboard *keyboard)
+{
+	static const char *const names[] = {
+		"xterm", "uxterm", "foot", "footclient", "kitty", "alacritty", "konsole", "terminator", "ghostty", "urxvt",
+		"wezterm", "tilix", "terminal", "ptyxis", "console", "st",
+	};
+	struct compositor_view *view = keyboard->focus.view;
+	const char *id = view && view->window ? view->window->base.app_id : NULL, *part;
+
+	if (!id)
+		return false;
+	// org.gnome.Terminal, gnome-terminal-server, xfce4-terminal
+	if (strcasestr(id, "terminal"))
+		return true;
+	part = strrchr(id, '.') ? strrchr(id, '.') + 1 : id;
+	for (size_t i = 0; i < ARRAY_LENGTH(names); i++) {
+		if (strcasecmp(part, names[i]) == 0)
+			return true;
+	}
+	return false;
+}
+
+static struct keyboard_modifier_state
+modifiers_for_client(struct keyboard *keyboard, struct keyboard_modifier_state state)
+{
+	uint32_t cmd = 1u << keyboard->xkb.indices.super;
+
+	if (keyboard->cmd_is_ctrl && (state.depressed & cmd)) {
+		state.depressed = (state.depressed & ~cmd) | 1u << keyboard->xkb.indices.ctrl;
+		if (focus_is_terminal(keyboard))
+			state.depressed |= 1u << keyboard->xkb.indices.shift;
+	}
+	return state;
+}
+
 static void
 enter(struct input_focus_handler *handler,
       struct wl_list *resources,
@@ -54,9 +102,20 @@ enter(struct input_focus_handler *handler,
 {
 	struct keyboard *keyboard =
 	    wl_container_of(handler, keyboard, focus_handler);
-	struct keyboard_modifier_state *state = &keyboard->modifier_state;
+	struct keyboard_modifier_state translated, *state = &translated;
 	struct wl_resource *resource;
-	uint32_t serial;
+	struct wl_array keys;
+	uint32_t serial, *key;
+
+	keyboard->cmd_is_ctrl = false;
+	if (!view || !view->surface)
+		return;   // Fokus aufgehoben, niemand bekommt Tasten
+	keyboard->cmd_is_ctrl = client_is_linux(wl_resource_get_client(view->surface->resource));
+	translated = modifiers_for_client(keyboard, keyboard->modifier_state);
+	wl_array_init(&keys);
+	wl_array_copy(&keys, &keyboard->client_keys);
+	wl_array_for_each(key, &keys)
+	    *key = key_for_client(keyboard, *key);
 
 	serial = wl_display_next_serial(swc.display);
 	wl_resource_for_each(resource, resources)
@@ -68,8 +127,9 @@ enter(struct input_focus_handler *handler,
 		                           state->locked,
 		                           state->group);
 		wl_keyboard_send_enter(
-		    resource, serial, view->surface->resource, &keyboard->client_keys);
+		    resource, serial, view->surface->resource, &keys);
 	}
+	wl_array_release(&keys);
 }
 
 static void
@@ -115,7 +175,7 @@ client_handle_key(struct keyboard *keyboard,
 
 	wl_resource_for_each(resource, &keyboard->focus.active)
 	    wl_keyboard_send_key(
-	        resource, key->press.serial, time, key->press.value, state);
+	        resource, key->press.serial, time, key_for_client(keyboard, key->press.value), state);
 	return true;
 }
 
@@ -123,12 +183,14 @@ static bool
 client_handle_modifiers(struct keyboard *keyboard,
                         const struct keyboard_modifier_state *state)
 {
+	struct keyboard_modifier_state translated = modifiers_for_client(keyboard, *state);
 	struct wl_resource *resource;
 	uint32_t serial;
 
 	if (wl_list_empty(&keyboard->focus.active)) {
 		return false;
 	}
+	state = &translated;
 
 	serial = wl_display_next_serial(swc.display);
 	wl_resource_for_each(resource, &keyboard->focus.active)
@@ -270,6 +332,7 @@ keyboard_create(struct xkb_rule_names *names)
 
 	keyboard->modifier_state = (struct keyboard_modifier_state){0};
 	keyboard->modifiers = 0;
+	keyboard->cmd_is_ctrl = false;
 	keyboard->focus_handler.enter = &enter;
 	keyboard->focus_handler.leave = &leave;
 	keyboard->client_handler.key = &client_handle_key;

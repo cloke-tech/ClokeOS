@@ -56,11 +56,17 @@ start_x11() {
     mkdir -p /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix 2>/dev/null
     n=0   # freie Nummer; Sperrdateien toter Server räumt Xwayland selbst weg
     while [ $n -lt 32 ]; do
-        l=$(tr -d ' ' <"/tmp/.X$n-lock" 2>/dev/null)
+        l=$(tr -d ' ' 2>/dev/null </tmp/.X$n-lock)
         [ -n "$l" ] && kill -0 "$l" 2>/dev/null || break
         n=$((n+1))
     done
     rm -f "/tmp/.X11-unix/X$n" "/tmp/.X$n-lock" 2>/dev/null
+    # Cmd+C/V kommt in Terminals als Strg+Umschalt+C/V an (neuswc), XTerm kennt das von sich aus nicht
+    cat >"$rt/x11-resources" <<'EOR'
+*VT100.translations: #override \n\
+ Ctrl Shift <Key>C: copy-selection(CLIPBOARD) \n\
+ Ctrl Shift <Key>V: insert-selection(CLIPBOARD)
+EOR
     WAYLAND_DISPLAY="$wd" /usr/bin/tux -r "$root" /usr/bin/xwayland-satellite ":$n" </dev/null >>"$log" 2>&1 &
     echo $! >"$rt/x11-display.pid"; echo ":$n" >"$rt/x11-display"
 }

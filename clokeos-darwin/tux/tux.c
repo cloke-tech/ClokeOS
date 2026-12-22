@@ -788,6 +788,8 @@ static void bundle_mode(int *argcp, char ***argvp)
 		char disp[32] = "";
 		if (xf) { if (fgets(disp, sizeof disp, xf)) disp[strcspn(disp, "\n")] = 0; fclose(xf); }
 		if (disp[0] == ':') setenv("DISPLAY", disp, 0);
+		snprintf(path, sizeof path, "%s/x11-resources", rt);   // Kopieren und Einfügen in XTerm (tux-session)
+		if (!access(path, F_OK)) setenv("XENVIRONMENT", path, 0);
 	}
 	if (getenv("WAYLAND_DISPLAY")) {   // mit DISPLAY wählen SDL2 und Qt 5 sonst X11, auch wenn sie Wayland könnten
 		setenv("XDG_SESSION_TYPE", "wayland", 0);

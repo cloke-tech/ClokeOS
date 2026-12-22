@@ -26,6 +26,7 @@
 
 #include "input.h"
 
+#include <stdbool.h>
 #include <wayland-util.h>
 #include <xkbcommon/xkbcommon.h>
 
@@ -81,6 +82,8 @@ struct keyboard {
 	struct wl_list handlers;
 	struct keyboard_handler client_handler;
 	struct wl_array client_keys;
+	/* Cmd kommt beim Client als Strg an (Linux-Programme) */
+	bool cmd_is_ctrl;
 
 	struct keyboard_modifier_state modifier_state;
 	uint32_t modifiers;

@@ -22,6 +22,7 @@
  */
 
 #include "data_device.h"
+#include "clipboard.h"
 #include "compositor.h"
 #include "data.h"
 #include "event.h"
@@ -323,6 +324,16 @@ start_drag(struct wl_client *client, struct wl_resource *resource,
 	drag_motion(&drag->handler, get_time(), pointer->x, pointer->y);
 }
 
+// die Kopie wurde erst nach dem Ende des Programms fertig
+static void
+handle_clip_ready(void *data)
+{
+	struct data_device *data_device = data;
+
+	if (!data_device->selection)
+		send_event(&data_device->event_signal, DATA_DEVICE_EVENT_SELECTION_CHANGED, NULL);
+}
+
 static void
 set_selection(struct wl_client *client, struct wl_resource *resource,
               struct wl_resource *data_source, uint32_t serial)
@@ -344,6 +355,11 @@ set_selection(struct wl_client *client, struct wl_resource *resource,
 	if (data_source) {
 		wl_resource_add_destroy_listener(
 		    data_source, &data_device->selection_destroy_listener);
+		// eine zurückgezogene Auswahl (NULL) lässt die Kopie stehen, wie auf dem Mac
+		clip_forget(data_device->clip);
+		clip_release(data_device->clip);
+		data_device->clip = clip_new(data_source, handle_clip_ready, data_device);
+		data_source_set_clip(data_source, data_device->clip);
 	}
 
 	send_event(&data_device->event_signal, DATA_DEVICE_EVENT_SELECTION_CHANGED,
@@ -377,6 +393,7 @@ data_device_create(void)
 		return NULL;
 	}
 	data_device->selection = NULL;
+	data_device->clip = NULL;
 	data_device->selection_destroy_listener.notify = &handle_selection_destroy;
 	wl_signal_init(&data_device->event_signal);
 	wl_list_init(&data_device->resources);
@@ -391,6 +408,8 @@ data_device_destroy(struct data_device *data_device)
 
 	wl_list_for_each_safe(resource, tmp, &data_device->resources, link)
 	    wl_resource_destroy(resource);
+	clip_forget(data_device->clip);
+	clip_release(data_device->clip);
 	free(data_device);
 }
 
@@ -446,6 +465,8 @@ data_device_offer_selection(struct data_device *data_device,
 	/* If we have a selection, create a new offer for the client. */
 	if (data_device->selection) {
 		offer = new_offer(resource, client, data_device->selection);
+	} else if (clip_ready(data_device->clip)) {
+		offer = clip_offer_new(data_device->clip, client, resource);
 	}
 
 	wl_data_device_send_selection(resource, offer);
