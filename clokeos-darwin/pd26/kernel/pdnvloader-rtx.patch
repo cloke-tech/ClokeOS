@@ -1,0 +1,882 @@
+diff --git a/src/Kernel/Extensions/Graphics/PDNVLoader/CMakeLists.txt b/src/Kernel/Extensions/Graphics/PDNVLoader/CMakeLists.txt
+index a6bea63..86f95a7 100644
+--- a/src/Kernel/Extensions/Graphics/PDNVLoader/CMakeLists.txt
++++ b/src/Kernel/Extensions/Graphics/PDNVLoader/CMakeLists.txt
+@@ -15,11 +15,12 @@ target_sources(PDNVLoader.kext PRIVATE
+     pdnv_fmt.c
+     pdnv_reg.c
+     pdnv_uvm.c
++    pdnv_rest.c
+     pdnv_trap.c
+ )
+ 
+ # the port compiles against NVIDIA's MIT interface headers as shipped, with the defines its Kbuild passes
+-set_source_files_properties(pdnv_os.c pdnv_pci.c pdnv_dev.c pdnvkms.c pdnv_reg.c pdnv_uvm.c PROPERTIES
++set_source_files_properties(pdnv_os.c pdnv_pci.c pdnv_dev.c pdnvkms.c pdnv_reg.c pdnv_uvm.c pdnv_rest.c PROPERTIES
+     INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/nvidia/inc"
+     COMPILE_DEFINITIONS "NVRM;NV_KERNEL_INTERFACE_LAYER;NV_VERSION_STRING=\"580.196.07\"")
+ 
+diff --git a/src/Kernel/Extensions/Graphics/PDNVLoader/PDNVLoader.cpp b/src/Kernel/Extensions/Graphics/PDNVLoader/PDNVLoader.cpp
+index 8632282..a273b65 100644
+--- a/src/Kernel/Extensions/Graphics/PDNVLoader/PDNVLoader.cpp
++++ b/src/Kernel/Extensions/Graphics/PDNVLoader/PDNVLoader.cpp
+@@ -9,6 +9,7 @@
+ #include <mach/vm_prot.h>
+ #include <pexpert/pexpert.h>
+ #include <sys/fcntl.h>
++#include <sys/sysctl.h>
+ #include <sys/vnode.h>
+ #include <string.h>
+ 
+@@ -33,6 +34,9 @@ ppnum_t pmap_find_phys(pmap_t pmap, addr64_t va);
+ #define PDNV_DEFAULT_KMS    "/usr/share/nvidia/580.196.07/nv-modeset-kernel.o_binary"
+ #define PDNV_WAIT_SECONDS   120
+ #define PDNV_READ_CHUNK     (1024 * 1024)
++// ClokeOS: die Freigabe des Treiberwächters (cloke-drivers) für genau diesen Start: "<kern.bootsessionuuid> on" oder "… off".
++// Nach einem Absturz fehlt sie, und der Rechner startet ohne NVIDIAs Kernelteil
++#define PDNV_RELEASE_FILE   "/var/run/cloke-nvidia"
+ 
+ // R_X86_64_32S reaches only the top 2 GB. PureDarwin's xnu keeps its kmem ranges below it, so no vm_map
+ // entry ever covers it, and the image's pages are entered there directly: a window is one with no page yet
+@@ -54,6 +58,7 @@ private:
+ 	int linkObject(const char *path, int (*resolve)(void *, const char *, struct pdelf_target *),
+ 	    struct pdelf_obj *obj, uint64_t *base_out);
+ 	bool initRM(struct pdelf_obj *obj);
++	void giveUp(const char *why);
+ 	void initKMS(struct pdelf_obj *obj);
+ 
+ 	thread_t fThread;
+@@ -61,6 +66,9 @@ private:
+ 
+ OSDefineMetaClassAndStructors(PDNVLoader, IOService);
+ 
++volatile int pdnv_rm_state;
++const char *volatile pdnv_rm_why = "the resource manager is not up";
++
+ struct pdnv_file {
+ 	vnode_t vp;
+ 	vfs_context_t ctx;
+@@ -154,6 +162,9 @@ window_free(uint64_t va, uint64_t size)
+ bool
+ PDNVLoader::start(IOService *provider)
+ {
++	// ClokeOS: ohne die Option bleibt der Lader still, nouveau oder das Firmware-Bild behalten die Karte
++	if (pdnv_mode() == 0)
++		return false;
+ 	if (!IOService::start(provider))
+ 		return false;
+ 
+@@ -283,6 +294,41 @@ out:
+ 	return error;
+ }
+ 
++// die Freigabe lesen: 1 frei, -1 zurückgehalten, 0 für diesen Start steht noch nichts da
++static int
++release_state(void)
++{
++	char uuid[64] = "", text[80] = "";
++	size_t len = sizeof(uuid) - 1;
++	vfs_context_t ctx;
++	vnode_t root = vfs_rootvnode(), vp = NULL;
++	int resid = 0, state = 0;
++
++	if (root == NULL)
++		return 0;
++	vnode_put(root);
++	if (sysctlbyname("kern.bootsessionuuid", uuid, &len, NULL, 0) != 0 || (len = strlen(uuid)) == 0)
++		return 0;
++	ctx = vfs_context_create(NULL);
++	if (vnode_open(PDNV_RELEASE_FILE, FREAD, 0, 0, &vp, ctx) == 0) {
++		if (vn_rdwr(UIO_READ, vp, text, sizeof(text) - 1, 0, UIO_SYSSPACE, 0, vfs_context_ucred(ctx), &resid,
++		    vfs_context_proc(ctx)) == 0 && strncmp(text, uuid, len) == 0)
++			state = strncmp(text + len, " on", 3) == 0 ? 1 : strncmp(text + len, " off", 4) == 0 ? -1 : 0;
++		vnode_close(vp, FREAD, ctx);
++	}
++	vfs_context_rele(ctx);
++	return state;
++}
++
++void
++PDNVLoader::giveUp(const char *why)
++{
++	IOLog("PDNVLoader: %s, the NVIDIA driver stays off\n", why);
++	pdnv_rm_why = why;
++	pdnv_rm_state = -1;
++	publishResource(PDNV_RM_RESOURCE, this);
++}
++
+ // the resource manager, then the modeset core on top of it, as nvidia.ko and nvidia-modeset.ko load
+ void
+ PDNVLoader::load()
+@@ -297,13 +343,19 @@ PDNVLoader::load()
+ 	PE_parse_boot_argn("pdnvkms", kms, sizeof(kms));
+ 	pdnv_trap_set_trace(PE_parse_boot_argn("pdnvtrace", &flag, sizeof(flag)) && flag != 0);
+ 
++	int state = 0;
++	for (int waited = 0; (state = release_state()) == 0 && waited < PDNV_WAIT_SECONDS; waited++)
++		IOSleep(1000);
++	if (state != 1)
++		return giveUp(state < 0 ? "held back by the driver guard" : "not released by the driver guard");
++
+ 	if (linkObject(path, pdnv_resolve, &obj, &base) != 0)
+-		return;
++		return giveUp("the driver's kernel object did not load");
+ 	pdnv_image_base = (uintptr_t)base;
+ 	ok = initRM(&obj);
+ 	pdelf_close(&obj);
+ 	if (!ok)
+-		return;
++		return giveUp("the resource manager did not start");
+ 
+ 	// pdnvkms=none leaves the modeset core out
+ 	if (strcmp(kms, "none") == 0 || linkObject(kms, pdnvkms_resolve, &kobj, &kbase) != 0)
+@@ -337,6 +389,7 @@ PDNVLoader::initRM(struct pdelf_obj *obj)
+ 	pdnv_rm.cleanup_file_private = (void *)pdelf_export(obj, "rm_cleanup_file_private");
+ 	pdnv_rm.perform_version_check = (void *)pdelf_export(obj, "rm_perform_version_check");
+ 	pdnv_rm.get_gpu_numa_info = (void *)pdelf_export(obj, "rm_get_gpu_numa_info");
++	pdnv_rm.run_nano_timer_callback = (void *)pdelf_export(obj, "rm_run_nano_timer_callback");
+ 	pdnvkms.rm_kernel_rmapi_op = (void *)pdelf_export(obj, "rm_kernel_rmapi_op");
+ 	pdnv_uvm_link(obj);
+ 	pdnv_uvm_link_device_calls(obj);
+@@ -358,8 +411,10 @@ PDNVLoader::initRM(struct pdelf_obj *obj)
+ 	// the GPU drivers wait on this
+ 	if (ok && pdnv_dev_init() != 0)
+ 		IOLog("PDNVLoader: no /dev/nvidiactl\n");
+-	if (ok)
++	if (ok) {
++		pdnv_rm_state = 1;
+ 		publishResource(PDNV_RM_RESOURCE, this);
++	}
+ 	return ok;
+ }
+ 
+diff --git a/src/Kernel/Extensions/Graphics/PDNVLoader/pdnv_dev.c b/src/Kernel/Extensions/Graphics/PDNVLoader/pdnv_dev.c
+index 5c1d48a..244bcd9 100644
+--- a/src/Kernel/Extensions/Graphics/PDNVLoader/pdnv_dev.c
++++ b/src/Kernel/Extensions/Graphics/PDNVLoader/pdnv_dev.c
+@@ -756,6 +756,19 @@ pdnv_dev_add_gpu(void *state)
+ 	return 0;
+ }
+ 
++// ClokeOS: die gestartete Karte an dieser Stelle des Busses
++nv_state_t * NV_API_CALL
++nv_get_adapter_state(NvU32 domain, NvU8 bus, NvU8 slot)
++{
++	for (unsigned i = 0; i < sNumGPUs; i++) {
++		nv_state_t *nv = sGPUs[i];
++
++		if (nv->pci_info.domain == domain && nv->pci_info.bus == bus && nv->pci_info.slot == slot)
++			return nv;
++	}
++	return NULL;
++}
++
+ // another descriptor of the calling process, as the resource manager checks the ones it is handed
+ nv_file_private_t * NV_API_CALL
+ nv_get_file_private(NvS32 fd, NvBool ctl, void **os_private)
+diff --git a/src/Kernel/Extensions/Graphics/PDNVLoader/pdnv_pci.h b/src/Kernel/Extensions/Graphics/PDNVLoader/pdnv_pci.h
+index e8c92b9..1aac014 100644
+--- a/src/Kernel/Extensions/Graphics/PDNVLoader/pdnv_pci.h
++++ b/src/Kernel/Extensions/Graphics/PDNVLoader/pdnv_pci.h
+@@ -12,6 +12,11 @@ extern "C" {
+ // published by the loader once rm_init_rm has returned true
+ #define PDNV_RM_RESOURCE    "PDNVResourceManager"
+ 
++// ClokeOS: 1 wenn der Ressourcenverwalter läuft, -1 wenn er nicht kommt (dann steht der Grund in pdnv_rm_why). In beiden
++// Fällen wird die Ressource veröffentlicht, damit die Karten nicht bis zum Zeitablauf auf ihn warten
++extern volatile int pdnv_rm_state;
++extern const char *volatile pdnv_rm_why;
++
+ #define PDNV_MAX_BARS       3
+ #define PDNV_MAP_CACHED     0
+ #define PDNV_MAP_UNCACHED   1
+@@ -33,6 +38,7 @@ struct pdnv_pci_dev {
+ };
+ 
+ // pdnv_pcidev.cpp
++int pdnv_mode(void);                        // ClokeOS: boot-arg pdnv, 0 aus, 1 Maxwell bis Volta, 2 auch RTX
+ void pdnv_pci_init(void);
+ int pdnv_cfg_read(void *handle, uint32_t off, int width, uint32_t *v);
+ int pdnv_cfg_write(void *handle, uint32_t off, int width, uint32_t v);
+diff --git a/src/Kernel/Extensions/Graphics/PDNVLoader/pdnv_pcidev.cpp b/src/Kernel/Extensions/Graphics/PDNVLoader/pdnv_pcidev.cpp
+index 73bcfc1..0aba12f 100644
+--- a/src/Kernel/Extensions/Graphics/PDNVLoader/pdnv_pcidev.cpp
++++ b/src/Kernel/Extensions/Graphics/PDNVLoader/pdnv_pcidev.cpp
+@@ -266,22 +266,38 @@ gpu_arch(IOPCIDevice *dev)
+ 	return (boot0 >> 20) & 0x1f0;
+ }
+ 
+-// Maxwell, Pascal and Volta only: 580 has no Kepler, and Turing on runs GSP firmware, nouveau's.
+-// pdnv=0 leaves every card to nouveau
++// ClokeOS: der Lader ist eine Option. Ohne pdnv bleibt jede Karte bei nouveau oder beim Firmware-Bild, pdnv=1 nimmt
++// Maxwell, Pascal und Volta, pdnv=2 auch Turing, Ampere und Ada, die 580 ohne GSP-Firmware fährt
++extern "C" int
++pdnv_mode(void)
++{
++	int mode = 0;
++
++	return PE_parse_boot_argn("pdnv", &mode, sizeof(mode)) && mode > 0 ? mode : 0;
++}
++
++// 580 has no Kepler; Hopper and Blackwell only run with GSP firmware and the open modules
++static bool
++arch_supported(uint32_t arch, int mode)
++{
++	if (arch >= 0x110 && arch <= 0x140)
++		return true;
++	return mode >= 2 && (arch == 0x160 || arch == 0x170 || arch == 0x190);
++}
++
+ IOService *
+ PDNVGPU::probe(IOService *provider, SInt32 *score)
+ {
+ 	IOPCIDevice *dev = OSDynamicCast(IOPCIDevice, provider);
+ 	uint32_t arch;
+-	int on = 1;
++	int mode = pdnv_mode();
+ 
+-	PE_parse_boot_argn("pdnv", &on, sizeof(on));
+-	if (dev == NULL || on == 0)
++	if (dev == NULL || mode == 0)
+ 		return NULL;
+ 	arch = gpu_arch(dev);
+-	if (arch < 0x110 || arch > 0x140) {
+-		IOLog("PDNVGPU: %02x:%02x.%x architecture 0x%x is not one 580 drives without GSP, leaving it\n",
+-		    dev->getBusNumber(), dev->getDeviceNumber(), dev->getFunctionNumber(), arch);
++	if (!arch_supported(arch, mode)) {
++		IOLog("PDNVGPU: %02x:%02x.%x architecture 0x%x is not one pdnv=%d drives, leaving it\n",
++		    dev->getBusNumber(), dev->getDeviceNumber(), dev->getFunctionNumber(), arch, mode);
+ 		return NULL;
+ 	}
+ 	return IOService::probe(provider, score);
+@@ -301,11 +317,13 @@ PDNVGPU::start(IOService *provider)
+ 	OSDictionary *match = IOService::resourceMatching(PDNV_RM_RESOURCE);
+ 	rm = IOService::waitForMatchingService(match, PDNV_RM_WAIT_NS);
+ 	match->release();
+-	if (rm == NULL) {
+-		IOLog("PDNVGPU: the resource manager is not up, leaving the device\n");
++	OSSafeReleaseNULL(rm);
++	// ClokeOS: der Grund steht wie bei den drm-Treibern am Gerät, Schreibtisch und Einstellungen lesen ihn dort
++	if (pdnv_rm_state != 1) {
++		IOLog("PDNVGPU: %s, leaving the device\n", pdnv_rm_why);
++		dev->setProperty("PDDRMStatus", pdnv_rm_why);
+ 		return false;
+ 	}
+-	rm->release();
+ 
+ 	info.handle = dev;
+ 	info.vendor = dev->configRead16(kIOPCIConfigVendorID);
+@@ -347,8 +365,10 @@ PDNVGPU::start(IOService *provider)
+ 	dev->setBusMasterEnable(true);
+ 
+ 	fGPU = pdnv_gpu_probe(&info);
+-	if (fGPU == NULL)
++	if (fGPU == NULL) {
++		dev->setProperty("PDDRMStatus", "the resource manager refused this card");
+ 		return false;
++	}
+ 
+ 	// the line interrupt, index 0, as the Linux layer falls back to without MSI
+ 	fWorkLoop = IOWorkLoop::workLoop();
+@@ -367,12 +387,14 @@ PDNVGPU::start(IOService *provider)
+ 		    info.func);
+ 		dropInterrupt();
+ 		fGPU = NULL;
++		dev->setProperty("PDDRMStatus", "the card did not start");
+ 		// with no handler left, a line the card holds asserted would keep firing
+ 		dev->configWrite16(kIOPCIConfigCommand, dev->configRead16(kIOPCIConfigCommand) | kIOPCICommandInterruptDisable);
+ 		dev->setBusMasterEnable(false);
+ 		return false;
+ 	}
+ 	pdnv_dev_add_gpu(pdnv_gpu_state(fGPU));
++	dev->setProperty("PDDRMStatus", "attached, no display lit yet");
+ 	registerService();
+ 	return true;
+ }
+diff --git a/src/Kernel/Extensions/Graphics/PDNVLoader/pdnv_port.h b/src/Kernel/Extensions/Graphics/PDNVLoader/pdnv_port.h
+index 8414e9d..75210ba 100644
+--- a/src/Kernel/Extensions/Graphics/PDNVLoader/pdnv_port.h
++++ b/src/Kernel/Extensions/Graphics/PDNVLoader/pdnv_port.h
+@@ -44,7 +44,37 @@ extern "C" {
+ 	X(os_is_efi_enabled) X(os_is_init_ns) X(os_is_grid_supported) X(os_get_grid_csp_support) \
+ 	X(os_is_vgx_hyper) X(os_is_nvswitch_present) X(os_device_vm_present) X(os_get_is_openrm) \
+ 	X(os_get_max_user_va) X(os_get_acpi_rsdp_from_uefi) X(os_flush_cpu_write_combine_buffer) \
+-	X(os_registry_init)
++	X(os_registry_init) \
++	/* ClokeOS: pdnv_rest.c, was erst Turing und neuere erreichen */ \
++	X(nv_indicate_idle) X(nv_indicate_not_idle) X(nv_revoke_gpu_mappings) X(nv_acpi_method) X(nv_acpi_rom_method) \
++	X(nv_acpi_d3cold_dsm_for_upstream_port) X(nv_acpi_get_powersource) X(os_get_smbios_header) X(nv_alias_pages) \
++	X(nv_register_peer_io_mem) X(nv_unregister_peer_io_mem) X(nv_register_phys_pages) X(nv_unregister_phys_pages) \
++	X(nv_register_sgt) X(nv_unregister_sgt) X(nv_get_num_phys_pages) X(nv_get_phys_pages) X(nv_dma_import_dma_buf) \
++	X(nv_dma_import_from_fd) X(nv_dma_import_sgt) X(nv_dma_release_dma_buf) X(nv_dma_release_sgt) \
++	X(os_alloc_pages_node) X(os_get_page) X(os_put_page) X(os_offline_page_at_address) X(os_numa_memblock_size) \
++	X(os_numa_add_gpu_memory) X(os_numa_remove_gpu_memory) X(os_get_numa_node_memory_usage) X(nv_get_egm_info) \
++	X(os_enable_pci_req_atomics) X(os_iommu_sva_bind) X(os_iommu_sva_unbind) X(os_inject_vgx_msi) \
++	X(os_call_vgpu_vfio) X(os_open_temporary_file) X(os_read_file) X(os_write_file) X(nv_acquire_fabric_mgmt_cap) \
++	X(nv_i2c_transfer) X(nv_i2c_bus_status) X(nv_bpmp_send_mrq) X(nv_enable_clk) X(nv_disable_clk) X(nv_set_freq) \
++	X(nv_get_max_freq) X(nv_control_soc_irqs) X(nv_get_current_irq_priv_data) X(nv_get_num_dpaux_instances) \
++	X(nv_get_syncpoint_aperture) X(nv_get_tegra_brightness_level) X(nv_set_tegra_brightness_level) \
++	X(nv_imp_enable_disable_rfl) X(nv_imp_get_import_data) X(nv_imp_icc_set_bw) X(nv_create_nano_timer) \
++	X(nv_start_nano_timer) X(nv_cancel_nano_timer) X(nv_destroy_nano_timer) X(os_alloc_wait_queue) \
++	X(os_free_wait_queue) X(os_wait_uninterruptible) X(os_wait_interruptible) X(os_wake_up) X(os_io_read_byte) \
++	X(os_io_read_word) X(os_io_read_dword) X(os_io_write_byte) X(os_io_write_word) X(os_io_write_dword) \
++	X(os_flush_cpu_cache_all) X(os_flush_user_cache) X(nv_dma_map_alloc) X(nv_dma_unmap_alloc) X(nv_dma_map_mmio) \
++	X(nv_dma_unmap_mmio) X(nv_dma_map_peer) X(nv_dma_unmap_peer) X(nv_dma_cache_invalidate) \
++	X(nv_flush_coherent_cpu_cache_range) X(nv_get_firmware) X(nv_is_rm_firmware_active) \
++	X(nv_dynamic_power_available) X(nv_s2idle_pm_configured) X(nv_idle_holdoff) X(nv_allow_runtime_suspend) \
++	X(nv_disallow_runtime_suspend) X(nv_get_all_mappings_revoked_locked) X(nv_dma_get_dev_pagemap) \
++	X(nv_dma_put_dev_pagemap) X(nv_grdma_pci_topology_supported) X(os_get_page_refcount) X(os_count_tail_pages) \
++	X(nv_get_updated_emu_seg) X(os_close_file) X(os_find_ns_pid) X(os_is_queue_flush_ongoing) \
++	X(nv_match_gpu_os_info) X(os_nv_cap_create_dir_entry) X(os_nv_cap_create_file_entry) X(os_nv_cap_destroy_entry) \
++	X(os_nv_cap_validate_and_dup_fd) X(os_nv_cap_close_fd) X(os_imex_channel_get) X(os_imex_channel_count) \
++	X(nv_i2c_unregister_clients) X(nv_get_current_irq_type) X(nv_pci_tegra_pm_init) X(nv_pci_tegra_pm_deinit) \
++	X(nvlink_malloc) X(nvlink_free) X(nvlink_memset) X(nvlink_memcpy) X(nvlink_strlen) X(nvlink_strcmp) \
++	X(nvlink_strcpy) X(nvlink_sleep) X(nvlink_assert) X(nvlink_get_platform_time) X(nvlink_is_admin) \
++	X(nvlink_is_fabric_manager) X(nvlink_acquire_fabric_mgmt_cap) X(nv_get_adapter_state)
+ 
+ // the resource manager's own functions the port calls back, filled from the linked object's exports
+ struct pdnv_rm_calls {
+@@ -64,6 +94,7 @@ struct pdnv_rm_calls {
+ 	void *cleanup_file_private;         // void (nvidia_stack_t *, nv_state_t *, nv_file_private_t *)
+ 	void *perform_version_check;        // NV_STATUS (nvidia_stack_t *, void *, NvU32)
+ 	void *get_gpu_numa_info;            // NV_STATUS (nvidia_stack_t *, nv_state_t *, nv_ioctl_numa_info_t *)
++	void *run_nano_timer_callback;      // NV_STATUS (nvidia_stack_t *, nv_state_t *, void *), ClokeOS
+ };
+ extern struct pdnv_rm_calls pdnv_rm;
+ 
+diff --git a/src/Kernel/Extensions/Graphics/PDNVLoader/pdnv_reg.c b/src/Kernel/Extensions/Graphics/PDNVLoader/pdnv_reg.c
+index 1694d39..19e305a 100644
+--- a/src/Kernel/Extensions/Graphics/PDNVLoader/pdnv_reg.c
++++ b/src/Kernel/Extensions/Graphics/PDNVLoader/pdnv_reg.c
+@@ -111,6 +111,10 @@ os_registry_init(void)
+ 
+ 	parse_option(sp, NVreg_RegistryDwords);
+ 
++	// ClokeOS: Turing, Ampere und Ada laufen wie Volta ohne GSP-Firmware, der von NVIDIA dokumentierte Schalter
++	// (README 580, "GSP firmware"). Der Lader hat keine Firmware zu bieten
++	NVreg_EnableGpuFirmware = NV_REG_ENABLE_GPU_FIRMWARE_MODE_DISABLED;
++
+ 	for (i = 0; (entry = &nv_parms[i])->name != NULL; i++)
+ 		write_dword(sp, NULL, entry->name, *entry->data);
+ 
+diff --git a/src/Kernel/Extensions/Graphics/PDNVLoader/pdnv_rest.c b/src/Kernel/Extensions/Graphics/PDNVLoader/pdnv_rest.c
+new file mode 100644
+index 0000000..2bcbd23
+--- /dev/null
++++ b/src/Kernel/Extensions/Graphics/PDNVLoader/pdnv_rest.c
+@@ -0,0 +1,515 @@
++// pdnv_rest.c - ClokeOS: die übrigen Funktionen, die NVIDIAs Resource Manager von der Schnittstelle erwartet
++//
++// PDNVLoader deckt ab, was Maxwell, Pascal und Volta aufrufen; alles andere hält den Kernel mit einem Namen an.
++// Turing, Ampere und Ada (pdnv=2) dürfen weitere Teile erreichen. Hier bekommt jede Funktion entweder eine echte
++// Umsetzung (Zeitgeber, Warteschlangen, Ports, Cache) oder die Antwort, die NVIDIAs Linux-Schicht (MIT, kernel-open/
++// nvidia 580) ohne das jeweilige Merkmal gibt: "nicht unterstützt". Nichts meldet Erfolg, der keiner ist.
++#include <IOKit/IOLib.h>
++#include <IOKit/IOLocks.h>
++#include <kern/clock.h>
++#include <kern/thread.h>
++#include <kern/thread_call.h>
++#include <string.h>
++
++extern boolean_t ml_get_interrupts_enabled(void);
++extern void mp_rendezvous_no_intrs(void (*action)(void *), void *arg);
++
++#include <nvtypes.h>
++#include <nvstatus.h>
++#include <os-interface.h>
++#include <nv.h>
++
++#include "pdnv_port.h"
++#include "pdnv_pci.h"
++
++int pdnv_stack_alloc(nvidia_stack_t **sp);
++void pdnv_stack_free(nvidia_stack_t *sp);
++
++// einmal je Funktion ins Protokoll: zeigt auf fremder Hardware, welchen Weg der Treiber nimmt
++#define ABSENT() \
++	do { \
++		static volatile int sSeen; \
++		if (!sSeen) { \
++			sSeen = 1; \
++			IOLog("PDNVLoader: %s is not available here\n", __func__); \
++		} \
++	} while (0)
++
++#define UNSUPPORTED(name, ...) \
++	NV_STATUS NV_API_CALL name(__VA_ARGS__) { ABSENT(); return NV_ERR_NOT_SUPPORTED; }
++#define NOTHING(name, ...) \
++	void NV_API_CALL name(__VA_ARGS__) { ABSENT(); }
++
++// Nanosekunden-Zeitgeber: wie der hrtimer der Linux-Schicht, einmalig, nie zweimal gleichzeitig
++
++struct nv_nano_timer {
++	thread_call_t call;
++	nvidia_stack_t *sp;
++	nv_state_t *nv;
++	void *event;
++};
++
++typedef NV_STATUS (*rm_nano_fn)(nvidia_stack_t *, nv_state_t *, void *);
++
++static void
++nano_timer_fire(thread_call_param_t p0, thread_call_param_t p1)
++{
++	struct nv_nano_timer *t = p0;
++
++	(void)p1;
++	if (((rm_nano_fn)pdnv_rm.run_nano_timer_callback)(t->sp, t->nv, t->event) != NV_OK)
++		nv_printf(NV_DBG_ERRORS, "NVRM: Error in service of callback \n");
++}
++
++void NV_API_CALL
++nv_create_nano_timer(nv_state_t *nv, void *event, nv_nano_timer_t **out)
++{
++	struct nv_nano_timer *t = NULL;
++
++	*out = NULL;
++	if (pdnv_rm.run_nano_timer_callback == NULL || os_alloc_mem((void **)&t, sizeof(*t)) != NV_OK)
++		return;
++	memset(t, 0, sizeof(*t));
++	t->nv = nv;
++	t->event = event;
++	t->call = thread_call_allocate_with_options(nano_timer_fire, t, THREAD_CALL_PRIORITY_HIGH,
++	    THREAD_CALL_OPTIONS_ONCE);
++	if (t->call == NULL || pdnv_stack_alloc(&t->sp) != 0) {
++		if (t->call != NULL)
++			thread_call_free(t->call);
++		os_free_mem(t);
++		return;
++	}
++	*out = t;
++}
++
++void NV_API_CALL
++nv_start_nano_timer(nv_state_t *nv, nv_nano_timer_t *t, NvU64 ns)
++{
++	uint64_t delta, deadline;
++
++	(void)nv;
++	if (t == NULL)
++		return;
++	nanoseconds_to_absolutetime(ns, &delta);
++	clock_absolutetime_interval_to_deadline(delta, &deadline);
++	thread_call_enter_delayed(t->call, deadline);
++}
++
++void NV_API_CALL
++nv_cancel_nano_timer(nv_state_t *nv, nv_nano_timer_t *t)
++{
++	(void)nv;
++	if (t == NULL)
++		return;
++	// warten geht nur, wo der Thread schlafen darf; sonst nur zurückziehen
++	if (os_semaphore_may_sleep())
++		thread_call_cancel_wait(t->call);
++	else
++		thread_call_cancel(t->call);
++}
++
++void NV_API_CALL
++nv_destroy_nano_timer(nv_state_t *nv, nv_nano_timer_t *t)
++{
++	(void)nv;
++	if (t == NULL)
++		return;
++	thread_call_cancel_wait(t->call);
++	thread_call_free(t->call);
++	pdnv_stack_free(t->sp);
++	os_free_mem(t);
++}
++
++// Warteschlangen mit der Bedeutung von struct completion: einmal geweckt, bleibt jede Wartestelle offen.
++// Geweckt werden darf auch mit gesperrten Unterbrechungen, daher ein Spinlock
++
++struct os_wait_queue {
++	IOSimpleLock *lock;
++	boolean_t done;
++};
++
++NV_STATUS NV_API_CALL
++os_alloc_wait_queue(os_wait_queue **out)
++{
++	struct os_wait_queue *q;
++
++	if (os_alloc_mem((void **)&q, sizeof(*q)) != NV_OK) {
++		*out = NULL;
++		return NV_ERR_NO_MEMORY;
++	}
++	q->done = FALSE;
++	q->lock = IOSimpleLockAlloc();
++	if (q->lock == NULL) {
++		os_free_mem(q);
++		*out = NULL;
++		return NV_ERR_NO_MEMORY;
++	}
++	*out = q;
++	return NV_OK;
++}
++
++void NV_API_CALL
++os_free_wait_queue(os_wait_queue *q)
++{
++	if (q == NULL)
++		return;
++	IOSimpleLockFree(q->lock);
++	os_free_mem(q);
++}
++
++static void
++wait_queue_wait(struct os_wait_queue *q, wait_interrupt_t how)
++{
++	IOInterruptState s = IOSimpleLockLockDisableInterrupt(q->lock);
++
++	while (!q->done) {
++		wait_result_t r;
++
++		assert_wait(&q->done, how);
++		IOSimpleLockUnlockEnableInterrupt(q->lock, s);
++		r = thread_block(THREAD_CONTINUE_NULL);
++		s = IOSimpleLockLockDisableInterrupt(q->lock);
++		if (r == THREAD_INTERRUPTED)
++			break;
++	}
++	IOSimpleLockUnlockEnableInterrupt(q->lock, s);
++}
++
++void NV_API_CALL
++os_wait_uninterruptible(os_wait_queue *q)
++{
++	wait_queue_wait(q, THREAD_UNINT);
++}
++
++void NV_API_CALL
++os_wait_interruptible(os_wait_queue *q)
++{
++	wait_queue_wait(q, THREAD_ABORTSAFE);
++}
++
++void NV_API_CALL
++os_wake_up(os_wait_queue *q)
++{
++	IOInterruptState s = IOSimpleLockLockDisableInterrupt(q->lock);
++
++	q->done = TRUE;
++	thread_wakeup(&q->done);
++	IOSimpleLockUnlockEnableInterrupt(q->lock, s);
++}
++
++// Ports des x86, für die alten VGA-Register
++
++NvU8 NV_API_CALL
++os_io_read_byte(NvU32 port)
++{
++	NvU8 v;
++
++	__asm__ volatile("inb %w1, %0" : "=a"(v) : "Nd"((NvU16)port));
++	return v;
++}
++
++NvU16 NV_API_CALL
++os_io_read_word(NvU32 port)
++{
++	NvU16 v;
++
++	__asm__ volatile("inw %w1, %0" : "=a"(v) : "Nd"((NvU16)port));
++	return v;
++}
++
++NvU32 NV_API_CALL
++os_io_read_dword(NvU32 port)
++{
++	NvU32 v;
++
++	__asm__ volatile("inl %w1, %0" : "=a"(v) : "Nd"((NvU16)port));
++	return v;
++}
++
++void NV_API_CALL
++os_io_write_byte(NvU32 port, NvU8 v)
++{
++	__asm__ volatile("outb %0, %w1" : : "a"(v), "Nd"((NvU16)port));
++}
++
++void NV_API_CALL
++os_io_write_word(NvU32 port, NvU16 v)
++{
++	__asm__ volatile("outw %0, %w1" : : "a"(v), "Nd"((NvU16)port));
++}
++
++void NV_API_CALL
++os_io_write_dword(NvU32 port, NvU32 v)
++{
++	__asm__ volatile("outl %0, %w1" : : "a"(v), "Nd"((NvU16)port));
++}
++
++// der ganze Cache auf jedem Prozessor, wie nv_flush_cache_cpu über on_each_cpu
++
++static void
++flush_this_cpu(void *arg)
++{
++	(void)arg;
++	__asm__ volatile("wbinvd" : : : "memory");
++}
++
++NV_STATUS NV_API_CALL
++os_flush_cpu_cache_all(void)
++{
++	// die anderen Prozessoren antworten nur, wenn dieser hier selbst Unterbrechungen annimmt
++	if (!ml_get_interrupts_enabled())
++		return NV_ERR_NOT_SUPPORTED;
++	mp_rendezvous_no_intrs(flush_this_cpu, NULL);
++	return NV_OK;
++}
++
++NV_STATUS NV_API_CALL
++os_flush_user_cache(void)
++{
++	return os_semaphore_may_sleep() ? os_flush_cpu_cache_all() : NV_ERR_NOT_SUPPORTED;
++}
++
++// DMA geht ohne IOMMU an die physische Adresse: die Felder kommen mit ihr herein und bleiben stehen, wie bei
++// nv_dma_map_peer ohne dma_map_resource
++
++NV_STATUS NV_API_CALL
++nv_dma_map_alloc(nv_dma_device_t *dev, NvU64 pages, NvU64 *va, NvBool contig, NvBool import, void **priv)
++{
++	(void)dev, (void)contig, (void)import, (void)priv;
++	return pages != 0 && va != NULL ? NV_OK : NV_ERR_INVALID_REQUEST;
++}
++
++NV_STATUS NV_API_CALL
++nv_dma_unmap_alloc(nv_dma_device_t *dev, NvU64 pages, NvU64 *va, void **priv)
++{
++	(void)dev, (void)pages, (void)va, (void)priv;
++	return NV_OK;
++}
++
++NV_STATUS NV_API_CALL
++nv_dma_map_mmio(nv_dma_device_t *dev, NvU64 pages, NvU64 *va)
++{
++	(void)dev;
++	return pages != 0 && va != NULL ? NV_OK : NV_ERR_INVALID_REQUEST;
++}
++
++void NV_API_CALL
++nv_dma_unmap_mmio(nv_dma_device_t *dev, NvU64 pages, NvU64 va)
++{
++	(void)dev, (void)pages, (void)va;
++}
++
++NV_STATUS NV_API_CALL
++nv_dma_map_peer(nv_dma_device_t *dev, nv_dma_device_t *peer, NvU8 bar, NvU64 pages, NvU64 *va)
++{
++	(void)peer, (void)bar;
++	return nv_dma_map_mmio(dev, pages, va);
++}
++
++void NV_API_CALL
++nv_dma_unmap_peer(nv_dma_device_t *dev, NvU64 pages, NvU64 va)
++{
++	(void)dev, (void)pages, (void)va;
++}
++
++// auf dem PC hält die Hardware den Cache kohärent, die Linux-Schicht tut hier nur auf ARM etwas
++
++void NV_API_CALL
++nv_dma_cache_invalidate(nv_dma_device_t *dev, void *priv)
++{
++	(void)dev, (void)priv;
++}
++
++void NV_API_CALL
++nv_flush_coherent_cpu_cache_range(nv_state_t *nv, NvU64 va, NvU64 size)
++{
++	(void)nv, (void)va, (void)size;
++}
++
++// GSP-Firmware: der Lader fordert sie nie an (EnableGpuFirmware=0), es gibt keine und keine ist aktiv
++
++const void * NV_API_CALL
++nv_get_firmware(nv_state_t *nv, nv_firmware_type_t type, nv_firmware_chip_family_t family, const void **buf,
++    NvU32 *size)
++{
++	(void)nv, (void)type, (void)family;
++	ABSENT();
++	*buf = NULL;
++	*size = 0;
++	return NULL;
++}
++
++NvBool NV_API_CALL
++nv_is_rm_firmware_active(nv_state_t *nv)
++{
++	(void)nv;
++	return NV_FALSE;
++}
++
++// kein Abschalten der Karte im Betrieb, kein S0ix: sie bleibt an, solange das System läuft
++
++NvBool NV_API_CALL nv_dynamic_power_available(nv_state_t *nv) { (void)nv; return NV_FALSE; }
++NvBool NV_API_CALL nv_s2idle_pm_configured(void) { return NV_FALSE; }
++UNSUPPORTED(nv_indicate_idle, nv_state_t *nv)
++UNSUPPORTED(nv_indicate_not_idle, nv_state_t *nv)
++void NV_API_CALL nv_idle_holdoff(nv_state_t *nv) { (void)nv; }
++void NV_API_CALL nv_allow_runtime_suspend(nv_state_t *nv) { (void)nv; }
++void NV_API_CALL nv_disallow_runtime_suspend(nv_state_t *nv) { (void)nv; }
++UNSUPPORTED(nv_revoke_gpu_mappings, nv_state_t *nv)
++NvBool NV_API_CALL nv_get_all_mappings_revoked_locked(nv_state_t *nv) { (void)nv; return NV_FALSE; }
++
++// ACPI-Methoden der Notebooks und die Netzteilanzeige: PureDarwins ACPI reicht sie nicht an Kexte weiter
++
++UNSUPPORTED(nv_acpi_method, NvU32 a, NvU32 b, NvU32 c, void *in, NvU16 insz, NvU32 *st, void *out, NvU16 *outsz)
++UNSUPPORTED(nv_acpi_rom_method, nv_state_t *nv, NvU32 *in, NvU32 *out)
++UNSUPPORTED(nv_acpi_d3cold_dsm_for_upstream_port, nv_state_t *nv, NvU8 *guid, NvU32 rev, NvU32 fn, NvU32 *data)
++UNSUPPORTED(nv_acpi_get_powersource, NvU32 *plugged)
++UNSUPPORTED(os_get_smbios_header, NvU64 *pa)
++
++// Speicher, den ein anderer Treiber oder Prozess mitbringt (dma-buf, SGT, fremde BARs), exportiert hier niemand
++
++UNSUPPORTED(nv_alias_pages, nv_state_t *nv, NvU32 n, NvU64 sz, NvU32 cache, NvU32 rsvd, NvU64 guest, NvU64 *pa,
++    NvBool carve, void **priv)
++UNSUPPORTED(nv_register_peer_io_mem, nv_state_t *nv, NvU64 *pa, NvU64 pages, void **priv)
++NOTHING(nv_unregister_peer_io_mem, nv_state_t *nv, void *priv)
++UNSUPPORTED(nv_register_phys_pages, nv_state_t *nv, NvU64 *pa, NvU64 pages, NvU32 cache, void **priv)
++NOTHING(nv_unregister_phys_pages, nv_state_t *nv, void *priv)
++UNSUPPORTED(nv_register_sgt, nv_state_t *nv, NvU64 *pa, NvU64 pages, NvU32 cache, void **priv, struct sg_table *sgt,
++    void *import, NvBool ro)
++NOTHING(nv_unregister_sgt, nv_state_t *nv, struct sg_table **sgt, void **import, void *priv)
++UNSUPPORTED(nv_get_num_phys_pages, void *priv, NvU32 *pages)
++UNSUPPORTED(nv_get_phys_pages, void *priv, void *pages, NvU32 *count)
++UNSUPPORTED(nv_dma_import_dma_buf, nv_dma_device_t *dev, struct dma_buf *buf, NvBool ro, NvU32 *size,
++    struct sg_table **sgt, nv_dma_buf_t **out)
++UNSUPPORTED(nv_dma_import_from_fd, nv_dma_device_t *dev, NvS32 fd, NvBool ro, NvU32 *size, struct sg_table **sgt,
++    nv_dma_buf_t **out)
++UNSUPPORTED(nv_dma_import_sgt, nv_dma_device_t *dev, struct sg_table *sgt, struct drm_gem_object *gem)
++NOTHING(nv_dma_release_dma_buf, nv_dma_buf_t *buf)
++NOTHING(nv_dma_release_sgt, struct sg_table *sgt, struct drm_gem_object *gem)
++void * NV_API_CALL nv_dma_get_dev_pagemap(NvU64 pa) { (void)pa; return NULL; }
++void NV_API_CALL nv_dma_put_dev_pagemap(void *map) { (void)map; }
++NvBool NV_API_CALL nv_grdma_pci_topology_supported(nv_state_t *nv, nv_dma_device_t *peer)
++{
++	(void)nv, (void)peer;
++	return NV_FALSE;
++}
++
++// Seiten und NUMA-Knoten: ein Knoten, und der Speicher der Karte wird kein Systemspeicher
++
++UNSUPPORTED(os_alloc_pages_node, NvS32 node, NvU32 size, NvU32 flags, NvU64 *pa)
++UNSUPPORTED(os_get_page, NvU64 pa)
++UNSUPPORTED(os_put_page, NvU64 pa)
++NvU32 NV_API_CALL os_get_page_refcount(NvU64 pa) { (void)pa; return 1; }
++NvU32 NV_API_CALL os_count_tail_pages(NvU64 pa) { (void)pa; return 1; }
++UNSUPPORTED(os_offline_page_at_address, NvU64 pa)
++UNSUPPORTED(os_numa_memblock_size, NvU64 *size)
++UNSUPPORTED(os_numa_add_gpu_memory, void *handle, NvU64 off, NvU64 size, NvU32 *node)
++UNSUPPORTED(os_numa_remove_gpu_memory, void *handle, NvU64 off, NvU64 size, NvU32 node)
++UNSUPPORTED(os_get_numa_node_memory_usage, NvS32 node, NvU64 *free_mem, NvU64 *total)
++UNSUPPORTED(nv_get_egm_info, nv_state_t *nv, NvU64 *pa, NvU64 *size, NvS32 *node)
++
++// unverändert lassen heißt: der angefragte Bereich gilt ganz
++void NV_API_CALL nv_get_updated_emu_seg(NvU32 *start, NvU32 *end) { (void)start, (void)end; }
++
++// PCI und Virtualisierung
++
++UNSUPPORTED(os_enable_pci_req_atomics, void *handle, enum os_pci_req_atomics_type type)
++UNSUPPORTED(os_iommu_sva_bind, void *arg, void **handle, NvU32 *pasid)
++NOTHING(os_iommu_sva_unbind, void *handle)
++UNSUPPORTED(os_inject_vgx_msi, NvU16 id, NvU64 addr, NvU32 data)
++UNSUPPORTED(os_call_vgpu_vfio, void *data, NvU32 cmd)
++
++// Dateien, in die der Treiber beim Schlafen den Bildspeicher schreibt, und Prozessnummern in Namensräumen
++
++UNSUPPORTED(os_open_temporary_file, void **file)
++UNSUPPORTED(os_read_file, void *file, NvU8 *buf, NvU64 size, NvU64 off)
++UNSUPPORTED(os_write_file, void *file, NvU8 *buf, NvU64 size, NvU64 off)
++void NV_API_CALL os_close_file(void *file) { (void)file; }
++NV_STATUS NV_API_CALL os_find_ns_pid(void *info, NvU32 *pid)
++{
++	(void)info;
++	return pid == NULL ? NV_ERR_INVALID_ARGUMENT : NV_ERR_OBJECT_NOT_FOUND;
++}
++NvBool NV_API_CALL os_is_queue_flush_ongoing(struct os_work_queue *q) { (void)q; return NV_FALSE; }
++
++// der Zeiger ist unter Linux eine offene Datei; Klienten einer Karte werden hier nicht zwangsweise beendet
++NvBool NV_API_CALL nv_match_gpu_os_info(nv_state_t *nv, void *info) { (void)nv, (void)info; return NV_FALSE; }
++
++// Fähigkeiten in /proc (MIG) und Fabric Manager: nvidia_caps_root ist NULL, der Treiber lässt sie dann aus
++
++nv_cap_t * NV_API_CALL os_nv_cap_create_dir_entry(nv_cap_t *parent, const char *name, int mode)
++{
++	(void)parent, (void)name, (void)mode;
++	return NULL;
++}
++nv_cap_t * NV_API_CALL os_nv_cap_create_file_entry(nv_cap_t *parent, const char *name, int mode)
++{
++	(void)parent, (void)name, (void)mode;
++	return NULL;
++}
++void NV_API_CALL os_nv_cap_destroy_entry(nv_cap_t *cap) { (void)cap; }
++int NV_API_CALL os_nv_cap_validate_and_dup_fd(const nv_cap_t *cap, int fd) { (void)cap, (void)fd; return -1; }
++void NV_API_CALL os_nv_cap_close_fd(int fd) { (void)fd; }
++UNSUPPORTED(nv_acquire_fabric_mgmt_cap, int fd, int *dup)
++NvS32 NV_API_CALL os_imex_channel_get(NvU64 desc) { (void)desc; return -1; }
++NvS32 NV_API_CALL os_imex_channel_count(void) { return 0; }
++
++// nur auf Tegra
++
++UNSUPPORTED(nv_i2c_transfer, nv_state_t *nv, NvU32 port, NvU8 addr, nv_i2c_msg_t *msgs, int n)
++UNSUPPORTED(nv_i2c_bus_status, nv_state_t *nv, NvU32 port, NvS32 *scl, NvS32 *sda)
++void NV_API_CALL nv_i2c_unregister_clients(nv_state_t *nv) { (void)nv; }
++UNSUPPORTED(nv_bpmp_send_mrq, nv_state_t *nv, NvU32 mrq, const void *req, NvU32 reqsz, void *resp, NvU32 respsz,
++    NvS32 *ret, NvS32 *err)
++UNSUPPORTED(nv_enable_clk, nv_state_t *nv, TEGRASOC_WHICH_CLK clk)
++NOTHING(nv_disable_clk, nv_state_t *nv, TEGRASOC_WHICH_CLK clk)
++UNSUPPORTED(nv_set_freq, nv_state_t *nv, TEGRASOC_WHICH_CLK clk, NvU32 khz)
++UNSUPPORTED(nv_get_max_freq, nv_state_t *nv, TEGRASOC_WHICH_CLK clk, NvU32 *khz)
++NOTHING(nv_control_soc_irqs, nv_state_t *nv, NvBool on)
++UNSUPPORTED(nv_get_current_irq_priv_data, nv_state_t *nv, NvU32 *data)
++nv_soc_irq_type_t NV_API_CALL nv_get_current_irq_type(nv_state_t *nv) { (void)nv; return NV_SOC_IRQ_INVALID_TYPE; }
++UNSUPPORTED(nv_get_num_dpaux_instances, nv_state_t *nv, NvU32 *n)
++UNSUPPORTED(nv_get_syncpoint_aperture, NvU32 id, NvU64 *pa, NvU64 *limit, NvU32 *off)
++UNSUPPORTED(nv_get_tegra_brightness_level, nv_state_t *nv, NvU32 *level)
++UNSUPPORTED(nv_set_tegra_brightness_level, nv_state_t *nv, NvU32 level)
++UNSUPPORTED(nv_imp_enable_disable_rfl, nv_state_t *nv, NvBool on)
++UNSUPPORTED(nv_imp_get_import_data, TEGRA_IMP_IMPORT_DATA *data)
++UNSUPPORTED(nv_imp_icc_set_bw, nv_state_t *nv, NvU32 avg, NvU32 floor)
++NvBool NV_API_CALL nv_pci_tegra_pm_init(nv_state_t *nv) { (void)nv; return NV_FALSE; }
++void NV_API_CALL nv_pci_tegra_pm_deinit(nv_state_t *nv) { (void)nv; }
++
++// was NVLinks Kernbibliothek vom System braucht (nvlink_linux.c). Sie wird hier nie angemeldet, RTX 2080 und 3090
++// laufen ohne die Brücke; die einfachen Helfer sind trotzdem echt
++
++void * nvlink_malloc(NvLength size)
++{
++	void *p;
++
++	return os_alloc_mem(&p, size) == NV_OK ? p : NULL;
++}
++void nvlink_free(void *p) { os_free_mem(p); }
++void * nvlink_memset(void *dst, int c, NvLength size) { return memset(dst, c, size); }
++void * nvlink_memcpy(void *dst, const void *src, NvLength size) { return memcpy(dst, src, size); }
++NvLength nvlink_strlen(const char *s) { return strlen(s); }
++int nvlink_strcmp(const char *a, const char *b) { return strcmp(a, b); }
++char * nvlink_strcpy(char *dst, const char *src)
++{
++	// die Größe des Ziels kennt hier niemand, wie bei strcpy unter Linux
++	memcpy(dst, src, strlen(src) + 1);
++	return dst;
++}
++void nvlink_sleep(unsigned int ms) { (void)os_delay(ms); }
++void nvlink_assert(int cond)
++{
++	if (!cond)
++		IOLog("PDNVLoader: NVLink assertion failed\n");
++}
++NvU64 nvlink_get_platform_time(void) { return os_get_monotonic_time_ns(); }
++int nvlink_is_admin(void) { return os_is_administrator(); }
++int nvlink_is_fabric_manager(void *priv) { (void)priv; return 0; }
++int nvlink_acquire_fabric_mgmt_cap(void *priv, NvU64 desc)
++{
++	(void)priv, (void)desc;
++	return 13;      // NVL_ERR_NOT_SUPPORTED
++}

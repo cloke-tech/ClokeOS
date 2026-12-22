@@ -1,0 +1,102 @@
+diff --git a/src/Kernel/Extensions/Graphics/IOGOPFramebuffer/IOGOPFramebuffer.cpp b/src/Kernel/Extensions/Graphics/IOGOPFramebuffer/IOGOPFramebuffer.cpp
+index 04e409d..65ad3e5 100644
+--- a/src/Kernel/Extensions/Graphics/IOGOPFramebuffer/IOGOPFramebuffer.cpp
++++ b/src/Kernel/Extensions/Graphics/IOGOPFramebuffer/IOGOPFramebuffer.cpp
+@@ -349,6 +349,33 @@ nvidia_boot0(IOPCIDevice *pci)
+     return boot0;
+ }
+ 
++// ClokeOS: NVIDIAs Treiber 580 übernimmt die Karte, wenn pdnv gesetzt ist: dieselben Baureihen wie im PDNVLoader
++static bool
++nvidia580_takes(IOPCIDevice *pci)
++{
++    int mode = 0;
++
++    if (!PE_parse_boot_argn("pdnv", &mode, sizeof(mode)) || mode <= 0)
++        return false;
++    uint32_t arch = (nvidia_boot0(pci) >> 20) & 0x1f0;
++    return (arch >= 0x110 && arch <= 0x140) ||
++        (mode >= 2 && (arch == 0x160 || arch == 0x170 || arch == 0x190));
++}
++
++// ob dieser Framebuffer zu gpu gehört: bei den drm-Treibern hängt er am Treiber direkt darüber, bei NVIDIA 580 liegt
++// noch PDNVGPU dazwischen
++static bool
++fb_is_on(IOService *fb, IOService *gpu)
++{
++    IOService *up = fb->getProvider();
++
++    for (int i = 0; i < 3 && up != NULL && gpu != NULL; i++, up = up->getProvider()) {
++        if (i > 0 && up == gpu)
++            return true;
++    }
++    return false;
++}
++
+ // the drm kext that would take this gpu over, NULL when none is expected to
+ static const char *
+ gop_drm_driver(IOPCIDevice *pci)
+@@ -358,6 +385,8 @@ gop_drm_driver(IOPCIDevice *pci)
+ 
+     if (vendor == 0x10de || vendor == 0x12d2) {
+         uint32_t boot0, chipset;
++        if (nvidia580_takes(pci))
++            return "nvidia";
+         on = 0;
+         PE_parse_boot_argn("pdnouveau", &on, sizeof(on));
+         if (!on)
+@@ -397,6 +426,8 @@ IOGOPFramebuffer::waitForDrm(IOService *provider)
+         return;
+ 
+     drmWaiting = true;
++    // ClokeOS: der Schreibtisch wartet nur auf einen Grafiktreiber, wenn hier einer erwartet wird
++    setProperty("PDDRMExpected", drmName);
+     drmTimeout = thread_call_allocate(drmTimedOut, this);
+     if (drmTimeout != NULL) {
+         uint64_t deadline;
+@@ -418,14 +449,14 @@ bool
+ IOGOPFramebuffer::drmPublished(void *target, void *, IOService *fb, IONotifier *)
+ {
+     IOGOPFramebuffer *self = (IOGOPFramebuffer *)target;
+-    IOService *driver = fb->getProvider();
+ 
+     if (strncmp(fb->getMetaClass()->getClassName(), "PDDRMFramebuffer", 16) != 0)
+         return true;
+-    if (driver == NULL || driver->getProvider() != self->getProvider() || !self->drmWaiting)
++    if (!fb_is_on(fb, self->getProvider()) || !self->drmWaiting)
+         return true;
+     self->drmWaiting = false;
+     self->drmHandedOver = true;
++    self->removeProperty("PDDRMExpected");
+     if (self->drmTimeout != NULL && thread_call_cancel(self->drmTimeout))
+         self->release();
+     IOLog("IOGOPFramebuffer: %s lit a display, handing the gpu over\n", self->drmName);
+@@ -447,7 +478,8 @@ IOGOPFramebuffer::drmTimedOut(thread_call_param_t param, thread_call_param_t)
+         OSIterator *it = gpu->getClientIterator();
+         OSObject *client;
+         while (it != NULL && (client = it->getNextObject()) != NULL) {
+-            if (strncmp(client->getMetaClass()->getClassName(), "PDDRM", 5) == 0)
++            if (strncmp(client->getMetaClass()->getClassName(), "PDDRM", 5) == 0 ||
++                strncmp(client->getMetaClass()->getClassName(), "PDNVGPU", 7) == 0)
+                 attached = true;
+         }
+         OSSafeReleaseNULL(it);
+@@ -472,6 +504,7 @@ IOGOPFramebuffer::drmTimedOut(thread_call_param_t param, thread_call_param_t)
+                   self->drmName);
+             // a compositor waiting for the gpu driver's framebuffer reads this and stops waiting
+             self->setProperty("PDDRMGaveUp", kOSBooleanTrue);
++            self->removeProperty("PDDRMExpected");
+             IOLog("IOGOPFramebuffer: %s: %s\n", self->drmName, why);
+         }
+     }
+@@ -1092,9 +1125,8 @@ IOGOPFramebuffer::newUserClient(task_t owningTask, void *security_id, UInt32 typ
+         IOService *drm;
+         // each drm kext names its framebuffer PDDRMFramebuffer or PDDRMFramebuffer<driver>
+         while (!replaced && (drm = OSDynamicCast(IOService, it->getNextObject())) != NULL) {
+-            IOService *driver = drm->getProvider();
+             replaced = strncmp(drm->getMetaClass()->getClassName(), "PDDRMFramebuffer", 16) == 0 &&
+-                gpu != NULL && driver != NULL && driver->getProvider() == gpu;
++                fb_is_on(drm, gpu);
+         }
+         it->release();
+     }
