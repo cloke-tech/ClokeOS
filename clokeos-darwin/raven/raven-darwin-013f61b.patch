@@ -3927,7 +3927,7 @@ index cd55d120..a0b00084 100644
  	// valid request (enable or disable, perhaps permanent) is accepted and anything else is refused as Windows refuses it.
  	registry.add("SetSearchPathMode", 1, [](ApiCall &call) {
 diff --git a/native/nt/process_info_api.cpp b/native/nt/process_info_api.cpp
-index 0de14888..99dc9f99 100644
+index 0de14888..90b91773 100644
 --- a/native/nt/process_info_api.cpp
 +++ b/native/nt/process_info_api.cpp
 @@ -1,3 +1,6 @@
@@ -3967,6 +3967,21 @@ index 0de14888..99dc9f99 100644
  	// The machine runs x64 programs in user and kernel mode and 32-bit x86 ones in the WOW64 container; nothing else.
  	registry.add("GetMachineTypeAttributes", 2, [](ApiCall &call) {
  		if (!call[1]) {
+@@ -715,12 +734,12 @@ void register_process_info_api(ApiRegistry &registry, KernelContext &context)
+ 			call.store<uint64_t>(call[2], total / 2);
+ 		call.ret(1);
+ 	});
+-	// RtlGetUnloadEventTraceEx(&size, &count, &ring) points at the record size, the record count and the ring of the libraries unloaded
++	// RtlGetUnloadEventTraceEx(&size, &count, &ring) points at the record size, the record count and a pointer to the ring of the libraries unloaded
+ 	// last; RtlGetUnloadEventTrace returns the ring alone.
+ 	registry.add("RtlGetUnloadEventTraceEx", 3, [&context](ApiCall &call) {
+ 		const bool wide = call.pointer_width() == 8;
+ 		const auto block = context.unloads->block(call.process, context.allocator, wide);
+-		const uint64_t pointers[] = {block, block ? block + 4 : 0, block ? block + UnloadTrace::ring : 0};
++		const uint64_t pointers[] = {block, block ? block + 4 : 0, block ? block + UnloadTrace::ring_pointer : 0};
+ 		for (size_t index = 0; index < 3; ++index)
+ 			if (call[index])
+ 				call.store_pointer(call[index], pointers[index]);
 @@ -1206,7 +1225,14 @@ void register_process_info_api(ApiRegistry &registry, KernelContext &context)
  					call.ret(0xc0000005U);
  					return;
@@ -4243,6 +4258,26 @@ index 5e35c635..2117982f 100644
  			}
  		} const trace{traced, kind, upper, file->path, existed, error};
  		file->size = size;
+diff --git a/native/nt/snapshot.cpp b/native/nt/snapshot.cpp
+index b999c365..831ecd98 100644
+--- a/native/nt/snapshot.cpp
++++ b/native/nt/snapshot.cpp
+@@ -87,7 +87,14 @@ std::filesystem::path take_snapshot(const std::filesystem::path &prefix, std::st
+ 		name = first + "~" + std::to_string(count);
+ 	const auto partial = store / (name + ".partial");
+ 	std::filesystem::remove_all(partial);
+-	copy_tree(prefix, partial, existing.empty() ? nullptr : &existing.back());
++	// Eine Kopie, die nicht fertig wird (volle Platte), bleibt nicht liegen: Sie nähme sonst der Installation danach den Platz.
++	try {
++		copy_tree(prefix, partial, existing.empty() ? nullptr : &existing.back());
++	} catch (...) {
++		std::error_code ignored;
++		std::filesystem::remove_all(partial, ignored);
++		throw;
++	}
+ 	std::filesystem::rename(partial, store / name);
+ 	return store / name;
+ }
 diff --git a/native/nt/thread_api.cpp b/native/nt/thread_api.cpp
 index c0240184..fa3676a6 100644
 --- a/native/nt/thread_api.cpp
@@ -4331,7 +4366,7 @@ index c0240184..fa3676a6 100644
  	};
  	registry.add("UnregisterWait", 1, [unregister_wait](ApiCall &call) { unregister_wait(call, false); });
 diff --git a/native/nt/threads.cpp b/native/nt/threads.cpp
-index 649d1a7d..860090ed 100644
+index 649d1a7d..940d8cfb 100644
 --- a/native/nt/threads.cpp
 +++ b/native/nt/threads.cpp
 @@ -35,6 +35,9 @@
@@ -4344,7 +4379,25 @@ index 649d1a7d..860090ed 100644
  namespace raven {
  
  // Each host thread serves one guest thread for its whole life (see host_main), and the first one the main thread.
-@@ -559,6 +562,38 @@ std::shared_ptr<GuestThread> NativeThreads::pick(bool include_current, bool only
+@@ -509,10 +512,15 @@ void NativeThreads::release_resources(GuestThread &thread)
+ 		thread.snapshot.served_guest = 0;
+ 		thread.snapshot.served_block = nullptr;
+ 	}
++	// TerminateThread ruft keine Bibliothek; Windows gibt den statischen TLS-Block eines so beendeten Threads nie frei. Eine Bibliothek
++	// kann ihn noch in einer Liste führen (Valves tier0 verkettet je Thread einen Satz im TLS-Block) und liest ihn später.
++	const bool keep = !thread.told;
++	if (keep && std::getenv("RAVEN_TRACE_EXCEPTIONS"))
++		std::cerr << "raven: guest thread " << thread.id << " ended untold, its static TLS stays\n";
+ 	if (tls)
+-		tls->release_thread(thread.teb);
++		tls->release_thread(thread.teb, keep);
+ 	if (block_released)
+-		block_released(thread.teb);
++		block_released(thread.teb, keep);
+ 	environment.release_thread_block(thread.teb);
+ 	thread.teb = 0;
+ 	if (thread.stack_low) {
+@@ -559,6 +567,38 @@ std::shared_ptr<GuestThread> NativeThreads::pick(bool include_current, bool only
  	for (size_t index = 0; index < count; ++index)
  		if (threads[index].get() == running)
  			start = index;
@@ -4383,7 +4436,7 @@ index 649d1a7d..860090ed 100644
  	// A thread that computes until its slice is taken away, as a compiler working in the background, shares one processor here with
  	// the threads that draw and answer the pointer. Those go first: the computing thread runs when none of them can, or once it has
  	// been kept waiting for a few slices.
-@@ -621,6 +656,8 @@ void NativeThreads::switch_to(GuestThread &next)
+@@ -621,6 +661,8 @@ void NativeThreads::switch_to(GuestThread &next)
  	process.load_thread(next.snapshot);
  	environment.set_current(next.teb);
  	running = &next;
@@ -4392,7 +4445,7 @@ index 649d1a7d..860090ed 100644
  	if (previous.state == GuestThread::State::running)
  		previous.state = GuestThread::State::ready;
  	next.state = GuestThread::State::running;
-@@ -1159,7 +1196,11 @@ bool NativeThreads::hand_over_to(const std::vector<Waiter> &waited)
+@@ -1159,7 +1201,11 @@ bool NativeThreads::hand_over_to(const std::vector<Waiter> &waited)
  		if ((any && settled) || none || now - started >= std::chrono::milliseconds(100))
  			break;
  		const timespec nap{0, 100000};
@@ -4404,7 +4457,16 @@ index 649d1a7d..860090ed 100644
  	}
  	handing.fetch_sub(1, std::memory_order_acq_rel);
  	{
-@@ -1304,7 +1345,11 @@ void NativeThreads::moved()
+@@ -1184,6 +1230,8 @@ void NativeThreads::detach_current()
+ 		exit_hook();
+ 	if (notifier)
+ 		notifier(3);
++	if (running)
++		running->told = true;
+ }
+ 
+ void NativeThreads::terminate(const std::shared_ptr<GuestThread> &thread, uint32_t code)
+@@ -1304,7 +1352,11 @@ void NativeThreads::moved()
  {
  	moves.fetch_add(1, std::memory_order_release);
  	if (handing.load(std::memory_order_acquire))
@@ -4416,7 +4478,7 @@ index 649d1a7d..860090ed 100644
  }
  
  void NativeThreads::install(GuestThread &me)
-@@ -1471,8 +1516,12 @@ uint32_t NativeThreads::sleep_on_words(GuestThread &me, const std::vector<std::s
+@@ -1471,8 +1523,12 @@ uint32_t NativeThreads::sleep_on_words(GuestThread &me, const std::vector<std::s
  // Whether the kernel can sleep on several words at once (futex_waitv, Linux 5.16): an empty list is refused as invalid where it can.
  bool NativeThreads::can_wait_words()
  {
@@ -4429,7 +4491,7 @@ index 649d1a7d..860090ed 100644
  }
  
  std::optional<uint32_t> NativeThreads::wait_shared_beside(const std::vector<std::shared_ptr<KernelObject>> &held,
-@@ -2279,7 +2328,11 @@ uint32_t NativeThreads::wait_in_line(const std::vector<uint32_t> &table, bool al
+@@ -2279,7 +2335,11 @@ uint32_t NativeThreads::wait_in_line(const std::vector<uint32_t> &table, bool al
  static void signal_calls(GuestThread &thread)
  {
  	thread.calls.fetch_add(1);
@@ -4442,7 +4504,7 @@ index 649d1a7d..860090ed 100644
  		const uint64_t one = 1;
  		[[maybe_unused]] const auto written = ::write(signal, &one, sizeof one);
 diff --git a/native/nt/threads.h b/native/nt/threads.h
-index d7b5f665..0e3b65e9 100644
+index d7b5f665..c503f832 100644
 --- a/native/nt/threads.h
 +++ b/native/nt/threads.h
 @@ -14,10 +14,16 @@
@@ -4474,7 +4536,16 @@ index d7b5f665..0e3b65e9 100644
  	std::unique_ptr<char[]> host_stack;
  	// Wait condition: pure check, evaluated by the scheduler; the thread resumes when it holds or the wake time passes.
  	std::function<bool()> ready;
-@@ -165,6 +175,7 @@ struct ThreadExit {
+@@ -51,6 +61,8 @@ struct GuestThread {
+ 	bool main = false;
+ 	// Set when the process is ending: the thread leaves through its host frames the next time it runs, so nothing they hold outlives it.
+ 	bool unwinding = false;
++	// Die Bibliotheken haben vom Ende des Threads erfahren (DLL_THREAD_DETACH).
++	bool told = false;
+ 	struct Apc {
+ 		uint64_t routine, parameter;
+ 		// A completion routine takes its three arguments from here instead of the single parameter.
+@@ -165,6 +177,7 @@ struct ThreadExit {
  	bool detach = false;
  };
  
@@ -4482,6 +4553,92 @@ index d7b5f665..0e3b65e9 100644
  // Cooperative scheduler over one traced process: guest threads switch only inside API calls.
  // RAVEN_TRACE_TIMEOUTS: the shortest time-out, in milliseconds, of the waits the runtime names when they end (a second when it holds no
  // number), and the event sets beside them; nothing without it.
+@@ -195,7 +208,7 @@ public:
+ 	// From here on a guest runs until it calls the runtime: the process is ending and nothing else should be scheduled behind its back.
+ 	void stop_time_slicing();
+ 	// Called with the thread block of a thread that was just made and of one that is being released: static TLS of a 32-bit process.
+-	void set_block_hooks(std::function<void(uint64_t)> made, std::function<void(uint64_t)> released)
++	void set_block_hooks(std::function<void(uint64_t)> made, std::function<void(uint64_t, bool)> released)
+ 	{
+ 		block_made = std::move(made);
+ 		block_released = std::move(released);
+@@ -378,7 +391,8 @@ private:
+ 	std::function<std::string(uint64_t)> address_name;
+ 	std::string task_place(pid_t task) const;
+ 	std::vector<std::function<void(uint32_t)>> end_listeners;
+-	std::function<void(uint64_t)> block_made, block_released;
++	std::function<void(uint64_t)> block_made;
++	std::function<void(uint64_t, bool)> block_released;
+ 	std::function<void(std::chrono::milliseconds)> poll;
+ 	std::vector<std::function<bool()>> externals;
+ 	std::vector<std::function<void()>> pumps;
+diff --git a/native/nt/tls.cpp b/native/nt/tls.cpp
+index 54bb1d31..cab9c15c 100644
+--- a/native/nt/tls.cpp
++++ b/native/nt/tls.cpp
+@@ -245,13 +245,14 @@ void NativeTLS::create_thread(uint64_t teb)
+ 	thread_storage[teb] = std::move(thread);
+ }
+ 
+-void NativeTLS::release_thread(uint64_t teb)
++void NativeTLS::release_thread(uint64_t teb, bool keep)
+ {
+ 	const auto found = thread_storage.find(teb);
+ 	if (found == thread_storage.end())
+ 		return;
+-	for (const auto address : found->second.owned)
+-		process.unmap_memory(address);
++	if (!keep)
++		for (const auto address : found->second.owned)
++			process.unmap_memory(address);
+ 	thread_storage.erase(found);
+ }
+ 
+diff --git a/native/nt/tls.h b/native/nt/tls.h
+index 0ff2f31f..12cb9996 100644
+--- a/native/nt/tls.h
++++ b/native/nt/tls.h
+@@ -18,7 +18,8 @@ public:
+ 	const std::vector<uint64_t> &callbacks(const PEModule &module) const;
+ 	// Fresh static TLS for another thread: a slot vector at teb+0x58 and a block per module initialised from its template.
+ 	void create_thread(uint64_t teb);
+-	void release_thread(uint64_t teb);
++	// keep: Die Blöcke bleiben liegen, nur der Thread wird vergessen (beendet, ohne dass die Bibliotheken es erfuhren).
++	void release_thread(uint64_t teb, bool keep = false);
+ 
+ private:
+ 	struct Template {
+diff --git a/native/nt/unload_trace.cpp b/native/nt/unload_trace.cpp
+index d4385032..d7a4bd3e 100644
+--- a/native/nt/unload_trace.cpp
++++ b/native/nt/unload_trace.cpp
+@@ -15,8 +15,11 @@ uint64_t UnloadTrace::block(NativeProcess &process, GuestAllocator &allocator, b
+ 		return at;
+ 	const uint32_t header[] = {record_size(wide), records};
+ 	at = allocator.allocate(ring + uint64_t(header[0]) * records);
+-	if (at)
++	if (at) {
+ 		process.write_memory(at, std::span(reinterpret_cast<const uint8_t *>(header), sizeof header));
++		const uint64_t start = at + ring;
++		process.write_memory(at + ring_pointer, std::span(reinterpret_cast<const uint8_t *>(&start), sizeof start));
++	}
+ 	return at;
+ }
+ 
+diff --git a/native/nt/unload_trace.h b/native/nt/unload_trace.h
+index 94cc9b39..b6cc3014 100644
+--- a/native/nt/unload_trace.h
++++ b/native/nt/unload_trace.h
+@@ -19,6 +19,9 @@ public:
+ 	uint64_t block(NativeProcess &process, GuestAllocator &allocator, bool wide);
+ 	// The size and count stand first, the ring from this offset.
+ 	static constexpr uint64_t ring = 16;
++	// Ein Zeiger auf den Ring: RtlGetUnloadEventTraceEx nennt die Adresse dieses Zeigers, nicht den Ring selbst (steamui.dll und
++	// Crashpad lesen ihn so).
++	static constexpr uint64_t ring_pointer = 8;
+ 	static constexpr uint32_t record_size(bool wide) { return wide ? 104 : 92; }
+ 	// Notes a library that was unloaded, with what its headers in the guest's memory say, before its pages go.
+ 	void record(NativeProcess &process, GuestAllocator &allocator, bool wide, uint64_t base, uint64_t size, std::string_view name);
 diff --git a/native/nt/warm_client.cpp b/native/nt/warm_client.cpp
 index 28388790..8df5c4d4 100644
 --- a/native/nt/warm_client.cpp
@@ -4763,7 +4920,7 @@ index 387ae4a1..b9efd093 100644
  				identity = name;
  				file = component;
 diff --git a/native/nt/x86_process.cpp b/native/nt/x86_process.cpp
-index eb206b64..25ce718d 100644
+index eb206b64..3c8e1e64 100644
 --- a/native/nt/x86_process.cpp
 +++ b/native/nt/x86_process.cpp
 @@ -52,6 +52,10 @@
@@ -4795,6 +4952,15 @@ index eb206b64..25ce718d 100644
  	for (const auto &[address, api] : traps)
  		process.add_api_trap(address, api.second);
  	// Stubs of exports forwarded to a component keep their breakpoint; trapping them lets callers that read the export table directly
+@@ -912,7 +927,7 @@ NativeResult run_native_process_x86(ModuleSet &modules, PEModule &entry,
+ 	NativeX86Threads thread_api(process, environment, kernel_objects, guest_threads);
+ 	NativeX86System system_api(process, environment, kernel_objects, guest_threads, memory);
+ 	static_tls.attach_main(environment.teb());
+-	guest_threads.set_block_hooks([&](uint64_t teb) { static_tls.create_thread(teb); }, [&](uint64_t teb) { static_tls.release_thread(teb); });
++	guest_threads.set_block_hooks([&](uint64_t teb) { static_tls.create_thread(teb); }, [&](uint64_t teb, bool keep) { static_tls.release_thread(teb, keep); });
+ 	object_api.set_cooperative(true);
+ 	object_api.set_threads(&guest_threads);
+ 	NativeX86Loader library_loader(process, environment, modules, paths,
 @@ -1170,7 +1185,23 @@ NativeResult run_native_process_x86(ModuleSet &modules, PEModule &entry,
  				return result;
  			}
@@ -4820,6 +4986,42 @@ index eb206b64..25ce718d 100644
  				std::ostringstream line;
  				if (getenv("RAVEN_TRACE_X86_THREADS"))
  					line << '[' << environment.thread_id() << "] ";
+diff --git a/native/nt/x86_tls.cpp b/native/nt/x86_tls.cpp
+index 28fa6199..029670a6 100644
+--- a/native/nt/x86_tls.cpp
++++ b/native/nt/x86_tls.cpp
+@@ -81,13 +81,14 @@ void NativeX86Tls::create_thread(uint64_t teb)
+ 	threads[teb] = std::move(thread);
+ }
+ 
+-void NativeX86Tls::release_thread(uint64_t teb)
++void NativeX86Tls::release_thread(uint64_t teb, bool keep)
+ {
+ 	const auto found = threads.find(teb);
+ 	if (found == threads.end())
+ 		return;
+-	for (const auto block : found->second.blocks)
+-		process.unmap_memory(block);
++	if (!keep)
++		for (const auto block : found->second.blocks)
++			process.unmap_memory(block);
+ 	threads.erase(found);
+ }
+ 
+diff --git a/native/nt/x86_tls.h b/native/nt/x86_tls.h
+index 7d192f18..ccf50bf9 100644
+--- a/native/nt/x86_tls.h
++++ b/native/nt/x86_tls.h
+@@ -21,7 +21,8 @@ public:
+ 	// The callbacks of an image's TLS directory, in order.
+ 	std::vector<uint64_t> callbacks(const PEModule &module) const;
+ 	void create_thread(uint64_t teb);
+-	void release_thread(uint64_t teb);
++	// keep: siehe NativeTLS::release_thread.
++	void release_thread(uint64_t teb, bool keep = false);
+ 
+ private:
+ 	struct Template {
 diff --git a/native/pe/loaded_image.cpp b/native/pe/loaded_image.cpp
 index ca1dc762..dc9dd36e 100644
 --- a/native/pe/loaded_image.cpp
@@ -7087,3 +7289,18 @@ index edfc3f94..86914e7d 100644
      (output / "raven-shell.def").write_text("NAME raven-shell.dll\nEXPORTS\n" + "".join(definition_line(name, shell_defined.get(name)) for name in shell_names))
      run([triple + "-gcc", "-shared", "-nostdlib", f"-Wl,--entry,{entry_point},--image-base,{bases['shell']:#x},--no-insert-timestamp", *link_extra,
           "-o", output / "raven-shell.dll", *shell_objects, output / "raven-shell.def", "-luser32", "-lgdi32", "-ladvapi32", "-lkernel32", "-lole32", "-loleaut32", "-luuid", "-lruntimeobject", "-lgcc"])
+diff --git a/testdata/native_loader/dynamic_client.c b/testdata/native_loader/dynamic_client.c
+index aa6d1450..0b497599 100644
+--- a/testdata/native_loader/dynamic_client.c
++++ b/testdata/native_loader/dynamic_client.c
+@@ -41,6 +41,10 @@ static BOOL unloaded(HMODULE module)
+ 	trace(&size, &count, &ring);
+ 	if (!size || !count || !ring || *size != 104 || *count != 64)
+ 		return FALSE;
++	// Das dritte Ergebnis ist die Adresse des Zeigers auf den Ring.
++	ring = *(void **)ring;
++	if (!ring)
++		return FALSE;
+ 	static const WCHAR name[] = L"tlsprobe.dll";
+ 	for (ULONG index = 0; index < *count; ++index) {
+ 		const unsigned char *record = (const unsigned char *)ring + index * *size;

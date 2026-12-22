@@ -264,8 +264,17 @@ of a console program take about 2 s.
       three children stayed up without a restart until the dialog was cancelled.
     * CANCEL in the "Steam Service Error" dialog makes the webhelper shut down cleanly, so the missing restart was not a bug; most
       likely CANCEL means quit. Steam wants its service (`OpenService` fails with 1060).
-    * Open: `bin/SteamService.exe /Install` (32-bit) says "Failed to find Steam executable": `GetFileAttributesW` returns -1 for
-      `...\\Steam\\steam.exe`, although Steam is started from that file; folders work. Cause not looked into yet.
+    * Trap: scripts that call `/usr/libexec/raven/raven` directly must set `RAVEN_PREFIX=/var/root/Library/Raven` (and `USER=root`) as the
+      `raven` wrapper does. Without it Raven uses the nearly empty prefix `~/.local/share/raven`, where Steam is not installed: that made
+      `bin/SteamService.exe /Install` say "Failed to find Steam executable" (an earlier note here blamed `GetFileAttributesW`; wrong).
+    * With the right prefix `SteamService.exe /Install` completes (exit 0; only the firewall exception fails) and Steam starts the service.
+      Raven copies the whole prefix before an installer runs; on the 6 GB test disk use `RAVEN_NO_SNAPSHOT=1`. A copy that fails (disk
+      full) is now removed instead of staying behind as `.partial`.
+    * Static TLS blocks of a thread ended by `TerminateThread` stay mapped, as on Windows. Valve's tier0 keeps a list of records that
+      live in those blocks; freeing them crashed steam.exe about 6 s after the UI libraries started.
+    * `RtlGetUnloadEventTraceEx` gives the address of a pointer to the ring, not the ring; steamui.dll crashed on it.
+    * Result: Steam's own start window (logo, progress circle over the library artwork) is on the screen after about 8 minutes in the TCG
+      VM, and the client's connectivity test succeeds.
     * Open: after the cancel a webhelper thread jumped to an unmapped address (0x1390b2d6c); tier0_s64.dll+297xx faults on a freed
       thread record early in each run (Steam goes on).
 * Ruled out on 013f61b with 32-bit test programs (`cx32.exe`, `px32.exe`, `gp32.exe`): `WSASocketW` overlapped + completion port +
