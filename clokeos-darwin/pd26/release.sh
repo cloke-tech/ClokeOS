@@ -19,7 +19,9 @@ if [ -n "${CLOKEOS_KERNEL:-}" ]; then
   # ohne die Diagnose des WLAN-Treibers
   CLOKEOS_WIFI_DEBUG="${CLOKEOS_WIFI_DEBUG:-0}" "$here/kernel.sh" "$out/kernel" | tail -1
   mcopy -o -i "$img@@1048576" "$out/kernel" ::/EFI/BOOT/kernel
-  rm "$out/kernel"
+  # die Zusatzsammlung (Grafik, Intel-WLAN) muss zu genau diesem Kernel passen
+  "$here/inject.sh" "$img" "$out/kernel.aux.kc=/Library/KernelCollections/AuxiliaryKernelExtensions.kc" | tail -1
+  rm "$out/kernel" "$out/kernel.aux.kc"
 fi
 
 # Pfade des Bauenden raus, Abbruch bei Apple-signiertem Inhalt

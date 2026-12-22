@@ -100,4 +100,10 @@ awk '{ print } /-kext "\$KEXTS\/PDFBSDrtw89.kext"/ { sub(/rtw89/, "rtw88"); prin
 grep -q "PDFBSDrtw88.kext" "$tmp/rebuild.sh" || { echo "rtw88 nicht in der Liste" >&2; exit 1; }
 grep -q -- "-codeless" "$tmp/rebuild.sh" || { echo "pd-rebuild-kc sieht anders aus als erwartet" >&2; exit 1; }
 bash "$tmp/rebuild.sh" "$out" > "$tmp/kc.log" 2>&1 || { tail -20 "$tmp/kc.log" >&2; exit 1; }
+# Die Zusatzsammlung des Basis-Images (i915, amdgpu, nouveau, radeon, iwlwifi, ...) gehört fest zu PDs Boot-Kernel. An den neuen
+# anpassen, sonst lädt der Kernel sie nicht. Ausgabe: <ausgabe>.aux.kc, im Image /Library/KernelCollections/AuxiliaryKernelExtensions.kc
+read -r s _ < <(gpt_part "$img" "$GUID_LINUX_FS")
+"$DEBUGFS" -R "dump /Library/KernelCollections/AuxiliaryKernelExtensions.kc $tmp/aux.kc" "$img?offset=$((s * 512))" >/dev/null 2>&1
+mcopy -o -i "$img@@1048576" ::/EFI/BOOT/kernel "$tmp/kernel.base"
+python3 "$here/aux-relink.py" "$tmp/kernel.base" "$tmp/aux.kc" "$out" "$out.aux.kc"
 echo "Kernel Collection: $out"
