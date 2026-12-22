@@ -3352,11 +3352,71 @@ index 0b79ee8b..4b118e1a 100644
  		roots.push_back(bundled);
  #ifdef RAVEN_FONT_DIRECTORY
  	else if (std::filesystem::is_directory(RAVEN_FONT_DIRECTORY, error))
+diff --git a/native/nt/handle_channel.cpp b/native/nt/handle_channel.cpp
+index d3585892..9368d184 100644
+--- a/native/nt/handle_channel.cpp
++++ b/native/nt/handle_channel.cpp
+@@ -200,12 +200,14 @@ std::optional<InheritedHandle> HandleChannel::exchange(NativeObjects &objects, N
+ 		return std::nullopt;
+ 	}
+ 	// The other process answers when it next schedules its threads; meanwhile the threads of this one run.
+-	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
++	// Ein eben gestartetes Kind antwortet erst, wenn seine Laufzeit das Programm geladen hat; auf einem langsamen Rechner (TCG) dauert
++	// das bei großen Programmen über zehn Sekunden. Die Frist ist deshalb nur ein Notausgang; endet die Gegenseite, endet das Warten sofort.
++	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(180);
+ 	HostWait waiting;
+ 	threads.block([&] {
+ 		receive(objects);
+ 		const auto found = answers.find(number);
+-		return found == answers.end() || found->second.has_value();
++		return found == answers.end() || found->second.has_value() || !connected();
+ 	}, deadline);
+ 	const auto found = answers.find(number);
+ 	if (found == answers.end() || !found->second) {
 diff --git a/native/nt/host_api.cpp b/native/nt/host_api.cpp
-index 3dfade6a..89d63370 100644
+index 3dfade6a..ed05072b 100644
 --- a/native/nt/host_api.cpp
 +++ b/native/nt/host_api.cpp
-@@ -1598,7 +1598,7 @@ void register_host_api(ApiRegistry &registry, KernelContext &context)
+@@ -1080,6 +1080,38 @@ void register_host_api(ApiRegistry &registry, KernelContext &context)
+ 		call.store<uint8_t>(call[2], 0);
+ 		call.ret(0);
+ 	});
++	// Dasselbe für die Liste der Geräteknoten, aus der der Vulkan-Lader die Treiber der Grafikkarten liest: Sie ist leer, und kein
++	// Geräteknoten ist zu finden (CR_NO_SUCH_DEVNODE).
++	for (const char *name : {"CM_Get_Device_ID_List_SizeW", "CM_Get_Device_ID_List_SizeA"})
++		registry.add(name, 3, [](ApiCall &call) {
++			if (!call[0]) {
++				call.ret(3);
++				return;
++			}
++			call.store<uint32_t>(call[0], 1);
++			call.ret(0);
++		});
++	registry.add("CM_Get_Device_ID_ListW", 4, [](ApiCall &call) {
++		if (!call[1] || !call.u32(2)) {
++			call.ret(3);
++			return;
++		}
++		call.store<uint16_t>(call[1], 0);
++		call.ret(0);
++	});
++	registry.add("CM_Get_Device_ID_ListA", 4, [](ApiCall &call) {
++		if (!call[1] || !call.u32(2)) {
++			call.ret(3);
++			return;
++		}
++		call.store<uint8_t>(call[1], 0);
++		call.ret(0);
++	});
++	for (const auto &[name, count] : std::initializer_list<std::pair<const char *, unsigned>>{{"CM_Locate_DevNodeW", 3}, {"CM_Locate_DevNodeA", 3},
++		{"CM_Get_Child", 3}, {"CM_Get_Sibling", 3}, {"CM_Get_Parent", 3}, {"CM_Get_DevNode_Status", 4}, {"CM_Get_Device_IDW", 4},
++		{"CM_Get_Device_ID_Size", 3}, {"CM_Get_DevNode_Registry_PropertyW", 6}, {"CM_Get_DevNode_PropertyW", 6}, {"CM_Open_DevNode_Key", 6}})
++		if (!registry.has(name))
++			registry.add(name, count, [](ApiCall &call) { call.ret(0xd); });
+ 	registry.add("SetupDiEnumDeviceInterfaces", 5, [&objects](ApiCall &call) {
+ 		if (!objects.object_as<DeviceInfoSet>(call[0])) {
+ 			call.fail(6, 0);
+@@ -1598,7 +1630,7 @@ void register_host_api(ApiRegistry &registry, KernelContext &context)
  		call.ret(int64_t(call[0]) == int64_t(call[1]));
  	});
  	registry.add("GetWindowDpiAwarenessContext", 1, [](ApiCall &call) { call.ret(uint64_t(-2)); });
@@ -4184,7 +4244,7 @@ index 5e35c635..2117982f 100644
  		} const trace{traced, kind, upper, file->path, existed, error};
  		file->size = size;
 diff --git a/native/nt/thread_api.cpp b/native/nt/thread_api.cpp
-index c0240184..e0105fbc 100644
+index c0240184..fa3676a6 100644
 --- a/native/nt/thread_api.cpp
 +++ b/native/nt/thread_api.cpp
 @@ -531,6 +531,15 @@ void register_thread_api(ApiRegistry &registry, KernelContext &context)
@@ -4203,6 +4263,73 @@ index c0240184..e0105fbc 100644
  		if (!traced_waits_from() || milliseconds < *traced_waits_from())
  			return wait_for(call, handles, all, milliseconds, alertable);
  		const auto start = std::chrono::steady_clock::now();
+@@ -849,6 +858,20 @@ void register_thread_api(ApiRegistry &registry, KernelContext &context)
+ 		if (call[5]) call.store<uint32_t>(call[5], thread->id);
+ 		call.ret(made.value);
+ 	});
++	// Ein Thread „in einem anderen Prozess“ geht nur im eigenen: so nutzen es Programme, die der Attribute wegen den längeren Aufruf
++	// nehmen (Chromium). Die Attribute (Prozessor, Gruppe) sind Wünsche, die hier nichts ändern.
++	const auto remote_thread = [&registry, &objects](ApiCall &call, uint64_t identity) {
++		if (call[0] != UINT64_MAX && !objects.object_as<SelfProcessObject>(call[0])) {
++			call.fail(objects.object(call[0]) ? 50 : 6);
++			return;
++		}
++		const auto create = registry.find("CreateThread");
++		ApiCall inner(call.process, call.environment, {call[1], call[2], call[3], call[4], call[5], identity});
++		create->second(inner);
++		call.ret(inner.result);
++	};
++	registry.add("CreateRemoteThread", 7, [remote_thread](ApiCall &call) { remote_thread(call, call[6]); });
++	registry.add("CreateRemoteThreadEx", 8, [remote_thread](ApiCall &call) { remote_thread(call, call[7]); });
+ 	registry.add("ExitThread", 1, [&threads](ApiCall &call) { threads.exit_current(call.u32(0)); });
+ 	registry.add("FreeLibraryAndExitThread", 2, [&threads](ApiCall &call) { threads.exit_current(call.u32(1)); });
+ 	// A work item runs on a thread of its own, whose handle nobody keeps.
+@@ -2139,6 +2162,17 @@ void register_thread_api(ApiRegistry &registry, KernelContext &context)
+ 
+ 	// Registered waits are checked whenever every thread waits; a satisfied one starts its callback on a new guest thread.
+ 	auto registrations = std::make_shared<std::vector<std::shared_ptr<WaitRegistration>>>();
++	// Abgemeldete Waits, deren Rückruf noch läuft, und das Ereignis, das sein Ende meldet.
++	auto unregistered = std::make_shared<std::vector<std::pair<std::shared_ptr<GuestThread>, uint64_t>>>();
++	threads.add_pump([unregistered, &objects] {
++		std::erase_if(*unregistered, [&objects](const auto &entry) {
++			if (entry.first->state != GuestThread::State::done)
++				return false;
++			objects.set_event(entry.second, true);
++			objects.close(entry.second);
++			return true;
++		});
++	});
+ 	threads.add_pump([registrations, &objects, &threads] {
+ 		const auto now = std::chrono::steady_clock::now();
+ 		for (const auto &wait : *registrations) {
+@@ -2194,7 +2228,7 @@ void register_thread_api(ApiRegistry &registry, KernelContext &context)
+ 		call.ret(1);
+ 	};
+ 	registry.add("RegisterWaitForSingleObject", 6, register_wait);
+-	const auto unregister_wait = [&objects, &threads, registrations](ApiCall &call, bool drain) {
++	const auto unregister_wait = [&objects, &threads, registrations, unregistered](ApiCall &call, bool drain) {
+ 		const auto wait = objects.object_as<WaitRegistration>(call[0]);
+ 		if (!wait) {
+ 			call.fail(6);
+@@ -2207,8 +2241,16 @@ void register_thread_api(ApiRegistry &registry, KernelContext &context)
+ 		registrations->erase(std::remove(registrations->begin(), registrations->end(), wait), registrations->end());
+ 		objects.close(wait->handle);
+ 		objects.close(call[0]);
+-		if (drain && call[1] && call[1] != UINT64_MAX)
+-			objects.set_event(call[1], true);
++		// Ein Ereignis statt INVALID_HANDLE_VALUE meldet, dass kein Rückruf mehr läuft: Der Aufrufer wartet darauf und gibt dann frei, was
++		// der Rückruf benutzt (Chromiums ObjectWatcher). Läuft noch einer, setzt es die Pumpe, wenn er zurückgekehrt ist.
++		if (drain && call[1] && call[1] != UINT64_MAX) {
++			if (wait->running && wait->running->state != GuestThread::State::done) {
++				if (const auto copy = objects.duplicate(call[1]); !copy.status)
++					unregistered->push_back({wait->running, copy.value});
++			} else {
++				objects.set_event(call[1], true);
++			}
++		}
+ 		call.ret(1);
+ 	};
+ 	registry.add("UnregisterWait", 1, [unregister_wait](ApiCall &call) { unregister_wait(call, false); });
 diff --git a/native/nt/threads.cpp b/native/nt/threads.cpp
 index 649d1a7d..860090ed 100644
 --- a/native/nt/threads.cpp
@@ -4975,10 +5102,10 @@ index 00000000..4a299ef6
 +open(target, 'w').write('\n'.join(out) + '\n')
 diff --git a/native/platform/darwin_compat.h b/native/platform/darwin_compat.h
 new file mode 100644
-index 00000000..952c97ff
+index 00000000..d5d8d958
 --- /dev/null
 +++ b/native/platform/darwin_compat.h
-@@ -0,0 +1,340 @@
+@@ -0,0 +1,343 @@
 +// ClokeOS: the Linux interfaces Raven uses that XNU does not have. Included into every source file on Darwin
 +// (CMake adds -include). Keep this file free of logic that belongs in the Mach backend (cpu/native_cpu_mach.cpp).
 +#pragma once
@@ -5046,6 +5173,9 @@ index 00000000..952c97ff
 +#define CLOCK_BOOTTIME CLOCK_MONOTONIC
 +#define CLOCK_MONOTONIC_COARSE CLOCK_MONOTONIC
 +#define CLOCK_REALTIME_COARSE CLOCK_REALTIME
++// RAVEN_CLOCK_SLOWDOWN=N (Prüfmittel für die emulierte VM): die monotone Uhr der Laufzeit geht N-mal langsamer, siehe mach_guest.cpp.
++int raven_clock_gettime(clockid_t clock, struct timespec *time);
++#define clock_gettime(clock, time) raven_clock_gettime(clock, time)
 +#define TCP_KEEPIDLE TCP_KEEPALIVE
 +#define st_mtim st_mtimespec
 +#define st_atim st_atimespec
@@ -5608,10 +5738,10 @@ index 00000000..dc34388b
 +}
 diff --git a/native/platform/mach_guest.cpp b/native/platform/mach_guest.cpp
 new file mode 100644
-index 00000000..310e2ed8
+index 00000000..72345d30
 --- /dev/null
 +++ b/native/platform/mach_guest.cpp
-@@ -0,0 +1,1028 @@
+@@ -0,0 +1,1062 @@
 +// ClokeOS: guest-process control on XNU, see mach_guest.h
 +#ifdef __APPLE__
 +#include "platform/mach_guest.h"
@@ -5619,6 +5749,7 @@ index 00000000..310e2ed8
 +#include <algorithm>
 +#include <atomic>
 +#include <cerrno>
++#include <chrono>
 +#include <csignal>
 +#include <cstdio>
 +#include <cstdlib>
@@ -5635,6 +5766,39 @@ index 00000000..310e2ed8
 +extern char **environ;
 +// Defined by darwin_compat.h as an alias of the Linux user_regs_struct
 +#include "platform/darwin_compat.h"
++
++// RAVEN_CLOCK_SLOWDOWN=N: die monotone Uhr geht N-mal langsamer, für jeden Raven-Prozess gleich (gerechnet ab dem Start des Rechners).
++// Alles, was ein Programm an Fristen misst (Leistungszähler, Tickzahl, Wartezeiten, Timer), sieht damit einen Rechner üblicher
++// Geschwindigkeit, auch wenn die emulierte VM viel langsamer ist. Die Uhrzeit bleibt richtig. Wartet der Host kürzer als die
++// gestreckte Frist, sieht der Wartende erneut auf die Uhr und wartet weiter.
++namespace {
++
++uint64_t slow_monotonic()
++{
++	static const uint64_t divisor = [] {
++		const char *text = std::getenv("RAVEN_CLOCK_SLOWDOWN");
++		return uint64_t(std::clamp(text ? std::atoi(text) : 1, 1, 100));
++	}();
++	return ::clock_gettime_nsec_np(CLOCK_MONOTONIC) / divisor;
++}
++
++}
++
++int raven_clock_gettime(clockid_t clock, struct timespec *time)
++{
++	if (clock != CLOCK_MONOTONIC)
++		return (::clock_gettime)(clock, time);
++	const uint64_t now = slow_monotonic();
++	time->tv_sec = time_t(now / 1000000000ULL);
++	time->tv_nsec = long(now % 1000000000ULL);
++	return 0;
++}
++
++// Die Fassung im Programm gilt vor der in libc++, die CLOCK_MONOTONIC selbst liest.
++std::chrono::steady_clock::time_point std::chrono::steady_clock::now() noexcept
++{
++	return time_point(std::chrono::nanoseconds(slow_monotonic()));
++}
 +#undef ptrace
 +
 +namespace {

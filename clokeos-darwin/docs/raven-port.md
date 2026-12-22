@@ -253,6 +253,21 @@ of a console program take about 2 s.
   * Third cause: `GetClassWord` always returned 0. VGUI2 compares `GetClassWord(WindowFromPoint(cursor), GCW_ATOM)` with its
     window class's atom; now `GCW_ATOM` and the class extra words are answered. **With all three fixes the CANCEL click closes
     the "Steam Service Error" dialog** and Steam goes on (login backdrop with the Steam logo; then `Module32Next` scans).
+  * 2026-12-22: webhelper's child processes (GPU, network, storage) run now. Before, none survived, so CEF could never draw a page:
+    * `HandleChannel::exchange` gave up after 10 s, but under TCG a new child answers only after ~12 s. `DuplicateHandle` into the
+      child failed with 50 and the sandbox ended its child. Now it waits up to 180 s and stops at once if the other side is gone.
+    * Added: `CM_Get_Device_ID_List(_Size)` and device nodes (none), `CreateRemoteThread(Ex)` for the own process.
+    * `UnregisterWaitEx` with an event set it while the callback still ran; Chromium's ObjectWatcher then freed the object under it
+      (crash on `efefef...`). The event is now set after the callback returned (`uw64.exe`: OK).
+    * `RAVEN_CLOCK_SLOWDOWN=N` (Darwin, test aid): the monotonic clock of all Raven processes runs N times slower, so programs with
+      tight deadlines see a machine of usual speed. Replaces `RAVEN_TIMEOUT_SCALE` for Steam. With 8, the first webhelper and its
+      three children stayed up without a restart until the dialog was cancelled.
+    * CANCEL in the "Steam Service Error" dialog makes the webhelper shut down cleanly, so the missing restart was not a bug; most
+      likely CANCEL means quit. Steam wants its service (`OpenService` fails with 1060).
+    * Open: `bin/SteamService.exe /Install` (32-bit) says "Failed to find Steam executable": `GetFileAttributesW` returns -1 for
+      `...\\Steam\\steam.exe`, although Steam is started from that file; folders work. Cause not looked into yet.
+    * Open: after the cancel a webhelper thread jumped to an unmapped address (0x1390b2d6c); tier0_s64.dll+297xx faults on a freed
+      thread record early in each run (Steam goes on).
 * Ruled out on 013f61b with 32-bit test programs (`cx32.exe`, `px32.exe`, `gp32.exe`): `WSASocketW` overlapped + completion port +
   `SetFileCompletionNotificationModes` + `ConnectEx` + `GetQueuedCompletionStatusEx` + `SO_UPDATE_CONNECT_CONTEXT` + `WSASend`/
   `WSARecv` fetch the manifest (HTTP 200, 8504 bytes); `WinHttpGetIEProxyConfigForCurrentUser` (no proxy),
