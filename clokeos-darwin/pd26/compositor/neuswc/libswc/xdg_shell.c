@@ -147,6 +147,24 @@ set_offset(struct wl_client *client, struct wl_resource *resource, int32_t x,
 	positioner->offset_y = y;
 }
 
+/* Version 3: Das Menü wird nicht von selbst neu ausgerichtet, die Angaben dazu haben keine Wirkung. */
+static void
+set_reactive(struct wl_client *client, struct wl_resource *resource)
+{
+}
+
+static void
+set_parent_size(struct wl_client *client, struct wl_resource *resource,
+                int32_t width, int32_t height)
+{
+}
+
+static void
+set_parent_configure(struct wl_client *client, struct wl_resource *resource,
+                     uint32_t serial)
+{
+}
+
 static const struct xdg_positioner_interface positioner_impl = {
     .destroy = destroy_resource,
     .set_size = set_size,
@@ -155,6 +173,9 @@ static const struct xdg_positioner_interface positioner_impl = {
     .set_gravity = set_gravity,
     .set_constraint_adjustment = set_constraint_adjustment,
     .set_offset = set_offset,
+    .set_reactive = set_reactive,
+    .set_parent_size = set_parent_size,
+    .set_parent_configure = set_parent_configure,
 };
 
 static struct swc_rectangle
@@ -592,9 +613,36 @@ grab(struct wl_client *client, struct wl_resource *resource,
 {
 }
 
+static void
+popup_place(struct xdg_popup *popup)
+{
+	struct swc_rectangle rect = calculate_position(&popup->positioner);
+	struct compositor_view *parent = popup->view->parent;
+
+	if (parent)
+		view_move(&popup->view->base, parent->base.geometry.x + rect.x,
+		          parent->base.geometry.y + rect.y);
+	xdg_popup_send_configure(popup->resource, rect.x, rect.y, rect.width,
+	                         rect.height);
+	xdg_surface_send_configure(popup->xdg_surface->resource,
+	                           wl_display_next_serial(swc.display));
+}
+
+static void
+reposition(struct wl_client *client, struct wl_resource *resource,
+           struct wl_resource *positioner_resource, uint32_t token)
+{
+	struct xdg_popup *popup = wl_resource_get_user_data(resource);
+
+	popup->positioner = *(struct xdg_positioner *)wl_resource_get_user_data(positioner_resource);
+	xdg_popup_send_repositioned(resource, token);
+	popup_place(popup);
+}
+
 static const struct xdg_popup_interface popup_impl = {
     .destroy = destroy_resource,
     .grab = grab,
+    .reposition = reposition,
 };
 
 static struct xdg_popup *
@@ -605,8 +653,6 @@ xdg_popup_new(struct wl_client *client, uint32_t version, uint32_t id,
 	struct xdg_popup *popup;
 	struct compositor_view *parent_view =
 	    compositor_view(parent->surface->view);
-	uint32_t serial = wl_display_next_serial(swc.display);
-	struct swc_rectangle rect;
 
 	if (!parent_view) {
 		goto error0;
@@ -632,13 +678,8 @@ xdg_popup_new(struct wl_client *client, uint32_t version, uint32_t id,
 	wl_resource_set_implementation(popup->resource, &popup_impl, popup,
 	                               &destroy_popup);
 
-	rect = calculate_position(positioner);
 	compositor_view_set_parent(popup->view, parent_view);
-	view_move(&popup->view->base, parent_view->base.geometry.x + rect.x,
-	          parent_view->base.geometry.y + rect.y);
-	xdg_popup_send_configure(popup->resource, rect.x, rect.y, rect.width,
-	                         rect.height);
-	xdg_surface_send_configure(xdg_surface->resource, serial);
+	popup_place(popup);
 
 	return popup;
 
@@ -897,6 +938,6 @@ bind_wm_base(struct wl_client *client, void *data, uint32_t version,
 struct wl_global *
 xdg_shell_create(struct wl_display *display)
 {
-	return wl_global_create(display, &xdg_wm_base_interface, 1, NULL,
+	return wl_global_create(display, &xdg_wm_base_interface, 3, NULL,
 	                        &bind_wm_base);
 }

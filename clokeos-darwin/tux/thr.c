@@ -89,6 +89,10 @@ static void thread_finish(void *arg)
 	}
 	if (t->defer_len) munmap((void *)t->defer_addr, t->defer_len);
 	tux_tls_free();
+#ifdef TUX_ARM64
+	extern void tux_x18_free(void);
+	tux_x18_free();
+#endif
 	if (t->vf) tux_vfork_end(t);   // vfork-Kind: Elternprozess weiterlaufen lassen (Gaststapel wird nicht mehr benutzt)
 	if (t->altstack) {   // hier läuft schon alles auf dem Stapel des pthreads
 		stack_t ss = {.ss_flags = SS_DISABLE};

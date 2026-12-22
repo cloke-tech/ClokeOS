@@ -2,6 +2,8 @@
 # tux-session [ensure|stop|status]: Dienste, die Linux-Programme neben dem Wayland-Socket erwarten (docs/pd26.md, "Linux apps: what is missing").
 #   D-Bus-Sitzungsbus   $XDG_RUNTIME_DIR/bus                 (dbus-daemon aus /TUX, --nofork: ein fork() ohne exec verliert x18)
 #   PulseAudio          $XDG_RUNTIME_DIR/pulse/native        (Ausgang "tux-mac" ist ein Null-Sink mit Zeittakt; parec liest dessen Monitor und schiebt rohes PCM s16le/48000/2 per TCP an den Ton-Empfänger des Macs, tools/audio_sink.py)
+#   X11                 /tmp/.X11-unix/X<n>, Nummer in $XDG_RUNTIME_DIR/x11-display   (xwayland-satellite startet Xwayland und reicht jedes
+#                       X11-Fenster als eigenes Wayland-Fenster weiter: Titelleiste, Dock und Tasten wie bei allen Fenstern)
 # Gestartet wird nur, was im Linux-Baum installiert ist; ein zweiter Aufruf tut nichts, wenn die Sockets schon da sind.
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH   # aus Launchpad/Dock gestartet ist PATH oft leer
 root="${TUX_ROOT:-/TUX}"
@@ -39,6 +41,29 @@ start_audio_pump() {
     pgrep -f "parec -d tux-mac" >/dev/null 2>&1 && return 0
     ( /bin/sh -c "while :; do PULSE_SERVER=unix:$rt/pulse/native /usr/bin/tux -r '$root' /bin/sh -c \"parec -d tux-mac.monitor --format=s16le --rate=48000 --channels=2 --latency-msec=40 | busybox nc $audio_host $audio_port\" >/dev/null 2>&1; sleep 2; done" </dev/null >>"$log" 2>&1 & )
 }
+# Anzeige :<n> der eigenen, laufenden Brücke; sonst nichts
+x11_display() {
+    d=$(cat "$rt/x11-display" 2>/dev/null); p=$(cat "$rt/x11-display.pid" 2>/dev/null)
+    [ -n "$d" ] && [ -n "$p" ] && kill -0 "$p" 2>/dev/null && [ -S "/tmp/.X11-unix/X${d#:}" ] && echo "$d"
+}
+start_x11() {
+    [ -x "$root/usr/bin/xwayland-satellite" ] && [ -x "$root/usr/bin/Xwayland" ] || return 0
+    [ -n "$(x11_display)" ] && return 0
+    wd="${WAYLAND_DISPLAY:-/var/run/user/0/wayland-0}"
+    case "$wd" in /*) s="$wd" ;; *) s="$rt/$wd" ;; esac
+    alive "$s" || return 0
+    rm -f "$rt/x11-display" "$rt/x11-display.pid"
+    mkdir -p /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix 2>/dev/null
+    n=0   # freie Nummer; Sperrdateien toter Server räumt Xwayland selbst weg
+    while [ $n -lt 32 ]; do
+        l=$(tr -d ' ' <"/tmp/.X$n-lock" 2>/dev/null)
+        [ -n "$l" ] && kill -0 "$l" 2>/dev/null || break
+        n=$((n+1))
+    done
+    rm -f "/tmp/.X11-unix/X$n" "/tmp/.X$n-lock" 2>/dev/null
+    WAYLAND_DISPLAY="$wd" /usr/bin/tux -r "$root" /usr/bin/xwayland-satellite ":$n" </dev/null >>"$log" 2>&1 &
+    echo $! >"$rt/x11-display.pid"; echo ":$n" >"$rt/x11-display"
+}
 wait_for() {   # höchstens 10 s auf einen Socket warten
     n=0
     while [ $n -lt 20 ]; do alive "$1" && return 0; sleep 0.5; n=$((n+1)); done
@@ -47,14 +72,17 @@ wait_for() {   # höchstens 10 s auf einen Socket warten
 
 case "${1:-ensure}" in
 ensure)
-    start_bus; start_pulse
+    start_bus; start_pulse; start_x11
     [ -x "$root/usr/bin/dbus-daemon" ] && wait_for "$rt/bus"
     [ -x "$root/usr/bin/pulseaudio" ] && wait_for "$rt/pulse/native"
+    [ -s "$rt/x11-display" ] && d=$(cat "$rt/x11-display") && wait_for "/tmp/.X11-unix/X${d#:}"
     exit 0 ;;
 stop)
     pkill -f 'dbus-daemon --session' 2>/dev/null; pkill -f 'usr/bin/pulseaudio' 2>/dev/null; pkill -f 'busybox nc' 2>/dev/null; pkill -f 'parec -d' 2>/dev/null
-    rm -f "$rt/bus" "$rt/pulse/native"; exit 0 ;;
+    p=$(cat "$rt/x11-display.pid" 2>/dev/null); [ -n "$p" ] && kill "$p" 2>/dev/null
+    rm -f "$rt/bus" "$rt/pulse/native" "$rt/x11-display" "$rt/x11-display.pid"; exit 0 ;;
 status)
-    for s in bus pulse/native; do if alive "$rt/$s"; then echo "$s: up"; else echo "$s: down"; fi; done ;;
+    for s in bus pulse/native; do if alive "$rt/$s"; then echo "$s: up"; else echo "$s: down"; fi; done
+    d=$(x11_display); if [ -n "$d" ]; then echo "x11: up ($d)"; else echo "x11: down"; fi ;;
 *) echo "usage: tux-session [ensure|stop|status]" >&2; exit 2 ;;
 esac

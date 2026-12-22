@@ -54,6 +54,7 @@
 #include "util.h"
 #include "window.h"
 #include "xdg_decoration.h"
+#include "viewporter.h"
 #include "xdg_output.h"
 #include "xdg_shell.h"
 #ifdef ENABLE_XWAYLAND
@@ -308,6 +309,10 @@ swc_initialize(struct wl_display *display, struct wl_event_loop *event_loop,
 		goto error17;
 	}
 
+	// nur für die X11-Brücke, ohne geht alles andere weiter
+	if (!(swc.viewporter = viewporter_create(display)))
+		WARNING("Could not initialize viewporter\n");
+
 	setup_compositor();
 
 #ifdef ENABLE_DARWIN
@@ -368,6 +373,8 @@ swc_finalize(void)
 #ifdef ENABLE_XWAYLAND
 	xserver_finalize();
 #endif
+	if (swc.viewporter)
+		wl_global_destroy(swc.viewporter);
 	wl_global_destroy(swc.xdg_output_manager);
 	wl_global_destroy(swc.snap_manager);
 	wl_global_destroy(swc.select_manager);

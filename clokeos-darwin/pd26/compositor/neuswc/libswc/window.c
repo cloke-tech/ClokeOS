@@ -21,6 +21,10 @@
  * SOFTWARE.
  */
 
+#ifdef __APPLE__
+#include <sys/socket.h>
+#include <sys/un.h>
+#endif
 #include "pd_decoration.h"
 #include "window.h"
 #include "compositor.h"
@@ -803,6 +807,14 @@ swc_window_get_pid(struct swc_window *base)
 
 	client = wl_resource_get_client(surface->resource);
 	wl_client_get_credentials(client, &pid, &uid, &gid);
+#ifdef __APPLE__
+	// PDs libwayland (arm64) liefert hier die Prozessnummer 0
+	if (pid <= 0) {
+		socklen_t len = sizeof(pid);
+		if (getsockopt(wl_client_get_fd(client), SOL_LOCAL, LOCAL_PEERPID, &pid, &len) != 0)
+			pid = 0;
+	}
+#endif
 
 	return pid;
 }

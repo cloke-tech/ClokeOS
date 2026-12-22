@@ -11,6 +11,8 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <pthread.h>
+#include <stdbool.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -240,30 +242,72 @@ void tux_patch_range(void *addr, size_t len)
 }
 
 // Darwins sigreturn setzt x18 (reserviert) auf 0 zurück; Linux-Code (musl dlsym, clang) hält aber Werte darin.
-// Ein Sprungpunkt pro Thread setzt x18 per Direktwerten und springt mit einem direkten b zurück: so bleibt jedes
-// andere Register unberührt (ein Sprung über Register würde x16/x17 des Programms zerstören). Liefert die neue pc.
+// Ein Sprungpunkt setzt x18 per Direktwerten und springt mit einem direkten b zurück: so bleibt jedes andere Register
+// unberührt (ein Sprung über Register würde x16/x17 des Programms zerstören). Liefert die neue pc.
+//
+// Jeder Thread hat Seiten mit je 512 Plätzen, belegt nach (Ziel, x18): derselbe Systemaufruf findet seinen Platz wieder,
+// ohne mprotect. Früher gab es einen einzigen Platz. Ein Signal mitten im Schreiben (Xwaylands Zeitgeber) machte die Seite
+// unter dem äußeren Aufruf wieder schreibgeschützt, eines mitten im Sprungpunkt überschrieb den Code, zu dem es zurückkehrte.
+#define X18_SLOTS 512
+#define X18_PAGES 8
+#define X18_CODE 16384
+struct x18_page { uint32_t code[X18_SLOTS][8]; struct { uint64_t target, v; } key[X18_SLOTS]; };
+_Static_assert(offsetof(struct x18_page, key) == X18_CODE, "Schutz gilt nur für die Codeseite");
+static __thread struct x18_page *x18_pages[X18_PAGES];
+static __thread unsigned x18_next;
+
+static bool x18_near(uint64_t target, const struct x18_page *p)
+{
+	return llabs((int64_t)target - (int64_t)(uintptr_t)p) < (100 << 20);   // b reicht 128 MiB weit
+}
+
 uint64_t tux_x18_stub(uint64_t target, uint64_t v)
 {
-	static __thread uint32_t *stub;
-	const int64_t reach = 100 << 20;
-	if (stub && llabs((int64_t)target - (int64_t)(uintptr_t)stub) > reach) { munmap(stub, 16384); stub = NULL; }
-	if (!stub) {
-		uintptr_t hint = (target & ~16383UL) - (32 << 20);
-		void *m = mmap((void *)hint, 16384, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
-		if (m != MAP_FAILED && llabs((int64_t)target - (int64_t)(uintptr_t)m) > reach) { munmap(m, 16384); m = MAP_FAILED; }
-		stub = m == MAP_FAILED ? NULL : m;
+	unsigned h = (unsigned)(((target >> 2) ^ (target >> 13) ^ (v * 0x9e3779b97f4a7c15ull >> 48)) & (X18_SLOTS - 1));
+	for (int i = 0; i < X18_PAGES; i++) {
+		struct x18_page *p = x18_pages[i];
+		if (p && p->key[h].target == target && p->key[h].v == v && x18_near(target, p)) return (uint64_t)(uintptr_t)p->code[h];
 	}
-	if (!stub) return target;
-	mprotect(stub, 16384, PROT_READ | PROT_WRITE);
-	stub[0] = 0xd2800012u | (uint32_t)((v & 0xffff) << 5);
-	stub[1] = 0xf2a00012u | (uint32_t)(((v >> 16) & 0xffff) << 5);
-	stub[2] = 0xf2c00012u | (uint32_t)(((v >> 32) & 0xffff) << 5);
-	stub[3] = 0xf2e00012u | (uint32_t)(((v >> 48) & 0xffff) << 5);
-	int64_t d = ((int64_t)target - (int64_t)(uintptr_t)&stub[4]) >> 2;
-	stub[4] = 0x14000000u | (uint32_t)(d & 0x3ffffff);
-	__builtin___clear_cache((char *)stub, (char *)(stub + 5));
-	mprotect(stub, 16384, PROT_READ | PROT_EXEC);
-	return (uint64_t)(uintptr_t)stub;
+	sigset_t all, old;
+	sigfillset(&all);
+	pthread_sigmask(SIG_BLOCK, &all, &old);
+	struct x18_page *p = NULL;
+	for (int i = 0; i < X18_PAGES && !p; i++) if (x18_pages[i] && x18_near(target, x18_pages[i])) p = x18_pages[i];
+	if (!p) {
+		void *m = mmap((void *)((target & ~16383UL) - (32 << 20)), sizeof *p, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+		if (m != MAP_FAILED && !x18_near(target, m)) { munmap(m, sizeof *p); m = MAP_FAILED; }
+		if (m != MAP_FAILED) {
+			struct x18_page **slot = &x18_pages[x18_next++ % X18_PAGES];
+			if (*slot) munmap(*slot, sizeof **slot);
+			*slot = p = m;
+		}
+	}
+	uint64_t ret = target;
+	if (p) {
+		uint32_t *c = p->code[h];
+		p->key[h].target = 0;
+		mprotect(p->code, X18_CODE, PROT_READ | PROT_WRITE);
+		c[0] = 0xd2800012u | (uint32_t)((v & 0xffff) << 5);
+		c[1] = 0xf2a00012u | (uint32_t)(((v >> 16) & 0xffff) << 5);
+		c[2] = 0xf2c00012u | (uint32_t)(((v >> 32) & 0xffff) << 5);
+		c[3] = 0xf2e00012u | (uint32_t)(((v >> 48) & 0xffff) << 5);
+		int64_t d = ((int64_t)target - (int64_t)(uintptr_t)&c[4]) >> 2;
+		c[4] = 0x14000000u | (uint32_t)(d & 0x3ffffff);
+		__builtin___clear_cache((char *)c, (char *)(c + 5));
+		mprotect(p->code, X18_CODE, PROT_READ | PROT_EXEC);
+		p->key[h].v = v;
+		p->key[h].target = target;
+		ret = (uint64_t)(uintptr_t)c;
+	}
+	pthread_sigmask(SIG_SETMASK, &old, NULL);
+	return ret;
+}
+
+// Ende eines Threads (thr.c)
+void tux_x18_free(void)
+{
+	for (int i = 0; i < X18_PAGES; i++)
+		if (x18_pages[i]) { munmap(x18_pages[i], sizeof *x18_pages[i]); x18_pages[i] = NULL; }
 }
 
 __attribute__((used)) void tux_on_trap(int sig, siginfo_t *si, void *ucv)
@@ -738,6 +782,17 @@ static void bundle_mode(int *argcp, char ***argvp)
 		if (!access(path, F_OK)) { snprintf(path, sizeof path, "unix:path=%s/bus", rt); setenv("DBUS_SESSION_BUS_ADDRESS", path, 0); }
 		snprintf(path, sizeof path, "%s/pulse/native", rt);
 		if (!access(path, F_OK)) { snprintf(path, sizeof path, "unix:%s/pulse/native", rt); setenv("PULSE_SERVER", path, 0); }
+		// X11: tux-session schreibt die Anzeige der X11-Brücke (Xwayland) dorthin
+		snprintf(path, sizeof path, "%s/x11-display", rt);
+		FILE *xf = fopen(path, "r");
+		char disp[32] = "";
+		if (xf) { if (fgets(disp, sizeof disp, xf)) disp[strcspn(disp, "\n")] = 0; fclose(xf); }
+		if (disp[0] == ':') setenv("DISPLAY", disp, 0);
+	}
+	if (getenv("WAYLAND_DISPLAY")) {   // mit DISPLAY wählen SDL2 und Qt 5 sonst X11, auch wenn sie Wayland könnten
+		setenv("XDG_SESSION_TYPE", "wayland", 0);
+		setenv("SDL_VIDEODRIVER", "wayland,x11", 0);
+		setenv("QT_QPA_PLATFORM", "wayland;xcb", 0);
 	}
 	// Grafik: es gibt kein /dev/dri, Mesa soll gleich die Software-Wege (llvmpipe, lavapipe) nehmen statt erst GBM/Zink zu probieren
 	// (das kostet Zeit und gibt Warnungen aus). Wer eine andere Wahl trifft, behält sie.

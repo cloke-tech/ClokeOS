@@ -448,6 +448,7 @@ CAPS = {
     "linux-vulkan": "Linux Vulkan (software, Mesa lavapipe)",
     "linux-audio": "Linux audio (PulseAudio under tux, streamed to the Mac by tux-session)",
     "linux-dbus": "Linux D-Bus session bus (notifications, portals, GTK/Qt apps)",
+    "linux-x11": "Linux X11 programs (Xwayland, windows via xwayland-satellite)",
     "windows": "Windows programs (Raven)",
 }
 
@@ -509,7 +510,7 @@ def probe_caps():
     lc = layer_command("linux")
     if not lc:
         why = "no Linux layer: neither tux with an Alpine root (/TUX) nor CLOKE_LINUX_LAYER"
-        for k in ("linux", "linux-glibc", "linux-i386", "linux-userns", "linux-opengl", "linux-vulkan", "linux-audio", "linux-dbus"):
+        for k in ("linux", "linux-glibc", "linux-i386", "linux-userns", "linux-opengl", "linux-vulkan", "linux-audio", "linux-dbus", "linux-x11"):
             res[k] = (False, why)
     else:
         res["linux"] = _probe(lc + ["/bin/true"])
@@ -517,7 +518,7 @@ def probe_caps():
         if res["linux"][0]:
             res["linux"] = (True, f"{' '.join(lc)} runs Linux programs")
         if not res["linux"][0]:
-            for k in ("linux-glibc", "linux-i386", "linux-userns", "linux-opengl", "linux-vulkan", "linux-audio", "linux-dbus"):
+            for k in ("linux-glibc", "linux-i386", "linux-userns", "linux-opengl", "linux-vulkan", "linux-audio", "linux-dbus", "linux-x11"):
                 res[k] = (False, "Linux layer does not run: " + res["linux"][1])
         else:
             # glibc: ein echtes glibc-Programm (versionierte Symbole, __libc_start_main) aus dem Image starten;
@@ -565,8 +566,15 @@ def probe_caps():
                     st = ""
                 res["linux-dbus"] = ("bus: up" in st, "session bus is up" if "bus: up" in st else "tux-session ensure starts it (apk add dbus)")
                 res["linux-audio"] = ("pulse/native: up" in st, "PulseAudio runs (PCM goes to the Mac: run.sh with CLOKEOS_VM_AUDIO=1)" if "pulse/native: up" in st else "tux-session ensure starts it (apk add pulseaudio)")
+                x = re.search(r"x11: up \((:\d+)\)", st)
+                if x:
+                    res["linux-x11"] = (True, "Xwayland answers on " + x.group(1))
+                elif os.path.exists(root + "/usr/bin/xwayland-satellite") and os.path.exists(root + "/usr/bin/Xwayland"):
+                    res["linux-x11"] = (False, "installed, not running: tux-session ensure starts it on the desktop (needs the Wayland session)")
+                else:
+                    res["linux-x11"] = (False, "no Xwayland in the Linux root (apk add xwayland xwayland-satellite)")
             else:
-                for k in ("linux-dbus", "linux-audio"):
+                for k in ("linux-dbus", "linux-audio", "linux-x11"):
                     res[k] = (False, "tux-session is not installed")
             if os.path.exists(root + "/usr/bin/bwrap"):
                 res["linux-userns"] = _probe(lc + ["bwrap", "--ro-bind", "/", "/", "/bin/true"])
@@ -1203,6 +1211,18 @@ def search_apk(q):
     return out
 
 
+def linux_x11_bridge():
+    """Zieht eine Installation libX11 herein, kommt Xwayland dazu: sonst startet ein reines X11-Programm aus Launchpad wortlos nicht."""
+    root = tux_root()
+    if (root and os.path.exists(root + "/usr/lib/libX11.so.6") and os.path.exists("/usr/bin/tux-session")
+            and not os.path.exists(root + "/usr/bin/xwayland-satellite")):
+        try:
+            if call(linux_cmd(["/sbin/apk", "add", "xwayland", "xwayland-satellite"], True)) != 0:
+                err("Xwayland could not be installed, X11 programs will not open windows (cloke doctor shows linux-x11)")
+        except NeedRoot as e:
+            err(str(e))
+
+
 def linux_apps_sync():
     """Nach apk add/del: Linux-Programme mit .desktop-Datei bekommen eine App in /Applications (Launchpad, Dock), tux-app."""
     if os.path.exists("/usr/bin/tux-app"):
@@ -1318,6 +1338,7 @@ def do_install(p):
                     if call(linux_cmd(["/sbin/apk", "info", "-e", p.name], False)) == 0:
                         rc = 0
                 if rc == 0:
+                    linux_x11_bridge()
                     linux_apps_sync()
                 return rc, p.version, ""
             cmd = native_cmd(p, "install")

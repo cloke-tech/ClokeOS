@@ -8,6 +8,8 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <poll.h>
+#include <pwd.h>
+#include <stdbool.h>
 #include <pthread.h>
 #include <sched.h>
 #include <signal.h>
@@ -458,6 +460,7 @@ static void termios_l2d(const struct ltermios *l, struct termios *t)
 
 static long do_ioctl(int fd, unsigned long req, void *arg)
 {
+	req = (uint32_t)req;   // Linux nimmt unsigned int; musl reicht int vorzeichenerweitert durch (TIOCGPTN, xterm ohne Pseudo-Terminal)
 	switch (req) {
 	case 0x5401: case 0x5402: case 0x5403: case 0x5404: {   // TCGETS, TCSETS, TCSETSW, TCSETSF
 		struct termios t;
@@ -613,6 +616,47 @@ static long do_getdents64(int fd, void *buf, size_t cnt)
 	return (long)used;
 }
 
+// Der angemeldete Mac-Benutzer steht nicht in /etc/passwd des Linux-Baums; dbus-daemon, Shells und viele Programme geben
+// dann auf (getpwuid findet nichts). Fehlt der eigene Eintrag, bekommt das Programm eine Kopie mit ihm; die Datei bleibt,
+// wie sie ist. Wer sie zum Schreiben öffnet (adduser, als root), sieht immer das Original.
+static long with_own_id(int fd, int flags, int group)
+{
+	struct stat st;
+	if (fstat(fd, &st) || st.st_size > (1 << 20)) return fd;
+	char *b = malloc((size_t)st.st_size + 2);
+	if (!b) return fd;
+	ssize_t n = pread(fd, b, (size_t)st.st_size, 0);
+	if (n < 0) { free(b); return fd; }
+	b[n] = 0;
+	unsigned id = group ? getgid() : getuid();
+	for (char *l = b; l && *l; l = strchr(l, '\n'), l = l ? l + 1 : NULL) {   // name:x:id:...
+		char *c = strchr(l, ':'), *e = l + strcspn(l, "\n");
+		if (c && c < e && (c = strchr(c + 1, ':')) && c < e && strtoul(c + 1, NULL, 10) == id) { free(b); return fd; }
+	}
+	char add[PATH_MAX + 256], tmp[] = "/tmp/.tux-id-XXXXXX";
+	if (group) snprintf(add, sizeof add, "macgroup%u:x:%u:\n", id, id);
+	else {
+		struct passwd *pw = getpwuid(id);
+		const char *home = getenv("HOME");
+		snprintf(add, sizeof add, "%s:x:%u:%u:%s:%s:/bin/sh\n", pw ? pw->pw_name : "user", id, getgid(),
+		    pw && pw->pw_gecos ? pw->pw_gecos : "", pw && pw->pw_dir ? pw->pw_dir : home ? home : "/tmp");
+	}
+	int t = mkstemp(tmp);
+	if (t < 0) { free(b); return fd; }
+	unlink(tmp);
+	fchmod(t, 0644);
+	if (n && b[n - 1] != '\n') b[n++] = '\n';
+	bool ok = write(t, b, (size_t)n) == n && write(t, add, strlen(add)) == (ssize_t)strlen(add);
+	free(b);
+	if (!ok) { close(t); return fd; }
+	lseek(t, 0, SEEK_SET);
+	fcntl(t, F_SETFD, flags & O_CLOEXEC ? FD_CLOEXEC : 0);
+	dup2(t, fd);   // gleiche Nummer, die open unter Linux lieferte
+	fcntl(fd, F_SETFD, flags & O_CLOEXEC ? FD_CLOEXEC : 0);
+	close(t);
+	return fd;
+}
+
 // open: /dev/ptmx gleich entsperren. Darwin lehnt ioctls wie TIOCSWINSZ am Master vor grantpt/unlockpt ab (ENOTTY),
 // Linux nicht (foot setzt die Fenstergröße vor unlockpt).
 static long open_host(const char *host, int flags, mode_t mode)
@@ -620,6 +664,11 @@ static long open_host(const char *host, int flags, mode_t mode)
 	int fd = open(host, flags, mode);
 	if (fd < 0) return ERR();
 	if (!strcmp(host, "/dev/ptmx")) { ioctl(fd, TIOCPTYGRANT); ioctl(fd, TIOCPTYUNLK); }
+	size_t rl = strlen(tux_root);
+	if (getuid() && (flags & (O_ACCMODE | O_DIRECTORY)) == O_RDONLY && !strncmp(host, tux_root, rl)) {
+		if (!strcmp(host + rl, "/etc/passwd")) return with_own_id(fd, flags, 0);
+		if (!strcmp(host + rl, "/etc/group")) return with_own_id(fd, flags, 1);
+	}
 	return fd;
 }
 

@@ -23,6 +23,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
+#include <sys/sysctl.h>
 #include <sys/ucontext.h>
 #include <notify.h>
 #include <unistd.h>
@@ -230,10 +232,84 @@ static int geometry_token = -1, pid_token = -1;
 static uint64_t last_geometry = UINT64_MAX, last_pid = UINT64_MAX;
 static struct wl_event_source *focus_timer;
 
+/* ClokeOS: Klick auf ein laufendes Programm im Dock. AppKit-Programme holen sich nach "reopen" selbst nach vorn,
+ * Linux-Programme (tux) kennen das Signal nicht, ihre Fenster hebt der Compositor. X11-Fenster gehören alle
+ * xwayland-satellite, dort entscheidet die app_id (WM_CLASS). */
+static bool
+bundle_of(pid_t pid, char *out, size_t size, char *name, size_t name_size)
+{
+	static char buf[1 << 18];   // Argumente und Umgebung, der Aufruf scheitert bei zu kleinem Puffer nicht, kürzt aber
+	int mib[3] = {CTL_KERN, KERN_PROCARGS2, pid};
+	size_t len = sizeof(buf) - 1;
+	char *p, *end, *app;
+
+	if (pid <= 0 || sysctl(mib, 3, buf, &len, NULL, 0) != 0 || len <= sizeof(int))
+		return false;
+	end = buf + len;
+	*end = '\0';
+	p = buf + sizeof(int);                 // argc, Programmpfad, Nullen, argv[0]
+	p += strlen(p);
+	while (p < end && !*p)
+		p++;
+	app = strstr(p, ".app/Contents/MacOS/");
+	if (!app)
+		return false;
+	snprintf(out, size, "%.*s", (int)(app + 4 - p), p);
+	snprintf(name, name_size, "%s", app + 20);
+	return true;
+}
+
+static void
+raise_linux_app(pid_t pid)
+{
+	char app[1024], name[256], other[1024], unused[256], path[1100];
+	struct window *window, *hits[32];
+	int n = 0;
+
+	if (!active_screen || !bundle_of(pid, app, sizeof(app), name, sizeof(name)))
+		return;
+	snprintf(path, sizeof(path), "%s/Contents/Resources/tux-command", app);
+	if (access(path, F_OK) != 0)
+		return;
+	wl_list_for_each(window, &active_screen->windows, link) {
+		const char *id = window->swc->app_id;
+		if (window->hidden || n == 32)
+			continue;
+		if ((id && strcasecmp(id, name) == 0) ||
+		    (bundle_of(swc_window_get_pid(window->swc), other, sizeof(other), unused, sizeof(unused)) && strcmp(other, app) == 0))
+			hits[n++] = window;
+	}
+	// die Liste beginnt mit dem zuletzt benutzten Fenster, das soll auch wieder zuoberst liegen
+	while (n > 0) {
+		swc_window_show(hits[--n]->swc);   // holt auch ein minimiertes Fenster zurück (xdg_toplevel.set_minimized)
+		focus_front(hits[n]);
+	}
+}
+
+static void
+check_reopen(void)
+{
+	static int token = -1;
+	int posted = 0;
+	uint64_t pid = 0;
+
+	if (token < 0) {
+		if (notify_register_check("org.puredarwin.appkit.reopen", &token) != NOTIFY_STATUS_OK)
+			token = -1;
+		else
+			notify_check(token, &posted);   // die erste Abfrage meldet immer eine Änderung
+		return;
+	}
+	if (notify_check(token, &posted) == NOTIFY_STATUS_OK && posted && notify_get_state(token, &pid) == NOTIFY_STATUS_OK)
+		raise_linux_app((pid_t)pid);
+}
+
 static int
 publish_focus(void *data)
 {
 	uint64_t g = 0, pid = 0;
+
+	check_reopen();
 
 	if (geometry_token < 0 && notify_register_check("com.clokeos.focus.geometry", &geometry_token) != NOTIFY_STATUS_OK)
 		geometry_token = -1;

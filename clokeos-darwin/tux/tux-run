@@ -5,5 +5,8 @@ export HOME TERM="${TERM:-xterm}"
 # Die Mac-Shell (/bin/zsh) gibt es im Linux-Baum nicht: Terminals wie foot starten sonst nichts
 root="${TUX_ROOT:-/TUX}"
 [ -x "$root${SHELL:-/nonexistent}" ] || export SHELL=/bin/sh
+# X11-Brücke, falls sie läuft (tux-session)
+x="${XDG_RUNTIME_DIR:-/var/run/user/$(id -u)}/x11-display"
+[ -z "$DISPLAY" ] && [ -s "$x" ] && DISPLAY=$(cat "$x") && export DISPLAY
 [ $# -eq 0 ] && exec tux /bin/sh -l
 exec tux "$@"

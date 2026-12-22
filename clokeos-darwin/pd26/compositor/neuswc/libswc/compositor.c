@@ -1495,6 +1495,13 @@ raise_window(struct compositor_view *view)
 			top_window = other;
 			break;
 		}
+		/* Eine Subsurface gehört zu ihrem Fenster, sie liegt nur in der Liste darüber (Firefox zeichnet seinen
+		 * Inhalt so). Dahinter eingereiht verschwände das angeklickte Fenster unter diesem Inhalt. */
+		if (other->surface && other->surface->subsurface) {
+			if (window_view(other) == view)
+				continue;
+			break;
+		}
 		insert_after = &other->link;
 	}
 
