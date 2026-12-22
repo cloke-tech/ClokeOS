@@ -223,10 +223,18 @@ static void mig_reply_port(uint64_t addr, uint32_t id, uint32_t port) {
 }
 
 // --- Prozesse ---
+// Muss das Programm durch a64run? Universelle Dateien mit x86_64-Scheibe laufen nativ, wie beim exec-Haken (exechook.c) und bei open.
 static int is_arm64_macho(const char *p) {
-	uint32_t h[8]; int fd = open(p, O_RDONLY); if (fd < 0) return 0;
+	uint32_t h[256] = {0}; int fd = open(p, O_RDONLY); if (fd < 0) return 0;
 	ssize_t n = read(fd, h, sizeof h); close(fd); if (n < 8) return 0;
-	return (h[0] == 0xfeedfacf && h[1] == CPU_ARM64) || h[0] == 0xbebafeca;
+	if (h[0] != 0xbebafeca) return h[0] == 0xfeedfacf && h[1] == CPU_ARM64;
+	int arm = 0;
+	for (uint32_t i = 0, c = __builtin_bswap32(h[1]); i < c && i < 40; i++) {
+		uint32_t cpu = __builtin_bswap32(h[2 + 5 * i]);
+		if (cpu == 0x01000007) return 0;
+		if (cpu == CPU_ARM64) arm = 1;
+	}
+	return arm;
 }
 static const char *guest_path(const char *p, char *buf, size_t n) {  // erst A64_ROOT (arm64-Systembibliotheken), sonst der Host
 	if (*aroot && p[0] == '/') { snprintf(buf, n, "%s%s", aroot, p); if (access(buf, F_OK) == 0) return buf; }
@@ -1398,7 +1406,8 @@ int main(int argc, char **argv) {
 	uint8_t *file = malloc(fl); if (fread(file, 1, fl, f) != (size_t)fl) return 2;
 	if (*(uint32_t *)file == 0xbebafeca) {  // fat: arm64-Scheibe suchen (Kopf big endian), Unterart 0 (nicht arm64e)
 		uint32_t na = __builtin_bswap32(*(uint32_t *)(file + 4)), off = 0;
-		for (uint32_t i = 0; i < na; i++) if (__builtin_bswap32(*(uint32_t *)(file + 8 + 20 * i)) == CPU_ARM64 && !off) off = __builtin_bswap32(*(uint32_t *)(file + 16 + 20 * i));
+		for (int e = 0; e < 2 && !off; e++)  // arm64e (Unterart 2) nur, wenn es nichts anderes gibt
+			for (uint32_t i = 0; i < na; i++) if (__builtin_bswap32(*(uint32_t *)(file + 8 + 20 * i)) == CPU_ARM64 && !off && (e || (__builtin_bswap32(*(uint32_t *)(file + 12 + 20 * i)) & 0xffffff) != 2)) off = __builtin_bswap32(*(uint32_t *)(file + 16 + 20 * i));
 		if (off) file += off;
 	}
 	struct mach_header_64 *mh = (void *)file;
