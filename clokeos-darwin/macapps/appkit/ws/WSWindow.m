@@ -236,8 +236,12 @@ static void wsFill(struct wsRPCWindow *d, int code, int windowID, O2Rect f, NSUI
 - (void) placeAboveWindow: (NSInteger) other { [self showWindowWithoutActivation]; }
 - (void) placeBelowWindow: (NSInteger) other { [self showWindowWithoutActivation]; }
 
+/* Meldet der Compositor den Fokus, ruft AppKit becomeKeyWindow und damit wieder makeKey auf. Ein erneutes Aktivieren würde den Fokus noch einmal
+ * anfordern; mit zwei wartenden Meldungen holten sich Hauptfenster und modales Panel den Fokus endlos zurück (Logic Pro, Sichern-Dialog). */
+static WSWindow *wsFocusEcho;
+
 - (void) makeKey {
-    if (_visible) _windowServerActivateWindow(_windowID);
+    if (_visible && wsFocusEcho != self) _windowServerActivateWindow(_windowID);
 }
 
 - (void) sheetOrderFrontFromFrame: (NSRect) frame aboveWindow: (CGWindow *) aboveWindow {
@@ -517,7 +521,13 @@ static void wsFlushTimer(CFRunLoopTimerRef timer, void *info) {
             [[_delegate attachedSheet] makeKeyAndOrderFront: _delegate];
             return;
         }
-        [_delegate platformWindowActivated: self displayIfNeeded: YES];
+        WSWindow *before = wsFocusEcho;
+        wsFocusEcho = self;
+        @try {
+            [_delegate platformWindowActivated: self displayIfNeeded: YES];
+        } @finally {
+            wsFocusEcho = before;
+        }
     } else {
         [_delegate platformWindowDeactivated: self checkForAppDeactivation: NO];
     }
