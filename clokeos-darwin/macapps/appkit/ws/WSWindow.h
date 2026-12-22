@@ -23,6 +23,7 @@
     size_t _pixelsSize;
     int _pixelsW, _pixelsH;
     BOOL _created, _visible, _key, _miniaturized;
+    BOOL _transparent;       /* setAlphaValue: 0 */
     long _titlebar[6];       /* _CLOKE_TITLEBAR-Werte (titlebar.m) */
     BOOL _hasTitlebarValues;
     CGPoint _lastMotionPos;

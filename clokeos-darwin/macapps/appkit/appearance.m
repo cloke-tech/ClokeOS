@@ -124,6 +124,24 @@ static id c_dark(Class c, SEL s) {
     return nil;
 }
 
+/* Katalogfarben (Nib-Dateien, [NSColor colorWithCatalogName:@"System" …]) trugen immer den hellen Wert: schwarze Schrift in Logic Pros Startfenster */
+@interface NSColor (ClokeKatalog)
+- (id) initWithCatalogName: (NSString *) cat colorName: (NSString *) name color: (NSColor *) color;
+@end
+static IMP o_cat2, o_cat3;
+static id cat_dark(Class c, NSString *cat, NSString *name) {
+    if (![cat isEqual: @"System"] || ![name isKindOfClass: [NSString class]] || !dark()) return nil;
+    for (size_t i = 0; i < sizeof dark_colors / sizeof *dark_colors; i++)
+        if (strcmp([name UTF8String], dark_colors[i].sel) == 0)
+            return [[[c alloc] initWithCatalogName: cat colorName: name
+                                             color: [NSColor colorWithCalibratedWhite: dark_colors[i].w alpha: dark_colors[i].a]] autorelease];
+    return nil;
+}
+static id c_cat2(Class c, SEL s, id cat, id name) { return cat_dark(c, cat, name) ?: ((id (*)(Class, SEL, id, id)) o_cat2)(c, s, cat, name); }
+static id c_cat3(Class c, SEL s, id cat, id name, id color) {
+    return cat_dark(c, cat, name) ?: ((id (*)(Class, SEL, id, id, id)) o_cat3)(c, s, cat, name, color);
+}
+
 static IMP o_alt_rows, o_alt_content, o_sel_text_bg;
 static id c_alt(Class c, SEL s) {
     if (dark()) return @[ [NSColor colorWithCalibratedWhite: 0.118 alpha: 1], [NSColor colorWithCalibratedWhite: 0.157 alpha: 1] ];
@@ -172,6 +190,11 @@ __attribute__((constructor)) static void clk_appearance_init(void) {
     class_replaceMethod(AM, sel_registerName("_clokeIsDark"), (IMP) ap_is_dark_now, "c@:");
     replace_class(A, sel_registerName("initWithAppearanceNamed:bundle:"), (IMP) ap_init_named, "@@:@@");
     replace_class(AM, @selector(currentAppearance), (IMP) ap_current, "@@:");
+    Class K = objc_getClass("NSColor_catalog");
+    Method m2 = K ? class_getClassMethod(K, @selector(colorWithCatalogName:colorName:)) : NULL;
+    Method m3 = K ? class_getClassMethod(K, sel_registerName("colorWithCatalogName:colorName:color:")) : NULL;
+    if (m2 && method_getImplementation(m2) != (IMP) c_cat2) o_cat2 = method_setImplementation(m2, (IMP) c_cat2);
+    if (m3 && method_getImplementation(m3) != (IMP) c_cat3) o_cat3 = method_setImplementation(m3, (IMP) c_cat3);
     replace_class(AM, sel_registerName("currentDrawingAppearance"), (IMP) ap_current, "@@:");
     replace_class(AM, @selector(setCurrentAppearance:), (IMP) ap_set_current, "v@:@");
     class_addMethod(A, sel_registerName("bestMatchFromAppearancesWithNames:"), (IMP) ap_best, "@@:@");

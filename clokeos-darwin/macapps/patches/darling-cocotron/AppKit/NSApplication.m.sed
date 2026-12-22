@@ -10,3 +10,17 @@ s/^( *)NSLog\(@"Unable to load main nib file %@", nibFile\);/\1{ NSLog(@"Unable 
 # beendete dann diese, und der Dialog lief unsichtbar weiter.
 s/^(- \(NSModalResponse\) runModalSession: \(NSModalSession\) session \{)$/static NSMutableArray *clk_running_sessions;\n\1\n    if (clk_running_sessions == nil)\n        clk_running_sessions = [NSMutableArray new];\n    [clk_running_sessions addObject: session];\n    NSModalResponse clk_result = [self _clkRunModalSession: session];\n    [clk_running_sessions removeObjectIdenticalTo: session];\n    return clk_result;\n}\n\n- (NSModalResponse) _clkRunModalSession: (NSModalSession) session {/
 /^- \(void\) stopModalWithCode: \(NSModalResponse\) code \{$/,/^\}$/s/^    \[\[_modalStack lastObject\] stopModalWithCode: code\];$/    id running = [clk_running_sessions lastObject];\n    [(running ? running : [_modalStack lastObject]) stopModalWithCode: code];/
+# ClokeOS: applicationIconImage liefert wie bei Apple immer das Symbol des Programms, auch vor dem Ende von finishLaunching (Logic Pros
+# Startfenster fragt schon in willFinishLaunching danach und blieb ohne Logo); ein vom Programm gesetztes Bild bleibt.
+/^- \(NSImage \*\) applicationIconImage \{$/a\
+    if (_applicationIconImage == nil) {\
+        NSBundle *clk_b = [NSBundle mainBundle];\
+        NSString *clk_n = [[clk_b infoDictionary] objectForKey: @"CFBundleIconFile"];\
+        NSString *clk_p = [clk_n length] ? [clk_b pathForResource: [clk_n stringByDeletingPathExtension] ofType: @"icns"] : nil;\
+        NSImage *clk_i = clk_p ? [[[NSImage alloc] initWithContentsOfFile: clk_p] autorelease] : nil;\
+        if (clk_i == nil && (clk_n = [[clk_b infoDictionary] objectForKey: @"CFBundleIconName"]) != nil)\
+            clk_i = [NSImage imageNamed: clk_n];\
+        if (clk_i != nil)\
+            [self setApplicationIconImage: clk_i];\
+    }
+s/^    if \(iconName\) \{$/    if (iconName \&\& [self applicationIconImage] == nil) {/

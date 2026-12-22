@@ -88,7 +88,7 @@ static void wsFill(struct wsRPCWindow *d, int code, int windowID, O2Rect f, NSUI
 /* Zustand und Rahmen an libWindowServer; ein neues Format legt dort einen neuen Puffer an */
 - (void) sendStateWithTitle: (BOOL) withTitle {
     if (!_created) return;
-    int state = _miniaturized ? MINIMIZED : (_visible ? NORMAL : HIDDEN);
+    int state = _miniaturized ? MINIMIZED : (_visible && !_transparent ? NORMAL : HIDDEN);
     struct wsRPCWindow d;
     wsFill(&d, kWSWindowModifyState, _windowID, _frame, _styleMask, state, withTitle ? _title : nil, _level);
     struct wsRPCWindow reply;
@@ -203,7 +203,14 @@ static void wsFill(struct wsRPCWindow *d, int code, int windowID, O2Rect f, NSUI
 }
 
 - (void) setOpaque: (BOOL) value {}
-- (void) setAlphaValue: (CGFloat) value {}
+/* Der Compositor kennt keine Deckkraft je Fenster. Ein ganz durchsichtiges Fenster (Ende eines Ausblendens) darf aber nicht stehen bleiben. */
+- (void) setAlphaValue: (CGFloat) value {
+    BOOL t = value < 0.01;
+    if (t == _transparent) return;
+    _transparent = t;
+    [self sendStateWithTitle: NO];
+    if (!t && _visible) { _flushEnd = 0; [self flushBuffer]; }
+}
 - (void) setHasShadow: (BOOL) value {}
 - (void) syncDelegateProperties {}
 - (void) captureEvents {}
@@ -302,11 +309,19 @@ static void wsSetRGB(CGContextRef c, int rgb, CGFloat a) {
     CGContextSetRGBFillColor(c, ((rgb >> 16) & 255) / 255.0, ((rgb >> 8) & 255) / 255.0, (rgb & 255) / 255.0, a);
 }
 
+/* dunkle Darstellung des Programms (macapps/appkit/appearance.m) */
+static BOOL wsDark(void) {
+    Class c = [NSAppearance class];
+    SEL s = sel_registerName("_clokeIsDark");
+    return [c respondsToSelector: s] && ((BOOL (*)(id, SEL)) [c methodForSelector: s])(c, s);
+}
+
 - (int) titlebarSignature: (uint32_t *) sig {
     int n = 0;
     BOOL key = [_delegate isKeyWindow];
+    BOOL dark = wsDark();
     NSString *title = [_delegate title];
-    sig[n++] = (uint32_t) [title hash] ^ (key ? 0x9e3779b9u : 0) ^ (uint32_t) _styleMask;
+    sig[n++] = (uint32_t) [title hash] ^ (key ? 0x9e3779b9u : 0) ^ (dark ? 0x5bd1e995u : 0) ^ (uint32_t) _styleMask;
     sig[n++] = (uint32_t) _frame.size.width ^ ((uint32_t) _frame.size.height << 16);
     sig[n++] = _hasTitlebarValues ? (uint32_t) (_titlebar[2] ^ (_titlebar[4] << 8) ^ (_titlebar[1] << 16)) : 0xffffffffu;
     if (_pixels && _pixelsW > 8 && _pixelsH > 8) {
@@ -330,6 +345,7 @@ static void wsSetRGB(CGContextRef c, int rgb, CGFloat a) {
     CGContextRef c = (CGContextRef)_context;
     CGFloat W = _frame.size.width, H = _frame.size.height, own = WSTitlebarHeightForStyle(_styleMask);
     BOOL key = [_delegate isKeyWindow];
+    BOOL dark = wsDark();   /* gilt für Leiste, Titel und graue Knöpfe */
     CGContextSaveGState(c);
     /* Grundzustand: Einheitsmatrix, ganze Fläche (AppKit lässt hier seinen Zustand zurück) */
     CGAffineTransform t = CGContextGetCTM(c);
@@ -344,10 +360,12 @@ static void wsSetRGB(CGContextRef c, int rgb, CGFloat a) {
             const uint32_t px = ((const uint32_t *)_pixels)[(size_t)(own + 2) * _pixelsW + 4];
             CGContextSetRGBFillColor(c, ((px >> 16) & 255) / 255.0, ((px >> 8) & 255) / 255.0, (px & 255) / 255.0, 1);
             CGContextFillRect(c, CGRectMake(0, H - own, W, own));
+            /* Schrift nach der Helligkeit der Fläche: Logic Pros Projektfenster ist auch im Dunkelmodus hell */
+            dark = ((px >> 16) & 255) * 0.299 + ((px >> 8) & 255) * 0.587 + (px & 255) * 0.114 < 100;
         } else {
-            wsSetRGB(c, key ? 0xE8E8E8 : 0xF4F4F4, 1);
+            wsSetRGB(c, dark ? 0x323232 : key ? 0xE8E8E8 : 0xF4F4F4, 1);
             CGContextFillRect(c, CGRectMake(0, H - own, W, own));
-            wsSetRGB(c, 0xC8C8C8, 1);
+            wsSetRGB(c, dark ? 0x1E1E1E : 0xC8C8C8, 1);
             CGContextFillRect(c, CGRectMake(0, H - own, W, 1));
         }
         NSString *title = [_delegate title];
@@ -356,7 +374,7 @@ static void wsSetRGB(CGContextRef c, int rgb, CGFloat a) {
             [NSGraphicsContext saveGraphicsState];
             [NSGraphicsContext setCurrentContext: g];
             NSDictionary *attr = @{NSFontAttributeName: [NSFont boldSystemFontOfSize: 13],
-                                   NSForegroundColorAttributeName: [NSColor colorWithCalibratedWhite: key ? 0.15 : 0.55 alpha: 1]};   /* Mac: Titel in der Leiste fett, 13 pt */
+                                   NSForegroundColorAttributeName: [NSColor colorWithCalibratedWhite: dark ? (key ? 0.88 : 0.55) : (key ? 0.15 : 0.55) alpha: 1]};   /* Mac: Titel in der Leiste fett, 13 pt */
             NSSize s = [title sizeWithAttributes: attr];
             CGFloat x = floor((W - s.width) / 2);
             if (x < 80 && !unified) x = 80;
@@ -376,9 +394,9 @@ static void wsSetRGB(CGContextRef c, int rgb, CGFloat a) {
             if (hide & (1 << i)) continue;
             NSPoint p = [self buttonCenter: i];
             BOOL grey = !key || (hide & (8 << i));
-            wsSetRGB(c, grey ? 0xC9C9C9 : rims[i], 1);
+            wsSetRGB(c, grey ? (dark ? 0x4A4A4A : 0xC9C9C9) : rims[i], 1);
             CGContextFillEllipseInRect(c, CGRectMake(p.x - 7, p.y - 7, 14, 14));
-            wsSetRGB(c, grey ? 0xDCDCDC : colors[i], 1);
+            wsSetRGB(c, grey ? (dark ? 0x5A5A5A : 0xDCDCDC) : colors[i], 1);
             CGContextFillEllipseInRect(c, CGRectMake(p.x - 6.5, p.y - 6.5, 13, 13));
         }
     }
@@ -467,7 +485,7 @@ static void wsFlushTimer(CFRunLoopTimerRef timer, void *info) {
 }
 
 - (void) presentNow {
-    if (_context == nil || !_visible) return;
+    if (_context == nil || !_visible || _transparent) return;
     double start = wsNow();
     O2ContextFlush(_context);
     if (_styleMask & NSTitledWindowMask) {

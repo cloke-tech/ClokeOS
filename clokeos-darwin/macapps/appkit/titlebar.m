@@ -143,6 +143,8 @@ static void ck_values(NSWindow *w, long v[6]) {
     if (!(m & NSClosableWindowMask)) v[4] |= 8;
     if (!(m & NSMiniaturizableWindowMask)) v[4] |= 16;
     if (!(m & NSResizableWindowMask)) v[4] |= 32;
+    /* weder schließbar noch minimierbar noch skalierbar: macOS zeigt gar keine Ampel (Startfenster, Fortschrittsfenster) */
+    if ((v[4] & 56) == 56) v[4] |= 7;
     NSArray *bs = ck_buttons(w, NO);
     if (bs) {
         CKWindowButton *b0 = [bs objectAtIndex: 0];
