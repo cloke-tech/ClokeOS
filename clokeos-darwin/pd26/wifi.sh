@@ -125,6 +125,9 @@ b = "\tif (vif->bss_conf.chanctx_conf == chanctx_conf) {\n\t\t/* ClokeOS: Chip n
 assert a in s; open(p, 'w').write(s.replace(a, b, 1))
 PYEOF
 
+# ASPM aus, Chip bleibt an, Kanal vor der Anmeldung, Wächter für liegen gebliebene Interrupts (Begründung im Skript)
+python3 "$here/wifi-fixes.py" "$D/PDFBSDrtw88/rtw88" "${CLOKEOS_WIFI_DEBUG:-1}"
+
 common=(-target x86_64-apple-macos11 -mkernel -mno-red-zone -ffreestanding -nostdlibinc -fno-common -fno-stack-protector
         -fno-builtin -fvisibility=hidden -O2 -Wno-everything -std=gnu11
         -D_KERNEL=1 -D_KERNEL_MODE=1 -D__HAIKU__=1 -D__PUREDARWIN__=1 -Dpanic=fbsd_panic)

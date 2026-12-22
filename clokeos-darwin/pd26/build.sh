@@ -256,6 +256,7 @@ if [ -n "${CLOKEOS_UPDATE_TAR:-}" ]; then
     if [ -d "$src" ]; then mkdir -p "$ur$dst"; rsync -a --exclude '._*' --exclude .DS_Store "$src"/ "$ur$dst"/
     else cp -p "$src" "$ur$dst"; fi
   done
+  python3 "$here/scrub.py" "$ur"
   COPYFILE_DISABLE=1 tar -C "$ur" -cf - . | xz -T0 -6 > "$CLOKEOS_UPDATE_TAR"
 fi
 "$here/inject.sh" "$out" "${args[@]}"

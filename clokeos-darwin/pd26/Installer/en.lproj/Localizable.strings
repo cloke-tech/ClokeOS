@@ -385,3 +385,6 @@
 "Restart ClokeOS" = "Restart ClokeOS";
 "Leave Recovery and start ClokeOS normally" = "Leave Recovery and start ClokeOS normally";
 "Recovery mode" = "Recovery mode";
+"Installing the update. The computer restarts when it is done." = "Installing the update. The computer restarts when it is done.";
+"Restarting…" = "Restarting…";
+"The update could not be installed. Download it again in Settings." = "The update could not be installed. Download it again in Settings.";

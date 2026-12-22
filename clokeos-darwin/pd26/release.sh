@@ -16,10 +16,14 @@ CLOKEOS_INSTALL_MEDIA=1 CLOKEOS_UPDATE_TAR="$upd" "$here/build.sh" "$base" "$img
 # in der VM startet er, auf echter Hardware ist er noch ungeprüft (docs/pd26.md)
 if [ -n "${CLOKEOS_KERNEL:-}" ]; then
   echo "Kernel"
-  "$here/kernel.sh" "$out/kernel" | tail -1
+  # ohne die Diagnose des WLAN-Treibers
+  CLOKEOS_WIFI_DEBUG="${CLOKEOS_WIFI_DEBUG:-0}" "$here/kernel.sh" "$out/kernel" | tail -1
   mcopy -o -i "$img@@1048576" "$out/kernel" ::/EFI/BOOT/kernel
   rm "$out/kernel"
 fi
+
+# Pfade des Bauenden raus, Abbruch bei Apple-signiertem Inhalt
+python3 "$here/scrub.py" "$img"
 
 echo "Packen"
 xz -T0 -6 -k -f "$img"

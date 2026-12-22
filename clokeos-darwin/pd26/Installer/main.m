@@ -259,6 +259,8 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
     BOOL _details;
     BOOL _home;             // Recovery-Startseite vor den Installationsschritten
     NSInteger _homeSel;
+    NSString *_homeBusy;    // Update oder Neustart läuft: Text statt Liste
+    BOOL _homeFailed;       // das Update ließ sich nicht einspielen
     NSMutableArray *_homeItems;
 }
 @end
@@ -1134,7 +1136,12 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
 // Recovery-Modus: das installierte System, mit der Markierung neu gestartet (argon-session), der Installer ist dann die Recovery
 static BOOL inRecovery(void)
 {
-    return access("/var/db/.ClokeOSRecovery", F_OK) == 0;
+    // nur einmal nachsehen: Update und Neustart entfernen die Markierung, die Ansicht soll dabei nicht umspringen
+    static int rec = -1;
+
+    if (rec < 0)
+        rec = access("/var/db/.ClokeOSRecovery", F_OK) == 0;
+    return rec;
 }
 
 // ein geladenes Datei-Update (Settings > Software Update) liegt bereit
@@ -1215,6 +1222,9 @@ static NSImage *homeIcon(int action)
     NSArray *rows = [self homeRows];
     HomeAction act = (HomeAction)[rows[MIN((NSUInteger)_homeSel, [rows count] - 1)][0] intValue];
 
+    if (_homeBusy != nil)
+        return;
+    _homeFailed = NO;
     switch (act) {
     case HomeInstall: _home = NO; break;
     case HomeHelp: [self openHelp]; break;
@@ -1223,13 +1233,31 @@ static NSImage *homeIcon(int action)
     case HomeUpdate:
         if (updateReady()) {
             // das Update vormerken und einspielen: clokeos-update boot ersetzt die Dateien und startet neu
-            system("cp /var/tmp/clokeos-update/ready /var/tmp/clokeos-update/apply; rm -f /var/db/.ClokeOSRecovery; "
-                   "/usr/bin/python3 /usr/bin/clokeos-update boot &");
+            system("rm -f /var/tmp/.clokeos-update-ended; cp /var/tmp/clokeos-update/ready /var/tmp/clokeos-update/apply; "
+                   "rm -f /var/db/.ClokeOSRecovery; "
+                   "(/usr/bin/python3 /usr/bin/clokeos-update boot; touch /var/tmp/.clokeos-update-ended) &");
+            _homeBusy = @"Installing the update. The computer restarts when it is done.";
+            [NSTimer scheduledTimerWithTimeInterval:1 target:self selector:@selector(updateTick:) userInfo:nil repeats:YES];
         }
         break;
     case HomeRestart:
         system("rm -f /var/db/.ClokeOSRecovery; /bin/shutdown -r &");
+        _homeBusy = @"Restarting…";
         break;
+    }
+    [self setNeedsDisplay:YES];
+}
+
+// clokeos-update räumt nach Erfolg sein Archiv weg und startet neu; liegt es danach noch da, ist es gescheitert
+- (void)updateTick:(NSTimer *)timer
+{
+    if (access("/var/tmp/.clokeos-update-ended", F_OK) != 0)
+        return;
+    [timer invalidate];
+    if (updateReady()) {
+        system("touch /var/db/.ClokeOSRecovery");
+        _homeBusy = nil;
+        _homeFailed = YES;
     }
     [self setNeedsDisplay:YES];
 }
@@ -1254,6 +1282,19 @@ static NSImage *homeIcon(int action)
     [ver drawAtPoint:NSMakePoint(floor((WIN_W - [ver sizeWithAttributes:va].width) / 2), y) withAttributes:va];
     y += n > 4 ? 32 : 44;
 
+    if (_homeBusy != nil) {
+        NSString *t = [[NSBundle mainBundle] localizedStringForKey:_homeBusy value:nil table:nil];
+        NSDictionary *ta = text(@"Inter-SemiBold", 15, P.fg);
+
+        [t drawAtPoint:NSMakePoint(floor((WIN_W - [t sizeWithAttributes:ta].width) / 2), y + 90) withAttributes:ta];
+        _goRect = _backRect = NSZeroRect;
+        return;
+    }
+    if (_homeFailed) {
+        NSString *t = NSLocalizedString(@"The update could not be installed. Download it again in Settings.", @"");
+
+        [t drawAtPoint:NSMakePoint(24, WIN_H - 42) withAttributes:text(@"Inter-SemiBold", 12.5, P.fg)];
+    }
     [self card:NSMakeRect(x, y, w, n * rowH)];
     for (NSUInteger i = 0; i < n; i++) {
         NSRect r = NSMakeRect(x, y + i * rowH, w, rowH);
