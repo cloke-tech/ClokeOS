@@ -14,3 +14,32 @@ s/^    total = \(total \/ O2FontGetUnitsPerEm\(font\)\) \* gState->_pointSize;$/
         _textMatrix.tx += clk_dx * _textMatrix.a + clk_dy * _textMatrix.c;\
         _textMatrix.ty += clk_dx * _textMatrix.b + clk_dy * _textMatrix.d;\
     }/
+# ClokeOS: Die Deckung (0..255) wurde mit 256 verrechnet und beide Hälften getrennt abgerundet. Selbst Deckend auf Deckend ergab 254, und jedes
+# erneute Zeichnen derselben Beschriftung nahm allen Kanälen samt Alpha wieder 1 weg: oft neu gezeichnete Texte wurden durchsichtig (Logic Pro:
+# "Version 12.3", "Q-Swing:"). Jetzt eine gemeinsame, gerundete Teilung durch 255; gleiche Werte bleiben exakt gleich.
+/^static void applyCoverageToSpan_lRGBA8888_PRE\(/,/^\}$/c\
+#define CLK_COV(s, d, c) (((unsigned) (s) * (c) + (unsigned) (d) * (255 - (c)) + 127) / 255)\
+static void applyCoverageToSpan_lRGBA8888_PRE(O2argb8u *dst,\
+                                              unsigned char *coverageSpan,\
+                                              O2argb8u *src, int length)\
+{\
+    for (int i = 0; i < length; i++, src++, dst++) {\
+        unsigned c = coverageSpan[i];\
+        if (c == 0)\
+            continue;\
+        dst->r = CLK_COV(src->r, dst->r, c);\
+        dst->g = CLK_COV(src->g, dst->g, c);\
+        dst->b = CLK_COV(src->b, dst->b, c);\
+        dst->a = CLK_COV(src->a, dst->a, c);\
+    }\
+}
+# ClokeOS: Der Text nahm den Mischmodus, den die letzte Füllung hinterließ. Für deckende Füllungen stellt O2ContextSetupPaintAndBlendMode auf
+# "Kopieren" um; halbdurchsichtige Schrift danach ersetzte den Grund samt Alpha und stanzte Löcher ins Fenster (Hintergrundbild schien durch).
+# Modi ohne 8-Bit-Mischer (Multiplizieren usw.) fallen für Text auf Normal zurück.
+/^static O2Paint \*paintFromColor\(/i\
+extern void O2ContextSetupPaintAndBlendMode(O2Context_builtin *self, O2PaintRef paint, O2BlendMode blendMode);\
+
+s/^    O2Paint \*paint = paintFromColor\(gState->_fillColor\);$/&\
+    O2ContextSetupPaintAndBlendMode(self, paint, gState->_blendMode);\
+    if (self->_blend_argb8u_PRE == NULL)\
+        O2ContextSetupPaintAndBlendMode(self, paint, kO2BlendModeNormal);/
