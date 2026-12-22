@@ -67,6 +67,19 @@ void tux_thread_attach(tux_thr *t)
 	add_thread(t);
 }
 
+// Unter Linux kostet ein Systemaufruf keinen Platz auf dem Stapel des Programms, tux' Handler braucht dort aber ~20 KiB.
+// musl-Threads haben nur 128 KiB: lavapipe (LLVM übersetzt Shader in einem Thread) lief über den Stapel hinaus, und XNU
+// beendet einen Prozess ohne Platz für den Signalrahmen wortlos mit SIGILL. Darum bekommt jeder Thread einen Signalstapel.
+#define THR_ALTSZ (256 << 10)
+void tux_thread_altstack(tux_thr *t)
+{
+	void *m = mmap(NULL, THR_ALTSZ, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+	if (m == MAP_FAILED) return;   // dann wie der Hauptthread auf dem Gaststapel
+	stack_t ss = {.ss_sp = m, .ss_size = THR_ALTSZ, .ss_flags = 0};
+	if (sigaltstack(&ss, NULL)) { munmap(m, THR_ALTSZ); return; }
+	t->altstack = m;
+}
+
 static void thread_finish(void *arg)
 {
 	tux_thr *t = arg;
@@ -77,6 +90,11 @@ static void thread_finish(void *arg)
 	if (t->defer_len) munmap((void *)t->defer_addr, t->defer_len);
 	tux_tls_free();
 	if (t->vf) tux_vfork_end(t);   // vfork-Kind: Elternprozess weiterlaufen lassen (Gaststapel wird nicht mehr benutzt)
+	if (t->altstack) {   // hier läuft schon alles auf dem Stapel des pthreads
+		stack_t ss = {.ss_flags = SS_DISABLE};
+		sigaltstack(&ss, NULL);
+		munmap(t->altstack, THR_ALTSZ);
+	}
 	free(t);
 	pthread_exit(NULL);
 }

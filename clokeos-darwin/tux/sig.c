@@ -247,7 +247,7 @@ void tux_signals_init(void)
 #else
 	sa.sa_sigaction = tux_crash;
 #endif
-	sa.sa_flags = SA_SIGINFO | SA_NODEFER;
+	sa.sa_flags = SA_SIGINFO | SA_NODEFER | SA_ONSTACK;   // sonst endet ein Stapelüberlauf im Thread ohne jede Meldung
 	sigaction(SIGSEGV, &sa, NULL);
 	sigaction(SIGBUS, &sa, NULL);
 }

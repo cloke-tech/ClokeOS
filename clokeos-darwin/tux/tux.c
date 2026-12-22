@@ -68,6 +68,12 @@ typedef struct {
 #define PT_LOAD 1
 #define PT_INTERP 3
 #define PT_PHDR 6
+#define PT_GNU_STACK 0x6474e551
+#ifdef TUX_ARM64
+#define TUX_THREAD_STACK (8UL << 20)
+#else
+#define TUX_THREAD_STACK (2UL << 20)
+#endif
 
 typedef struct {
 	uint64_t entry, phdr, phnum, phent, base;
@@ -390,6 +396,7 @@ static void *thread_main(void *arg)
 	s.t->host_sp = (void *)(((uintptr_t)&probe - 1024) & ~15UL);
 	tux_thread_attach(s.t);
 	if (s.t->vf) tux_vfork_altstack(s.t);
+	else tux_thread_altstack(s.t);
 	if (s.fl & 0x80000) tux_tls_new(s.tls);   // CLONE_SETTLS
 	else tux_tls_new(0);
 	if ((s.fl & 0x1000000) && s.ctid) *(int *)s.ctid = s.t->tid;       // CLONE_CHILD_SETTID
@@ -434,7 +441,7 @@ static void install_trap(void)
 	sa.sa_sigaction = tux_on_trap;
 #endif
 	// Haltepunkte kommen auch innerhalb eines anderen Handlers vor: nichts sperren
-	// SA_ONSTACK: nur vfork-Kinder haben einen eigenen Signalstapel (vfork.c), alle anderen bleiben auf dem Gaststapel
+	// SA_ONSTACK: alle Threads außer dem Hauptthread haben einen eigenen Signalstapel (thr.c, vfork.c)
 	sa.sa_flags = SA_SIGINFO | SA_NODEFER | SA_ONSTACK;
 	sigemptyset(&sa.sa_mask);
 	sigaction(SIGTRAP, &sa, NULL);
@@ -504,6 +511,14 @@ static int map_elf(const char *hostpath, elfinfo *ei)
 			ei->phdr = (uint64_t)base + ph[i].vaddr + (eh.phoff - ph[i].offset);
 		if (ph[i].flags & 1) tux_patch_range(base + ph[i].vaddr, ph[i].filesz);
 	}
+	// musl gibt Threads 128 KiB Stapel, außer PT_GNU_STACK des Hauptprogramms verlangt mehr (memsz, höchstens 8 MiB). Für
+	// Bibliotheken per dlopen gilt deren Wunsch nicht: lavapipe braucht in seinem LLVM-Thread > 200 KiB und lief über.
+	// Darum hier so viel wie bei glibc; auf x86_64 weniger, weil Stapel mit dem FS-Zeiger unter 4 GiB liegen müssen.
+	if (ei->phdr)
+		for (int i = 0; i < eh.phnum; i++) {
+			Phdr *m = (Phdr *)ei->phdr + i;
+			if (m->type == PT_GNU_STACK && m->memsz < TUX_THREAD_STACK) m->memsz = TUX_THREAD_STACK;
+		}
 	// Schutz je Seite: Vereinigung der Segmente, die sie berühren (Seiten sind größer als bei Linux)
 	size_t npages = (hi - lo) / tux_page;
 	uint8_t *prot = calloc(npages, 1);

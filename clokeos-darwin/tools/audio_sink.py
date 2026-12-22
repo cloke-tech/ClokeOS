@@ -17,7 +17,7 @@ def serve(conn):
     if shutil.which(FFPLAY) or FFPLAY.startswith("/"):
         try:
             player = subprocess.Popen(
-                [FFPLAY, "-nodisp", "-loglevel", "quiet", "-fflags", "nobuffer", "-flags", "low_delay",
+                [FFPLAY, "-nodisp", "-autoexit", "-loglevel", "quiet", "-fflags", "nobuffer", "-flags", "low_delay",
                  "-probesize", "32", "-analyzeduration", "0", "-f", "s16le", "-ar", "48000", "-ch_layout", "stereo", "-i", "-"],
                 stdin=subprocess.PIPE)
         except OSError as e:
@@ -40,7 +40,8 @@ def serve(conn):
         if player:
             try: player.stdin.close()
             except OSError: pass
-            player.wait(timeout=5)
+            try: player.wait(timeout=5)
+            except subprocess.TimeoutExpired: player.kill(); player.wait()
         conn.close()
 
 

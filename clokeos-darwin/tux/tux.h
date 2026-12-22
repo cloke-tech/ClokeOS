@@ -54,6 +54,7 @@ typedef struct tux_thr {
 	int tid;
 	pthread_t pt;
 	uint64_t clear_tid;          // CLONE_CHILD_CLEARTID / set_tid_address
+	void *altstack;              // Signalstapel für tux' Handler (thr.c), NULL im Hauptthread und bei vfork-Kindern
 	void *host_sp;               // Stapel des pthreads (zum Beenden, wenn der Gaststapel schon weg sein kann)
 	int ldt_idx;                 // x86_64: LDT-Eintrag für FS
 	uint64_t ldt_cur;
@@ -72,6 +73,7 @@ int tux_vfork_syscall(tux_regs *r, long *ret);
 void tux_vfork_after(tux_regs *r, long v);
 void tux_vfork_end(tux_thr *t);
 void tux_vfork_altstack(tux_thr *t);
+void tux_thread_altstack(tux_thr *t);
 extern __thread struct tux_vfork *tux_pending_vf;
 long tux_exec_argv(const char *path, char **argv, char **nargv, int max, char *canon);
 uint64_t tux_cur_tls(void);
