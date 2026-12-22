@@ -170,6 +170,78 @@ static void pop_comp(char *cur)
 void tux_host_to_guest(const char *h, char *g) { host_to_guest(h, g); }
 void tux_guest_to_host(const char *g, char *h) { guest_to_host(g, h); }
 
+#include "nfc.h"
+
+static const char *utf8_get(const char *s, uint32_t *c)
+{
+	const unsigned char *u = (const unsigned char *)s;
+	int n = u[0] < 0x80 ? 1 : (u[0] & 0xe0) == 0xc0 ? 2 : (u[0] & 0xf0) == 0xe0 ? 3 : (u[0] & 0xf8) == 0xf0 ? 4 : 0;
+	if (!n) return NULL;
+	*c = n == 1 ? u[0] : u[0] & (0x7f >> n);
+	for (int i = 1; i < n; i++) { if ((u[i] & 0xc0) != 0x80) return NULL; *c = *c << 6 | (u[i] & 0x3f); }
+	return s + n;
+}
+
+static char *utf8_put(char *o, uint32_t c)
+{
+	if (c < 0x80) *o++ = (char)c;
+	else if (c < 0x800) { *o++ = (char)(0xc0 | c >> 6); *o++ = (char)(0x80 | (c & 0x3f)); }
+	else if (c < 0x10000) { *o++ = (char)(0xe0 | c >> 12); *o++ = (char)(0x80 | (c >> 6 & 0x3f)); *o++ = (char)(0x80 | (c & 0x3f)); }
+	else { *o++ = (char)(0xf0 | c >> 18); *o++ = (char)(0x80 | (c >> 12 & 0x3f)); *o++ = (char)(0x80 | (c >> 6 & 0x3f)); *o++ = (char)(0x80 | (c & 0x3f)); }
+	return o;
+}
+
+// "a" + Trema zu "ä"; das Ergebnis ist nie länger. Liefert, ob sich etwas geändert hat
+static bool compose(const char *s, char *out)
+{
+	uint32_t prev = 0, c;
+	bool changed = false;
+	char *o = out;
+	while (*s) {
+		if (!(s = utf8_get(s, &c))) return false;
+		size_t lo = 0, hi = sizeof nfc_pairs / sizeof *nfc_pairs;
+		while (prev && c >= 0x300 && lo < hi) {
+			size_t m = (lo + hi) / 2;
+			uint64_t want = (uint64_t)prev << 32 | c, have = (uint64_t)nfc_pairs[m][0] << 32 | nfc_pairs[m][1];
+			if (have == want) { prev = nfc_pairs[m][2]; changed = true; goto next; }
+			if (have < want) lo = m + 1; else hi = m;
+		}
+		if (prev) o = utf8_put(o, prev);
+		prev = c;
+next:;
+	}
+	if (prev) o = utf8_put(o, prev);
+	*o = 0;
+	return changed;
+}
+
+// Mac-Programme reichen Dateinamen zerlegt weiter (NSURL, Zwischenablage), das ext4 des Systems unterscheidet beide
+// Formen. Gibt es einen Namen nur zusammengesetzt, gilt der. Was es gar nicht gibt, bleibt, wie das Programm es schreibt.
+static void fix_composition(char *host)
+{
+	char *p = host;
+	struct stat st;
+	while (*p && !(*p & 0x80)) p++;
+	if (!*p || !lstat(host, &st) || errno != ENOENT) return;
+	char built[PATH_MAX], comp[PATH_MAX], other[PATH_MAX];
+	size_t n = 0;
+	for (p = host; *p;) {
+		size_t sl = strspn(p, "/"), cl = strcspn(p + sl, "/");
+		memcpy(built + n, p, sl);
+		n += sl;
+		memcpy(comp, p + sl, cl);
+		comp[cl] = 0;
+		p += sl + cl;
+		memcpy(built + n, comp, cl + 1);
+		if (compose(comp, other) && lstat(built, &st)) {
+			strlcpy(built + n, other, sizeof built - n);
+			if (lstat(built, &st)) memcpy(built + n, comp, cl + 1);
+		}
+		n += strlen(built + n);
+	}
+	strlcpy(host, built, PATH_MAX);
+}
+
 int tux_resolve(int dirfd, const char *path, int follow, char *host, char *guest)
 {
 	static __thread char w1[2 * PATH_MAX], w2[2 * PATH_MAX];
@@ -268,6 +340,7 @@ done:
 	if (!cur[0]) strlcpy(cur, "/", sizeof cur);
 	if (guest) strlcpy(guest, cur, PATH_MAX);
 	guest_to_host(cur, host);
+	fix_composition(host);
 	if (want_dir && strcmp(cur, "/")) strlcat(host, "/", PATH_MAX);
 	return 0;
 }
