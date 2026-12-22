@@ -287,7 +287,7 @@ Source: `crates/stela-compiler` (plus the floating-point module of `crates/stela
 
 Fixed after the first comparison: `clock_get_time` works (the `hello-rw` stress part now runs its full time, about 37,000 short-lived threads); address ranges freed by `munmap`, `mach_vm_deallocate` and thread exit are reused; engines of finished threads are released (up to 512 live threads); `hello-sig` no longer needs the SIGFPE special case.
 
-**Not tested:** real x86_64 hardware; `xlat/image.sh` (no arm64 PureDarwin 20.5 image here, syntax check only); a GUI program or the Mac frameworks. The PureDarwin 2026.12 image build did not call `xlat/image.sh` at that point; it does now, see below.
+**Not tested:** real x86_64 hardware; `xlat/image.sh` (no arm64 PureDarwin 20.5 image here, syntax check only); a GUI program or the Mac frameworks (done since, see the last update). The PureDarwin 2026.12 image build did not call `xlat/image.sh` at that point; it does now, see below.
 
 **Update: in the PD 26.5 image** (`pd26/a64run.sh`, see `pd26.md`). The arm64 libraries of PureDarwin 26.5 are newer than the ones tested above and needed three additions, which the earlier runs did not exercise:
 * pointer signing instructions (`pacia`, `autia`, `braa`, ...): the guest has no keys, `ucstela.c` leaves pointers unchanged;
@@ -295,3 +295,11 @@ Fixed after the first comparison: `clock_get_time` works (the `hello-rw` stress 
 * Mach trap 47, `mach_msg2`: `a64run.c` writes the header fields from the registers into the message and uses the `mach_msg` path (vector messages are not handled).
 
 With these, the test programs behave as with the older libraries (on the Mac host; `hello-spawn` was not repeated, its arm64 child programs were missing). In the VM only `a64-hello-dyn` and `a64-fp` were run from the new image. The Unicorn core was not retried with the new libraries.
+
+**Update: Cocoa programs (2026-12-22).** The arm64 slice of `macapps/hallo.m` opens its window on the x86_64 PD 26.5 desktop with Darling's arm64 frameworks and the WS (Wayland) backend. `a64run` gained what AppKit, libdispatch and libwayland need: the pthread workqueue (`workq_kernreturn`, `kevent_id` with workloops, `SYNC_WAIT`/`SYNC_WAKE`), kqueue, real host Mach ports with `mach_msg`/`mach_msg2` including receive-only calls, `mk_timer`, sockets with descriptor passing, `shm_open`, and file mappings that map the file itself (shared mappings are shared). Two bugs were general and also hit command-line programs:
+* **Thread port names.** `os_unfair_lock` uses bit 0 of the owner's port name as its "no waiters" flag, real Mach names always have the low two bits set. `a64run` handed out consecutive numbers, so a lock released by a thread with an even number woke nobody and the other waiters slept forever. Test: `a64-lock` (hung in 6 of 6 runs before, 8 of 8 pass after).
+* **Fixed-address allocations.** `vm_allocate`/`vm_map` without `ANYWHERE` must fail with `KERN_NO_SPACE` when the range is in use; libmalloc relies on that to grow large blocks in place. `a64run` replaced the neighbour's memory. Test: `a64-vm` (8470 corrupted samples before, 0 after).
+
+Debugging aids: `A64_WARN=1` (unimplemented calls, memory calls), `A64_HEART=1|2` (every 15 s the call count, with `2` the stacks of all guest threads and the `ulock` waiters), `A64_DQ=1` (dispatch queue at a fault).
+
+Limits: threads still run one at a time (one lock around the translator), `hello-spawn` fails on a macOS 27 host with the PD 26.5 libraries because the host's `/bin/echo` is arm64e (the same with the version before this change), vector `mach_msg2` messages and Mach service lookup (`bootstrap`) are not implemented.

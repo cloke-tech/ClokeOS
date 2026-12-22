@@ -285,6 +285,7 @@ static const Sc tab[] = {
 	{86, "getitimer", {{1, 'o', 32, 0}, NONE}},
 	{27, "alarm", {NONE, NONE}},
 	{194, "getrlimit", {{1, 'o', 16, 0}, NONE}},
+	{195, "setrlimit", {{1, 'i', 16, 0}, NONE}},
 	{220, "getattrlist", {{0, 's', 0, 0}, {1, 'i', 24, 0}, {2, 'o', 0, 3}}},
 };
 

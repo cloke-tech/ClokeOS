@@ -13,7 +13,9 @@ base="$1" img="$2" st="$3"
 [ -z "${CLOKEOS_NO_A64:-}" ] || exit 0
 export CLOKEOS_ARCH=x86_64 CLOKEOS_FLAVOR=desktop
 source "$top/config.sh" >/dev/null
-arm="${A64_IMG:-$(ls "$WORK"/download/pd-26.5/puredarwin-wayland-26.5.*-arm64.img 2>/dev/null | tail -1 || true)}"
+# das Argon-Image hat auch die Swift-Laufzeit, das Wayland-Image nicht
+arm="${A64_IMG:-$(ls "$WORK"/download/pd-26.5/puredarwin-argon-26.5.*-arm64.img 2>/dev/null | tail -1 || true)}"
+[ -n "$arm" ] || arm="$(ls "$WORK"/download/pd-26.5/puredarwin-wayland-26.5.*-arm64.img 2>/dev/null | tail -1 || true)"
 if ! command -v rustup >/dev/null || [ ! -f "$arm" ]; then
   echo "a64run: übersprungen (rustup oder arm64-Image fehlt: ${arm:-$WORK/download/pd-26.5/...-arm64.img})" >&2
   exit 0
@@ -32,6 +34,8 @@ A64_IMG="$arm" A64_LIBS="$st/x86lib" "$top/xlat/image.sh" "$st/stage" "$st/unuse
 [ -x "$st/stage/usr/bin/a64run" ] || { echo "a64run: nicht gebaut" >&2; exit 1; }
 printf '\n# arm64-Programme: exec-Haken laden (xlat/image.sh)\n[ -r /etc/clokeos-xlat.zsh ] && . /etc/clokeos-xlat.zsh\n' >> "$st/stage/etc/zshrc"
 s="$st/stage"
+# arm64-Mac-Frameworks für Cocoa-Programme ohne x86_64-Teil; CLOKEOS_NO_A64_MACFW=1 lässt sie weg (dann nur Konsolenprogramme)
+[ -n "${CLOKEOS_NO_A64_MACFW:-}" ] || "$here/a64-macfw.sh" "$arm" "$s/Library/ClokeOS/arm64" || { echo "a64run: arm64-Mac-Frameworks fehlen" >&2; exit 1; }
 # MIME- und .desktop-Dateien aus image.sh braucht die Mac-Oberfläche von pd26 nicht
 "$here/inject.sh" "$img" "$s/usr/bin/a64run=/usr/bin/a64run" "$s/usr/lib/libxlat-exec.dylib=/usr/lib/libxlat-exec.dylib" \
   "@$s/Library/ClokeOS/arm64=/Library/ClokeOS/arm64" "$s/share/licenses/a64run=/share/licenses/a64run" \

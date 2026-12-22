@@ -68,6 +68,9 @@ if [ -f "$ar_/libSystem.B.dylib" ]; then
     clang -target arm64-apple-macos11.0 -isysroot "$sdk" -O1 -nostdlib -Wl,-platform_version,macos,11.0,11.5 -Wl,-no_fixup_chains -Wl,-e,_main \
       -o "$out/$t" $t.c "$ar_/libSystem.B.dylib" "$ar_/libc++abi.dylib"
   done
+  # Speicher (vm_allocate an fester Adresse, realloc) und Sperren unter Last; mit Apples Standard-Linkaufruf
+  clang -target arm64-apple-macos11.0 -isysroot "$sdk" -O1 -o "$out/a64-vm" a64-vm.c
+  clang -target arm64-apple-macos11.0 -isysroot "$sdk" -O1 -fblocks -o "$out/a64-lock" a64-lock.c
   for t in hello-dyn hello-spawn hello-sig hello-thr hello-cv hello-mtx hello-rw; do
     # die Tests gehören zu ucrun (x86_64); hello-spawn erwartet "x86_64" von uname -m, hier "arm64" (Kopie, Original bleibt)
     # arm64 meldet eine Ganzzahl-Division durch 0 nicht (Ergebnis 0): die SIGFPE-Prüfung von hello-sig entfällt

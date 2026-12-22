@@ -9,12 +9,14 @@ lädt CoreGraphics & Co. über dieselben Pfade und bekäme sonst Darlings Fassun
 
     clokeos-macapp <Programm.app> [Datei...]     startet (Dateien per -NSOpen), Rückgabe 0
     clokeos-macapp --check <Programm.app>        prüft nur
+Programme, die es nur für arm64 gibt, laufen auf x86_64 durch a64run mit den arm64-Frameworks unter /Library/ClokeOS/arm64.
 Rückgabe 2: kein Mac-Programm (der Aufrufer startet es wie bisher über NSWorkspace).
 Rückgabe 3: Mac-Programm, das hier nicht läuft; die Meldung für den Benutzer steht auf stdout.
 Dock, Launchpad und Fundus rufen es vor -[NSWorkspace launchApplication:] auf (pd26/include/clokemacapp.h)."""
 import os, plistlib, struct, sys
 
 MACFW = "/Library/ClokeOS/MacFrameworks"
+A64RUN, A64ROOT = "/usr/bin/a64run", "/Library/ClokeOS/arm64"   # Übersetzer für arm64-Programme auf x86_64 (pd26/a64run.sh)
 LOGDIR = os.path.expanduser("~/Library/Logs/ClokeOS")
 
 LC_REQ_DYLD = 0x80000000
@@ -55,9 +57,19 @@ def executable(app):
     return os.path.join(macos, name)
 
 
-def slice_of(data):
+def native_cpu():
+    return CPU_ARM64 if os.uname().machine in ("arm64", "aarch64") else CPU_X86_64
+
+
+def can_translate():
+    """arm64-Mac-Programme auf x86_64: Übersetzer und arm64-Frameworks vorhanden?"""
+    return (native_cpu() == CPU_X86_64 and os.access(A64RUN, os.X_OK)
+            and os.path.isdir(os.path.join(A64ROOT + MACFW, "AppKit.framework")))
+
+
+def slice_of(data, want=None):
     """(Daten des passenden Mach-O-Teils, Fehler) aus einer dünnen oder universalen Datei"""
-    want = CPU_ARM64 if os.uname().machine in ("arm64", "aarch64") else CPU_X86_64
+    want = want or native_cpu()
     magic = struct.unpack(">I", data[:4])[0] if len(data) >= 4 else 0
     if magic in (0xcafebabe, 0xcafebabf):
         n = struct.unpack(">I", data[4:8])[0]
@@ -95,8 +107,9 @@ def is_mac(libs):
     return any(("/AppKit.framework/Versions/C/" in l or "/Foundation.framework/Versions/C/" in l) for l, _ in libs)
 
 
-def missing(libs):
-    """Bibliotheken, die weder ClokeOS' Mac-Frameworks noch das System haben (wie dyld mit DYLD_FRAMEWORK_PATH sucht)"""
+def missing(libs, root=""):
+    """Bibliotheken, die weder ClokeOS' Mac-Frameworks noch das System haben (wie dyld mit DYLD_FRAMEWORK_PATH sucht);
+    root: Gast-Wurzel von a64run bei arm64-Programmen"""
     out = []
     for l, weak in libs:
         if weak or l.startswith("@"):
@@ -104,16 +117,16 @@ def missing(libs):
         i = l.find(".framework/")
         if i >= 0:
             fw = l[l.rfind("/", 0, i) + 1:]
-            if os.path.exists(os.path.join(MACFW, fw)) or os.path.exists(l):
+            if os.path.exists(os.path.join(root + MACFW, fw)) or os.path.exists(root + l):
                 continue
-        elif os.path.exists(l) or os.path.exists(os.path.join(MACFW, os.path.basename(l))):
+        elif os.path.exists(root + l) or os.path.exists(os.path.join(root + MACFW, os.path.basename(l))):
             continue
         out.append(l)
     return out
 
 
 def check(app):
-    """(Art, Meldung, Programm): Art 'mac', 'other' oder 'broken'"""
+    """(Art, Meldung, Programm): Art 'mac', 'mac-arm64' (läuft durch a64run), 'other' oder 'broken'"""
     exe = executable(app)
     name = os.path.splitext(os.path.basename(app.rstrip("/")))[0]
     if not exe or not os.path.isfile(exe):
@@ -124,6 +137,11 @@ def check(app):
     except OSError:
         return "other", "", exe
     m, err = slice_of(data)
+    root, cpu = "", native_cpu()
+    if err == "arch" and can_translate():
+        a, _ = slice_of(data, CPU_ARM64)
+        if a is not None and is_mac(dylibs(a)):
+            m, err, root, cpu = a, None, A64ROOT, CPU_ARM64
     if m is None:
         if err == "arch":
             return "broken", T(f"“{name}” is not available for this processor ({os.uname().machine}).",
@@ -137,25 +155,25 @@ def check(app):
         return "other", "", exe
     if not is_mac(libs):
         return "other", "", exe
-    if not os.path.isdir(os.path.join(MACFW, "AppKit.framework")):
+    if not os.path.isdir(os.path.join(root + MACFW, "AppKit.framework")):
         return "broken", T(f"“{name}” is a Mac app, but ClokeOS' Mac frameworks ({MACFW}) are not installed.",
                            f"„{name}“ ist ein Mac-Programm, aber ClokeOS' Mac-Frameworks ({MACFW}) fehlen."), exe
-    miss = missing(libs)
+    miss = missing(libs, root)
     if miss:
         short = ", ".join(os.path.basename(x) for x in miss[:4]) + (" …" if len(miss) > 4 else "")
         return "broken", T(f"“{name}” needs parts of macOS that ClokeOS does not have yet: {short}",
                            f"„{name}“ braucht Teile von macOS, die ClokeOS noch nicht hat: {short}"), exe
     # Swift-Programme aus neueren SDKs holen Swift-Foundation (JSONEncoder, URL, Data …) aus Foundation.framework selbst
     # ($s10Foundation…). Darlings Foundation hat diese Symbole nur, wenn ein Swift-Overlay eingebunden ist.
-    if b"_$s10Foundation" in m and not swift_foundation():
+    if b"_$s10Foundation" in m and not swift_foundation(root, cpu):
         return "broken", T(f"“{name}” is a Swift app that needs Swift Foundation, which ClokeOS' Mac frameworks do not provide yet.",
                            f"„{name}“ ist ein Swift-Programm und braucht Swift-Foundation, die ClokeOS' Mac-Frameworks noch nicht haben."), exe
-    return "mac", "", exe
+    return "mac-arm64" if root else "mac", "", exe
 
 
-def swift_foundation():
+def swift_foundation(root, cpu):
     """Liefert Darlings Foundation (oder ein Re-Export davon) die Swift-Foundation-Symbole?"""
-    fw = os.path.join(MACFW, "Foundation.framework", "Foundation")
+    fw = os.path.join(root + MACFW, "Foundation.framework", "Foundation")
     try:
         with open(fw, "rb") as f:
             data = f.read()
@@ -164,14 +182,14 @@ def swift_foundation():
     if b"$s10Foundation11JSONDecoderC" in data:
         return True
     # Re-Export eines Overlays (z. B. /usr/lib/sov/fo.dylib aus swift/foundation-overlay.sh)
-    m, _ = slice_of(data)
+    m, _ = slice_of(data, cpu)
     for l, _w in dylibs(m) if m is not None else []:
-        if "/sov/" in l and os.path.exists(l):
+        if "/sov/" in l and os.path.exists(root + l):
             return True
     return False
 
 
-def launch(app, exe, files):
+def launch(app, exe, files, translate=False):
     os.makedirs(LOGDIR, exist_ok=True)
     log = os.path.join(LOGDIR, os.path.basename(exe) + ".log")
     env = dict(os.environ)
@@ -185,7 +203,10 @@ def launch(app, exe, files):
         env["DYLD_LIBRARY_PATH"] = "/Library/ClokeOS/MacLibs"
     env.setdefault("XDG_RUNTIME_DIR", "/var/run/user/%d" % os.getuid())
     env.setdefault("WAYLAND_DISPLAY", "wayland-0")
-    args = [exe]
+    prog, args = exe, [exe]
+    if translate:
+        prog, args = A64RUN, [A64RUN, exe]
+        env["A64_ROOT"] = A64ROOT
     for f in files:
         args += ["-NSOpen", os.path.abspath(f)]   # Darlings NSApplication liest NSOpen aus den Argumenten
     if os.fork() == 0:
@@ -200,7 +221,7 @@ def launch(app, exe, files):
             # wartete der Aufrufer (Dock, Launchpad) bis zu dessen Ende auf EOF
             os.closerange(3, 65536)
             os.chdir(os.path.expanduser("~"))
-            os.execve(exe, args, env)
+            os.execve(prog, args, env)
         finally:
             os._exit(127)
 
@@ -219,7 +240,7 @@ def main(argv):
         print(msg)
         return 3
     if not only_check:
-        launch(app, exe, files)
+        launch(app, exe, files, kind == "mac-arm64")
     return 0
 
 
