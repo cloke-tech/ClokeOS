@@ -3,14 +3,12 @@
 /^- \(void\) drawButtonImage: \(NSImage \*\) image$/,/^\}$/s/^    CGFloat fraction = enabled \? 1.0 : 0.5;$/    CGFloat fraction = enabled ? 1.0 : 0.5;\n    if ([image isTemplate] \&\& [image respondsToSelector: @selector(_clkTintedWithColor:)]) {\n        image = [image performSelector: @selector(_clkTintedWithColor:)\n                            withObject: enabled ? [NSColor controlTextColor] : [NSColor disabledControlTextColor]];\n        fraction = 1.0;\n    }/
 # ClokeOS: Druckknöpfe und Aufklappmenüs (gleicher Rahmen) in der dunklen Darstellung dunkel wie bei macOS (Füllung Weiß 37 %, Rand
 # Weiß 25 %), sonst hell wie bisher. Logic Pros Inspektor zeigte seine helle Schrift auf weißen Aufklappmenüs. Hell/dunkel entscheidet
-# das aktuelle Erscheinungsbild (macapps/appkit/appearance.m: bestMatchFromAppearancesWithNames:).
+# +[NSAppearance _clokeIsDark] aus macapps/appkit/appearance.m, wie bei den Systemfarben, damit Rahmen und Schrift immer zusammenpassen.
 /^- \(void\) drawPushButtonNormalInRect: \(NSRect\) rect defaulted: \(BOOL\) defaulted \{$/i\
 static BOOL clk_style_dark(void) {\
-    id a = [NSClassFromString(@"NSAppearance") performSelector: @selector(currentAppearance)];\
-    SEL s = NSSelectorFromString(@"bestMatchFromAppearancesWithNames:");\
-    if (a == nil || ![a respondsToSelector: s])\
-        return NO;\
-    return [[a performSelector: s withObject: [NSArray arrayWithObjects: @"NSAppearanceNameAqua", @"NSAppearanceNameDarkAqua", nil]] isEqual: @"NSAppearanceNameDarkAqua"];\
+    Class c = NSClassFromString(@"NSAppearance");\
+    SEL s = NSSelectorFromString(@"_clokeIsDark");\
+    return [c respondsToSelector: s] \&\& ((BOOL (*)(id, SEL)) [c methodForSelector: s])(c, s);\
 }\
 
 /^- \(void\) drawPushButtonNormalInRect: \(NSRect\) rect defaulted: \(BOOL\) defaulted \{$/,/^\}$/s/^    \[\[NSColor colorWithCalibratedWhite: 0.78 alpha: 1.0\] set\];$/    BOOL clk_dark = clk_style_dark();\

@@ -9,3 +9,11 @@ s/^    \[self retain\];/    if (__c11_atomic_exchange(\&_internal->_schedPending
 s/^        \[self _schedulerRun\];/        __c11_atomic_store(\&_internal->_schedPending, 0, __ATOMIC_SEQ_CST);\
 &/
 }
+# Die letzte Referenz auf eine fertige Operation nicht unter _queuelock freigeben: Ihr dealloc meldet KVO-Beobachter ab (globale Sperre) und
+# ruft beliebigen Code des Programms; zusammen mit addOperation: aus einem KVO-Rückruf blockierten sich zwei Threads gegenseitig.
+/^- \(void\)_removeFinishedOperation:/,/^\}/{
+s/^    pthread_mutex_lock\(&_queuelock\);/    NSOperation *clk_op = [opi->_operation retain];\
+&/
+s/^    pthread_mutex_unlock\(&_queuelock\);/&\
+    [clk_op release];/
+}

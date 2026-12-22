@@ -100,6 +100,8 @@ static id view_effective(NSView *self, SEL s) {
 /* --- Farben ----------------------------------------------------------------------------------------------------------------------- */
 
 static BOOL dark(void) { return ap_is_dark(g_current ?: ap_app_effective()); }
+/* für NSGraphicsStyle (Knopfrahmen). Diese Datei steckt in X11- und WS-Backend; sind beide geladen, gilt wie bei den Farben das zuletzt geladene. */
+static BOOL ap_is_dark_now(Class c, SEL s) { return dark(); }
 
 /* dunkle Werte von macOS (Weiß mit Deckkraft für Schrift, Grau für Flächen) */
 static const struct { const char *sel; CGFloat w, a; } dark_colors[] = {
@@ -167,6 +169,7 @@ __attribute__((constructor)) static void clk_appearance_init(void) {
     Class A = [NSAppearance class], AM = object_getClass(A);
     replace_class(AM, @selector(appearanceNamed:), (IMP) ap_named, "@@:@");
     class_addMethod(A, @selector(name), (IMP) ap_name, "@@:");
+    class_replaceMethod(AM, sel_registerName("_clokeIsDark"), (IMP) ap_is_dark_now, "c@:");
     replace_class(A, sel_registerName("initWithAppearanceNamed:bundle:"), (IMP) ap_init_named, "@@:@@");
     replace_class(AM, @selector(currentAppearance), (IMP) ap_current, "@@:");
     replace_class(AM, sel_registerName("currentDrawingAppearance"), (IMP) ap_current, "@@:");
