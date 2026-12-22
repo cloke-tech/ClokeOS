@@ -9,6 +9,7 @@
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 // ------------------------------------------------------------------------------------------------ Hilfen
@@ -583,6 +584,59 @@ typedef NS_ENUM(NSInteger, FKGlyph) { FKGlyphBack, FKGlyphForward, FKGlyphIcons,
 static void fkRunDrag(FKItemsView *src, NSEvent *ev, NSPoint startInWindow, NSInteger grabbed);
 static NSMutableArray *gClipboard;
 static BOOL gClipboardCut;
+
+// Kopierte Dateien liegen in der Zwischenablage des Systems, so tauscht Fundus sie mit anderen Programmen aus (auch mit
+// Linux-Programmen). gClipboard bleibt für zweierlei: ob ausgeschnitten wurde, und für AppKits ohne Zwischenablage.
+static void fkClipboardSet(NSArray *paths, BOOL cut) {
+	if (![paths count]) return;
+	gClipboard = [paths mutableCopy];
+	gClipboardCut = cut;
+	NSPasteboard *pb = [NSPasteboard generalPasteboard];
+	if (!pb) return;
+	// writeObjects: gibt auf PureDarwin nur die erste von mehreren Dateien weiter. public.file-url geht dort als
+	// text/uri-list hinaus, darum steht gleich die ganze Liste darin; Mac-Programme lesen NSFilenamesPboardType.
+	NSMutableString *list = [NSMutableString string];
+	for (NSString *p in paths) [list appendFormat:@"%@\r\n", [[NSURL fileURLWithPath:p] absoluteString]];
+	[pb declareTypes:@[ @"public.file-url", NSFilenamesPboardType, NSPasteboardTypeString ] owner:nil];
+	[pb setString:list forType:@"public.file-url"];
+	[pb setPropertyList:paths forType:NSFilenamesPboardType];
+	[pb setString:[paths componentsJoinedByString:@"\n"] forType:NSPasteboardTypeString];   // Einfügen im Terminal: der Pfad
+}
+
+static BOOL fkClipboardHasFiles(void) {
+	NSPasteboard *pb = [NSPasteboard generalPasteboard];
+	if (!pb) return [gClipboard count] > 0;
+	return [pb availableTypeFromArray:@[ @"public.file-url", NSFilenamesPboardType ]] != nil;
+}
+
+// Ein Name kann auf der Platte zusammengesetzt oder zerlegt stehen (ä), NSURL ändert die Form; ext4 unterscheidet beide.
+// Linux-Programme nennen Pfade aus ihrem eigenen Baum ohne /TUX.
+static NSString *fkClipboardPath(NSString *path) {
+	NSArray *forms = @[ path, [path precomposedStringWithCanonicalMapping], [path decomposedStringWithCanonicalMapping] ];
+	struct stat st;
+	for (NSString *prefix in @[ @"", @"/TUX" ])
+		for (NSString *f in forms) {
+			NSString *full = [prefix stringByAppendingString:f];
+			if (lstat([full UTF8String], &st) == 0) return full;
+		}
+	return nil;
+}
+
+// cut: ob die Dateien aus Fundus stammen und dort ausgeschnitten wurden
+static NSArray *fkClipboardGet(BOOL *cut) {
+	NSPasteboard *pb = [NSPasteboard generalPasteboard];
+	*cut = gClipboardCut;
+	if (!pb) return gClipboard;
+	NSMutableArray *out = [NSMutableArray array];
+	NSArray *names = fkClipboardHasFiles() ? [pb propertyListForType:NSFilenamesPboardType] : nil;
+	if ([names isKindOfClass:[NSArray class]])
+		for (NSString *n in names) {
+			NSString *p = fkClipboardPath(n);
+			if (p) [out addObject:p];
+		}
+	if (![out isEqualToArray:gClipboard ?: @[]]) *cut = NO;
+	return out;
+}
 
 @implementation FKSidebarView
 - (BOOL)isFlipped { return YES; }
@@ -1567,19 +1621,25 @@ static FKQuickLookView *gQLView;
 	}
 	[self reload];
 }
-- (void)copySelection { gClipboard = [[self selectedPaths] mutableCopy]; gClipboardCut = NO; }
-- (void)cutSelection { gClipboard = [[self selectedPaths] mutableCopy]; gClipboardCut = YES; }
+- (void)copySelection { fkClipboardSet([self selectedPaths], NO); }
+- (void)cutSelection { fkClipboardSet([self selectedPaths], YES); }
 - (void)paste {
-	if (![gClipboard count] || !_directory) return;
+	BOOL cut = NO;
+	NSArray *paths = _directory ? fkClipboardGet(&cut) : nil;
+	if (![paths count]) return;
 	[_itemsView.selection removeAllIndexes];
 	NSMutableArray *done = [NSMutableArray array];
-	for (NSString *p in gClipboard) {
+	for (NSString *p in paths) {
 		char out[PATH_MAX];
-		int r = gClipboardCut ? fc_move([p UTF8String], [_directory UTF8String], out, sizeof out)
-		                      : fc_copy([p UTF8String], [_directory UTF8String], out, sizeof out);
+		int r = cut ? fc_move([p UTF8String], [_directory UTF8String], out, sizeof out)
+		            : fc_copy([p UTF8String], [_directory UTF8String], out, sizeof out);
 		if (r) NSBeep(); else [done addObject:[NSString stringWithUTF8String:out]];
 	}
-	if (gClipboardCut) gClipboard = nil;
+	if (cut) {   // die alten Pfade gibt es nicht mehr
+		gClipboard = nil;
+		gClipboardCut = NO;
+		[[NSPasteboard generalPasteboard] clearContents];
+	}
 	[self reload];
 	for (NSString *p in done) [self selectPath:p];
 }
@@ -1613,7 +1673,7 @@ static FKQuickLookView *gQLView;
 		[[m addItemWithTitle:L("menu.terminal") action:@selector(openInTerminal) keyEquivalent:@""] setTarget:self];
 	} else {
 		[[m addItemWithTitle:L("menu.newfolder") action:@selector(newFolder) keyEquivalent:@""] setTarget:self];
-		if ([gClipboard count]) [[m addItemWithTitle:L("menu.paste") action:@selector(paste) keyEquivalent:@""] setTarget:self];
+		if (fkClipboardHasFiles()) [[m addItemWithTitle:L("menu.paste") action:@selector(paste) keyEquivalent:@""] setTarget:self];
 		[m addItem:[NSMenuItem separatorItem]];
 		[[m addItemWithTitle:_viewMode == FKViewModeIcons ? L("menu.aslist") : L("menu.asicons")
 		              action:_viewMode == FKViewModeIcons ? @selector(showList) : @selector(showIcons) keyEquivalent:@""] setTarget:self];
