@@ -39,7 +39,14 @@ static void applyCoverageToSpan_lRGBA8888_PRE(O2argb8u *dst,\
 /^static O2Paint \*paintFromColor\(/i\
 extern void O2ContextSetupPaintAndBlendMode(O2Context_builtin *self, O2PaintRef paint, O2BlendMode blendMode);\
 
-s/^    O2Paint \*paint = paintFromColor\(gState->_fillColor\);$/&\
+s/^    O2Paint \*paint = paintFromColor\(gState->_fillColor\);$/    O2Paint *paint = paintFromColor(gState->_fillColor, O2GStateAlpha(gState));\
     O2ContextSetupPaintAndBlendMode(self, paint, gState->_blendMode);\
     if (self->_blend_argb8u_PRE == NULL)\
         O2ContextSetupPaintAndBlendMode(self, paint, kO2BlendModeNormal);/
+# ClokeOS: globale Transparenz (CGContextSetAlpha) auch für Text, siehe O2Context_builtin.m.sed
+/^static O2Paint \*paintFromColor\(/,/^\}$/{
+s/\(O2ColorRef color\)/(O2ColorRef color, O2Float clk_ga)/
+s/alpha: components\[1\]$/alpha: components[1] * clk_ga/
+s/alpha: components\[3\]$/alpha: components[3] * clk_ga/
+s/^( *)alpha: 1$/\1alpha: clk_ga/
+}

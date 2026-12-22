@@ -65,3 +65,20 @@ s|^#import <Onyx2D/VGPath.h>$|#import <Onyx2D/VGPath.h>\n#import <objc/runtime.h
         }\
     [layer release];\
 }
+# ClokeOS: Globale Transparenz (CGContextSetAlpha) gehört zum Grafikzustand und multipliziert sich in jede Farbe und jedes Bild. Cocotron
+# schrieb sie stattdessen einmalig in die gerade gesetzten Farben: eine danach gesetzte Farbe war wieder deckend, und Bilder erbten das
+# Alpha der Füllfarbe. Jetzt wirkt sie beim Anlegen des Paints; Bilder nehmen nur noch die globale Transparenz.
+/^ONYX2D_STATIC O2Paint \*paintFromColor\(/,/^\}$/{
+s/^        const O2Float \*components = O2ColorGetComponents\(color\);$/&\n        O2Float clk_ga = O2GStateAlpha(O2ContextCurrentGState(self));/
+s/alpha: components\[1\]$/alpha: components[1] * clk_ga/
+s/alpha: components\[3\]$/alpha: components[3] * clk_ga/
+s/^( *)alpha: 1$/\1alpha: clk_ga/
+}
+/^- \(void\) drawImage: /,/^\}$/{
+/^    O2Paint \*paint =$/{
+N
+c\
+    O2Paint *paint = [[O2Paint_color alloc] initWithGray: 1 alpha: O2GStateAlpha(gState) surfaceToPaintTransform: surfaceToPaintMatrix];
+}
+}
+s/^@implementation O2Context_builtin$/&\n- (BOOL) supportsGlobalAlpha {\n    return YES;\n}\n/

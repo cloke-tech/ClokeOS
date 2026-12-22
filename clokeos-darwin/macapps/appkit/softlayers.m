@@ -339,7 +339,10 @@ static void paint_layer(CALayer *l, CGContextRef c, BOOL parentFlipped, int dept
     if (!(t.m11 == 1 && t.m12 == 0 && t.m21 == 0 && t.m22 == 1 && t.m41 == 0 && t.m42 == 0))
         CGContextConcatCTM(c, CGAffineTransformMake(t.m11, t.m12, t.m21, t.m22, t.m41, t.m42));
     CGContextTranslateCTM(c, -ap.x * b.size.width - b.origin.x, -ap.y * b.size.height - b.origin.y);
-    if (op < 0.999f) CGContextSetAlpha(c, op);
+    static CGFloat g_op = 1;   /* Deckkraft der Vorfahren: CGContextSetAlpha ersetzt, die Ebenen multiplizieren sich */
+    CGFloat op0 = g_op;
+    g_op *= op;
+    if (g_op < 0.999f) CGContextSetAlpha(c, g_op);
     if (g_b(l, @selector(masksToBounds))) {
         CGPathRef p = rounded(b, g_f(l, @selector(cornerRadius)));
         CGContextAddPath(c, p);
@@ -351,6 +354,7 @@ static void paint_layer(CALayer *l, CGContextRef c, BOOL parentFlipped, int dept
     paint_sublayers(l, c, parentFlipped, depth);
     paint_border(l, c);
     CGContextRestoreGState(c);
+    g_op = op0;
 }
 
 static void paint_sublayers(CALayer *l, CGContextRef c, BOOL flipped, int depth) {
