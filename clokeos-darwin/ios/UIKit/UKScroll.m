@@ -36,7 +36,7 @@
 - (CGPoint)contentOffset { return self.bounds.origin; }
 - (void)setContentOffset:(CGPoint)p { [self ukStop]; [self ukMove:p]; }
 - (void)ukMove:(CGPoint)p { CGRect b = self.bounds; if (isnan(p.x) || isnan(p.y)) return; p.x = uk_px(p.x); p.y = uk_px(p.y); if (CGPointEqualToPoint(p, b.origin)) return; b.origin = p; self.bounds = b; [self setNeedsLayout]; [self ukBars]; [self ukScrolled]; if ([_del respondsToSelector:@selector(scrollViewDidScroll:)]) [_del scrollViewDidScroll:self]; }
-- (void)ukScrolled {}
+
 - (CGSize)contentSize { return _cs; }
 - (void)setContentSize:(CGSize)s { if (CGSizeEqualToSize(s, _cs)) return; _cs = s; if (!_drag && !_dec && !_anim) [self ukClampSoft]; [self ukBars]; }
 - (void)ukClampSoft { CGPoint o = self.contentOffset, m = [self ukMin], x = [self ukMax]; if (self.bounds.size.height <= 0) return; CGPoint n = o; if (o.y > x.y && o.y > m.y && _adjSet) n.y = fmax(x.y, m.y); if (o.x > x.x && o.x > m.x && _adjSet) n.x = fmax(x.x, m.x); if (!CGPointEqualToPoint(n, o)) [self ukMove:n]; }

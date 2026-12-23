@@ -136,6 +136,7 @@ void uk_spring(NSTimeInterval d, void (^a)(void), void (^done)(BOOL));   /* Bewe
 - (BOOL)ukDone;
 @end
 void uk_gestures_settle(void);
+@interface UIScrollView (UKPrivate) - (void)ukScrolled; - (void)ukRefreshChanged; @end   /* UKController.m, UKScroll.m */
 BOOL uk_scroll_wheel(UIView *v, CGPoint p, double dx, double dy);
 void uk_open_menu(UIView *from, CGRect r, UIMenu *menu, void (^closed)(void));     /* UKAlert.m */
 BOOL uk_context_menu(UIView *v, CGPoint p);              /* rechte Maustaste, langes Drücken */
