@@ -13,12 +13,14 @@ R="$W/sysroot"; B="$W/build"; out="${1:-$B/out}"
 MESON="${MESON:-$HOME/ClokeOS-work/raven/dl/mv/bin/meson}"
 export PKG_CONFIG_LIBDIR="$R/pkgconfig:$B/prefix/lib/pkgconfig" PKG_CONFIG_PATH="$R/pkgconfig:$B/prefix/lib/pkgconfig"
 
-# wld (neuwld, MIT) aus dem ClokeOS-Fork: Liquid Glass sitzt in seinem Unschärfe-Pfad
-if [ ! -f "$B/wld/build.ninja" ]; then
-  "$MESON" setup "$B/wld" "$here/neuwld" --cross-file "$B/cross.ini" --prefix="$B/prefix" --libdir=lib --buildtype=release \
+# wld (neuwld, MIT) aus dem ClokeOS-Fork: Liquid Glass sitzt in seinem Unschärfe-Pfad. Wie neuswc aus einer Kopie gebaut: ein
+# Bauordner, der am Arbeitsbaum hinge, der ihn angelegt hat, nähme aus einem anderen Arbeitsbaum die alte Quelle
+rsync -a --delete "$here/neuwld/" "$B/neuwld-src/"
+if [ ! -f "$B/neuwld/build.ninja" ]; then
+  "$MESON" setup "$B/neuwld" "$B/neuwld-src" --cross-file "$B/cross.ini" --prefix="$B/prefix" --libdir=lib --buildtype=release \
     -Ddefault_library=static -Dauto_features=disabled -Dwayland=disabled -Ddrm=disabled -Dgpu=enabled -Ddoxygen=disabled
 fi
-ninja -C "$B/wld" install >/dev/null
+ninja -C "$B/neuwld" install >/dev/null
 # swc linkt libwld.a statisch: nach einer Änderung an wld neu linken
 rm -f "$B/swc/pdwm/pdwm"
 
