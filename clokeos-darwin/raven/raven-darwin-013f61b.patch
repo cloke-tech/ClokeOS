@@ -4354,6 +4354,74 @@ index d1daa04b..7091d4d3 100644
  				static auto checked = std::chrono::steady_clock::time_point{};
  				static bool switched = false;
  				if (const auto now = std::chrono::steady_clock::now(); now - checked > std::chrono::milliseconds(100)) {
+diff --git a/native/nt/registry.cpp b/native/nt/registry.cpp
+index 703cb2e2..fe1ec7f9 100644
+--- a/native/nt/registry.cpp
++++ b/native/nt/registry.cpp
+@@ -12,6 +12,7 @@
+ #include <array>
+ #include <charconv>
+ #include <fstream>
++#include <iostream>
+ #include <initializer_list>
+ #include <stdexcept>
+ #include <tuple>
+@@ -1094,8 +1095,11 @@ void NativeRegistry::replay_layer()
+ 	std::ifstream input(layer_file, std::ios::binary);
+ 	std::string line;
+ 	recent_path.clear();
+-	while (std::getline(input, line) && !input.eof())
+-		apply(line);
++	long long position = 0;
++	while (std::getline(input, line) && !input.eof()) {
++		apply_or_skip(line, layer_file, position);
++		position += (long long)line.size() + 1;
++	}
+ }
+ 
+ void NativeRegistry::set_layer(std::filesystem::path layer, std::function<bool(std::u16string_view)> owns,
+@@ -1140,13 +1144,28 @@ long long NativeRegistry::replay(long long from)
+ 	recent_path.clear();
+ 	// Only whole lines count: a record another process is still writing is read the next time.
+ 	while (std::getline(input, line) && !input.eof()) {
++		const auto start = position;
+ 		position += (long long)line.size() + 1;
+-		apply(line);
++		apply_or_skip(line, file, start);
+ 	}
+ 	loaded = position;
+ 	return position;
+ }
+ 
++// Nach einem Absturz des Rechners kann ein Loch aus Nullbytes vor dem nächsten Eintrag stehen: der Eintrag dahinter gilt. Eine sonst
++// beschädigte Zeile kostet ihren Wert, nicht alle Programme des Prefix.
++void NativeRegistry::apply_or_skip(const std::string &line, const std::filesystem::path &source, long long position)
++{
++	try {
++		if (const auto begin = line.find_first_not_of('\0'); begin && begin != line.npos)
++			apply(line.substr(begin));
++		else if (!begin)
++			apply(line);
++	} catch (const std::runtime_error &error) {
++		std::cerr << "raven: " << error.what() << " at byte " << position << " of " << source.string() << " (" << line.size() << " bytes), skipped\n";
++	}
++}
++
+ void NativeRegistry::apply(const std::string &line)
+ {
+ 	// The fields of the record, without copies; a record of more fields than any kind has is unknown.
+diff --git a/native/nt/registry.h b/native/nt/registry.h
+index 2ff4fe81..47fc46f9 100644
+--- a/native/nt/registry.h
++++ b/native/nt/registry.h
+@@ -98,6 +98,7 @@ private:
+ 	// The hive file's records from `from` on: each applies to the keys in the order the file holds them. The size read is returned.
+ 	long long replay(long long from);
+ 	void apply(const std::string &record);
++	void apply_or_skip(const std::string &line, const std::filesystem::path &source, long long position);
+ 	// The key the last record named, by its path as the file spells it: a key's values follow it in the file, and each would otherwise
+ 	// look the same long path up again. Forgotten as a replay begins and when a record deletes keys.
+ 	std::string recent_path;
 diff --git a/native/nt/seh.cpp b/native/nt/seh.cpp
 index d5dbb2c2..970c19be 100644
 --- a/native/nt/seh.cpp

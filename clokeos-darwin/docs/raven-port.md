@@ -281,6 +281,9 @@ of a console program take about 2 s.
       stream listener that receives one end of a datagram pair, `native/platform/unix_seqpacket.h`), and `raven` and `raven-runtime`
       counting as the same runtime. With them work between processes that are not parent and child: `OpenProcess`, `WaitNamedPipe`,
       message pipes, ALPC connections, handle requests. Tests: `tls64`, `op64`, `np64` (Windows), `seq` (host sockets), all pass in the VM.
+    * 2026-12-23: a kernel crash left 306 zero bytes in front of the last record of a registry layer (`Raven.layers/*.reg`); from then on
+      the program ended at once with "registry hive contains an unknown record". Leading zero bytes are now skipped and a line that
+      is damaged otherwise is reported and left out, for the hive and for the layers.
     * Open: after the cancel a webhelper thread jumped to an unmapped address (0x1390b2d6c).
 * Ruled out on 013f61b with 32-bit test programs (`cx32.exe`, `px32.exe`, `gp32.exe`): `WSASocketW` overlapped + completion port +
   `SetFileCompletionNotificationModes` + `ConnectEx` + `GetQueuedCompletionStatusEx` + `SO_UPDATE_CONNECT_CONTEXT` + `WSASend`/
