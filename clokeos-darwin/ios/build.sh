@@ -80,4 +80,4 @@ printf '#import <UIKit/UIKit.h>\n#import <UIKit/UIGestureRecognizerSubclass.h>\n
 find "$obj/uk" -name '*.o' ! -name 'gen_*' -print0 | xargs -0 nm -gjU 2>/dev/null | grep -v ':$' | sort -u > "$gen/have.txt"
 python3 -I "$here/gen.py" "$gen/alle.i" "$gen/have.txt" "$gen"
 compile uk ios "$gen"/gen_{const,class,table}.m "$gen/gen_func.c"
-framework UIKit uk "${sys[@]}" "$dst/QuartzCore.framework/QuartzCore" "$dst/UIKitHost.framework/UIKitHost" "$fw/ImageIO.framework/ImageIO" "$pd/libz.1.dylib"
+framework UIKit uk "${sys[@]}" "$dst/QuartzCore.framework/QuartzCore" "$dst/UIKitHost.framework/UIKitHost" "$fw/ImageIO.framework/ImageIO" "$pd/libz.1.dylib" "$fw/Onyx2D.framework/Onyx2D"

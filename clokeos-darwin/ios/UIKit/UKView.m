@@ -495,7 +495,7 @@ static UKAnim g_old; static __weak id g_od; static SEL g_os, g_ow; static NSStri
 
 #pragma mark - Bildansicht, Effekte
 
-@implementation UIImageView { UIImage *_img, *_himg; BOOL _hl; NSTimer *_timer; NSUInteger _frame; UIImageSymbolConfiguration *_cfg; }
+@implementation UIImageView { UIImage *_img, *_himg; BOOL _hl; NSTimer *_timer; NSUInteger _frame; UIImageSymbolConfiguration *_cfg; } @dynamic tintColor;
 - (instancetype)initWithImage:(UIImage *)i { return [self initWithImage:i highlightedImage:nil]; }
 - (instancetype)initWithImage:(UIImage *)i highlightedImage:(UIImage *)h { if ((self = [super initWithFrame:(CGRect){CGPointZero, i.size}])) { self.userInteractionEnabled = NO; _himg = h; self.image = i; } return self; }
 - (instancetype)initWithFrame:(CGRect)f { if ((self = [super initWithFrame:f])) self.userInteractionEnabled = NO; return self; }

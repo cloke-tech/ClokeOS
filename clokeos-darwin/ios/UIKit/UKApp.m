@@ -220,7 +220,7 @@ static bool drags_cb(double x, double y) {
 static UITouch *g_touch, *g_touch2; static UIWindow *g_twin; static CGPoint g_mirror;
 static UIKeyModifierFlags mods(unsigned long m) { return (UIKeyModifierFlags)(m & 0x3f0000); }
 static void run_begin(void) { }
-static void touch_cb(int phase, double x, double y, double time, int clicks, unsigned long m, bool second) {
+static void touch_cb(int phase, double x, double y, double time, int clicks, unsigned long m, bool second) { if (getenv("CLOKEOS_IOS_TRACE")) fprintf(stderr, "[touch] %d %.0f %.0f\n", phase, x, y);
     @autoreleasepool {
         CGPoint p = {x, y}; (void)run_begin; if (g_app->_ignore && phase == CLK_BEGAN) return;
         if (second || (phase == CLK_BEGAN && (m & 0x40000))) { if (phase == CLK_BEGAN) { UIWindow *w; UIView *v = hit(p, &w); if (v) uk_context_menu(v, [v convertPoint:[w convertPoint:p fromWindow:nil] fromView:w]); } return; }

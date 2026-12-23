@@ -187,17 +187,26 @@ static CTFontRef ct_of(CGFontRef f) {   /* Darlings CoreGraphics kennt weder Zei
     CTFontRef t = CFDictionaryGetValue(d, f); if (!t && (t = CTFontCreateWithGraphicsFont(f, 16, NULL, NULL))) { CFRetain(f); CFDictionarySetValue(d, f, t); CFRelease(t); } return t;
 }
 static NSString *ps_name(CGFontRef g) { CTFontRef t = ct_of(g); return t ? CFBridgingRelease(CTFontCopyPostScriptName(t)) : nil; }
+extern CGFontRef O2FontCreateWithDataProvider(CGDataProviderRef p);   /* CGFontCreateWithDataProvider ist in Darlings CoreGraphics leer */
 static void load_app_fonts(void) {
     if (g_appFonts) return; g_appFonts = [NSMutableDictionary dictionary];
     for (NSString *f in [NSBundle mainBundle].infoDictionary[@"UIAppFonts"]) {
         NSData *d = [NSData dataWithContentsOfFile:[[NSBundle mainBundle].bundlePath stringByAppendingPathComponent:f]]; if (!d) continue;
-        CGDataProviderRef p = CGDataProviderCreateWithCFData((__bridge CFDataRef)d); CGFontRef g = CGFontCreateWithDataProvider(p); CGDataProviderRelease(p);
+        CGDataProviderRef p = CGDataProviderCreateWithCFData((__bridge CFDataRef)d); CGFontRef g = O2FontCreateWithDataProvider(p); CGDataProviderRelease(p);
         NSString *n = g ? ps_name(g) : nil;
         if (n) g_appFonts[n] = (__bridge id)g; else uk_missing([[@"Schrift " stringByAppendingString:f] UTF8String]);
         if (g) g_appFonts[f.stringByDeletingPathExtension.lastPathComponent] = (__bridge id)g;
     }
 }
 void CGFontGetGlyphsForUnichars_(CGFontRef f, const unichar *c, CGGlyph *g, size_t n);
+/* Fontconfig liest "Inter-Bold" als Familie "Inter" und verliert den Schnitt: Systemschriften direkt aus ihrer Datei laden (Dateiname = Schriftname) */
+static CGFontRef system_file(NSString *name) {
+    static NSMutableDictionary *paths, *made; NSString *root = @"/System/Library/Fonts";
+    if (!paths) { paths = [NSMutableDictionary dictionary]; made = [NSMutableDictionary dictionary]; for (NSString *f in [[NSFileManager defaultManager] enumeratorAtPath:root]) if ([@[@"otf", @"ttf"] containsObject:f.pathExtension.lowercaseString]) paths[f.lastPathComponent.stringByDeletingPathExtension] = [root stringByAppendingPathComponent:f]; }
+    if (made[name]) return (__bridge CGFontRef)made[name]; if (!paths[name]) return NULL;
+    CFDataRef d = CFBridgingRetain([NSData dataWithContentsOfFile:paths[name] options:NSDataReadingMappedIfSafe error:nil]); if (!d) return NULL;   /* bleibt: FreeType liest daraus */
+    CGDataProviderRef p = CGDataProviderCreateWithCFData(d); CGFontRef g = O2FontCreateWithDataProvider(p); if (g) made[name] = CFBridgingRelease(g); return (__bridge CGFontRef)made[name];
+}
 @implementation UIFont
 /* actual: Schriftname im System; name: was fontName meldet */
 + (UIFont *)uk:(NSString *)actual name:(NSString *)name size:(CGFloat)z weight:(UIFontWeight)w italic:(BOOL)it {
@@ -208,7 +217,7 @@ void CGFontGetGlyphsForUnichars_(CGFontRef f, const unichar *c, CGGlyph *g, size
         UIFont *f = g_fonts[k]; if (f) return f;
         f = [[UIFont alloc] init]; f->_size = z; f->_weight = w; f->_italic = it; f->_req = name; f->_mono = [actual hasPrefix:@"SourceCode"];
         load_app_fonts();
-        CGFontRef g = (__bridge CGFontRef)g_appFonts[actual];
+        CGFontRef g = (__bridge CGFontRef)g_appFonts[actual] ?: system_file(actual);
         if (!g) {
             f->_ns = CFBridgingRelease(CTFontCreateWithName((__bridge CFStringRef)actual, z, NULL));
             Ivar iv = f->_ns ? class_getInstanceVariable(object_getClass(f->_ns), "_cgFont") : NULL;
