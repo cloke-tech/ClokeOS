@@ -1789,6 +1789,12 @@ def cmd_update(a):
                     rc = 1
             else:
                 print(f"{r['name']} {r.get('version') or ''} is up to date")
+    if android() and any(r["os"] == "android" for r in rows):
+        try:
+            android().update_runtime()
+        except (NeedRoot, RuntimeError, OSError) as e:
+            err(str(e))
+            rc = 1
     for r in [r for r in rows if r["os"] == "android"]:
         try:
             v = android().newer(r["id"]) if android() and r["backend"] == "fdroid" else None

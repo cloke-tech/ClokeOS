@@ -28,7 +28,7 @@ ROOT = os.environ.get("CLOKE_ANDROID_ROOT", "/TUX-android")
 LIB = os.path.dirname(os.path.abspath(__file__))        # android-run, libclokeos-atl.so, probe.jar liegen daneben
 APPS = os.environ.get("CLOKE_ANDROID_APPS", "/Applications")
 MARK = "ClokeAndroidPackage"
-PACKAGES = ["android-translation-layer", "mesa-dri-gallium", "mesa-gles", "mesa-egl", "mesa-vulkan-swrast", "alsa-plugins-pulse",
+PACKAGES = ["android-translation-layer", "mesa-dri-gallium", "mesa-gles", "mesa-egl", "mesa-vulkan-swrast", "alsa-plugins-pulse", "pulseaudio", "pulseaudio-utils",
             "gst-plugins-good", "font-roboto"]
 SIZE_MB = 260        # Laden beim ersten Mal; auf der Platte rund 700 MB
 ALPINE = "https://dl-cdn.alpinelinux.org/alpine/edge"
@@ -178,6 +178,15 @@ def installed():
     return os.path.exists(ROOT + "/usr/bin/android-translation-layer") and os.path.exists(ROOT + "/etc/clokeos-android.json")
 
 
+def complete():
+    """Laufzeit da und mit allen Paketen, die diese Fassung von cloke will (PACKAGES wächst mit ClokeOS-Updates)."""
+    try:
+        with open(ROOT + "/etc/clokeos-android.json") as f:
+            return installed() and set(PACKAGES) <= set(json.load(f).get("want", []))
+    except (OSError, ValueError):
+        return False
+
+
 def clean_env():
     keep = {k: v for k, v in os.environ.items() if k in ("HOME", "USER", "LOGNAME", "TERM", "http_proxy", "https_proxy", "LANG")}
     return dict(keep, PATH="/usr/sbin:/usr/bin:/sbin:/bin")
@@ -261,7 +270,7 @@ def sync():
 
 
 def install_runtime():
-    if installed():
+    if complete():
         sync()
         return
     if not writable():
@@ -279,13 +288,16 @@ def install_runtime():
         except BlockingIOError:
             C.note("another installation is loading the Android runtime, waiting for it")
             fcntl.flock(lock, fcntl.LOCK_EX)
-        if not installed():
+        if not complete():
             _load_runtime(T)
     sync()
 
 
 def _load_runtime(T):
-    print(f"Installing the Android runtime (once, about {SIZE_MB} MB to load): Android Translation Layer and ART from Alpine Linux")
+    if installed():
+        print("Adding new parts to the Android runtime")
+    else:
+        print(f"Installing the Android runtime (once, about {SIZE_MB} MB to load): Android Translation Layer and ART from Alpine Linux")
     for d in ("var/log", "var/cache/apk", "etc/apk", "etc/ssl/certs", "etc/gtk-4.0", "lib/apk/db", "tmp", "root", "dev", "proc", "sbin", "usr/lib", "bin"):
         os.makedirs(f"{ROOT}/{d}", exist_ok=True)
     # apk leiht sich zum Start seine Bibliotheken aus /TUX und installiert sich dann selbst neu
@@ -315,11 +327,35 @@ def _load_runtime(T):
         rc, _ = run_root(base + step, shutil.which("tux"), quiet=False)
         if rc != 0 and run_root(["/sbin/apk", "info", "-e"] + step, shutil.which("tux"))[0] != 0:
             raise RuntimeError(f"Alpine's package manager could not install the Android runtime (exit {rc}); run the command again to continue")
+    _finish()
+
+
+def update_runtime():
+    """Pakete der Laufzeit erneuern (cloke update); danach muss ART noch laufen."""
+    if not installed():
+        return 0
+    if not writable():
+        raise C.NeedRoot(f"Updating the Android runtime in {ROOT} is not allowed for your user.")
+    with open(ROOT + "/.clokeos-lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        print("Updating the Android runtime")
+        user = [] if os.geteuid() == 0 else ["--usermode"]
+        rc, _ = run_root(["/sbin/apk", "upgrade", "--no-interactive", "--no-cache"] + user, shutil.which("tux"), quiet=False)
+        _finish()
+    ok, why = probe()
+    if not ok:
+        raise RuntimeError(f"after the update Android apps do not run any more: {why}")
+    if rc != 0:
+        raise RuntimeError(f"Alpine's package manager reported a problem with the Android runtime (exit {rc}); Android apps still run")
+    return 0
+
+
+def _finish():
     bwrap_shim()
     rc, out = run_root(["/sbin/apk", "list", "-I", "android-translation-layer", "art_standalone"], shutil.which("tux"))
     m = re.search(r"android-translation-layer-(\S+)", out)
     with open(ROOT + "/etc/clokeos-android.json", "w") as f:
-        json.dump({"version": m.group(1) if m else "", "packages": out.split("\n")[:4], "time": int(time.time())}, f)
+        json.dump({"version": m.group(1) if m else "", "packages": out.split("\n")[:4], "want": PACKAGES, "time": int(time.time())}, f)
 
 
 def bwrap_shim():

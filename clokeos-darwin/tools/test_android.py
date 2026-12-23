@@ -449,7 +449,7 @@ class Runtime(unittest.TestCase):
             calls.append(1)
             time.sleep(0.3)
             done[0] = True
-        with mock.patch.multiple(A, C=cloke, ROOT=d, installed=lambda: done[0], writable=lambda: True, _load_runtime=load, sync=lambda: None), \
+        with mock.patch.multiple(A, C=cloke, ROOT=d, complete=lambda: done[0], writable=lambda: True, _load_runtime=load, sync=lambda: None), \
                 mock.patch.object(cloke, "OFFLINE", False), mock.patch.object(A.os, "statvfs", lambda p: mock.Mock(f_bavail=1 << 30, f_frsize=4096)), \
                 contextlib.redirect_stderr(io.StringIO()):
             ts = [threading.Thread(target=A.install_runtime) for _ in range(3)]
