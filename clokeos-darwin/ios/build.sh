@@ -32,19 +32,19 @@ sys=("$pd/libSystem.B.dylib" "$pd/libobjc.A.dylib" "$fw/Foundation.framework/Fou
      "$fw/CoreGraphics.framework/CoreGraphics" "$fw/CoreText.framework/CoreText")
 
 compile() {   # <objektordner> <ios|mac> <quellen...>: nur, was neuer ist als sein Objekt; parallel
-  local d="$obj/$1" kind="$2" s o p pids=() fail=0; shift 2; mkdir -p "$d"
+  local d="$obj/$1" kind="$2" s o p pids=() neu=() fail=0; shift 2; mkdir -p "$d"
   local cc=("${MAC[@]}"); [ "$kind" = ios ] && cc=("${IOS[@]}")
   local newest; newest=$(find "$here" -name '*.h' -print0 | xargs -0 ls -t | head -1)
   for s in "$@"; do
     o="$d/$(basename "$s").o"
     [ -f "$o" ] && [ "$o" -nt "$s" ] && [ "$o" -nt "$newest" ] && continue
     ( if "${cc[@]}" -c "$s" -o "$o.neu" 2>"$o.log"; then mv "$o.neu" "$o"; else grep -E -A2 "error:" "$o.log" | head -"${CLK_ERRS:-24}"; exit 1; fi ) &
-    pids+=($!)
+    pids+=($!); neu+=("$o")
     while [ "$(jobs -rp | wc -l)" -ge "$(sysctl -n hw.ncpu)" ]; do sleep 0.05; done
   done
   for p in ${pids[@]+"${pids[@]}"}; do wait "$p" || fail=1; done
   [ $fail = 0 ] || exit 1
-  [ "$kind" != ios ] || python3 -I "$here/machoplat.py" "$d"/*.o
+  [ "$kind" != ios ] || [ ${#neu[@]} = 0 ] || python3 -I "$here/machoplat.py" "${neu[@]}"
 }
 framework() {   # <name> <objektordner> <ld-argumente...>
   local n="$1" d="$obj/$2"; shift 2
@@ -61,7 +61,7 @@ echo QuartzCore; compile qc ios "$here"/QuartzCore/*.m "$here"/QuartzCore/*.c
 framework QuartzCore qc "${sys[@]}"
 echo UIKit
 # Der Leser für Assets.car aus macapps/ kennt nur Mac-Fassungen; hier zusätzlich Telefon/Tablett (cloke_car_idiom: 1/2) und @3x
-python3 -I - "$here/../macapps/appkit/carreader.c" "$obj/carreader_ios.c" <<'PY'
+[ "$obj/carreader_ios.c" -nt "$here/../macapps/appkit/carreader.c" ] || python3 -I - "$here/../macapps/appkit/carreader.c" "$obj/carreader_ios.c" <<'PY'
 import sys
 s = open(sys.argv[1]).read()
 def sub(a, b):
@@ -77,8 +77,13 @@ compile uk ios "$here"/UIKit/*.m "$obj/carreader_ios.c" "$here"/../macapps/appki
 gen="$obj/gen"; mkdir -p "$gen"
 printf '#import <UIKit/UIKit.h>\n#import <UIKit/UIGestureRecognizerSubclass.h>\n' > "$gen/alle.m"
 [ -s "$gen/alle.i" ] || "${IOS[@]}" -E "$gen/alle.m" -o "$gen/alle.i"
-find "$obj/uk" -name '*.o' ! -name 'gen_*' -print0 | xargs -0 nm -gjU 2>/dev/null | grep -v ':$' | sort -u > "$gen/have.txt"
-python3 -I "$here/gen.py" "$gen/alle.i" "$gen/have.txt" "$gen"
+find "$obj/uk" -name '*.o' ! -name 'gen_*' -print0 | xargs -0 nm -gjU 2>/dev/null | grep -v ':$' | sort -u > "$gen/have.neu"
+# nur neu erzeugen, wenn sich eigene Namen oder gen.py geändert haben (sonst entstünden die vier großen Dateien bei jedem Lauf neu)
+if ! cmp -s "$gen/have.neu" "$gen/have.txt" || [ ! -f "$gen/fertig" ] || [ "$here/gen.py" -nt "$gen/fertig" ]; then
+  mv "$gen/have.neu" "$gen/have.txt"; rm -f "$gen/fertig"
+  python3 -I "$here/gen.py" "$gen/alle.i" "$gen/have.txt" "$gen"
+  touch "$gen/fertig"
+fi
 compile uk ios "$gen"/gen_{const,class,table}.m "$gen/gen_func.c"
 framework UIKit uk "${sys[@]}" "$dst/QuartzCore.framework/QuartzCore" "$dst/UIKitHost.framework/UIKitHost" "$fw/ImageIO.framework/ImageIO" "$pd/libz.1.dylib" "$fw/Onyx2D.framework/Onyx2D" -Wl,-not_for_dyld_shared_cache
 # IOSLibs: libobjc und libSystem mit Zusätzen; clokeos-ipa schreibt die Pfade der Programme darauf um (ios/shim)
