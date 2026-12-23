@@ -41,4 +41,5 @@ uc_err uc_emu_stop(uc_engine *u);
 const char *uc_strerror(uc_err e);
 // Gastspeicher an genau dieser Adresse anlegen (statt irgendwo wie bei Unicorn); 0 = belegt
 void *stela_guest_map(uint64_t addr, uint64_t size);
+extern volatile int *stela_stop;   // Halt-Merker im Übersetzungsspeicher (ucstela.c)
 #endif
