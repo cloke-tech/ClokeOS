@@ -11,6 +11,8 @@
 #import "PDWiFiUI.h"
 #import "AccountSheet.h"
 #import "SoundPane.h"
+#import "GraphicsPane.h"
+#import "RunTool.h"
 #include "pdaccounts_client.h"
 #include <pwd.h>
 #include <Carbon/Carbon.h>
@@ -52,7 +54,7 @@ static const struct { unsigned light, dark; } palette[] = {
     { 0xf4f1ee, 0x242224 }, { 0xf0ebe6, 0x3c383a }, { 0xf1ece7, 0x3a3537 }, { 0xd8d3ce, 0x4a4547 },
     { 0xdcd6d0, 0x1c1c1c }, { 0xc4c4c4, 0x555555 }, { 0x555555, 0xc4c4c4 }, { 0xfbfbfb, 0x3a3a3c },
     { 0xc9c2bb, 0x5a5456 }, { 0x9a8b7e, 0xa8998c }, { 0x8a7d72, 0x9a8d82 }, { 0x6b5d52, 0xd8ccc2 },
-    { 0xb9aea4, 0x7a6f66 },
+    { 0xb9aea4, 0x7a6f66 }, { 0xe9e5e1, 0x2d2a2c },
 };
 
 static BOOL darkNow(void)
@@ -101,13 +103,19 @@ static double tBanner, tGlyph, tText, tCard;
 #define TEND(acc) (acc) += -[_t0 timeIntervalSinceNow] * 1000
 
 // the same few faces, sizes and colours every draw, built once
+// ClokeOS: Der Schlüssel nennt die Farbwerte. PDs Beschreibung einer Farbe enthält nur eine Adresse, und die gehört nach dem Freigeben
+// irgendwann einer anderen Farbe; dann erschien Text mal grau statt schwarz oder umgekehrt
 static NSDictionary *attrs(NSString *face, CGFloat size, NSColor *color)
 {
     static NSMutableDictionary *cache;
-    NSString *key = [NSString stringWithFormat:@"%@|%g|%@", face, size, color];
-    NSDictionary *a = cache[key];
+    CGFloat c[4] = { 0, 0, 0, 1 };
+    NSString *key;
+    NSDictionary *a;
 
-    if (a != nil)
+    color = [color colorUsingColorSpaceName:NSCalibratedRGBColorSpace] ?: color;
+    [color getRed:&c[0] green:&c[1] blue:&c[2] alpha:&c[3]];
+    key = [NSString stringWithFormat:@"%@|%g|%.3f %.3f %.3f %.3f", face, size, c[0], c[1], c[2], c[3]];
+    if ((a = cache[key]) != nil)
         return a;
     if (cache == nil)
         cache = [[NSMutableDictionary alloc] init];
@@ -222,11 +230,11 @@ static void drawPinned(NSImage *img, NSRect screen, NSRect clip)
 }
 
 // boot-args split on whitespace, empty pieces dropped
-static NSMutableArray *bootWords(void)
+static NSMutableArray *bootWords(NSString *line)
 {
     NSMutableArray *words = [NSMutableArray array];
 
-    for (NSString *w in [PDBootArgs() componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceCharacterSet]]) {
+    for (NSString *w in [line componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceCharacterSet]]) {
         if ([w length] > 0)
             [words addObject:w];
     }
@@ -301,6 +309,7 @@ static NSArray *sections(void)
                          @[ @"kexts", NSLocalizedString(@"Kernel Extensions", @""), NSLocalizedString(@"Kernel collection", @""), @"folder" ],
                          @[ @"session", NSLocalizedString(@"Session", @""), NSLocalizedString(@"Compositor and windows", @""), @"pref-software" ] ] ],
         @[ NSLocalizedString(@"Hardware", @""), @[ @[ @"displays", NSLocalizedString(@"Displays", @""), NSLocalizedString(@"Resolution", @""), @"pref-display" ],
+                           @[ @"graphics", NSLocalizedString(@"Graphics", @""), NSLocalizedString(@"Graphics cards and drivers, NVIDIA", @""), @"gpu", @"35a58e" ],
                            @[ @"network", NSLocalizedString(@"Network", @""), NSLocalizedString(@"Wi-Fi and Ethernet", @""), @"wifi", @"3d8fe6" ],
                            @[ @"sound", NSLocalizedString(@"Sound", @""), NSLocalizedString(@"Output devices", @""), @"volume", @"e2777a" ],
                            @[ @"power", NSLocalizedString(@"Power", @""), NSLocalizedString(@"Battery and sleep", @""), @"pref-power" ],
@@ -367,6 +376,8 @@ uint32_t notify_cancel(int token);
                                                  name:PDWiFiChangedNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(soundChanged:)
                                                  name:PDSoundChangedNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(graphicsChanged:)
+                                                 name:CKGraphicsChangedNotification object:nil];
     return self;
 }
 
@@ -382,6 +393,7 @@ uint32_t notify_cancel(int token);
     [_daemons release];
     [_kexts release];
     [_bootArgs release];
+    [_savedBootArgs release];
     [_displayModes release];
     [_accounts release];
     [_groups release];
@@ -428,8 +440,11 @@ static NSArray *renderChoices;
         [_kexts release];
         _kexts = [PDKernelExtensions() retain];
     } else if ([pane isEqualToString:@"boot"]) {
+        // ClokeOS: gezeigt wird, was der nächste Start benutzt; die Seite „Grafik“ kann das schon geändert haben
         [_bootArgs release];
-        _bootArgs = [bootWords() retain];
+        _bootArgs = [bootWords(PDNextBootArgs() ?: PDBootArgs()) retain];
+        [_savedBootArgs release];
+        _savedBootArgs = [_bootArgs copy];
     } else if ([pane isEqualToString:@"session"]) {
         [renderChoices release];
         renderChoices = [PDRenderChoices() retain];
@@ -439,6 +454,9 @@ static NSArray *renderChoices;
         [_displayModes release];
         _displayModes = (NSArray *)CGDisplayCopyAllDisplayModes(CGMainDisplayID(), NULL);
     }
+    [[CKGraphics shared] watch:[pane isEqualToString:@"graphics"]];
+    if ([pane isEqualToString:@"graphics"])
+        [[CKGraphics shared] refresh];
     // the network pane keeps its list of networks fresh while it is open
     [_wifiScan invalidate];
     _wifiScan = nil;
@@ -467,6 +485,13 @@ static NSArray *renderChoices;
 - (void)soundChanged:(NSNotification *)note
 {
     if ([_pane isEqualToString:@"sound"])
+        [self display];
+}
+
+// auch hier kommt die Antwort des Werkzeugs ohne Ereignis, setNeedsDisplay allein bliebe bis zur nächsten Mausbewegung liegen
+- (void)graphicsChanged:(NSNotification *)note
+{
+    if ([_pane isEqualToString:@"graphics"])
         [self display];
 }
 
@@ -699,7 +724,8 @@ static void drawCapsule(NSRect b, BOOL primary)
                     chosen = item;
                 }
             }
-            [menu popUpMenuPositioningItem:chosen atLocation:NSMakePoint(NSMinX(b) + 4, NSMidY(b)) inView:self];
+            // b gilt rechts der Seitenleiste, die Ansicht beginnt links davon
+            [menu popUpMenuPositioningItem:chosen atLocation:NSMakePoint(SIDE_W + NSMinX(b) + 4, NSMidY(b)) inView:self];
             [_drag release];
             _drag = nil;
         }];
@@ -815,8 +841,8 @@ static void drawCapsule(NSRect b, BOOL primary)
 
         sscanf([tile[4] UTF8String], "%x", &c);
         [rgb(c >> 16, c >> 8 & 0xff, c & 0xff) setFill];
-        [[NSBezierPath bezierPathWithRoundedRect:r xRadius:8 yRadius:8] fill];
-        [image(tile[3]) drawInRect:NSInsetRect(r, 6.5, 6.5) fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1 respectFlipped:YES hints:nil];
+        [[NSBezierPath bezierPathWithRoundedRect:r xRadius:NSWidth(r) * 0.27 yRadius:NSWidth(r) * 0.27] fill];
+        [image(tile[3]) drawInRect:NSInsetRect(r, NSWidth(r) * 0.2, NSWidth(r) * 0.2) fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1 respectFlipped:YES hints:nil];
         return;
     }
     [image(tile[3]) drawInRect:r fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1 respectFlipped:YES hints:nil];
@@ -964,12 +990,12 @@ static void drawCapsule(NSRect b, BOOL primary)
                 x += 16 + 8;
             }
         }],
-        [self switchRow:@"Rounded window corners" sub:nil code:NO dot:nil on:PDWindowStyleEnabled(@"PDWindowRoundedCorners") enabled:YES toggle:^(BOOL on) {
+        [self switchRow:NSLocalizedString(@"Rounded window corners", @"") sub:nil code:NO dot:nil on:PDWindowStyleEnabled(@"PDWindowRoundedCorners") enabled:YES toggle:^(BOOL on) {
             PDSetGlobalPref(@"PDWindowRoundedCorners", on ? nil : @NO);
             PDPushWindowStyle();
             [self setNeedsDisplay:YES];
         }],
-        [self switchRow:@"Window shadows" sub:nil code:NO dot:nil on:PDWindowStyleEnabled(@"PDWindowShadows") enabled:YES toggle:^(BOOL on) {
+        [self switchRow:NSLocalizedString(@"Window shadows", @"") sub:nil code:NO dot:nil on:PDWindowStyleEnabled(@"PDWindowShadows") enabled:YES toggle:^(BOOL on) {
             PDSetGlobalPref(@"PDWindowShadows", on ? nil : @NO);
             PDPushWindowStyle();
             [self setNeedsDisplay:YES];
@@ -1419,7 +1445,7 @@ static NSString *shortName(NSString *real)
     NSArray *choices = @[ @"-v", @"debug=0x8", @"pdhaltlog=1", @"pdtrace=1", @"keepsyms=1", @"serial=3", @"-s" ];
     NSMutableArray *chips = [NSMutableArray arrayWithArray:choices];
     NSString *line = [_bootArgs componentsJoinedByString:@" "];
-    BOOL changed = ![line isEqualToString:[bootWords() componentsJoinedByString:@" "]];
+    BOOL changed = ![_bootArgs isEqualToArray:_savedBootArgs], running = [_savedBootArgs isEqualToArray:bootWords(PDBootArgs())];
 
     // arguments already in use show as chips too, so they can be turned off
     for (NSString *a in _bootArgs) {
@@ -1428,23 +1454,31 @@ static NSString *shortName(NSString *real)
     }
     y = [self lead:NSLocalizedString(@"Arguments passed to xnu at the next start, kept in boot-args.txt on the EFI partition.", @"") at:y];
     y = [self title:NSLocalizedString(@"Boot arguments", @"") at:y];
+
+    // erst verteilen, dann zeichnen: so ist die Karte immer so hoch, wie die Optionen Zeilen brauchen
+    NSDictionary *mono = attrs(@"SourceCodePro-Regular", 11.5, rgb(0x6b, 0x5d, 0x52));
+    CGFloat right = NSWidth([self bounds]) - SIDE_W - 2 * PAD - 12, x = 12, cy = 10;
+    NSMutableArray *places = [NSMutableArray array];
+
+    for (NSString *chip in chips) {
+        CGFloat w = [chip sizeWithAttributes:mono].width + 18;
+
+        if (x > 12 && x + w > right)
+            x = 12, cy += 28;
+        [places addObject:[NSValue valueWithRect:NSMakeRect(x, cy, w, 22)]];
+        x += w + 6;
+    }
     y = [self card:@[
         [self row:0 draw:^(NSRect r) {}],
-        [self row:(CGFloat)(28 * ceil([chips count] / 7.0) + 16) draw:^(NSRect r) {
-            NSDictionary *mono = attrs(@"SourceCodePro-Regular", 11.5, rgb(0x6b, 0x5d, 0x52));
+        [self row:cy + 34 draw:^(NSRect r) {
             NSDictionary *monoOn = attrs(@"SourceCodePro-Regular", 11.5, [NSColor whiteColor]);
-            CGFloat x = NSMinX(r) + 12, cy = NSMinY(r) + 10;
 
-            for (NSString *chip in chips) {
+            for (NSUInteger i = 0; i < [chips count]; i++) {
+                NSString *chip = chips[i];
                 BOOL on = [_bootArgs containsObject:chip];
                 NSSize s = [chip sizeWithAttributes:mono];
-                NSRect c = NSMakeRect(x, cy, s.width + 18, 22);
+                NSRect c = NSOffsetRect([places[i] rectValue], NSMinX(r), NSMinY(r));
 
-                if (NSMaxX(c) > NSMaxX(r) - 12) {
-                    x = NSMinX(r) + 12;
-                    cy += 28;
-                    c = NSMakeRect(x, cy, s.width + 18, 22);
-                }
                 if (!on) {
                     [rgba(80, 50, 30, 0.1) setFill];
                     [[NSBezierPath bezierPathWithRoundedRect:c xRadius:11 yRadius:11] fill];
@@ -1462,7 +1496,6 @@ static NSString *shortName(NSString *real)
                     [self setMessage:nil];
                     [self setNeedsDisplay:YES];
                 }];
-                x = NSMaxX(c) + 6;
             }
         }],
         [self row:40 draw:^(NSRect r) {
@@ -1476,9 +1509,13 @@ static NSString *shortName(NSString *real)
             [fitted([NSString stringWithFormat:@"= %@", [line length] > 0 ? line : NSLocalizedString(@"(none)", @"")], mono, NSWidth(box) - 100)
                 drawAtPoint:NSMakePoint(NSMinX(box) + 9 + [@"boot-args " sizeWithAttributes:monoBold].width, NSMinY(box) + 7) withAttributes:mono];
         }],
-        [self buttonRow:NSLocalizedString(@"Save", @"") note:_message ?: (changed ? NSLocalizedString(@"Not saved yet.", @"") : NSLocalizedString(@"Matches the running system.", @"")) primary:YES action:^{
+        [self buttonRow:NSLocalizedString(@"Save", @"") note:_message ?: (changed ? NSLocalizedString(@"Not saved yet.", @"") : running ? NSLocalizedString(@"Matches the running system.", @"") : NSLocalizedString(@"Saved, used at the next start.", @"")) primary:YES action:^{
             NSString *error = PDWriteBootArgs([_bootArgs componentsJoinedByString:@" "]);
 
+            if (error == nil) {
+                [_savedBootArgs release];
+                _savedBootArgs = [_bootArgs copy];
+            }
             [self setMessage:error ?: NSLocalizedString(@"Saved, used at the next start.", @"")];
             [self setNeedsDisplay:YES];
         }],
@@ -1487,7 +1524,7 @@ static NSString *shortName(NSString *real)
     return [self card:@[
         [self valueRow:NSLocalizedString(@"Startup disk", @"") value:PDStartupDisk()],
         [self valueRow:NSLocalizedString(@"Firmware", @"") value:NSLocalizedString(@"UEFI, legacy BIOS supported", @"")],
-        [self valueRow:@"Kernel collection" value:@"BootKernelExtensions.kc"],
+        [self valueRow:NSLocalizedString(@"Kernel collection", @"") value:@"BootKernelExtensions.kc"],
     ] at:y];
 }
 
@@ -2090,39 +2127,11 @@ static NSString *upTool(void)
     return e != NULL ? [NSString stringWithUTF8String:e] : @"/usr/bin/clokeos-update";
 }
 
-// Werkzeug im Hintergrund starten, Zeilen an lineBlock, am Ende mit dem Beendigungsstatus an doneBlock (beides im Hauptthread)
-static void upRun(NSString *verb, void (^lineBlock)(NSString *), void (^doneBlock)(int))
+// die Antworten des Werkzeugs kommen ohne Ereignis, deshalb wird gleich gezeichnet
+- (void)updateChanged
 {
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
-        NSTask *t = [[[NSTask alloc] init] autorelease];
-        NSPipe *out = [NSPipe pipe];
-        int status = -1;
-
-        [t setLaunchPath:upTool()];
-        [t setArguments:@[ verb ]];
-        [t setStandardOutput:out];
-        @try {
-            [t launch];
-            NSMutableString *buf = [NSMutableString string];
-            NSData *d;
-            while ((d = [[out fileHandleForReading] availableData]) != nil && [d length] > 0) {
-                [buf appendString:[[[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] autorelease] ?: @""];
-                NSRange nl;
-                while ((nl = [buf rangeOfString:@"\n"]).location != NSNotFound) {
-                    NSString *line = [[buf substringToIndex:nl.location] copy];
-                    [buf deleteCharactersInRange:NSMakeRange(0, nl.location + 1)];
-                    dispatch_async(dispatch_get_main_queue(), ^{ lineBlock(line); [line release]; });
-                }
-            }
-            [t waitUntilExit];
-            status = [t terminationStatus];
-        } @catch (NSException *e) {
-            status = -1;
-        }
-        dispatch_async(dispatch_get_main_queue(), ^{ doneBlock(status); });
-        [pool release];
-    });
+    if ([_pane isEqualToString:@"update"])
+        [self display];
 }
 
 - (void)checkForUpdate
@@ -2132,7 +2141,7 @@ static void upRun(NSString *verb, void (^lineBlock)(NSString *), void (^doneBloc
     upState = UpChecking;
     [upError release]; upError = nil;
     [self retain];
-    upRun(@"check", ^(NSString *line) {
+    CKRunTool(@[ upTool(), @"check" ], ^(NSString *line) {
         NSDictionary *d = [NSJSONSerialization JSONObjectWithData:[line dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL];
 
         if ([d isKindOfClass:[NSDictionary class]]) {
@@ -2147,7 +2156,7 @@ static void upRun(NSString *verb, void (^lineBlock)(NSString *), void (^doneBloc
         else if (upInfo[@"error"] != nil)
             upError = [upInfo[@"error"] retain];
         upState = upError != nil ? UpFailed : ([upInfo[@"available"] boolValue] ? UpAvailable : UpCurrent);
-        [self setNeedsDisplay:YES];
+        [self updateChanged];
         [self release];
     });
 }
@@ -2161,12 +2170,12 @@ static void upRun(NSString *verb, void (^lineBlock)(NSString *), void (^doneBloc
     [upError release]; upError = nil;
     [self setNeedsDisplay:YES];
     [self retain];
-    upRun(@"download", ^(NSString *line) {
+    CKRunTool(@[ upTool(), @"download" ], ^(NSString *line) {
         NSArray *w = [line componentsSeparatedByString:@" "];
 
         if ([w count] == 3 && [w[0] isEqualToString:@"progress"] && [w[2] doubleValue] > 0)
             upProgress = [w[1] doubleValue] / [w[2] doubleValue];
-        [self setNeedsDisplay:YES];
+        [self updateChanged];
     }, ^(int status) {
         if (status == 0)
             upState = UpReady;
@@ -2174,7 +2183,7 @@ static void upRun(NSString *verb, void (^lineBlock)(NSString *), void (^doneBloc
             upError = [NSLocalizedString(@"The download failed or did not match its checksum.", @"") retain];
             upState = UpFailed;
         }
-        [self setNeedsDisplay:YES];
+        [self updateChanged];
         [self release];
     });
 }
@@ -2248,7 +2257,7 @@ static NSString *mbString(double bytes)
             else
                 [rows addObject:[self buttonRow:NSLocalizedString(@"Restart and Update", @"")
                                            note:NSLocalizedString(@"The files are replaced while the computer starts. Your documents stay.", @"") primary:YES action:^{
-                    upRun(@"apply", ^(NSString *line) {}, ^(int status) {
+                    CKRunTool(@[ upTool(), @"apply" ], ^(NSString *line) {}, ^(int status) {
                         if (status == 0) {
                             upScheduled = YES;
                             ckPowerRequest("org.puredarwin.loginwindow.restart");   // loginwindow beendet die Sitzung und startet neu
@@ -2289,6 +2298,179 @@ static NSString *mbString(double bytes)
     return y;
 }
 
+// ein Absatz in einer Karte, umbrochen, so hoch wie nötig
+- (NSDictionary *)textRow:(NSString *)string
+{
+    CGFloat w = NSWidth([self bounds]) - SIDE_W - 2 * PAD - 24;
+    NSDictionary *a = attrs(@"Inter-Regular", 12, rgb(0x6e, 0x6e, 0x6e));
+    CGFloat h = ceil(NSHeight([string boundingRectWithSize:NSMakeSize(w, 2000) options:NSStringDrawingUsesLineFragmentOrigin attributes:a]));
+
+    return [self row:h + 20 draw:^(NSRect r) {
+        [string drawInRect:NSMakeRect(NSMinX(r) + 12, NSMinY(r) + 10, w, h + 4) withAttributes:a];
+    }];
+}
+
+- (NSDictionary *)progressRow:(NSString *)label value:(double)value
+{
+    return [self row:48 draw:^(NSRect r) {
+        NSRect bar = NSMakeRect(NSMinX(r) + 12, NSMaxY(r) - 16, NSWidth(r) - 24, 6);
+
+        [self drawLabel:label sub:nil in:NSMakeRect(NSMinX(r) + 12, NSMinY(r) + 4, NSWidth(r) - 24, 26) code:NO];
+        [rgb(0xd8, 0xd3, 0xce) setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:bar xRadius:3 yRadius:3] fill];
+        [accent() setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(NSMinX(bar), NSMinY(bar), MAX(6, NSWidth(bar) * value), 6) xRadius:3 yRadius:3] fill];
+    }];
+}
+
+// eine Grafikkarte: Name, Bauweise und Kennung, rechts der Treiber, der grüne Punkt heißt: von ihm kommt das Bild
+- (NSDictionary *)cardRow:(NSDictionary *)c
+{
+    static NSDictionary *names;
+    NSString *driver = c[@"driver"], *family = c[@"family"] ?: @"", *status = c[@"status"];
+    NSString *sub = [NSString stringWithFormat:@"%@%@%@", family, [family length] ? @" · " : @"", c[@"id"]];
+    BOOL picture = [c[@"picture"] boolValue], old = [c[@"nouveau"] intValue] == 1 && [c[@"support"] intValue] == 0;
+
+    if (names == nil)
+        names = [@{ @"PDDRMi915": @"Intel i915", @"PDDRMamdgpu": @"amdgpu", @"PDDRMradeon": @"radeon", @"PDDRMnouveau": @"nouveau",
+                    @"PDNVGPU": @"NVIDIA 580", @"IOVirtIOGPU": @"Virtio" } retain];
+    if ([c[@"nvidia"] boolValue] && [c[@"support"] intValue] == 0 && !old)
+        sub = [sub stringByAppendingFormat:@" · %@", NSLocalizedString(@"no driver in ClokeOS yet", @"")];
+    else if ([driver length] > 0 && !picture && [status length] > 0)
+        sub = [sub stringByAppendingFormat:@" · %@", status];
+    driver = [driver length] > 0 ? names[driver] ?: driver : NSLocalizedString(@"Firmware display", @"");
+    return [self row:46 draw:^(NSRect r) {
+        NSDictionary *a = attrs(@"Inter-Regular", 13, rgb(0x6e, 0x6e, 0x6e));
+        NSSize s = [driver sizeWithAttributes:a];
+        CGFloat x = NSMaxX(r) - 12 - s.width;
+
+        [driver drawAtPoint:NSMakePoint(x, NSMidY(r) - s.height / 2) withAttributes:a];
+        if (picture) {
+            [rgb(0x4c, 0xae, 0x4f) setFill];
+            [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(x - 14, NSMidY(r) - 4, 8, 8)] fill];
+        }
+        [self drawLabel:c[@"name"] sub:sub in:NSMakeRect(NSMinX(r) + 12, NSMinY(r), x - 28 - NSMinX(r), NSHeight(r)) code:NO];
+    }];
+}
+
+// Grafikkarten und ihre Treiber; NVIDIAs Treiber gehört nicht zu ClokeOS und wird hier geladen, gelesen und gewählt (cloke-graphics)
+- (CGFloat)drawGraphicsAt:(CGFloat)y
+{
+    CKGraphics *g = [CKGraphics shared];
+    NSDictionary *s = [g status], *guard = s[@"guard"];
+    NSString *start = guard[@"start"] ?: @"", *job = [g job], *version = s[@"version"];
+    BOOL busy = job != nil, installed = [s[@"installed"] boolValue], staged = [s[@"staged"] boolValue];
+    BOOL off = [start isEqualToString:@"off switched off"] || [guard[@"drivers"] isEqualToString:@"off"];
+    NSMutableArray *rows = [NSMutableArray array];
+    int support = 0, nouveau = 0, nvidia = 0;
+
+    y = [self lead:NSLocalizedString(@"Graphics cards in this computer and the drivers they use.", @"") at:y];
+    if (s == nil)
+        return [self card:@[ [self valueRow:NSLocalizedString(@"Graphics", @"") value:[g message] ?: NSLocalizedString(@"Checking…", @"")] ] at:y];
+
+    for (NSDictionary *c in s[@"cards"]) {
+        [rows addObject:[self cardRow:c]];
+        if ([c[@"nvidia"] boolValue])
+            nvidia++, support = MAX(support, [c[@"support"] intValue]), nouveau = MAX(nouveau, [c[@"nouveau"] intValue]);
+    }
+    if ([rows count] == 0)
+        [rows addObject:[self valueRow:NSLocalizedString(@"Graphics", @"") value:NSLocalizedString(@"No graphics card found", @"")]];
+    y = [self card:rows at:y];
+
+    // was für alle gilt: Neustart nötig, ein Fehler, oder Treiber, die der Wächter nach Abstürzen auslässt
+    rows = [NSMutableArray array];
+    if ([g message] != nil)
+        [rows addObject:[self textRow:[g message]]];
+    if ([g needsRestart] || (s[@"next"] != nil && ![s[@"next"] isEqualToString:s[@"running"]]))
+        [rows addObject:[self buttonRow:NSLocalizedString(@"Restart…", @"") note:NSLocalizedString(@"The change takes effect after a restart.", @"") primary:!busy action:^{
+            if (!busy)
+                ckPowerRequest("org.puredarwin.loginwindow.restart");
+        }]];
+    if ([rows count] > 0)
+        y = [self card:rows at:y];
+
+    y = [self title:NSLocalizedString(@"Drivers at startup", @"") at:y];
+    rows = [NSMutableArray array];
+    [rows addObject:[self switchRow:NSLocalizedString(@"Load extra drivers", @"") sub:NSLocalizedString(@"Intel, AMD and nouveau graphics, Wi-Fi and network cards", @"")
+                               code:NO dot:nil on:!off enabled:!busy toggle:^(BOOL on) { [g setExtraDrivers:on]; }]];
+    if ([start isEqualToString:@"off failed before"] || [guard[@"nvidia_failures"] intValue] > 0 || [guard[@"perf_failures"] intValue] > 0)
+        [rows addObject:[self buttonRow:NSLocalizedString(@"Try Again", @"")
+                                   note:NSLocalizedString(@"A start did not come through with these drivers, so they were left out.", @"") action:^{ if (!busy) [g retry]; }]];
+    else if ([start isEqualToString:@"off safe mode"])
+        [rows addObject:[self valueRow:NSLocalizedString(@"This start", @"") value:NSLocalizedString(@"Safe mode, no extra drivers", @"")]];
+    y = [self card:rows at:y];
+
+    y = [self title:NSLocalizedString(@"NVIDIA driver", @"") at:y];
+    if (nvidia == 0)
+        return [self card:@[ [self textRow:NSLocalizedString(@"There is no NVIDIA card in this computer. With one, NVIDIA’s own driver can be installed here.", @"")] ] at:y];
+    if (support == 0 && nouveau == 0)
+        return [self card:@[ [self textRow:NSLocalizedString(@"This card only starts with NVIDIA’s GSP processor, which ClokeOS cannot use yet. The picture comes from the firmware.", @"")] ] at:y];
+
+    // die Wahl zeigt den nächsten Start; ohne Verwalterrechte ist nur der laufende bekannt
+    NSMutableArray *drivers = [NSMutableArray arrayWithObject:@"firmware"], *names = [NSMutableArray arrayWithObject:NSLocalizedString(@"Firmware display", @"")];
+    if (nouveau > 0) {
+        [drivers addObject:@"nouveau"];
+        [names addObject:nouveau == 1 ? NSLocalizedString(@"nouveau (open source)", @"") : NSLocalizedString(@"nouveau (experimental)", @"")];
+    }
+    if (support > 0 && installed) {
+        [drivers addObject:@"nvidia"];
+        [names addObject:[NSString stringWithFormat:support == 1 ? @"NVIDIA %@" : NSLocalizedString(@"NVIDIA %@ (experimental)", @""), version]];
+    }
+    NSUInteger chosen = [drivers indexOfObject:s[@"next"] ?: s[@"running"] ?: @"firmware"];
+    rows = [NSMutableArray array];
+    [rows addObject:[self popupRow:NSLocalizedString(@"Driver for NVIDIA cards", @"") items:names selected:chosen == NSNotFound ? 0 : chosen pick:^(NSUInteger i) {
+        if (i != chosen)
+            [g choose:drivers[i]];
+    }]];
+    if ([job isEqualToString:@"download"] || [job isEqualToString:@"check"] || [job isEqualToString:@"unpack"]) {
+        NSString *what = [job isEqualToString:@"check"] ? NSLocalizedString(@"Checking the package…", @"")
+                       : [job isEqualToString:@"unpack"] ? NSLocalizedString(@"Unpacking…", @"") : NSLocalizedString(@"Downloading from nvidia.com…", @"");
+
+        [rows addObject:[self progressRow:what value:[g progress]]];
+    } else if (busy) {
+        [rows addObject:[self valueRow:NSLocalizedString(@"Status", @"") value:[job isEqualToString:@"install"] ? NSLocalizedString(@"Installing…", @"") : NSLocalizedString(@"Changing…", @"")]];
+    } else if (staged) {
+        [rows addObject:[self buttonRow:NSLocalizedString(@"Read Licence…", @"") note:NSLocalizedString(@"Downloaded. NVIDIA’s licence is still to be accepted.", @"") primary:YES action:^{
+            [g showLicenceWithAccent:accent()];
+        }]];
+        [rows addObject:[self buttonRow:NSLocalizedString(@"Delete Download", @"") note:nil action:^{ [g removeDriver]; }]];
+    } else if (installed) {
+        [rows addObject:[self buttonRow:NSLocalizedString(@"Remove", @"") note:[NSString stringWithFormat:NSLocalizedString(@"NVIDIA %@ is installed.", @""), version]
+                                 action:^{ [g removeDriver]; }]];
+    } else if (support > 0) {
+        [rows addObject:[self buttonRow:NSLocalizedString(@"Download…", @"") note:[NSString stringWithFormat:NSLocalizedString(@"NVIDIA %@, 397 MB from nvidia.com", @""), version] primary:YES action:^{
+            [g download];
+        }]];
+    }
+    if (support == 2)
+        [rows addObject:[self textRow:NSLocalizedString(@"RTX 20, 30 and 40 cards run as an experiment, without NVIDIA’s GSP processor. If the picture stays black, turn the computer off and on again: the next start leaves the driver out.", @"")]];
+    y = [self card:rows at:y];
+    if (!installed)
+        return y;
+
+    y = [self title:NSLocalizedString(@"Performance", @"") at:y];
+    rows = [NSMutableArray array];
+    [rows addObject:[self switchRow:NSLocalizedString(@"Performance mode", @"") sub:NSLocalizedString(@"Highest power limit the card allows and a higher clock at rest. Louder, and uses more power.", @"")
+                               code:NO dot:nil on:[s[@"perf"] isEqualToString:@"performance"] enabled:!busy toggle:^(BOOL on) { [g setPerformance:on]; }]];
+    for (NSDictionary *c in [g gpus]) {
+        NSMutableArray *values = [NSMutableArray array];
+
+        if ([[g gpus] count] > 1)
+            [rows addObject:[self valueRow:c[@"name"] value:@""]];
+        if (c[@"core"] != nil)
+            [rows addObject:[self valueRow:NSLocalizedString(@"Graphics clock", @"") value:[NSString stringWithFormat:@"%@ / %@ MHz", c[@"core"], c[@"core_max"] ?: @"?"]]];
+        if (c[@"memory"] != nil)
+            [rows addObject:[self valueRow:NSLocalizedString(@"Memory clock", @"") value:[NSString stringWithFormat:@"%@ / %@ MHz", c[@"memory"], c[@"memory_max"] ?: @"?"]]];
+        if (c[@"power"] != nil)
+            [values addObject:c[@"power_limit"] != nil ? [NSString stringWithFormat:@"%@ / %@ W", c[@"power"], c[@"power_limit"]] : [NSString stringWithFormat:@"%@ W", c[@"power"]]];
+        if (c[@"temperature"] != nil)
+            [values addObject:[NSString stringWithFormat:@"%@ °C", c[@"temperature"]]];
+        if ([values count] > 0)
+            [rows addObject:[self valueRow:NSLocalizedString(@"Power and temperature", @"") value:[values componentsJoinedByString:@"  ·  "]]];
+    }
+    return [self card:rows at:y];
+}
+
 - (CGFloat)drawPaneAt:(CGFloat)y
 {
     y += 18;
@@ -2308,6 +2490,8 @@ static NSString *mbString(double bytes)
         return [self drawSessionAt:y];
     if ([_pane isEqualToString:@"displays"])
         return [self drawDisplaysAt:y];
+    if ([_pane isEqualToString:@"graphics"])
+        return [self drawGraphicsAt:y];
     if ([_pane isEqualToString:@"network"])
         return [self drawNetworkAt:y];
     if ([_pane isEqualToString:@"sound"])
@@ -2349,7 +2533,7 @@ static NSString *mbString(double bytes)
     }
     [[NSColor colorWithCalibratedWhite:1 alpha:darkNow() ? 0.08 : 0.85] setFill];
     [[NSBezierPath bezierPathWithRoundedRect:search xRadius:7 yRadius:7] fill];
-    [image(@"search") drawInRect:NSMakeRect(NSMinX(search) + 8, NSMidY(search) - 6, 12, 12) fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:0.55 respectFlipped:YES hints:nil];
+    [image(darkNow() ? @"search-white" : @"search") drawInRect:NSMakeRect(NSMinX(search) + 8, NSMidY(search) - 6, 12, 12) fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:0.55 respectFlipped:YES hints:nil];
     s = [placeholder sizeWithAttributes:field];
     [fitted(placeholder, field, NSWidth(search) - 34) drawAtPoint:NSMakePoint(NSMinX(search) + 26, NSMidY(search) - s.height / 2) withAttributes:field];
     if (_searchActive) {
@@ -2374,15 +2558,16 @@ static NSString *mbString(double bytes)
         [section[0] drawAtPoint:NSMakePoint(18, y + 3) withAttributes:attrs(@"Inter-SemiBold", 11, rgb(0x8a, 0x8a, 0x8a))];
         y += 22;
         for (NSArray *t in items) {
-            NSRect r = NSMakeRect(8, y, SIDE_W - 16, 30);
+            // Zeilenabstand 28 wie in den Systemeinstellungen von macOS, so passen alle Seiten ins kleinste übliche Fenster
+            NSRect r = NSMakeRect(8, y, SIDE_W - 16, 26);
             BOOL on = [t[0] isEqualToString:_pane];
             NSDictionary *name = attrs(@"Inter-SemiBold", 12.5, on ? [NSColor whiteColor] : rgb(0x1b, 0x1b, 0x1b));
 
             if (on) {
                 [accent() setFill];
-                [[NSBezierPath bezierPathWithRoundedRect:r xRadius:9 yRadius:9] fill];
+                [[NSBezierPath bezierPathWithRoundedRect:r xRadius:8 yRadius:8] fill];
             }
-            [self drawGlyph:t in:NSMakeRect(NSMinX(r) + 8, NSMinY(r) + 4, 22, 22)];
+            [self drawGlyph:t in:NSMakeRect(NSMinX(r) + 8, NSMinY(r) + 3, 20, 20)];
             [fitted(t[1], name, NSWidth(r) - 46) drawAtPoint:NSMakePoint(NSMinX(r) + 38, NSMidY(r) - [t[1] sizeWithAttributes:name].height / 2) withAttributes:name];
             SettingsHit *h = [[[SettingsHit alloc] init] autorelease];
             h->rect = r;
@@ -2393,7 +2578,7 @@ static NSString *mbString(double bytes)
                 [self showPane:pane];
             } copy];
             [_sideHits addObject:h];
-            y += 32;
+            y += 28;
         }
         y += 6;
     }

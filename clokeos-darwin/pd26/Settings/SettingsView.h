@@ -22,6 +22,7 @@
     NSArray *_daemons;
     NSArray *_kexts;
     NSMutableArray *_bootArgs;
+    NSArray *_savedBootArgs;
     NSArray *_displayModes;
     NSRect _dirty;
     BOOL _wifiDetails;

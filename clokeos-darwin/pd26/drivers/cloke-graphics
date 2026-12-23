@@ -1,0 +1,438 @@
+#!/usr/bin/env python3
+# cloke-graphics: Grafiktreiber von ClokeOS ansehen und wählen
+#
+#   cloke-graphics status [--json]            Karten, Treiber, Startwahl; mit --json für die Einstellungen
+#   cloke-graphics use firmware|nouveau|nvidia  Treiber für NVIDIA-Karten ab dem nächsten Start
+#   cloke-graphics retry                      nach Abstürzen ausgelassene Treiber wieder versuchen
+#   cloke-graphics extra on|off               alle Zusatztreiber (Grafik, WLAN, Netzwerk) beim Start laden oder auslassen
+#   cloke-graphics nvidia download            lädt NVIDIAs Treiber von NVIDIA, prüft und entpackt ihn (Fortschritt: "progress <a> <b>")
+#   cloke-graphics nvidia licence             zeigt NVIDIAs Lizenz aus dem geladenen Paket
+#   cloke-graphics nvidia install --accept-licence   legt den geladenen Treiber ins System
+#   cloke-graphics nvidia remove              nimmt ihn wieder heraus
+#   cloke-graphics perf [--json]              Leistungsmodus und Messwerte der NVIDIA-Karte
+#   cloke-graphics perf standard|performance  Modus wählen; der Treiberwächter setzt ihn nach jedem gelungenen Start neu (perf apply)
+#   cloke-graphics perf offset core|memory <MHz>  Takt verschieben, im Bereich der Karte und nur bis zum Neustart
+#
+# ClokeOS enthält NVIDIAs Treiber nicht: Er steht unter NVIDIAs Lizenz und wird unverändert erst auf Wunsch von NVIDIAs Server geholt. Geladen
+# wird er vom PDNVLoader im Kernel, Linux-Programme wie nvidia-smi laufen über elftrans.
+# Zum Testen: CLOKEOS_NVIDIA_URL und CLOKEOS_NVIDIA_SHA256 (anderes Paket), CLOKEOS_GRAPHICS_ROOT (anderer Wurzelordner), CLOKEOS_ELFTRANS.
+import hashlib, json, os, re, shutil, subprocess, sys, tarfile, time
+
+VERSION = "580.196.07"
+URL = os.environ.get("CLOKEOS_NVIDIA_URL", f"https://us.download.nvidia.com/XFree86/Linux-x86_64/{VERSION}/NVIDIA-Linux-x86_64-{VERSION}.run")
+SHA256 = os.environ.get("CLOKEOS_NVIDIA_SHA256", "0aab0518db53cf73c412dc7f32bbc850ca95e839d8923d0de4bff42c1c9169ce")
+ROOT = os.environ.get("CLOKEOS_GRAPHICS_ROOT", "")
+LIBEXEC = os.environ.get("CLOKEOS_GRAPHICS_LIBEXEC", "/usr/libexec")
+SHARE = f"{ROOT}/usr/share/nvidia/{VERSION}"        # hier sucht der PDNVLoader
+LIBS = f"{ROOT}/usr/lib/x86_64-linux-gnu/nvidia"
+STAGE = f"{ROOT}/usr/share/nvidia/.neu"
+SMI = f"{ROOT}/usr/bin/nvidia-smi"
+CARDS = f"{ROOT}/usr/share/clokeos/nvidia-cards.txt"
+LINUX_LIBS = "/lib/x86_64-linux-gnu:/usr/lib/x86_64-linux-gnu/nvidia"
+CACHE = "/var/db/clokeos-drivers/elftrans"          # elftrans legt umgeschriebene Linux-Dateien ab, für root nicht in /tmp
+PERF = f"{ROOT}/var/db/clokeos-drivers/nvidia-perf"
+ELFTRANS = os.environ.get("CLOKEOS_ELFTRANS", "/usr/bin/elftrans")
+RUNNING = os.environ.get("CLOKEOS_NVIDIA_DEVICE", "/dev/nvidiactl")      # gibt es erst, wenn NVIDIAs Kernelteil läuft
+X86 = bool(ROOT) or os.uname().machine == "x86_64"  # den Kernelteil und elftrans gibt es nur dafür
+
+# Name im Paket -> Ziel. Mehr braucht ClokeOS nicht, die X11-, 32-Bit- und Kernelteile für Linux bleiben draußen
+NV_LIBS = ["libnvidia-ml", "libGLX_nvidia", "libnvidia-glcore", "libnvidia-glsi", "libnvidia-tls", "libnvidia-gpucomp", "libnvidia-glvkspirv",
+           "libEGL_nvidia", "libnvidia-eglcore", "libcuda", "libnvidia-ptxjitcompiler", "libnvcuvid"]
+FILES = {"LICENSE": (SHARE + "/LICENSE", 0o644),
+         "kernel/nvidia/nv-kernel.o_binary": (SHARE + "/nv-kernel.o_binary", 0o644),
+         "kernel/nvidia-modeset/nv-modeset-kernel.o_binary": (SHARE + "/nv-modeset-kernel.o_binary", 0o644),
+         "nvidia-smi": (LIBS + "/nvidia-smi", 0o755),
+         "libEGL.so.1.1.0": (LIBS + "/libEGL.so.1.1.0", 0o755),
+         "libGLdispatch.so.0": (LIBS + "/libGLdispatch.so.0", 0o755),
+         "10_nvidia.json": (LIBS + "/10_nvidia.json", 0o644),
+         "nvidia_icd.json": (LIBS + "/nvidia_icd.json", 0o644)}
+FILES.update({f"{l}.so.{VERSION}": (f"{LIBS}/{l}.so.{VERSION}", 0o755) for l in NV_LIBS})
+LINKS = {"libnvidia-ml.so.1": f"libnvidia-ml.so.{VERSION}", "libnvidia-ml.so": "libnvidia-ml.so.1", "libGLX_nvidia.so.0": f"libGLX_nvidia.so.{VERSION}",
+         "libEGL_nvidia.so.0": f"libEGL_nvidia.so.{VERSION}", "libcuda.so.1": f"libcuda.so.{VERSION}",
+         "libnvidia-ptxjitcompiler.so.1": f"libnvidia-ptxjitcompiler.so.{VERSION}", "libnvcuvid.so.1": f"libnvcuvid.so.{VERSION}",
+         "libnvcuvid.so": "libnvcuvid.so.1", "libEGL.so.1": "libEGL.so.1.1.0"}
+
+# Bauweise nach dem Chipnamen, dann was der PDNVLoader mit NVIDIAs Treiber und was nouveau damit kann: 1 ja, 2 nur als Versuch ohne NVIDIAs
+# GSP-Prozessor, 0 nein. Ab Ada geht auch nouveau nur über den GSP, dessen Firmware nicht in ClokeOS steckt. Ältere Karten als Fermi: nur nouveau
+FAMILIES = [("GM", "Maxwell", 1, 1), ("GP", "Pascal", 1, 1), ("GV", "Volta", 1, 1), ("TU", "Turing", 2, 2), ("GA", "Ampere", 2, 2),
+            ("AD", "Ada Lovelace", 2, 0), ("GB", "Blackwell", 0, 0), ("GH", "Hopper", 0, 0), ("GK", "Kepler", 0, 1), ("GF", "Fermi", 0, 1)]
+OLDER = ("", "", 0, 1)
+OTHERS = {"8086": "Intel Graphics", "1002": "AMD Radeon Graphics", "1af4": "Virtio GPU", "1234": "QEMU display", "15ad": "VMware display"}
+
+
+class Problem(Exception):
+    pass
+
+
+def tool(name, *args, check=True):
+    r = subprocess.run([f"{LIBEXEC}/{name}", *args], capture_output=True, text=True)
+    if check and r.returncode != 0:
+        raise Problem(r.stderr.strip().split(": ", 1)[-1] or f"{name} failed")
+    return r.stdout
+
+
+def need_root():
+    if os.geteuid() != 0 and not ROOT:
+        raise Problem("this needs administrator rights, run it with sudo")
+
+
+def options(line):
+    out = {}
+    for word in line.split():
+        k, _, v = word.partition("=")
+        out[k] = v
+    return out
+
+
+def number(text):
+    try:
+        return int(text, 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+# welcher Treiber mit diesen Startoptionen eine NVIDIA-Karte bekäme
+def choice(line):
+    o = options(line)
+    if number(o.get("pdnv")) > 0:
+        return "nvidia"
+    return "nouveau" if number(o.get("pdnouveau")) > 0 else "firmware"
+
+
+def card_names():
+    names = {}
+    try:
+        for l in open(CARDS, encoding="utf-8"):
+            if not l.startswith("#"):
+                i, chip, name = l.rstrip("\n").split(" ", 2)
+                names[i] = (chip, name)
+    except (OSError, ValueError):
+        pass
+    return names
+
+
+def installed():
+    return all(os.path.exists(FILES[f][0]) for f in ("kernel/nvidia/nv-kernel.o_binary", "nvidia-smi", "LICENSE"))
+
+
+def status():
+    out = {"version": VERSION, "installed": installed(), "staged": os.path.exists(f"{STAGE}/LICENSE"), "cards": [], "guard": {}}
+    names = card_names()
+    for l in tool("cloke-drivers", "status").splitlines():
+        k, _, v = l.partition("=")
+        if k != "card":
+            out["guard"][k] = v
+            continue
+        ids, driver, picture, text = v.split("|", 3)
+        vendor, device = ids.split(":")
+        c = {"id": ids, "driver": driver, "picture": picture == "1", "status": text, "name": OTHERS.get(vendor, "Graphics")}
+        if vendor == "10de":
+            chip, c["name"] = names.get(device, ("", f"NVIDIA {device}"))
+            # was die Tabelle nicht kennt, ist neuer als sie, und dafür gibt es keinen Treiber
+            _, family, support, nouveau = next((f for f in FAMILIES if chip.startswith(f[0])), OLDER if chip else ("", "", 0, 0))
+            c.update(chip=chip, family=family, support=support if X86 else 0, nouveau=nouveau if X86 else 0, nvidia=True)
+        out["cards"].append(c)
+    try:
+        running = subprocess.run(["sysctl", "-n", "kern.bootargs"], capture_output=True, text=True).stdout
+        out["running"] = choice(running)
+    except OSError:
+        running = ""
+    if os.geteuid() == 0 or ROOT:
+        try:
+            out["next"] = choice(tool("cloke-bootargs", "show"))
+        except Problem as e:
+            out["next_error"] = str(e)
+    out["perf"] = perf_choice()
+    try:
+        out["gpus"] = gpus()
+    except Problem as e:
+        out["gpus"], out["gpu_error"] = [], str(e)
+    return out
+
+
+def show_status(o):
+    words = {1: "supported by NVIDIA 580", 2: "NVIDIA 580 as an experiment", 0: "not supported by NVIDIA 580 here"}
+    for c in o["cards"]:
+        print(f"{c['name']}  [{c['id']}]" + (f"  {c['family']}, {words[c['support']]}" if c.get("nvidia") else ""))
+        print(f"  driver: {c['driver'] or 'none, the picture comes from the firmware'}" + (f"  ({c['status']})" if c["status"] else ""))
+    g = o["guard"]
+    print(f"extra drivers: {g.get('start') or 'not loaded yet'}" + (f", {g['drivers_failures']} failed starts" if g.get("drivers_failures", "0") != "0" else ""))
+    if any(c.get("nvidia") for c in o["cards"]):
+        print(f"NVIDIA {o['version']}: {'installed' if o['installed'] else 'downloaded, licence not accepted yet' if o['staged'] else 'not installed'}")
+        print(f"this start: {o.get('running', '?')}   next start: {o.get('next', '? (needs root)')}")
+
+
+# ---- Treiberwahl ----
+
+def use(what):
+    need_root()
+    if what not in ("firmware", "nouveau", "nvidia"):
+        raise Problem("choose firmware, nouveau or nvidia")
+    cards = [c for c in status()["cards"] if c.get("nvidia")]
+    if what == "nvidia":
+        if not installed():
+            raise Problem("the NVIDIA driver is not installed yet")
+        level = max((c["support"] for c in cards), default=0)
+        if level == 0:
+            raise Problem("no NVIDIA card in this computer works with this driver")
+        change = [f"+pdnv={level}", "+pdnouveau=0"]
+    elif what == "nouveau":
+        level = max((c["nouveau"] for c in cards), default=0)
+        if level == 0:
+            raise Problem("no NVIDIA card in this computer works with nouveau in ClokeOS")
+        change = ["-pdnv", f"+pdnouveau={level}"]
+    else:
+        change = ["-pdnv", "-pdnouveau"]
+    tool("cloke-bootargs", "edit", *change)
+    # eine neue Wahl beginnt ohne die Abstürze der alten
+    tool("cloke-drivers", "retry")
+
+
+# ---- NVIDIAs Paket ----
+
+def progress(what, done, total):
+    print(f"progress {done} {total} {what}", flush=True)
+
+
+def size_of(url):
+    r = subprocess.run(["curl", "-fsSLI", "--max-time", "30", "-A", "clokeos", url], capture_output=True, text=True)
+    found = re.findall(r"(?im)^content-length:\s*(\d+)", r.stdout)
+    return int(found[-1]) if found else 0
+
+
+def download():
+    need_root()
+    if not X86:
+        raise Problem("NVIDIA's driver needs a computer with an x86-64 processor")
+    # ein halb entpackter Rest von früher darf nicht als fertig gelten
+    shutil.rmtree(STAGE, ignore_errors=True)
+    os.makedirs(STAGE, mode=0o755)
+    run = f"{STAGE}/paket.run"
+    try:
+        total = size_of(URL)
+        free = shutil.disk_usage(STAGE).free
+        if total and free < total * 3:
+            raise Problem(f"not enough space: {total * 3 // 10**6} MB needed, {free // 10**6} MB free")
+        p = subprocess.Popen(["curl", "-fsSL", "--retry", "3", "--connect-timeout", "20", "-A", "clokeos", "-o", run, URL], stderr=subprocess.PIPE, text=True)
+        while p.poll() is None:
+            time.sleep(0.5)
+            progress("download", os.path.getsize(run) if os.path.exists(run) else 0, total or 1)
+        if p.returncode != 0:
+            raise Problem("the download failed: " + (p.stderr.read().strip().split(") ", 1)[-1] or f"curl {p.returncode}"))
+        size, done, h = os.path.getsize(run), 0, hashlib.sha256()
+        with open(run, "rb") as f:
+            while block := f.read(4 << 20):
+                h.update(block)
+                done += len(block)
+                progress("check", done, size)
+        if h.hexdigest() != SHA256:
+            raise Problem("the file is not the one ClokeOS knows (SHA-256 differs), nothing was installed")
+        unpack(run)
+        os.unlink(run)
+    except BaseException:
+        shutil.rmtree(STAGE, ignore_errors=True)
+        raise
+
+
+# NVIDIAs Datei ist ein Shell-Skript, hinter dem ab Zeile "skip" ein Zstandard-gepacktes tar hängt
+def unpack(run):
+    with open(run, "rb") as f:
+        head = [f.readline() for _ in range(4)]
+        skip = next((int(l[5:]) for l in head if l.startswith(b"skip=")), 0)
+        if skip <= 4:
+            raise Problem("the file has an unknown layout")
+        for _ in range(skip - 5):
+            f.readline()
+        offset = f.tell()
+    missing = set(FILES)
+    with open(run, "rb") as f:
+        os.lseek(f.fileno(), offset, os.SEEK_SET)
+        p = subprocess.Popen([f"{LIBEXEC}/cloke-unzstd"], stdin=f, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        damaged = False
+        try:
+            with tarfile.open(fileobj=p.stdout, mode="r|") as t:
+                for m in t:
+                    name = os.path.normpath(m.name)
+                    if name not in missing or not m.isfile():
+                        continue
+                    path = f"{STAGE}/{os.path.basename(name)}"
+                    with t.extractfile(m) as src, open(path, "wb") as dst:
+                        shutil.copyfileobj(src, dst, 1 << 20)
+                    missing.discard(name)
+                    progress("unpack", len(FILES) - len(missing), len(FILES))
+            # der Rest hinter dem Ende des Archivs, sonst bliebe ein Fehler am Schluss unbemerkt
+            while p.stdout.read(1 << 20):
+                pass
+        except tarfile.TarError:
+            damaged = True
+        p.stdout.close()
+        error = p.stderr.read().decode(errors="replace").strip()
+        if p.wait() != 0 or damaged:
+            raise Problem("the archive is damaged" + (f" ({error.split(': ', 1)[-1]})" if error else ""))
+    if missing:
+        raise Problem("the archive lacks " + ", ".join(sorted(missing)))
+
+
+def licence():
+    for path in (f"{STAGE}/LICENSE", FILES["LICENSE"][0]):
+        if os.path.exists(path):
+            return open(path, encoding="utf-8", errors="replace").read()
+    raise Problem("download the driver first")
+
+
+def install():
+    need_root()
+    if not os.path.exists(f"{STAGE}/LICENSE"):
+        raise Problem("download the driver first")
+    os.makedirs(SHARE, exist_ok=True)
+    os.makedirs(LIBS, exist_ok=True)
+    for name, (target, mode) in FILES.items():
+        os.chmod(f"{STAGE}/{os.path.basename(name)}", mode)
+        os.replace(f"{STAGE}/{os.path.basename(name)}", target)
+    for name, target in LINKS.items():
+        if os.path.lexists(f"{LIBS}/{name}"):
+            os.unlink(f"{LIBS}/{name}")
+        os.symlink(target, f"{LIBS}/{name}")
+    os.makedirs(os.path.dirname(SMI), exist_ok=True)
+    with open(SMI, "w") as f:
+        f.write("#!/bin/sh\n# NVIDIAs eigenes Werkzeug, ein Linux-Programm (cloke-graphics)\n"
+                f'[ "$(id -u)" != 0 ] || export ELFTRANS_CACHE_DIR={CACHE}\n'
+                f"LD_LIBRARY_PATH={LINUX_LIBS} exec /usr/bin/elftrans /usr/lib/x86_64-linux-gnu/nvidia/nvidia-smi \"$@\"\n")
+    os.chmod(SMI, 0o755)
+    shutil.rmtree(STAGE, ignore_errors=True)
+    os.sync()
+
+
+def remove():
+    need_root()
+    try:
+        if choice(tool("cloke-bootargs", "show")) == "nvidia":
+            use("firmware")
+    finally:
+        for path in (SHARE, LIBS, STAGE):
+            shutil.rmtree(path, ignore_errors=True)
+        for path in (SMI, PERF):
+            if os.path.lexists(path):
+                os.unlink(path)
+
+
+# ---- Leistungsmodus ----
+
+def perf_choice():
+    try:
+        return "performance" if open(PERF).read().split()[:1] == ["performance"] else "standard"
+    except OSError:
+        return "standard"
+
+
+# cloke-nvml spricht über elftrans mit NVIDIAs Verwaltungsbibliothek
+def nvml(*args):
+    env = dict(os.environ, LD_LIBRARY_PATH=LINUX_LIBS)
+    if os.geteuid() == 0:
+        env["ELFTRANS_CACHE_DIR"] = CACHE
+    try:
+        r = subprocess.run([ELFTRANS, f"{LIBEXEC}/cloke-nvml", *args], env=env, capture_output=True, text=True, errors="replace", timeout=60)
+    except subprocess.TimeoutExpired:
+        raise Problem("the NVIDIA card does not answer")
+    error = next((l[6:] for l in r.stdout.splitlines() if l.startswith("error ")), "")
+    if r.returncode != 0 and not r.stdout.startswith(("gpu ", "set ", "skipped ")):
+        raise Problem(error or r.stderr.strip().splitlines()[-1:][0] if error or r.stderr.strip() else "NVIDIA's management library did not start")
+    return r.stdout
+
+
+# je Karte ein Wörterbuch mit Name, Takt, Leistung, Temperatur und den erlaubten Grenzen
+def gpus():
+    out = {}
+    if installed() and os.path.exists(RUNNING):
+        for l in nvml("status").splitlines():
+            if l.startswith("gpu "):
+                _, i, rest = l.split(" ", 2)
+                k, _, v = rest.partition("=")
+                out.setdefault(int(i), {})[k] = v if k == "name" else int(v)
+    return [out[i] for i in sorted(out)]
+
+
+def perf(a):
+    if a == ["--json"]:
+        print(json.dumps({"perf": perf_choice(), "gpus": gpus()}))
+        return
+    if not a:
+        print(f"mode: {perf_choice()}")
+        for g in gpus():
+            print(g["name"])
+            for what, key, unit in (("core clock", "core", "MHz"), ("memory clock", "memory", "MHz"), ("power", "power", "W")):
+                limit = g.get(f"{key}_max") if key != "power" else g.get("power_limit")
+                if key in g:
+                    print(f"  {what}: {g[key]} {unit}" + (f" of {limit}" if limit else ""))
+                if f"{key}_offset" in g:
+                    print(f"  {what} offset: {g[key + '_offset']:+d} MHz (the card takes {g[key + '_offset_min']} to {g[key + '_offset_max']})")
+            if "temperature" in g:
+                print(f"  temperature: {g['temperature']} °C")
+        return
+    need_root()
+    if a in (["standard"], ["performance"]):
+        os.makedirs(os.path.dirname(PERF), exist_ok=True)
+        with open(PERF + ".neu", "w") as f:
+            f.write(a[0] + "\n")
+        os.replace(PERF + ".neu", PERF)
+        if installed() and os.path.exists(RUNNING):
+            print(nvml(a[0]), end="")
+        else:
+            print("used as soon as the NVIDIA driver runs")
+    elif a == ["apply"]:
+        if perf_choice() == "performance":
+            print(nvml("performance"), end="")
+    elif len(a) == 3 and a[0] == "offset" and a[1] in ("core", "memory") and re.fullmatch(r"[+-]?\d{1,5}", a[2]):
+        if not os.path.exists(RUNNING):
+            raise Problem("the NVIDIA driver is not running")
+        text = nvml(*a)
+        print(text, end="")
+        if "error " in text:
+            sys.exit(1)
+    else:
+        raise Problem("use: perf [standard | performance | offset core|memory <MHz>]")
+
+
+def main(a):
+    if a[:1] == ["status"] and a[1:] in ([], ["--json"]):
+        o = status()
+        print(json.dumps(o)) if a[1:] else show_status(o)
+    elif len(a) == 2 and a[0] == "use":
+        use(a[1])
+        print("used from the next start")
+    elif a == ["retry"]:
+        need_root()
+        tool("cloke-drivers", "retry")
+        print("the next start tries the drivers again")
+    elif a in (["extra", "on"], ["extra", "off"]):
+        need_root()
+        tool("cloke-drivers", a[1])
+        print("used from the next start")
+    elif a == ["nvidia", "download"]:
+        download()
+        print("done")
+    elif a == ["nvidia", "licence"]:
+        print(licence())
+    elif a == ["nvidia", "install", "--accept-licence"]:
+        install()
+        print("done")
+    elif a == ["nvidia", "install"]:
+        raise Problem("read the licence (cloke-graphics nvidia licence), then add --accept-licence")
+    elif a == ["nvidia", "remove"]:
+        remove()
+        print("done")
+    elif a[:1] == ["perf"]:
+        perf(a[1:])
+    else:
+        print("usage: cloke-graphics status [--json] | use firmware|nouveau|nvidia | retry | extra on|off | nvidia download|licence|install|remove"
+              " | perf [standard|performance|offset core|memory <MHz>]", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Problem as e:
+        print(f"error {e}", flush=True)
+        sys.exit(1)

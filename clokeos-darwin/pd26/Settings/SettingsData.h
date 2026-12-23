@@ -62,5 +62,7 @@ BOOL PDSetRenderChoice(NSString *value);
 // ends the desktop session and has launchd start it again, from a process outside it
 BOOL PDRestartSession(void);
 
-// mounts the EFI partition, rewrites boot-args.txt and unmounts, nil on success or the reason it failed
+// the options the next start uses, nil when only the running ones can be read
+NSString *PDNextBootArgs(void);
+// rewrites boot-args.txt on the EFI partition this system started from, nil on success or the reason it failed
 NSString *PDWriteBootArgs(NSString *args);

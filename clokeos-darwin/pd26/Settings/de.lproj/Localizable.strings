@@ -83,15 +83,6 @@
 "Audio device" = "Audiogerät";
 
 /* No comment provided by engineer. */
-"No EFI partition was found." = "Es wurde keine EFI-Partition gefunden.";
-
-/* No comment provided by engineer. */
-"Could not mount the EFI partition (%@)." = "Die EFI-Partition konnte nicht aktiviert werden (%@).";
-
-/* No comment provided by engineer. */
-"The EFI partition is mounted read-only." = "Die EFI-Partition ist schreibgeschützt aktiviert.";
-
-/* No comment provided by engineer. */
 "You" = "Du";
 
 /* No comment provided by engineer. */
@@ -867,3 +858,70 @@
 "Restart and Update" = "Neu starten und aktualisieren";
 "The files are replaced while the computer starts. Your documents stay." = "Die Dateien werden beim Start ersetzt. Deine Dokumente bleiben.";
 "The update is set. If the computer does not restart by itself, restart it to install the update." = "Das Update ist vorgemerkt. Startet der Computer nicht von selbst neu, starte ihn neu, um es einzuspielen.";
+"Graphics cards and drivers, NVIDIA" = "Grafikkarten und Treiber, NVIDIA";
+"Graphics cards in this computer and the drivers they use." = "Grafikkarten in diesem Computer und ihre Treiber.";
+"no driver in ClokeOS yet" = "noch kein Treiber in ClokeOS";
+"Firmware display" = "Bild der Firmware";
+"No graphics card found" = "Keine Grafikkarte gefunden";
+"Restart…" = "Neustart …";
+"The change takes effect after a restart." = "Die Änderung gilt nach einem Neustart.";
+"Drivers at startup" = "Treiber beim Start";
+"Load extra drivers" = "Zusatztreiber laden";
+"Intel, AMD and nouveau graphics, Wi-Fi and network cards" = "Intel-, AMD- und nouveau-Grafik, WLAN und Netzwerkkarten";
+"A start did not come through with these drivers, so they were left out." = "Ein Start blieb mit diesen Treibern hängen, deshalb wurden sie ausgelassen.";
+"This start" = "Dieser Start";
+"Safe mode, no extra drivers" = "Abgesichert, ohne Zusatztreiber";
+"NVIDIA driver" = "NVIDIA-Treiber";
+"There is no NVIDIA card in this computer. With one, NVIDIA’s own driver can be installed here." = "In diesem Computer steckt keine NVIDIA-Karte. Mit einer lässt sich hier NVIDIAs eigener Treiber installieren.";
+"This card only starts with NVIDIA’s GSP processor, which ClokeOS cannot use yet. The picture comes from the firmware." = "Diese Karte startet nur mit NVIDIAs GSP-Prozessor, den ClokeOS noch nicht nutzen kann. Das Bild kommt von der Firmware.";
+"nouveau (open source)" = "nouveau (quelloffen)";
+"nouveau (experimental)" = "nouveau (Versuch)";
+"NVIDIA %@ (experimental)" = "NVIDIA %@ (Versuch)";
+"Driver for NVIDIA cards" = "Treiber für NVIDIA-Karten";
+"Checking the package…" = "Paket wird geprüft …";
+"Unpacking…" = "Wird entpackt …";
+"Downloading from nvidia.com…" = "Wird von nvidia.com geladen …";
+"Installing…" = "Wird installiert …";
+"Changing…" = "Wird geändert …";
+"Read Licence…" = "Lizenz lesen …";
+"Downloaded. NVIDIA’s licence is still to be accepted." = "Geladen. NVIDIAs Lizenz ist noch nicht bestätigt.";
+"Delete Download" = "Download löschen";
+"Remove" = "Entfernen";
+"NVIDIA %@ is installed." = "NVIDIA %@ ist installiert.";
+"Download…" = "Laden …";
+"NVIDIA %@, 397 MB from nvidia.com" = "NVIDIA %@, 397 MB von nvidia.com";
+"RTX 20, 30 and 40 cards run as an experiment, without NVIDIA’s GSP processor. If the picture stays black, turn the computer off and on again: the next start leaves the driver out." = "RTX 20, 30 und 40 laufen als Versuch, ohne NVIDIAs GSP-Prozessor. Bleibt das Bild schwarz, schalte den Computer aus und wieder ein: Der nächste Start lässt den Treiber aus.";
+"Performance" = "Leistung";
+"Performance mode" = "Leistungsmodus";
+"Highest power limit the card allows and a higher clock at rest. Louder, and uses more power." = "Höchste erlaubte Leistungsgrenze und höherer Grundtakt. Lauter, und braucht mehr Strom.";
+"Graphics clock" = "Grafiktakt";
+"Memory clock" = "Speichertakt";
+"Power and temperature" = "Leistung und Temperatur";
+"NVIDIA’s licence" = "NVIDIAs Lizenz";
+"The driver comes from NVIDIA and is not part of ClokeOS. It is installed once you accept NVIDIA’s terms." = "Der Treiber kommt von NVIDIA und gehört nicht zu ClokeOS. Installiert wird er, sobald du NVIDIAs Bedingungen zustimmst.";
+"Accept" = "Zustimmen";
+"Decline" = "Ablehnen";
+"The licence could not be read." = "Die Lizenz ließ sich nicht lesen.";
+"The graphics tool did not answer." = "Das Grafikwerkzeug hat nicht geantwortet.";
+"Only an administrator can change drivers." = "Treiber kann nur ein Administrator ändern.";
+"the NVIDIA driver is not installed yet" = "NVIDIAs Treiber ist noch nicht installiert.";
+"no NVIDIA card in this computer works with this driver" = "Keine NVIDIA-Karte in diesem Computer läuft mit diesem Treiber.";
+"no NVIDIA card in this computer works with nouveau in ClokeOS" = "Keine NVIDIA-Karte in diesem Computer läuft in ClokeOS mit nouveau.";
+"the file is not the one ClokeOS knows (SHA-256 differs), nothing was installed" = "Die Datei ist nicht die, die ClokeOS kennt (Prüfsumme weicht ab). Es wurde nichts installiert.";
+"NVIDIA's driver needs a computer with an x86-64 processor" = "NVIDIAs Treiber braucht einen Computer mit x86-64-Prozessor.";
+"the NVIDIA card does not answer" = "Die NVIDIA-Karte antwortet nicht.";
+"no start options found for this system" = "Zu diesem System wurden keine Startoptionen gefunden.";
+"The start options could not be saved. Only an administrator can change them." = "Die Startoptionen ließen sich nicht sichern. Ändern kann sie nur ein Administrator.";
+
+/* Fenster und Ton */
+"Rounded window corners" = "Runde Fensterecken";
+"Window shadows" = "Fensterschatten";
+"Output Devices" = "Ausgabegeräte";
+"Output device" = "Ausgabegerät";
+"Output volume" = "Ausgabelautstärke";
+"Input" = "Eingabe";
+"Input device" = "Eingabegerät";
+"Mute" = "Stummschalten";
+"No input device" = "Kein Eingabegerät";
+"%@, in use" = "%@, in Benutzung";
+"%.1f kHz" = "%.1f kHz";

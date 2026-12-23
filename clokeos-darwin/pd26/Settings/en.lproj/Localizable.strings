@@ -83,15 +83,6 @@
 "Audio device" = "Audio device";
 
 /* No comment provided by engineer. */
-"No EFI partition was found." = "No EFI partition was found.";
-
-/* No comment provided by engineer. */
-"Could not mount the EFI partition (%@)." = "Could not mount the EFI partition (%@).";
-
-/* No comment provided by engineer. */
-"The EFI partition is mounted read-only." = "The EFI partition is mounted read-only.";
-
-/* No comment provided by engineer. */
 "You" = "You";
 
 /* No comment provided by engineer. */
@@ -867,3 +858,70 @@
 "Restart and Update" = "Restart and Update";
 "The files are replaced while the computer starts. Your documents stay." = "The files are replaced while the computer starts. Your documents stay.";
 "The update is set. If the computer does not restart by itself, restart it to install the update." = "The update is set. If the computer does not restart by itself, restart it to install the update.";
+"Graphics cards and drivers, NVIDIA" = "Graphics cards and drivers, NVIDIA";
+"Graphics cards in this computer and the drivers they use." = "Graphics cards in this computer and the drivers they use.";
+"no driver in ClokeOS yet" = "no driver in ClokeOS yet";
+"Firmware display" = "Firmware display";
+"No graphics card found" = "No graphics card found";
+"Restart…" = "Restart…";
+"The change takes effect after a restart." = "The change takes effect after a restart.";
+"Drivers at startup" = "Drivers at startup";
+"Load extra drivers" = "Load extra drivers";
+"Intel, AMD and nouveau graphics, Wi-Fi and network cards" = "Intel, AMD and nouveau graphics, Wi-Fi and network cards";
+"A start did not come through with these drivers, so they were left out." = "A start did not come through with these drivers, so they were left out.";
+"This start" = "This start";
+"Safe mode, no extra drivers" = "Safe mode, no extra drivers";
+"NVIDIA driver" = "NVIDIA driver";
+"There is no NVIDIA card in this computer. With one, NVIDIA’s own driver can be installed here." = "There is no NVIDIA card in this computer. With one, NVIDIA’s own driver can be installed here.";
+"This card only starts with NVIDIA’s GSP processor, which ClokeOS cannot use yet. The picture comes from the firmware." = "This card only starts with NVIDIA’s GSP processor, which ClokeOS cannot use yet. The picture comes from the firmware.";
+"nouveau (open source)" = "nouveau (open source)";
+"nouveau (experimental)" = "nouveau (experimental)";
+"NVIDIA %@ (experimental)" = "NVIDIA %@ (experimental)";
+"Driver for NVIDIA cards" = "Driver for NVIDIA cards";
+"Checking the package…" = "Checking the package…";
+"Unpacking…" = "Unpacking…";
+"Downloading from nvidia.com…" = "Downloading from nvidia.com…";
+"Installing…" = "Installing…";
+"Changing…" = "Changing…";
+"Read Licence…" = "Read Licence…";
+"Downloaded. NVIDIA’s licence is still to be accepted." = "Downloaded. NVIDIA’s licence is still to be accepted.";
+"Delete Download" = "Delete Download";
+"Remove" = "Remove";
+"NVIDIA %@ is installed." = "NVIDIA %@ is installed.";
+"Download…" = "Download…";
+"NVIDIA %@, 397 MB from nvidia.com" = "NVIDIA %@, 397 MB from nvidia.com";
+"RTX 20, 30 and 40 cards run as an experiment, without NVIDIA’s GSP processor. If the picture stays black, turn the computer off and on again: the next start leaves the driver out." = "RTX 20, 30 and 40 cards run as an experiment, without NVIDIA’s GSP processor. If the picture stays black, turn the computer off and on again: the next start leaves the driver out.";
+"Performance" = "Performance";
+"Performance mode" = "Performance mode";
+"Highest power limit the card allows and a higher clock at rest. Louder, and uses more power." = "Highest power limit the card allows and a higher clock at rest. Louder, and uses more power.";
+"Graphics clock" = "Graphics clock";
+"Memory clock" = "Memory clock";
+"Power and temperature" = "Power and temperature";
+"NVIDIA’s licence" = "NVIDIA’s licence";
+"The driver comes from NVIDIA and is not part of ClokeOS. It is installed once you accept NVIDIA’s terms." = "The driver comes from NVIDIA and is not part of ClokeOS. It is installed once you accept NVIDIA’s terms.";
+"Accept" = "Accept";
+"Decline" = "Decline";
+"The licence could not be read." = "The licence could not be read.";
+"The graphics tool did not answer." = "The graphics tool did not answer.";
+"Only an administrator can change drivers." = "Only an administrator can change drivers.";
+"the NVIDIA driver is not installed yet" = "The NVIDIA driver is not installed yet.";
+"no NVIDIA card in this computer works with this driver" = "No NVIDIA card in this computer works with this driver.";
+"no NVIDIA card in this computer works with nouveau in ClokeOS" = "No NVIDIA card in this computer works with nouveau in ClokeOS.";
+"the file is not the one ClokeOS knows (SHA-256 differs), nothing was installed" = "The file is not the one ClokeOS knows (its SHA-256 differs). Nothing was installed.";
+"NVIDIA's driver needs a computer with an x86-64 processor" = "NVIDIA’s driver needs a computer with an x86-64 processor.";
+"the NVIDIA card does not answer" = "The NVIDIA card does not answer.";
+"no start options found for this system" = "No start options found for this system.";
+"The start options could not be saved. Only an administrator can change them." = "The start options could not be saved. Only an administrator can change them.";
+
+/* Fenster und Ton */
+"Rounded window corners" = "Rounded window corners";
+"Window shadows" = "Window shadows";
+"Output Devices" = "Output Devices";
+"Output device" = "Output device";
+"Output volume" = "Output volume";
+"Input" = "Input";
+"Input device" = "Input device";
+"Mute" = "Mute";
+"No input device" = "No input device";
+"%@, in use" = "%@, in use";
+"%.1f kHz" = "%.1f kHz";
