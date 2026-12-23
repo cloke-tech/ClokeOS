@@ -2,7 +2,7 @@
 # CTFonts als NSFontAttributeName weiter und NSFonts an CT-Funktionen). Wie bei Apple nie NULL: unbekannte Namen ergeben die
 # Systemschrift. NSFont wird zur Laufzeit gesucht (CoreText bindet AppKit nicht); die von CTFont*-Abfragen benutzten KTFont-Methoden
 # (copyName, boundingRect) ergänzt macapps/appkit/modern.m an NSFont. CTFontCopyPostScriptName nimmt fontName.
-s/^(#import <CoreText\/CTFont.h>)$/\1\n#import <objc\/runtime.h>\n#import <objc\/message.h>\nstatic CTFontRef clk_nsfont(CFStringRef name, CGFloat size) {\n    Class nsfont = objc_getClass("NSFont");\n    if (nsfont == Nil)\n        return NULL;\n    if (size <= 0)\n        size = 12;\n    id f = name ? ((id (*)(id, SEL, id, CGFloat)) objc_msgSend)(nsfont, sel_registerName("fontWithName:size:"), (id) name, size) : nil;\n    if (f == nil)\n        f = ((id (*)(id, SEL, CGFloat)) objc_msgSend)(nsfont, sel_registerName("systemFontOfSize:"), size);\n    return (CTFontRef) CFRetain((CFTypeRef) f);\n}/
+s/^(#import <CoreText\/CTFont.h>)$/\1\n#import <objc\/runtime.h>\n#import <objc\/message.h>\n#import <CoreText\/KTFont.h>\nstatic CTFontRef clk_nsfont(CFStringRef name, CGFloat size) {\n    Class nsfont = objc_getClass("NSFont");\n    if (nsfont == Nil)\n        return NULL;\n    if (size <= 0)\n        size = 12;\n    id f = name ? ((id (*)(id, SEL, id, CGFloat)) objc_msgSend)(nsfont, sel_registerName("fontWithName:size:"), (id) name, size) : nil;\n    if (f == nil)\n        f = ((id (*)(id, SEL, CGFloat)) objc_msgSend)(nsfont, sel_registerName("systemFontOfSize:"), size);\n    return (CTFontRef) CFRetain((CFTypeRef) f);\n}\nstatic KTFont *clk_ktfont(CTFontRef font) {\n    Class c = objc_getClass("NSFont");\n    void *kt = NULL;\n    if (c != Nil \&\& [(id) font isKindOfClass: c])\n        object_getInstanceVariable((id) font, "_ctFont", \&kt);\n    return kt ? (KTFont *) kt : (KTFont *) font;\n}/
 /^CTFontRef CTFontCreateWithName\(CFStringRef name, CGFloat size, const CGAffineTransform \*matrix\)$/,/^\}$/{
 s/^    printf\("STUB %s\\n", __PRETTY_FUNCTION__\);$//
 s/^    return nil;$/    return clk_nsfont(name, size);/
@@ -121,4 +121,22 @@ s/^    return nil;$/    return (CTFontDescriptorRef) [clk_msg((id) font, "fontDe
 s/^    return nil;$/    SEL clk_s = sel_registerName("fontWithDescriptor:size:");\
     id clk_f = descriptor ? ((id (*)(id, SEL, id, CGFloat)) objc_msgSend)((id) objc_getClass("NSFont"), clk_s, (id) descriptor, size) : nil;\
     return clk_f ? (CTFontRef) [clk_f retain] : clk_nsfont(NULL, size);/
+}
+# ClokeOS: ein CTFont ist oft ein NSFont. Dessen Glyphen-Methoden heißen gleich, nehmen aber NSGlyph (32 Bit) statt CGGlyph (16 Bit): Breiten wurden
+# aus je zwei zusammengezogenen Zeichen gelesen, getGlyphs: schrieb doppelt so viel, wie der Aufrufer Platz hat (Logic Pros Wertefelder "1 127"
+# standen zu eng). Für alles mit Glyphen daher die KTFont darunter nehmen. Die Breitensumme begann mit Zufall.
+/^bool CTFontGetGlyphsForCharacters\(|^double CTFontGetAdvancesForGlyphs\(|^CGRect CTFontGetBoundingRectsForGlyphs\(/,/^\}$/{
+s/\[font getAdvancements: advances forGlyphs: glyphs count: count\];$/if (font == NULL || glyphs == NULL || count <= 0)\
+        return 0;\
+    CGSize clk_tmp[advances ? 1 : count];\
+    if (advances == NULL)\
+        advances = clk_tmp;\
+    [clk_ktfont(font) getAdvancements: advances forGlyphs: glyphs count: count];/
+s/^    double sum;$/    double sum = 0;/
+s/\[font getGlyphs: glyphs forCharacters: characters length: count\];$/[clk_ktfont(font) getGlyphs: glyphs forCharacters: characters length: count];\
+    for (CFIndex i = 0; i < count; i++)\
+        if (glyphs[i] == 0)\
+            return NO;/
+s/\[\(id\) font respondsToSelector: /[clk_ktfont(font) respondsToSelector: /
+s/\[\(id\) font getBoundingRects: /[clk_ktfont(font) getBoundingRects: /
 }

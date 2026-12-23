@@ -13,7 +13,7 @@ s/^    if \(\[dataCell respondsToSelector: @selector\(setTextColor:\)\]\) \{$/  
 # Zellen und keine Auswahlfläche zeichnen (die Zeilenansichten tun das), Knopfzellen nicht selbst anklicken, nicht per Doppelklick mit
 # einer Zelle bearbeiten (stattdessen das Textfeld der Zellansicht); Ansichten bei reloadData, geänderter Zeilenzahl, Spaltenbreite
 # und Auswahl nachführen.
-s/^@implementation NSTableView$/void ClkTableDecode(NSTableView *t, NSCoder *c);\nBOOL ClkTableIsViewBased(NSTableView *t);\nvoid ClkTableReset(NSTableView *t);\nvoid ClkTableRowsChanged(NSTableView *t);\nvoid ClkTableNeedsLayout(NSTableView *t);\nvoid ClkTableSelectionChanged(NSTableView *t);\nBOOL ClkTableEdit(NSTableView *t, NSInteger column, NSInteger row, BOOL select);\n\n&/
+s/^@implementation NSTableView$/void ClkTableDecode(NSTableView *t, NSCoder *c);\nBOOL ClkTableIsViewBased(NSTableView *t);\nvoid ClkTableReset(NSTableView *t);\nvoid ClkTableRowsChanged(NSTableView *t);\nBOOL ClkTableAsksHeights(NSTableView *t);\nCGFloat ClkTableAskHeight(NSTableView *t, NSInteger row);\nstatic NSTableView *clk_asked;\nvoid ClkTableNeedsLayout(NSTableView *t);\nvoid ClkTableSelectionChanged(NSTableView *t);\nBOOL ClkTableEdit(NSTableView *t, NSInteger column, NSInteger row, BOOL select);\n\n&/
 s/^        _cornerView = \[\[keyed decodeObjectForKey: @"NSCornerView"\] retain\];$/&\n        ClkTableDecode(self, keyed);/
 /^- \(void\) _setSelectedRowIndexes: /,/^\}$/s/^    \[self noteSelectionDidChange\];$/    ClkTableSelectionChanged(self);\n&/
 /^- \(void\) noteNumberOfRowsChanged \{$/,/^\}$/s/^        \[self _setSelectedRowIndexes: selection\];$/&\n    ClkTableRowsChanged(self);/
@@ -128,7 +128,49 @@ static char clk_style_key, clk_colauto_key, clk_hl_key;\
     rect.size.height = MAX(rect.size.height, [[self superview] bounds].size.height);\
     return rect;\
 }
-/^- \(NSRange\) rowsInRect: /,/^\}$/s/^    CGFloat height = 0\.;$/    CGFloat height = [self _clkRowTop];/
+# rowsInRect: zählte eine Zeile zu viel; leere Rechtecke treffen nichts. columnIndexesInRect: fehlte (Test rowh).
+/^- \(NSRange\) rowsInRect: \(NSRect\) rect \{$/,/^\}$/c\
+- (NSRange) rowsInRect: (NSRect) rect {\
+    NSInteger i, first = -1, last = -1, count = [self numberOfRows];\
+    CGFloat y = [self _clkRowTop];\
+\
+    if (rect.size.width <= 0 || rect.size.height <= 0)\
+        return NSMakeRange(0, 0);\
+    for (i = 0; i < count \&\& y < NSMaxY(rect); i++) {\
+        y += rowHeightAtIndex(self, i) + _intercellSpacing.height;\
+        if (y > rect.origin.y) {\
+            if (first < 0)\
+                first = i;\
+            last = i;\
+        }\
+    }\
+    return first < 0 ? NSMakeRange(0, 0) : NSMakeRange(first, last - first + 1);\
+}\
+\
+- (NSIndexSet *) columnIndexesInRect: (NSRect) rect {\
+    NSMutableIndexSet *set = [NSMutableIndexSet indexSet];\
+    NSInteger i, count = [_tableColumns count];\
+\
+    if (rect.size.width > 0 \&\& rect.size.height > 0)\
+        for (i = 0; i < count; i++) {\
+            NSRect c = [self rectOfColumn: i];\
+            if (NSMaxX(c) > rect.origin.x \&\& c.origin.x < NSMaxX(rect))\
+                [set addIndex: i];\
+        }\
+    return set;\
+}
+/^- \(NSInteger\) rowAtPoint: \(NSPoint\) point \{$/,/^\}$/c\
+- (NSInteger) rowAtPoint: (NSPoint) point {\
+    NSInteger i, count = [self numberOfRows];\
+    CGFloat y = [self _clkRowTop];\
+\
+    for (i = 0; i < count; i++) {\
+        y += rowHeightAtIndex(self, i) + _intercellSpacing.height;\
+        if (point.y < y)\
+            return i;\
+    }\
+    return -1;\
+}
 /^- \(NSRange\) columnsInRect: \(NSRect\) rect \{$/,/^\}$/c\
 - (NSRange) columnsInRect: (NSRect) rect {\
     NSInteger i, count = [_tableColumns count], first = -1, last = -1;\
@@ -269,6 +311,7 @@ s/^#import <AppKit\/NSTableCornerView\.h>$/&\
 - (CGFloat) _displayWidthOfColumns;\
 - (CGFloat) _clkColumnStart;\
 - (CGFloat) _clkColumnPad;\
+- (void) _clkAskHeights: (NSIndexSet *) indexSet;\
 @end/
 # ClokeOS: Zeilenfarben wie Apple über -_alternatingRowBackgroundColors der Tabelle (Logic Pros MAKitTableView überschreibt sie: hellere Zeilen im
 # Inspektor) und durchscheinend gefüllt (Test altt)
@@ -281,3 +324,27 @@ s/^- \(void\) drawBackgroundInClipRect: \(NSRect\) clipRect \{$/- (NSArray *) _a
 }\
 \
 &/
+# ClokeOS: _rowHeightsCount wurde nie gesetzt, die Höhen aus tableView:heightOfRow: also abgefragt, aber nie benutzt; outlineView:heightOfRowByItem:
+# fehlte ganz (Logic Pro: "Icon"-Zeile im Inspektor, Test rowh). Ruft das Programm noteHeightOfRows… selbst auf, wird danach neu gelegt.
+/^- \(void\) noteHeightOfRowsWithIndexesChanged: /,/^\}$/{
+s/^- \(void\) noteHeightOfRowsWithIndexesChanged: \(NSIndexSet \*\) indexSet \{$/- (void) noteHeightOfRowsWithIndexesChanged: (NSIndexSet *) indexSet {\
+    [self _clkAskHeights: indexSet];\
+    clk_asked = self;   \/* nur die genannten Zeilen neu fragen *\/\
+    [self tile];\
+    clk_asked = nil;\
+}\
+\
+- (void) _clkAskHeights: (NSIndexSet *) indexSet {/
+s/^    _rowHeights = realloc\(.*$/&\
+    for (row = _rowHeightsCount; row < numberOfRows; row++)\
+        _rowHeights[row] = _standardRowHeight;\
+    _rowHeightsCount = numberOfRows;/
+s/^    if \(_delegate != nil \&\& \[_delegate respondsToSelector: @selector$/    if (ClkTableAsksHeights(self)) {/
+/^ *\(tableView:heightOfRow:\)\] == YES\) \{$/d
+s/= \[_delegate tableView: self heightOfRow: row\];$/= ClkTableAskHeight(self, row);/
+}
+/^- \(void\) noteNumberOfRowsChanged \{$/,/^\}$/s/^    \[self noteHeightOfRowsWithIndexesChanged:$/    if (clk_asked != self)\
+        [self _clkAskHeights:/
+/^- \(void\) setDelegate: delegate \{$/,/^\}$/s/^    _delegate = delegate;$/&\
+    if (_dataSource != nil \&\& _delegate != nil \&\& ClkTableAsksHeights(self))\
+        [self tile];/

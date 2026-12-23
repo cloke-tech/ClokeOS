@@ -85,6 +85,9 @@ static id g_obj(id s, SEL c) { return get(s, key_for(c)); }
 static void s_obj(id s, SEL c, id v) { put(s, key_for(c), v); }
 static CGFloat g_f(id s, SEL c) { return [get(s, key_for(c)) doubleValue]; }
 static void s_f(id s, SEL c, CGFloat v) { put(s, key_for(c), @(v)); }
+/* float bei Apple (shadowOpacity), wird in s0 übergeben */
+static float g_fl(id s, SEL c) { return [get(s, key_for(c)) floatValue]; }
+static void s_fl(id s, SEL c, float v) { put(s, key_for(c), @(v)); }
 static BOOL g_b(id s, SEL c) { return [get(s, key_for(c)) boolValue]; }
 static void s_b(id s, SEL c, BOOL v) { put(s, key_for(c), @(v)); }
 static NSUInteger g_u(id s, SEL c) { return [get(s, key_for(c)) unsignedIntegerValue]; }
@@ -102,6 +105,7 @@ static void add_prop(Class cls, const char *name, char type, BOOL isGetter) {
     switch (type) {
     case 'o': g = (IMP) g_obj; s = (IMP) s_obj; gt = "@@:"; st = "v@:@"; break;
     case 'f': g = (IMP) g_f; s = (IMP) s_f; gt = "d@:"; st = "v@:d"; break;
+    case 'e': g = (IMP) g_fl; s = (IMP) s_fl; gt = "f@:"; st = "v@:f"; break;
     case 'b': g = (IMP) g_b; s = (IMP) s_b; gt = "c@:"; st = "v@:c"; break;
     case 'u': g = (IMP) g_u; s = (IMP) s_u; gt = "Q@:"; st = "v@:Q"; break;
     case 'p': g = (IMP) g_p; s = (IMP) s_p; gt = "{CGPoint=dd}@:"; st = "v@:{CGPoint=dd}"; break;
@@ -132,10 +136,7 @@ static CGPathRef rounded_corners(CGRect r, CGFloat rad, unsigned corners) {
     CGPathCloseSubpath(p);
     return p;
 }
-static unsigned corner_mask(CALayer *l) {   /* maskedCorners, nie gesetzt: alle vier */
-    id v = props(l)[@"maskedCorners"];
-    return v ? [v unsignedIntValue] : 15;
-}
+static unsigned corner_mask(CALayer *l) { return [get(l, @"maskedCorners") unsignedIntValue]; }
 
 static CGColorRef as_cgcolor(id c) {
     if (c == nil) return NULL;
@@ -465,11 +466,12 @@ static BOOL l_is_opaque(CALayer *self, SEL c) { return [self opaque]; }
 __attribute__((constructor)) static void clk_softlayers_init(void) {
     Class L = objc_getClass("CALayer");
     if (L == Nil) return;
-    g_defaults = [@{ @"opacity": @1.0, @"contentsGravity": kCAGravityResize } retain];
+    g_defaults = [@{ @"opacity": @1.0, @"contentsGravity": kCAGravityResize, @"maskedCorners": @15, @"rasterizationScale": @1.0,
+                     @"shadowRadius": @3.0, @"doubleSided": @YES, @"edgeAntialiasingMask": @15, @"cornerCurve": @"circular" } retain];
     struct { const char *name; char type; } p[] = {
         {"backgroundColor", 'o'}, {"borderColor", 'o'}, {"borderWidth", 'f'}, {"cornerRadius", 'f'}, {"masksToBounds", 'b'},
         {"hidden", 'b'}, {"zPosition", 'f'}, {"contentsGravity", 'o'}, {"geometryFlipped", 'b'}, {"name", 'o'}, {"mask", 'o'},
-        {"maskedCorners", 'u'}, {"cornerCurve", 'o'}, {"shadowColor", 'o'}, {"shadowOpacity", 'f'}, {"shadowRadius", 'f'},
+        {"maskedCorners", 'u'}, {"cornerCurve", 'o'}, {"shadowColor", 'o'}, {"shadowOpacity", 'e'}, {"shadowRadius", 'f'},
         {"shadowPath", 'o'}, {"filters", 'o'}, {"backgroundFilters", 'o'}, {"compositingFilter", 'o'}, {"actions", 'o'},
         {"style", 'o'}, {"contentsRect", 'r'}, {"contentsCenter", 'r'}, {"needsDisplayOnBoundsChange", 'b'},
         {"allowsEdgeAntialiasing", 'b'}, {"edgeAntialiasingMask", 'u'}, {"drawsAsynchronously", 'b'}, {"doubleSided", 'b'},

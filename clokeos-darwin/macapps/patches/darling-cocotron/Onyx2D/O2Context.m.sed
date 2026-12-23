@@ -46,3 +46,5 @@ s|^#import <Onyx2D/O2ClipPhase.h>$|#import <Onyx2D/O2ClipPhase.h>\
     O2ColorSpaceRelease(cs);\
     return result;\
 }
+# ClokeOS: CGContextAddPath mit NULL tut wie bei Apple nichts (stürzte ab)
+/^void O2ContextAddPath\(O2ContextRef self, O2PathRef path\) \{$/,/^\}$/s/^    if \(self == nil\)$/    if (self == nil || path == NULL)/

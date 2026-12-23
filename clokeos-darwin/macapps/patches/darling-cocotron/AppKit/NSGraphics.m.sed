@@ -1,6 +1,8 @@
 # ClokeOS: NSDrawWhiteBezel (Rahmen von Textfeldern und "bezeled" Textzellen, auch Logic Pros Inspektor-Popups) füllte immer mit Weiß: im Dunkelmodus
 # stand dann helle Schrift auf weißem Feld. textBackgroundColor ist hell Weiß wie bisher, dunkel das dunkle Feld (appearance.m).
 /^void NSDrawWhiteBezel\(/,/^}/s/\[NSColor whiteColor\]/[NSColor textBackgroundColor]/
+# ... und controlColor ist dunkel halbdurchsichtig: in abgerundeten (nicht deckenden) Fenstern schien in der Innenlinie das Fenster dahinter durch.
+/^void NSDrawWhiteBezel\(/,/^}/s/\[NSColor controlColor\]/[NSColor windowBackgroundColor]/
 # ClokeOS: NSRectFill & Co. ersetzen den Inhalt ("copy"). Auf dem Mac zeichnet jede Ansicht in ihre eigene, leere Ebene: eine halbdurchsichtige
 # oder durchsichtige Farbe lässt dort die Ansicht darunter durchscheinen. Hier teilen sich alle Ansichten den Fensterpuffer, und "copy" stanzte
 # Löcher ins Fenster (Logic Pros Bounce-Dialog: Tabellenkopf und Taktfelder zeigten das Fenster dahinter). In deckenden Fenstern daher

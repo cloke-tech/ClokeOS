@@ -24,6 +24,7 @@
 #import <AppKit/NSTableRowView.h>
 #import <AppKit/NSNib.h>
 #import <objc/runtime.h>
+#import <objc/message.h>
 #include <stdlib.h>
 
 @interface NSView (CLKTableDecl)
@@ -561,6 +562,15 @@ __attribute__((visibility("hidden"))) void ClkTableRowsChanged(NSTableView *t) {
     CLKTableVB *s = tstate(t, NO);
     if (s && is_outline(t) && [s->rows count] && !s->syncing) drop_all(t, s, YES);
     if (s || ClkTableIsViewBased(t)) needs_sync(t);
+}
+/* aus -noteHeightOfRowsWithIndexesChanged: Zeilenhöhe vom Delegate, bei NSOutlineView nach Element */
+__attribute__((visibility("hidden"))) BOOL ClkTableAsksHeights(NSTableView *t) {
+    return [(id) [t delegate] respondsToSelector: is_outline(t) ? @selector(outlineView:heightOfRowByItem:) : @selector(tableView:heightOfRow:)];
+}
+__attribute__((visibility("hidden"))) CGFloat ClkTableAskHeight(NSTableView *t, NSInteger row) {
+    id d = [t delegate];
+    if (!is_outline(t)) return [d tableView: t heightOfRow: row];
+    return ((CGFloat (*)(id, SEL, id, id)) objc_msgSend)(d, @selector(outlineView:heightOfRowByItem:), t, [(NSOutlineView *) t itemAtRow: row]);
 }
 __attribute__((visibility("hidden"))) void ClkTableNeedsLayout(NSTableView *t) {
     if (ClkTableIsViewBased(t)) needs_sync(t);

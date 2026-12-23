@@ -1,5 +1,12 @@
-# ClokeOS: Umrisse von Glyphen (FreeType-Metriken, 26.6-Festkomma, y nach oben wie bei CoreGraphics) für CTFontGetBoundingRectsForGlyphs
+# ClokeOS: Umrisse von Glyphen (FreeType-Metriken, 26.6-Festkomma, y nach oben wie bei CoreGraphics) für CTFontGetBoundingRectsForGlyphs;
+# boundingRect (Rechteck um alle Glyphen) war nur in der abstrakten Klasse da und warf eine Ausnahme (-[NSFont boundingRectForFont])
 /^- \(void\) getAdvancements: \(CGSize \*\) advancements$/i\
+- (CGRect) boundingRect {\
+    FT_Face face = [(O2Font_freetype *) _font face];\
+    CGFloat k = _size / face->units_per_EM;\
+    return CGRectMake(face->bbox.xMin * k, face->bbox.yMin * k, (face->bbox.xMax - face->bbox.xMin) * k, (face->bbox.yMax - face->bbox.yMin) * k);\
+}\
+\
 - (void) getBoundingRects: (CGRect *) rects forGlyphs: (const CGGlyph *) glyphs count: (NSUInteger) count {\
     O2Font_freetype *o2Font = (O2Font_freetype *) _font;\
     FT_Face face = [o2Font face];\

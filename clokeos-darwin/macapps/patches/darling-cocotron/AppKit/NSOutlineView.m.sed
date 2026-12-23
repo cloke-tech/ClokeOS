@@ -66,3 +66,10 @@ s/^#import <AppKit\/NSRaise\.h>$/&\
 - (NSInteger) effectiveStyle;\
 - (NSRect) _clkFullWidthFrameForRow: (NSInteger) row;\
 @end/
+
+# ClokeOS: Delegate mit eigenen Zeilenhöhen erst nach der Quelle gesetzt: gleich neu legen (Test rowh, siehe NSTableView.m.sed)
+s/^#import <AppKit\/NSStringDrawing\.h>$/&\
+BOOL ClkTableAsksHeights(NSTableView *t);/
+/^- \(void\) setDelegate: delegate \{$/,/^\}$/s/^    _delegate = delegate;$/&\
+    if (_dataSource != nil \&\& _delegate != nil \&\& ClkTableAsksHeights(self))\
+        [self tile];/

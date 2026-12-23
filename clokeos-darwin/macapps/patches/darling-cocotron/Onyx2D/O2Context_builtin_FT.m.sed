@@ -50,3 +50,27 @@ s/alpha: components\[1\]$/alpha: components[1] * clk_ga/
 s/alpha: components\[3\]$/alpha: components[3] * clk_ga/
 s/^( *)alpha: 1$/\1alpha: clk_ga/
 }
+# ClokeOS: Clip-Maske (siehe O2Context_builtin.m.sed) auch für Text
+/^static void renderFreeTypeBitmap\(/,/^\}$/{
+s/^    O2argb8u \*srcBuffer = .*$/&\
+    unsigned char *clipped = self->_clkMask ? __builtin_alloca(renderWidth) : NULL;/
+s/^        O2argb8u \*src = srcBuffer;$/        if (clipped != NULL) {\
+            const unsigned char *m = self->_clkMask + (curY - self->_clkMaskY) * self->_clkMaskW + (curX - self->_clkMaskX);\
+            for (NSInteger i = 0; i < renderWidth; i++)\
+                clipped[i] = (coverage[i] * m[i] + 127) \/ 255;\
+            coverage = clipped;\
+        }\
+&/
+}
+# ClokeOS: CGContextShowGlyphsWithAdvances setzte die Glyphen trotzdem nach ihrer eigenen Breite. Mit advances gelten deren Abstände (im
+# Textsystem, also durch Textmatrix und CTM); gezeichnet wird am nächsten ganzen Bildpunkt.
+/^- \(void\) showGlyphs: /,/^\}$/{
+s/^    \/\/ FIXME: use advances if not NULL$//
+s/^                             point\.x \+ slot->bitmap_left,$/                             (advances ? floor(point.x + 0.5) : point.x) + slot->bitmap_left,/
+s/^                             point\.y - slot->bitmap_top, paint\);$/                             (advances ? floor(point.y + 0.5) : point.y) - slot->bitmap_top, paint);/
+s/^        point\.x \+= slot->advance\.x >> 6;$/        if (advances != NULL) {\
+            point.x += advances[i].width * Trm.a + advances[i].height * Trm.c;\
+            point.y += advances[i].width * Trm.b + advances[i].height * Trm.d;\
+        } else\
+            point.x += slot->advance.x >> 6;/
+}
