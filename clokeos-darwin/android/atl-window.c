@@ -180,9 +180,10 @@ static void paint(void)
 	if (c < 0 || (unsigned)c == last_rgb) return;
 	last_rgb = (unsigned)c;
 	int r = c >> 16 & 255, g = c >> 8 & 255, b = c & 255;
-	char css[320];
-	snprintf(css, sizeof css, "window.cloke-android > headerbar, window.cloke-android > headerbar:backdrop { background-color: rgb(%d,%d,%d); color: %s; }",
-	    r, g, b, r * 299 + g * 587 + b * 114 > 150000 ? "rgba(0,0,0,.75)" : "rgba(255,255,255,.92)");
+	const char *ink = r * 299 + g * 587 + b * 114 > 150000 ? "rgba(0,0,0,.75)" : "rgba(255,255,255,.92)";
+	char css[480];
+	snprintf(css, sizeof css, "window.cloke-android > headerbar, window.cloke-android > headerbar:backdrop { background-color: rgb(%d,%d,%d); color: %s; }"
+	    "window.cloke-android button.cloke-back, window.cloke-android button.cloke-back image { color: %s; }", r, g, b, ink, ink);
 	gtk_css_provider_load_from_string(colors, css);
 }
 
