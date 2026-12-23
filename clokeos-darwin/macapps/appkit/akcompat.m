@@ -1,6 +1,7 @@
 /* Benannte Farben und Bilder aus der Assets.car eines Bundles (Leser: carreader.c).
  * Rückfall hinter den auf dem Mac exportierten Dateien: modern.m (colorNamed:, imageNamed:) und
  * nsbundle_images.m (-[NSBundle imageForResource:]) fragen hier erst, wenn sie selbst nichts finden. */
+#import <objc/message.h>
 #import <AppKit/NSBitmapImageRep.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSColorSpace.h>
@@ -116,7 +117,9 @@ static cloke_car *catalog_for(NSBundle *bundle) {
 }
 
 static int catalog_appearance(cloke_car *car) {
-    return cloke_car_appearance(car, "NSAppearanceNameAqua");
+    SEL s = sel_registerName("_clokeIsDark");   /* appearance.m */
+    int id = ((BOOL (*)(Class, SEL)) objc_msgSend)(objc_getClass("NSAppearance"), s) ? cloke_car_appearance(car, "NSAppearanceNameDarkAqua") : -1;
+    return id >= 0 ? id : cloke_car_appearance(car, "NSAppearanceNameAqua");
 }
 
 static void report_missing(NSString *what, NSString *name) {

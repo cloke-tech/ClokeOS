@@ -44,3 +44,10 @@ s/^            backRect = NSInsetRect\(backRect, -1, -1\);$/            backRect
 s/^#import <AppKit\/NSTextFieldCell.h>$/&\
 #import <objc\/message.h>\
 #include <math.h>/
+# ClokeOS: Textattribute über das bei Apple private -_textAttributes, das Programme überschreiben (macapps/appkit/modern.m)
+s/^#import <AppKit\/NSParagraphStyle.h>$/&\
+NSDictionary *ClkCellAttributes(NSCell *cell, NSDictionary *own);\
+CGFloat ClkCellTextHeight(NSCell *cell, CGFloat h);/
+/^- \(NSSize\) cellSize \{$/,/^\}$/s/^    NSSize size = \[\[self attributedStringValue\] size\];$/&\
+    size.height = ClkCellTextHeight(self, size.height);/
+/^- \(NSAttributedString \*\) attributedStringValue \{$/,/^\}$/s/attributes: attributes\]/attributes: ClkCellAttributes(self, attributes)]/

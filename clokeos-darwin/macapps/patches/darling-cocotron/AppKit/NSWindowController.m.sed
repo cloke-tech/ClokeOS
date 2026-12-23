@@ -7,3 +7,6 @@ s/^(#import <AppKit\/NSWindowController.h>)$/\1\n#import <objc\/runtime.h>/
 # ClokeOS: ohne Nib-Namen gibt es keinen Nib-Pfad (wie bei Apple). pathForResource:nil ofType:@"nib" lieferte die erstbeste Nib des Bundles:
 # Logic Pros LgAlertCollector (baut sein Fenster selbst) lud so Beta.nib mit sich als Besitzer, dessen OK-Knopf ins Leere ging.
 s/^(        NSString \*name = \[self windowNibName\];)$/\1\n        if (name == nil)\n            return nil;/
+# ClokeOS: das Fenster zeigt die Datei des Dokuments (Symbol in der Titelleiste)
+/^- \(void\) synchronizeWindowTitleWithDocumentName \{$/,/^\}$/s/^        \[_window setTitle: title\];$/&\
+        [_window setRepresentedURL: [_document fileURL]];/

@@ -91,3 +91,7 @@ s/^(#import <AppKit\/NSCell.h>)$/\1\n#import "NSStringDrawer.h"/
     }\
     [s _clipAndDrawInRect: [self titleRectForBounds: frame] truncatingTail: _lineBreakMode > NSLineBreakByClipping];\
 }
+# ClokeOS: Textattribute über das bei Apple private -_textAttributes, das Programme überschreiben (macapps/appkit/modern.m)
+s/^@implementation NSCell$/NSDictionary *ClkCellAttributes(NSCell *cell, NSDictionary *own);\
+&/
+/^- \(NSAttributedString \*\) attributedStringValue \{$/,/^\}$/s/attributes: attributes\]/attributes: ClkCellAttributes(self, attributes)]/

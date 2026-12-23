@@ -95,3 +95,8 @@ s/^#import <AppKit\/NSButtonImageSource\.h>$/#import <AppKit\/NSBezierPath.h>\
 /^    case NSImageOnly:$/,/^        break;$/s/^        drawTitle = NO;$/&\
         if (_bezelStyle == NSDisclosureBezelStyle)\
             imageOrigin = NSMakePoint(floor(NSMidX(frame) - imageSize.width \/ 2), floor(NSMidY(frame) - imageSize.height \/ 2));/
+# ClokeOS: Textattribute über das bei Apple private -_textAttributes, das Programme überschreiben (macapps/appkit/modern.m)
+s/^#import <AppKit\/NSWindow.h>$/&\
+@class NSCell, NSDictionary;\
+NSDictionary *ClkCellAttributes(NSCell *cell, NSDictionary *own);/
+/^- \(NSAttributedString \*\) attributed(Alternate)?Title \{$/,/^\}$/s/attributes: attributes\]/attributes: ClkCellAttributes(self, attributes)]/
