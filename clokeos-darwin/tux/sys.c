@@ -1586,7 +1586,19 @@ static long syscall_inner(tux_regs *r)
 		sigsuspend(&s);
 		return -tux_errno(EINTR);
 	}
-	case N_sigaltstack: return 0;
+	case N_sigaltstack: {   // ART gibt beim Ende eines Threads den Stapel frei, den der Aufruf als bisherigen meldet
+		struct lstack { uint64_t sp; int32_t flags; uint64_t size; } *n = (void *)a0, *o = (void *)a1, old;
+		tux_thr *t = tux_cur();
+		old = (struct lstack){t->as_on ? t->as_sp : 0, t->as_on ? 0 : 2 /* SS_DISABLE */, t->as_on ? t->as_size : 0};
+		if (n) {
+			if (n->flags & 2) t->as_on = 0;
+			else if (n->flags & ~(int)0x80000001) return -tux_errno(EINVAL);
+			else if (n->size < 2048) return -tux_errno(ENOMEM);
+			else { t->as_sp = n->sp; t->as_size = n->size; t->as_on = 1; }
+		}
+		if (o) *o = old;
+		return 0;
+	}
 	case N_rt_sigreturn: return 0;
 	// Zeit
 	case N_clock_gettime: {

@@ -76,6 +76,7 @@ typedef struct tux_thr {
 	uint64_t rt_pend, rt_mask;   // TUX_LOW: anstehende und gesperrte Echtzeitsignale (Bit n-1 = Signal n, sig.c)
 	struct tux_vfork *vf;        // gesetzt, solange dieser Thread ein vfork-Kind (CLONE_VM|CLONE_VFORK) ist (vfork.c)
 	struct tux_thr *next;
+	uint64_t as_sp, as_size; int as_on;     // sigaltstack: nur gemerkt, Handler laufen auf dem Stapel des Threads
 } tux_thr;
 tux_thr *tux_cur(void);
 tux_thr *tux_thread_new(void);

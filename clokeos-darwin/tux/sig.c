@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <libproc.h>
@@ -161,6 +162,7 @@ static void guest_handler(void *p)
 #ifdef TUX_ARM64
 extern uint64_t tux_x18_stub(uint64_t target, uint64_t v);
 #endif
+void tux_crash(int sig, siginfo_t *si, void *uc);
 __attribute__((used)) void tux_tramp(int dsig, siginfo_t *si, void *uc)
 {
 #ifdef TUX_ARM64
@@ -224,6 +226,8 @@ __attribute__((used)) void tux_tramp(int dsig, siginfo_t *si, void *uc)
 		}
 	}
 #endif
+	// TUX_CRASH=1: Absturzbericht von tux, bevor das Programm (ART, Breakpad) den Fehler selbst abfängt
+	if ((dsig == SIGSEGV || dsig == SIGBUS) && uc && getenv("TUX_CRASH")) tux_crash(dsig, si, uc);
 	if (tux_trace && (dsig == SIGSEGV || dsig == SIGBUS || dsig == SIGFPE) && uc) {
 		ucontext_t *u = uc;
 #ifdef TUX_ARM64
