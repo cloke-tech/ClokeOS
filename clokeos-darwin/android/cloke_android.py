@@ -346,8 +346,8 @@ def _png_size(b):
     return int.from_bytes(b[16:20], "big") if b and b[:8] == b"\x89PNG\r\n\x1a\n" else 0
 
 
-def install_apk(path, want=None, icon=None, source="file"):
-    """Geprüfte APK als App ablegen. want: erwartete Angaben aus dem Katalog. Gibt (Fassung, Pfad, Name, Paket) zurück."""
+def check(path, want=None):
+    """Alles, was vor dem Installieren feststehen muss: (Schema, Unterzeichner, Angaben, installierte Fassung)."""
     try:
         scheme, signer = apkfile.verify_apk(path)
     except apkfile.BadSignature as e:
@@ -370,6 +370,23 @@ def install_apk(path, want=None, icon=None, source="file"):
                                "Remove the installed app first if you trust the new file.")
         if info["version_code"] < old["code"]:
             raise RuntimeError(f"a newer version of {info['label']} is already installed")
+    return scheme, signer, info, old
+
+
+def describe(path):
+    """Angaben für die Rückfrage des App Stores (cloke info <datei.apk> --json)."""
+    scheme, signer, info, old = check(path)
+    note = f"Replaces the installed version ({old['code']} -> {info['version_code']})." if old else \
+        "Android apps run with your user's rights, without Android's permission system."
+    if not installed():
+        note += f" The first Android app also loads the Android runtime (about {SIZE_MB} MB)."
+    return {"id": info["package"], "name": info["label"], "version": info["version"] or str(info["version_code"]), "signer": signer, "scheme": scheme, "note": note}
+
+
+def install_apk(path, want=None, icon=None, source="file"):
+    """Geprüfte APK als App ablegen. want: erwartete Angaben aus dem Katalog. Gibt (Fassung, Pfad, Name, Paket) zurück."""
+    scheme, signer, info, old = check(path, want)
+    pid = info["package"]
     install_runtime()
     app = _target(info["label"], pid, old)
     if os.path.exists(app) and not old:

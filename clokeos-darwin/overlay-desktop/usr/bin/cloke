@@ -1299,6 +1299,22 @@ def android_record(info, backend):
     record({"name": name, "backend": backend, "id": pid, "os": "android", "version": ver, "scope": SCOPE, "path": path, "time": int(time.time())})
 
 
+def info_apk_file(path, as_json):
+    m = android()
+    try:
+        if not m:
+            raise RuntimeError("this system has no Android layer")
+        i = m.describe(path)
+    except RuntimeError as e:
+        print(json.dumps({"error": str(e)})) if as_json else err(str(e))
+        return 1
+    if as_json:
+        print(json.dumps(i))
+    else:
+        print(f"{i['name']} {i['version']} (Android)\n   id:        {i['id']}\n   signed by: {', '.join(i['signer'])} ({i['scheme']})\n   {i['note']}")
+    return 0
+
+
 def install_apk_file(path):
     m = android()
     if not m:
@@ -1705,6 +1721,8 @@ def cmd_meta(a):
 
 
 def cmd_info(a):
+    if a.name.lower().endswith(".apk") and os.path.isfile(a.name):
+        return info_apk_file(a.name, a.json)
     picks = candidates(a)
     if not picks:
         return 1

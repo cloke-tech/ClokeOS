@@ -1,0 +1,80 @@
+# Android apps
+
+Android apps (APK files, or apps from F-Droid) run in their own windows on the ClokeOS desktop, next to Mac, Linux and
+Windows programs. The code is in `android/`, brought into the image by `pd26/android.sh`.
+
+```
+cloke install org.billthefarmer.currency --from fdroid
+cloke install ~/Downloads/some.apk        # or double-click the file
+```
+
+## What was looked at
+
+| Project | Licence | What it gives | Used |
+|---|---|---|---|
+| [Android Translation Layer](https://gitlab.com/android_translation_layer/android_translation_layer) (ATL) | GPL-3.0-only | Android's framework classes written anew on GTK 4: an app becomes one Linux process with one window | yes, Alpine's package, unmodified |
+| [art_standalone](https://gitlab.com/android_translation_layer/art_standalone) | Apache-2.0 | Android's runtime ART (runs the app's DEX code) built for a normal Linux | yes, Alpine's package, unmodified |
+| [bionic_translation](https://gitlab.com/android_translation_layer/bionic_translation) | Apache-2.0 | loads the app's native libraries, which expect Android's C library, on musl | yes, Alpine's package, unmodified |
+| [waydroid](https://github.com/waydroid/waydroid) | GPL-3.0 | a whole Android in a Linux container | no: needs the Linux kernel's binder driver, namespaces and cgroups. XNU has none of them and tux does not emulate them |
+| Android emulator (AOSP, QEMU) | GPL-2.0 / Apache-2.0 | a whole Android in a virtual machine | no: a system image of over 1 GB, one window for all apps, and QEMU would need Hypervisor support inside ClokeOS |
+
+ATL fits ClokeOS best: tux already runs Linux programs, each app gets a real window, and only about 260 MB are loaded.
+The price is coverage. ATL implements part of Android's framework, so an app that calls a missing class stops with an
+exception. See "What does not work".
+
+**Google Play is not part of this and nothing works around it.** There is no Play Store, no Play Services, no licence
+check removal and no attempt to pass Play Integrity or similar device checks. Apps that need them do not run.
+
+## How it works
+
+```
+Currency.app/Contents/MacOS/androidapp      a copy of tux-low (tux on x86_64), reads Resources/tux-command
+  └ /TUX-android                            Alpine edge: ATL, ART, GTK 4, Mesa (installed with the first app)
+      └ android-run <package>.apk           options that hold for every app
+          └ android-translation-layer       + libclokeos-atl.so (LD_PRELOAD): window look and fixes
+```
+
+* **Its own Linux root.** ATL is only in Alpine edge/testing. `/TUX-android` keeps edge apart from the stable `/TUX`.
+* **Memory below 4 GiB (arm64).** ART keeps object references in 32 bits, so its heap must lie below 4 GiB. XNU on arm64
+  kills any program whose `__PAGEZERO` is smaller than 4 GiB. `pd26/arm64/lowmem.py` changes that one limit in the
+  image's kernel to 4 KiB (the same change is in `pd26/arm64/pd.patch` for the next source build). A page zero stays
+  mandatory and every program not linked for low addresses keeps its 4 GiB. The program that uses it is `tux-low`,
+  separate from `tux`, so no other Linux program loses the guard. x86_64 XNU has no such rule.
+* **4 KiB pages (arm64).** ART and Android libraries assume 4 KiB pages, arm64 XNU maps 16 KiB. `tux/page4k.c` (only in
+  `tux-low`) emulates the difference. `android/test_page4k.py` checks it.
+* **Interpreter only.** ART runs without its JIT and without a precompiled boot image. Both need work of their own;
+  apps start in seconds, but heavy Java code is slow. Native code (games) runs at full speed.
+* **Window.** `android/atl-window.c` removes GTK's title bar and draws a strip in the app's colour with ClokeOS's traffic
+  lights, title and back arrow, with rounded corners. Esc and the arrow are Android's Back.
+* **Sound** goes through ALSA's PulseAudio plug-in to the desktop's sound service. Short game sounds (SoundPool) are opened when they are
+  first played. GStreamer's code generator (orc) crashes under tux, so it uses its C functions (`ORC_CODE=backup`).
+
+Fixes in tux that came out of this and help all Linux programs: real file locks (SQLite's WAL mode), `sigaltstack`
+reporting the previous stack, CPU clocks of a single thread, and `/Applications` visible to Linux programs.
+
+## Trust
+
+* F-Droid's catalog: `entry.jar` must be signed with F-Droid's key (fingerprint fixed in `android/cloke_android.py`), names the
+  SHA-256 of the index, and must not be older than the one already seen. The index names SHA-256 and signer of each APK.
+* Every APK's own signature is checked as Android does: v3, else v2, else v1 (`android/apkfile.py`, only Python's
+  standard library; RSA, RSA-PSS, ECDSA, DSA). An APK whose v2/v3 signature was stripped is refused. Unsigned ones too.
+* An installed app is only replaced by one with the same signer and never by an older one. Key rotation (v3 proof of
+  rotation, v3.1 blocks) is not followed: such an update is refused rather than trusted.
+* **There is no sandbox.** Android's permissions are not enforced. An Android app runs like any other program of your
+  user and can read your files. The App Store says so before it installs a file.
+* `/TUX-android` belongs to root:staff and members of `staff` may write to it, as with `/Applications`. On a Mac shared by
+  several people, one of them could therefore change the runtime that the others use.
+
+## cloke, App Store, files
+
+`cloke` has two backends: `fdroid` (catalog) and `android` (APK files). `install`, `list`, `update`, `remove`, `info` and `search`
+work as for other software. The newest stable version whose native libraries fit the processor (or that has none) is
+chosen. `cloke doctor` runs a small program in ART and reports the result. Before the runtime is installed, it checks that
+the kernel can carry it and says that the first app loads it. The App Store and general searches offer F-Droid only
+when that probe passes. The catalog (20 MB) is only loaded when F-Droid was asked for or the runtime is there.
+
+Removing an app keeps its data in `~/.local/share/android_translation_layer/<package>.apk_`; `cloke` prints the path.
+
+A system that came by file update (`clokeos-update`) has neither the patched arm64 kernel nor the folder `/TUX-android`:
+`cloke doctor` says what is missing. It needs an image built with `pd26/build.sh`.
+

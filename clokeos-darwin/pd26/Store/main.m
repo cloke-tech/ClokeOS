@@ -1,4 +1,5 @@
-// ClokeOS App Store: Oberfläche für den Paketmanager cloke (macOS-, Linux- und Windows-Software)
+// ClokeOS App Store: Oberfläche für den Paketmanager cloke (macOS-, Linux-, Windows- und Android-Software)
+// .apk-Dateien (Doppelklick in Fundus) installiert er nach einer Rückfrage mit Name und Unterzeichner (cloke info/install <datei>)
 // Entdecken = ClokeOS-App-Index (cloke catalog), Suche = alle Quellen (cloke search), Installiert = cloke list
 #import <AppKit/AppKit.h>
 #import "clokerun.h"
@@ -36,22 +37,23 @@ static NSString *osLabel(NSString *os)
 {
     if ([os isEqualToString:@"windows"]) return @"Windows";
     if ([os isEqualToString:@"linux"]) return @"Linux";
+    if ([os isEqualToString:@"android"]) return @"Android";
     return @"Mac";
 }
 
 static NSString *backendLabel(NSString *b)
 {
     NSDictionary *m = @{ @"apps": @"ClokeOS", @"brew": @"Homebrew", @"apk": @"Alpine", @"winget": @"winget", @"raven": @"Raven",
-                         @"flatpak": @"Flatpak", @"appimage": @"AppImage", @"dnf": @"Fedora", @"apt": @"Debian" };
+                         @"flatpak": @"Flatpak", @"appimage": @"AppImage", @"dnf": @"Fedora", @"apt": @"Debian", @"fdroid": @"F-Droid", @"android": @"APK" };
     return m[b] ?: b;
 }
 
 // Rang einer Quelle, kleiner ist besser: nativ vor Linux vor Windows, innerhalb davon die zuverlässigste
 static int rank(NSDictionary *r)
 {
-    NSArray *order = @[ @"apps", @"brew", @"flatpak", @"apk", @"dnf", @"apt", @"pacman", @"appimage", @"winget", @"raven", @"choco" ];
+    NSArray *order = @[ @"apps", @"brew", @"flatpak", @"apk", @"dnf", @"apt", @"pacman", @"appimage", @"winget", @"raven", @"choco", @"fdroid", @"android" ];
     NSString *os = r[@"os"];
-    int o = [os isEqualToString:@"macos"] ? 0 : [os isEqualToString:@"linux"] ? 1 : 2;
+    int o = [os isEqualToString:@"macos"] ? 0 : [os isEqualToString:@"linux"] ? 1 : [os isEqualToString:@"android"] ? 3 : 2;
     NSUInteger b = [order indexOfObject:r[@"backend"]];
     return o * 100 + (b == NSNotFound ? 50 : (int)b);
 }
@@ -641,6 +643,42 @@ static void glyph(int i, NSPoint c, NSColor *col)
     });
 }
 
+// APK-Datei: erst zeigen, was es ist und wer es signiert hat, dann installieren und öffnen
+- (void)openPackage:(NSString *)file
+{
+    _message = [NSString stringWithFormat:NSLocalizedString(@"Checking %@…", @""), [file lastPathComponent]];
+    [self setNeedsDisplay:YES];
+    runCloke(@[ @"info", file, @"--json" ], ^(int st, NSData *d) {
+        NSDictionary *i = [d length] ? [NSJSONSerialization JSONObjectWithData:d options:0 error:NULL] : nil;
+        _message = nil;
+        [self setNeedsDisplay:YES];
+        NSAlert *a = [[NSAlert alloc] init];
+        if (![i isKindOfClass:[NSDictionary class]] || i[@"error"]) {
+            [a setMessageText:[NSString stringWithFormat:NSLocalizedString(@"“%@” cannot be installed", @""), [file lastPathComponent]]];
+            [a setInformativeText:[i isKindOfClass:[NSDictionary class]] ? i[@"error"] : NSLocalizedString(@"The file could not be read.", @"")];
+            [a runModal];
+            return;
+        }
+        [a setMessageText:[NSString stringWithFormat:NSLocalizedString(@"Install the Android app “%@”?", @""), i[@"name"]]];
+        [a setInformativeText:[NSString stringWithFormat:NSLocalizedString(@"Version %@, %@\nSigned by %@…\n%@", @""), i[@"version"], i[@"id"],
+            [[i[@"signer"] firstObject] substringToIndex:16], i[@"note"]]];
+        [a addButtonWithTitle:NSLocalizedString(@"Install", @"")];
+        [a addButtonWithTitle:NSLocalizedString(@"Cancel", @"")];
+        if ([a runModal] != NSAlertFirstButtonReturn) return;
+        _message = [NSString stringWithFormat:NSLocalizedString(@"Installing %@…", @""), i[@"name"]];
+        [self setNeedsDisplay:YES];
+        runCloke(@[ @"install", file, @"-y" ], ^(int st2, NSData *d2) {
+            _message = st2 ? [NSString stringWithFormat:NSLocalizedString(@"%@ could not be installed.", @""), i[@"name"]] : nil;
+            [self reload];
+            if (st2) return;
+            runCloke(@[ @"list", @"--json" ], ^(int st3, NSData *d3) {
+                for (NSDictionary *r in parse(d3))
+                    if ([r[@"id"] isEqual:i[@"id"]] && [r[@"os"] isEqual:@"android"]) [[NSWorkspace sharedWorkspace] openFile:r[@"path"]];
+            });
+        });
+    });
+}
+
 - (void)chooseSource:(NSInteger)k
 {
     NSMenu *m = [[NSMenu alloc] initWithTitle:@""];
@@ -712,6 +750,7 @@ static void glyph(int i, NSPoint c, NSColor *col)
 
 @implementation AppDelegate {
     NSWindow *_win;
+    NSString *_file, *_opened;    // beim Start übergebene und zuletzt geöffnete APK-Datei
 }
 - (void)applicationWillFinishLaunching:(NSNotification *)n
 {
@@ -761,6 +800,19 @@ static void glyph(int i, NSPoint c, NSColor *col)
         for (NSView *s in [v subviews]) if ([s isKindOfClass:[NSTextField class]]) [(NSTextField *)s setStringValue:q];
         [v performSelector:@selector(doSearch:) withObject:nil];
     }
+    NSArray *av = [[NSProcessInfo processInfo] arguments];
+    if (!_file && [av count] > 1 && [[NSFileManager defaultManager] fileExistsAtPath:[av lastObject]]) _file = [av lastObject];
+    if (_file) [self application:NSApp openFile:_file];
+}
+// Dateien kommen über LaunchServices oder, wenn PDs open die App erst startet, als Argument
+- (BOOL)application:(NSApplication *)a openFile:(NSString *)f
+{
+    if (![[[f pathExtension] lowercaseString] isEqualToString:@"apk"]) return NO;
+    if (!_win) { _file = f; return YES; }
+    if ([f isEqual:_opened]) return YES;
+    _opened = f;
+    dispatch_async(dispatch_get_main_queue(), ^{ [(StoreView *)[_win contentView] openPackage:f]; });
+    return YES;
 }
 - (void)reloadStore:(id)s { [(StoreView *)[_win contentView] performSelector:@selector(reload)]; }
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)a { return YES; }

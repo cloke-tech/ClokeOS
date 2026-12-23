@@ -154,6 +154,8 @@ echo "Linux (tux)"
 # Linux-Programme (docs/pd26.md): tux gegen die libSystem des Basis-Images, Alpine-Wurzel /TUX mit gcompat und bubblewrap;
 # CLOKEOS_NO_TUX=1 lässt es weg
 [ -n "${CLOKEOS_NO_TUX:-}" ] || "$here/tux.sh" "$base" "$stage/tux" | tail -1
+# Android-Apps (docs/android-apps.md) laufen im Android Translation Layer unter tux
+[ -n "${CLOKEOS_NO_TUX:-}" ] || "$here/android.sh" "$base" "$stage/android" | tail -1
 
 echo "Image"
 cp -c "$base" "$out" 2>/dev/null || cp "$base" "$out"
@@ -232,7 +234,7 @@ args+=("$stage/loginwindow.app=/System/Library/CoreServices/loginwindow.app" "$h
        "$here/session/pd-set-hostname=/usr/libexec/pd-set-hostname" "$here/session/hosts=/etc/hosts"
        "$stage/clokeos-release=/etc/clokeos-release" "$top/overlay/usr/bin/clokefetch=/usr/bin/clokefetch"
        "@/usr/share/zoneinfo=/var/db/timezone/zoneinfo" "@$stage/tzshare=/usr/share")
-[ -n "${CLOKEOS_NO_TUX:-}" ] || while IFS= read -r a; do args+=("$a"); done < "$stage/tux/inject.args"
+[ -n "${CLOKEOS_NO_TUX:-}" ] || while IFS= read -r a; do args+=("$a"); done < <(cat "$stage/tux/inject.args" "$stage/android/inject.args")
 # arm64: PDs Swift-Laufzeit maskiert den isa wie macOS, PDs libobjc packt ihn wie iOS (pd26/arm64/isamask.py)
 if [ "$A" = arm64 ]; then
   rm -rf "$stage/swiftrt"; mkdir -p "$stage/swiftrt"
@@ -260,6 +262,7 @@ if [ -n "${CLOKEOS_UPDATE_TAR:-}" ]; then
   COPYFILE_DISABLE=1 tar -C "$ur" -cf - . | xz -T0 -6 > "$CLOKEOS_UPDATE_TAR"
 fi
 "$here/inject.sh" "$out" "${args[@]}"
+[ -n "${CLOKEOS_NO_TUX:-}" ] || "$here/android.sh" --image "$out"
 # Mac-Programme (Homebrew, Bottles): Compat-libSystem, git über https, macOS-Pfade, flock, codesign (pd26/macsys.sh)
 "$here/macsys.sh" "$base" "$out"
 # arm64-Mac-Programme auf x86_64 (a64run); nach macsys.sh, das /etc/profile und /etc/zshrc ändert
