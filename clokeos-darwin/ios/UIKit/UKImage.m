@@ -40,7 +40,7 @@ static int orientation_of(NSData *d) {   /* EXIF-Ausrichtung aus JPEG */
 
 #pragma mark - Asset-Kataloge
 
-extern int cloke_car_idiom;   /* ios/build.sh: Fassung des Lesers für iOS */
+int cloke_car_idiom;   /* ios/build.sh: Fassung des Lesers für iOS */
 typedef struct { void *car; int dark; } UKCar;
 static UKCar car_for(NSBundle *b) {
     static NSMutableDictionary *all; if (!all) all = [NSMutableDictionary dictionary]; b = b ?: [NSBundle mainBundle]; NSString *p = b.bundlePath ?: @""; NSValue *v = all[p]; UKCar c = {0, -1};

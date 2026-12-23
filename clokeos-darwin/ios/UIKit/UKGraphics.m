@@ -182,12 +182,17 @@ static UIFontWeight weight_of(NSString *n) {
     for (int i = 0; i < 11; i++) if ([l rangeOfString:@(t[i].s)].location != NSNotFound) return t[i].w;
     return 0;
 }
+static CTFontRef ct_of(CGFontRef f) {   /* Darlings CoreGraphics kennt weder Zeichentabelle noch PostScript-Namen, CoreText schon */
+    static CFMutableDictionaryRef d; if (!f) return NULL; if (!d) d = CFDictionaryCreateMutable(NULL, 0, NULL, &kCFTypeDictionaryValueCallBacks);
+    CTFontRef t = CFDictionaryGetValue(d, f); if (!t && (t = CTFontCreateWithGraphicsFont(f, 16, NULL, NULL))) { CFRetain(f); CFDictionarySetValue(d, f, t); CFRelease(t); } return t;
+}
+static NSString *ps_name(CGFontRef g) { CTFontRef t = ct_of(g); return t ? CFBridgingRelease(CTFontCopyPostScriptName(t)) : nil; }
 static void load_app_fonts(void) {
     if (g_appFonts) return; g_appFonts = [NSMutableDictionary dictionary];
     for (NSString *f in [NSBundle mainBundle].infoDictionary[@"UIAppFonts"]) {
         NSData *d = [NSData dataWithContentsOfFile:[[NSBundle mainBundle].bundlePath stringByAppendingPathComponent:f]]; if (!d) continue;
         CGDataProviderRef p = CGDataProviderCreateWithCFData((__bridge CFDataRef)d); CGFontRef g = CGFontCreateWithDataProvider(p); CGDataProviderRelease(p);
-        NSString *n = g ? CFBridgingRelease(CGFontCopyPostScriptName(g)) : nil;
+        NSString *n = g ? ps_name(g) : nil;
         if (n) g_appFonts[n] = (__bridge id)g; else uk_missing([[@"Schrift " stringByAppendingString:f] UTF8String]);
         if (g) g_appFonts[f.stringByDeletingPathExtension.lastPathComponent] = (__bridge id)g;
     }
@@ -291,8 +296,7 @@ UIFont *uk_font(CGFloat z, UIFontWeight w) { return [UIFont uk:inter(w, NO) name
 - (void)getGlyphs:(NSUInteger *)g forCharacters:(const unichar *)c length:(NSUInteger)n { CGGlyph *t = calloc(n + 1, 2); CGFontGetGlyphsForUnichars_(_cgFont, c, t, n); for (NSUInteger i = 0; i < n; i++) g[i] = t[i]; free(t); }
 - (CGSize)advancementForGlyph:(NSUInteger)g { CGGlyph k = (CGGlyph)g; int a = 0; CGFontGetGlyphAdvances(_cgFont, &k, 1, &a); return CGSizeMake(a * _size / _upm, 0); }
 /* Zeichen -> Glyphen: über das NSFont, das AppKit dafür hat; ohne (App-Schriften) über CoreGraphics */
-extern bool CGFontGetGlyphsForUnichars(CGFontRef, const UniChar *, CGGlyph *, size_t) __attribute__((weak_import));
-void CGFontGetGlyphsForUnichars_(CGFontRef f, const unichar *c, CGGlyph *g, size_t n) { if (CGFontGetGlyphsForUnichars) CGFontGetGlyphsForUnichars(f, c, g, n); }
+void CGFontGetGlyphsForUnichars_(CGFontRef f, const unichar *c, CGGlyph *g, size_t n) { CTFontRef t = ct_of(f); if (t && n) CTFontGetGlyphsForCharacters(t, c, g, n); }
 @end
 
 @implementation UIFontDescriptor { NSDictionary *_a; }

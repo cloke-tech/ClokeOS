@@ -1,5 +1,7 @@
 /* Leisten: UIBarButtonItem, UINavigationBar (mit großem Titel), UIToolbar, UITabBar und ihre Appearance-Objekte */
 #import "UKController.h"
+/* Aussehen-Stellvertreter für Klassen, die keine Views sind: nimmt alles hin */
+@implementation UKAny - (NSMethodSignature *)methodSignatureForSelector:(SEL)s { NSMethodSignature *m = [super methodSignatureForSelector:s]; if (m) return m; NSMutableString *t = [NSMutableString stringWithString:@"v@:"]; for (const char *c = sel_getName(s); *c; c++) if (*c == ':') [t appendString:@"@"]; return [NSMethodSignature signatureWithObjCTypes:t.UTF8String]; } - (void)forwardInvocation:(NSInvocation *)i {} @end
 
 #pragma mark - Aussehen
 

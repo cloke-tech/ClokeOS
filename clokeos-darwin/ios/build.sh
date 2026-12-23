@@ -23,7 +23,7 @@ W=(-Wno-incompatible-sysroot -Wno-deprecated-declarations -Wno-objc-property-imp
 # ohne feste Literale: Darlings CoreFoundation kennt __NSArray0 & Co. nur zum Teil
 NOLIT=(-Xclang -fno-constant-nsarray-literals -Xclang -fno-constant-nsdictionary-literals -Xclang -fno-constant-nsnumber-literals)
 simu=""; [ "$A" = x86_64 ] && simu="-simulator"
-IOS=(clang -target "$A-apple-ios14.0$simu" -isysroot "$sdk" -I"$here/include" -I"$here/QuartzCore" -I"$here/UIKit" -I"$here/host"
+IOS=(clang -target "$A-apple-ios14.0$simu" -isysroot "$sdk" -I"$here/include" -I"$here/QuartzCore" -I"$here/UIKit" -I"$here/host" -I"$here/../macapps/appkit"
      -fobjc-arc -O2 -g0 -fno-stack-check "${NOLIT[@]}" -ffile-prefix-map="$here/"= "${W[@]}")
 MAC=(clang -target "$A-apple-macos11.0" -isysroot "$(xcrun --sdk macosx --show-sdk-path)" -I"$here/host" -fobjc-arc -O2 -g0 -fno-stack-check
      "${NOLIT[@]}" -Wno-deprecated-declarations -Wno-unguarded-availability-new)
@@ -59,7 +59,25 @@ echo UIKitHost;  compile host mac "$here/host/CLKHost.m"
 framework UIKitHost host "${sys[@]}" "$fw/AppKit.framework/AppKit"
 echo QuartzCore; compile qc ios "$here"/QuartzCore/*.m "$here"/QuartzCore/*.c
 framework QuartzCore qc "${sys[@]}"
-if ls "$here"/UIKit/*.m >/dev/null 2>&1; then
-  echo UIKit; compile uk ios "$here"/UIKit/*.m
-  framework UIKit uk "${sys[@]}" "$dst/QuartzCore.framework/QuartzCore" "$dst/UIKitHost.framework/UIKitHost" @"$here/UIKit/ld.rsp"
-fi
+echo UIKit
+# Der Leser für Assets.car aus macapps/ kennt nur Mac-Fassungen; hier zusätzlich Telefon/Tablett (cloke_car_idiom: 1/2) und @3x
+python3 -I - "$here/../macapps/appkit/carreader.c" "$obj/carreader_ios.c" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+def sub(a, b):
+    global s
+    if s.count(a) != 1: sys.exit(f"carreader.c hat sich geändert, Stelle nicht eindeutig: {a}")
+    s = s.replace(a, b)
+sub("if (a->attr[ATTR_IDIOM] != 0 || a->attr[ATTR_SUBTYPE] != 0)", "if (a->attr[ATTR_IDIOM] == cloke_car_idiom && a->attr[ATTR_IDIOM] && !a->attr[ATTR_SUBTYPE]) sc += 30;\n    else if (a->attr[ATTR_IDIOM] != 0 || a->attr[ATTR_SUBTYPE] != 0)")
+sub("if (c.scale > 2)", "if (c.scale > 3)")
+open(sys.argv[2], "w").write("extern int cloke_car_idiom;\n" + s)
+PY
+compile uk ios "$here"/UIKit/*.m "$obj/carreader_ios.c" "$here"/../macapps/appkit/{lzfsedec,alsolver}.c
+# was die Header nennen und noch fehlt, ergänzt gen.py (erst nach dem Übersetzen bekannt)
+gen="$obj/gen"; mkdir -p "$gen"
+printf '#import <UIKit/UIKit.h>\n#import <UIKit/UIGestureRecognizerSubclass.h>\n' > "$gen/alle.m"
+[ -s "$gen/alle.i" ] || "${IOS[@]}" -E "$gen/alle.m" -o "$gen/alle.i"
+find "$obj/uk" -name '*.o' ! -name 'gen_*' -print0 | xargs -0 nm -gjU 2>/dev/null | grep -v ':$' | sort -u > "$gen/have.txt"
+python3 -I "$here/gen.py" "$gen/alle.i" "$gen/have.txt" "$gen"
+compile uk ios "$gen"/gen_{const,class,table}.m "$gen/gen_func.c"
+framework UIKit uk "${sys[@]}" "$dst/QuartzCore.framework/QuartzCore" "$dst/UIKitHost.framework/UIKitHost" "$fw/ImageIO.framework/ImageIO" "$pd/libz.1.dylib"
