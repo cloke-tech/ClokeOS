@@ -7,7 +7,7 @@ CC=(clang -arch arm64 -arch x86_64 -mmacosx-version-min=11.0 -O2 -Wall -Wno-depr
     -ffile-prefix-map="$here/"= -framework IOKit -framework CoreFoundation)
 "${CC[@]}" -o "$out/tux-input" "$here/tux-input.c"
 "${CC[@]}" -o "$out/vpad" "$here/vpad.c"
-# PureDarwins Kern lässt sonst nur root und den Konsolenbenutzer (den es dort nicht gibt) ein HID-Gerät öffnen
+# tux-input soll auch laufen, wenn loginwindow dem Kern keinen Benutzer gemeldet hat (root-Sitzung, älteres Image)
 codesign -f -s - --entitlements "$here/tux-input.entitlements" "$out/tux-input"
 codesign -f -s - --entitlements "$here/vpad.entitlements" "$out/vpad"
 echo "$out/tux-input $out/vpad"

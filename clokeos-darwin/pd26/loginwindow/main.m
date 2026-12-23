@@ -11,6 +11,7 @@
 #include "fp_client.h"
 // privat in SystemConfiguration (PD hat das Symbol), im SDK nicht deklariert
 extern Boolean SCDynamicStoreSetConsoleUser(void *store, const char *user, uid_t uid, gid_t gid);
+#include <IOKit/IOKitLib.h>
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
 #include <execinfo.h>
@@ -51,6 +52,27 @@ uint32_t notify_register_dispatch(const char *name, int *out_token, dispatch_que
 uint32_t notify_get_state(int token, uint64_t *state64);
 
 extern char **environ;
+
+// ClokeOS: wer am Bildschirm sitzt, für den Kern (unter macOS macht das der WindowServer). Ohne den Eintrag IOConsoleUsers darf kein
+// Programm der Person ein HID-Gerät öffnen, Spiele fänden also keinen Gamepad (docs/pd26.md, "Gamepad notes").
+// Tastaturen bleiben zu: der Kern gibt ihre Eingaben nur an den Prozess in kCGSSessionSecureInputPID, und das ist loginwindow.
+static void setConsoleUser(const char *user, uid_t uid, gid_t gid)
+{
+    NSArray *users = @[];
+    io_service_t res = IOServiceGetMatchingService(kIOMasterPortDefault, IOServiceMatching("IOResources"));
+
+    SCDynamicStoreSetConsoleUser(NULL, user, uid, gid);
+    if (user != NULL)
+        users = @[ @{ @"kCGSSessionUserNameKey" : [NSString stringWithUTF8String:user], @"kCGSSessionUserIDKey" : @(uid),
+                      @"kCGSSessionGroupIDKey" : @(gid), @"kCGSSessionOnConsoleKey" : @YES, @"kCGSessionLoginDoneKey" : @YES,
+                      @"kCGSSessionSecureInputPID" : @(getpid()) } ];
+    if (res == IO_OBJECT_NULL)
+        return;
+    kern_return_t kr = IORegistryEntrySetCFProperty(res, CFSTR("IOConsoleUsers"), (CFArrayRef)users);
+    if (kr != KERN_SUCCESS)
+        fprintf(stderr, "loginwindow: IOConsoleUsers: 0x%x\n", kr);
+    IOObjectRelease(res);
+}
 
 static NSColor *rgba(int r, int g, int b, CGFloat a)
 {
@@ -1026,7 +1048,7 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
 
 - (void)showLogin
 {
-    SCDynamicStoreSetConsoleUser(NULL, NULL, 0, 0);
+    setConsoleUser(NULL, 0, 0);
     [self lendDisplayTo:0 gid:0];
     [_view reset];
     [_view loadLook];
@@ -1099,7 +1121,7 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
         fclose(f);
     }
     // the console user is who diskarbitrationd mounts new media for
-    SCDynamicStoreSetConsoleUser(NULL, user, p->uid, p->gid);
+    setConsoleUser(user, p->uid, p->gid);
     _watch = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC, (uintptr_t)pid, DISPATCH_PROC_EXIT, dispatch_get_main_queue());
     dispatch_source_set_event_handler(_watch, ^{ [self sessionEnded]; });
     dispatch_resume(_watch);
