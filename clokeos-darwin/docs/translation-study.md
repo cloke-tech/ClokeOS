@@ -302,6 +302,8 @@ With these, the test programs behave as with the older libraries (on the Mac hos
 
 A third one concerned child programs: `a64run` translated every universal program it started, even one with an x86_64 part, and took the first arm64 slice, which can be arm64e (PureDarwin's libraries do not load into arm64e processes). `hello-spawn` failed on a macOS 27 host for that reason, whose `/bin/echo` has only x86_64 and arm64e. Now such programs run natively, as with the exec hook and `open`, and plain arm64 is preferred over arm64e. Tests: `hello-spawn` (native children, so `uname -m` prints `x86_64`), `a64-spawn` (arm64 children through `posix_spawn` and `fork`/`execv`).
 
+Swift programs: `ldapr`/`ldapur` were refused on CPUs without AVX (and under Rosetta), which stopped Swift's runtime at once; `host_cpu()` in `xlat/stela/src/lib.rs` now reports line-atomic loads. `swift/swifttest.sh` built for arm64 passes its JSON and file checks under `a64run` on the Mac host. Test: `a64-lock` (two `ldapur`).
+
 Debugging aids: `A64_WARN=1` (unimplemented calls, memory calls), `A64_HEART=1|2` (every 15 s the call count, with `2` the stacks of all guest threads and the `ulock` waiters), `A64_DQ=1` (dispatch queue at a fault).
 
 Limits: threads still run one at a time (one lock around the translator), vector `mach_msg2` messages and Mach service lookup (`bootstrap`) are not implemented.
