@@ -262,11 +262,12 @@ void wld_blend_region(struct wld_renderer *renderer,
 void wld_blur_region(struct wld_renderer *renderer,
                      pixman_region32_t *region, uint32_t radius);
 
-/* blends buffer through a rounded rectangle of its own size, so the corners outside radius stay what was below */
+/* blends buffer through a rounded rectangle (shape_* in buffer coordinates), so the corners outside radius stay what was below */
 void wld_blend_region_rounded(struct wld_renderer *renderer,
                               struct wld_buffer *buffer,
                               int32_t dst_x, int32_t dst_y,
-                              pixman_region32_t *region, uint32_t radius);
+                              pixman_region32_t *region,
+                              uint32_t shape_x, uint32_t shape_y, uint32_t shape_w, uint32_t shape_h, uint32_t radius);
 
 /* a soft black shadow under the w x h rectangle at x, y with rounded corners, drawn inside region */
 void wld_draw_shadow(struct wld_renderer *renderer, pixman_region32_t *region,

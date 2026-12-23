@@ -88,7 +88,6 @@ struct surface {
 	bool has_window_geometry;
 	int32_t window_x, window_y;
 	int32_t window_width, window_height;
-	bool window_geometry_applied;
 };
 
 struct surface *

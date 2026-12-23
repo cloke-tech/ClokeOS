@@ -472,7 +472,10 @@ repaint_view(struct target *target, struct compositor_view *view,
 		if (pixman_region32_not_empty(&corners)) {
 			pixman_region32_translate(&corners, -buf_x, -buf_y);
 			wld_blend_region_rounded(swc.backend->renderer, view->buffer, buf_x - target_geom->x,
-			                         buf_y - target_geom->y, &corners, view->corner_radius);
+			                         buf_y - target_geom->y, &corners,
+			                         // das Fenster ohne den durchsichtigen Rand, den GTK ringsum mitliefert
+			                         (uint32_t)MAX(view->buffer_offset_x, 0), (uint32_t)MAX(view->buffer_offset_y, 0),
+			                         geom->width, geom->height, view->corner_radius);
 		}
 		pixman_region32_fini(&corners);
 	}

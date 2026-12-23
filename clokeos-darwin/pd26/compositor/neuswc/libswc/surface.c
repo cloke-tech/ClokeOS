@@ -456,7 +456,6 @@ surface_new(struct wl_client *client, uint32_t version, uint32_t id)
 	surface->window_y = 0;
 	surface->window_width = 0;
 	surface->window_height = 0;
-	surface->window_geometry_applied = false;
 
 	state_initialize(&surface->state);
 	state_initialize(&surface->pending.state);

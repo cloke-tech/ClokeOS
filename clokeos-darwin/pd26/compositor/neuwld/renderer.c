@@ -528,6 +528,7 @@ rounded_rect_distance(float px, float py, float w, float h, float r)
 struct mask_cache {
 	pixman_image_t *image;
 	uint32_t w, h, radius, blur;
+	uint32_t mw, mh, ix, iy;   // Größe der Maske und Lage der Form darin
 	unsigned generation;
 };
 
@@ -535,19 +536,20 @@ static unsigned mask_generation;
 
 #define MASK_CACHE_SIZE 8
 
+// Maske mw x mh mit einem abgerundeten Rechteck w x h bei (ix, iy)
 static pixman_image_t *
-cached_mask(struct mask_cache *caches, uint32_t w, uint32_t h, uint32_t radius, uint32_t blur, uint8_t alpha,
-            unsigned *generation)
+cached_mask_in(struct mask_cache *caches, uint32_t mw, uint32_t mh, uint32_t ix, uint32_t iy, uint32_t w, uint32_t h,
+               uint32_t radius, uint32_t blur, uint8_t alpha, unsigned *generation)
 {
 	static unsigned next;
 	struct mask_cache *cache = NULL;
-	uint32_t margin = blur, mw = w + 2 * margin, mh = h + 2 * margin;
 	uint8_t *bits;
 	int stride;
 
 	// a few windows of different sizes share the cache, the oldest entry makes way
 	for (int i = 0; i < MASK_CACHE_SIZE; i++) {
-		if (caches[i].image && caches[i].w == w && caches[i].h == h && caches[i].radius == radius && caches[i].blur == blur) {
+		if (caches[i].image && caches[i].w == w && caches[i].h == h && caches[i].radius == radius && caches[i].blur == blur &&
+		    caches[i].mw == mw && caches[i].mh == mh && caches[i].ix == ix && caches[i].iy == iy) {
 			*generation = caches[i].generation;
 			return caches[i].image;
 		}
@@ -562,7 +564,7 @@ cached_mask(struct mask_cache *caches, uint32_t w, uint32_t h, uint32_t radius, 
 	stride = pixman_image_get_stride(cache->image);
 	for (uint32_t y = 0; y < mh; y++) {
 		for (uint32_t x = 0; x < mw; x++) {
-			float d = rounded_rect_distance(x + 0.5f - margin, y + 0.5f - margin, w, h, radius);
+			float d = rounded_rect_distance(x + 0.5f - ix, y + 0.5f - iy, w, h, radius);
 			float a;
 
 			// a hard edge antialiased over a pixel, or a soft falloff across the blur width
@@ -578,8 +580,16 @@ cached_mask(struct mask_cache *caches, uint32_t w, uint32_t h, uint32_t radius, 
 		}
 	}
 	cache->w = w, cache->h = h, cache->radius = radius, cache->blur = blur;
+	cache->mw = mw, cache->mh = mh, cache->ix = ix, cache->iy = iy;
 	cache->generation = *generation = ++mask_generation;
 	return cache->image;
+}
+
+static pixman_image_t *
+cached_mask(struct mask_cache *caches, uint32_t w, uint32_t h, uint32_t radius, uint32_t blur, uint8_t alpha,
+            unsigned *generation)
+{
+	return cached_mask_in(caches, w + 2 * blur, h + 2 * blur, blur, blur, w, h, radius, blur, alpha, generation);
 }
 
 static pixman_image_t *
@@ -592,7 +602,8 @@ target_image(struct wld_renderer *renderer)
 
 void
 wld_blend_region_rounded(struct wld_renderer *renderer, struct wld_buffer *buffer,
-                         int32_t dst_x, int32_t dst_y, pixman_region32_t *region, uint32_t radius)
+                         int32_t dst_x, int32_t dst_y, pixman_region32_t *region,
+                         uint32_t shape_x, uint32_t shape_y, uint32_t shape_w, uint32_t shape_h, uint32_t radius)
 {
 	static struct mask_cache cache[MASK_CACHE_SIZE];
 	pixman_image_t *src, *dst, *mask;
@@ -604,7 +615,7 @@ wld_blend_region_rounded(struct wld_renderer *renderer, struct wld_buffer *buffe
 	if (!renderer->target || !pixman_region32_not_empty(region))
 		return;
 	if (renderer->impl->blend_region_mask) {
-		mask = cached_mask(cache, buffer->width, buffer->height, radius, 0, 255, &generation);
+		mask = cached_mask_in(cache, buffer->width, buffer->height, shape_x, shape_y, shape_w, shape_h, radius, 0, 255, &generation);
 		if (mask)
 			renderer->impl->blend_region_mask(renderer, (struct buffer *)buffer, dst_x, dst_y, region, mask, generation);
 		return;
@@ -612,7 +623,7 @@ wld_blend_region_rounded(struct wld_renderer *renderer, struct wld_buffer *buffe
 	renderer->impl->flush(renderer);
 	if (!wld_map(buffer) || !wld_map(renderer->target))
 		return;
-	mask = cached_mask(cache, buffer->width, buffer->height, radius, 0, 255, &generation);
+	mask = cached_mask_in(cache, buffer->width, buffer->height, shape_x, shape_y, shape_w, shape_h, radius, 0, 255, &generation);
 	src = pixman_image_create_bits(format_wld_to_pixman(buffer->format), buffer->width, buffer->height,
 	                               buffer->map, buffer->pitch);
 	dst = target_image(renderer);
