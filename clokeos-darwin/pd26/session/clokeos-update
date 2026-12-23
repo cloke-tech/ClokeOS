@@ -9,12 +9,13 @@
 #
 # Dasselbe Manifest (clokeos-<arch>.txt) liest die Wiederherstellung beim Installieren, es gibt nur ein Format.
 # Datei-Update (Schlüssel update=): ein xz-Archiv des Systembaums. Es wird beim nächsten Start vor der Anmeldung über das System
-# gelegt (jede Datei erst unter neuem Namen, dann ersetzt, so bleibt auch ein laufendes Programm heil). Benutzerdaten, /var und
-# /Users stehen nicht im Archiv. Abbild-Updates (esp/system/recovery) schreibt weiter die Wiederherstellung.
+# gelegt: erst liegt alles unter neuem Namen daneben, dann wird umbenannt. Fällt beim Auspacken der Strom aus, bleibt das alte System;
+# beim Umbenennen macht der nächste Start weiter. Auch laufende Programme bleiben so heil. Benutzerdaten und Voreinstellungen stehen
+# nicht im Archiv. Abbild-Updates (esp/system/recovery) schreibt weiter die Wiederherstellung.
 # Kernel und Zusatztreiber passen nur zusammen, der Kernel liegt aber auf der EFI-Partition. Ein Update legt beide unter
 # /usr/standalone/ClokeOS ab, "boot" setzt sie gemeinsam ein; so gelingt es auch einem System, dessen altes Skript das Update entpackt hat.
 # Zum Testen ohne GitHub: CLOKEOS_RELEASES_URL (Ordner mit clokeos-<arch>.txt) und CLOKEOS_RELEASES_API (JSON des Releases).
-import hashlib, json, lzma, os, platform, re, subprocess, sys, tarfile, time
+import hashlib, json, lzma, os, platform, pwd, re, stat, subprocess, sys, tarfile, time
 
 REPO = "cloke-tech/ClokeOS"
 URL = os.environ.get("CLOKEOS_RELEASES_URL", f"https://github.com/{REPO}/releases/latest/download")
@@ -24,6 +25,8 @@ DEST = os.environ.get("CLOKEOS_UPDATE_DIR", "/var/tmp/clokeos-update")
 ARCH = "arm64" if platform.machine() in ("arm64", "aarch64") else "x86_64"
 PAIR = os.path.join(ROOT, "usr/standalone/ClokeOS")
 AUX = os.path.join(ROOT, "Library/KernelCollections/AuxiliaryKernelExtensions.kc")
+NAMES = os.path.join(DEST, "names")     # Dateien, die ausgepackt sind und noch umbenannt werden müssen
+NEW = ".clokeos-new"
 
 
 def curl(url, out=None, timeout=30):
@@ -87,7 +90,7 @@ def download():
     m = manifest()
     if "update" in m["images"]:
         m["images"] = {"update": m["images"]["update"]}
-    os.makedirs(DEST, exist_ok=True)
+    os.makedirs(DEST, 0o755, exist_ok=True)
     total = sum(i["packed"] for i in m["images"].values())
     done = 0
     last = 0
@@ -114,7 +117,19 @@ def download():
     print("done", flush=True)
 
 
+def trusted():
+    # in /var/tmp darf jeder schreiben: eingespielt wird nur, was root oder ein Verwalter (Gruppe admin) dort hingelegt hat
+    try:
+        st = os.lstat(DEST)
+        u = pwd.getpwuid(st.st_uid)
+        return stat.S_ISDIR(st.st_mode) and not st.st_mode & 0o022 and (st.st_uid == 0 or 80 in os.getgrouplist(u.pw_name, u.pw_gid))
+    except (OSError, KeyError, OverflowError):
+        return False
+
+
 def apply():
+    if not trusted():
+        sys.exit("Nur ein Verwalter kann Updates einspielen")
     # vormerken: das Archiv muss geladen und geprüft sein (ready); ein Neustart versucht es, sonst startet der Nutzer selbst neu
     ready = os.path.join(DEST, "ready")
     if not os.path.exists(ready) or "archive=" not in open(ready).read():
@@ -160,49 +175,76 @@ def boot():
 
 
 def install_archive():
+    if not trusted() or not os.path.exists(NAMES) and not unpack():
+        return False
+    n = 0
+    for dst in open(NAMES).read().splitlines():
+        if not os.path.lexists(dst + NEW):
+            continue        # schon beim letzten Start umbenannt
+        try:
+            os.replace(dst + NEW, dst)
+            n += 1
+        except OSError as e:
+            say(f"{dst}: {e.strerror}")
+            os.remove(dst + NEW)
+    say(f"{n} Dateien eingespielt")
+    subprocess.run(["sync"])
+    for f in os.listdir(DEST):
+        os.remove(os.path.join(DEST, f))
+    return True
+
+
+def unpack():
     marker = os.path.join(DEST, "apply")
     if not os.path.exists(marker):
         return False
     info = dict(l.strip().partition("=")[::2] for l in open(marker))
-    arch = [info["archive"]] if os.path.exists(os.path.join(DEST, info.get("archive", "-"))) else []
-    if not arch:
-        say("kein Archiv"); os.remove(marker); return False
-    path = os.path.join(DEST, arch[0])
-    if sha(path) != info.get("sha"):
-        os.remove(marker); say("Prüfsumme stimmt nicht"); return False
     # Marke zuerst weg: stürzt das Einspielen ab, bleibt das System startbar und es gibt keine Schleife
     os.remove(marker)
-    say(f"spiele {arch[0]} ein ({info.get('version','?')})")
-    n = 0
-    with tarfile.open(path, "r:xz") as tf:
-        for m in tf:
-            dst = os.path.normpath(ROOT + "/" + m.name)
-            if os.path.basename(dst).startswith("._"):
-                continue
-            if m.isdir():
-                os.makedirs(dst, exist_ok=True)
-                os.chmod(dst, m.mode & 0o7777)
-                continue
-            os.makedirs(os.path.dirname(dst), exist_ok=True)
-            tmp = dst + ".clokeos-new"
-            if m.issym():
-                if os.path.lexists(tmp): os.remove(tmp)
-                os.symlink(m.linkname, tmp)
-            elif m.isreg():
-                with tf.extractfile(m) as src, open(tmp, "wb") as out:
-                    while True:
-                        b = src.read(1 << 20)
-                        if not b: break
+    path = os.path.join(DEST, info.get("archive", "-"))
+    if not os.path.exists(path):
+        say("kein Archiv"); return False
+    if sha(path) != info.get("sha"):
+        say("Prüfsumme stimmt nicht"); return False
+    say(f"spiele {info['archive']} ein ({info.get('version','?')})")
+    names = []
+    try:
+        with tarfile.open(path, "r:xz") as tf:
+            for m in tf:
+                dst = os.path.normpath(ROOT + "/" + m.name)
+                if os.path.basename(dst).startswith("._"):
+                    continue
+                if m.isdir():
+                    os.makedirs(dst, exist_ok=True)
+                    os.chmod(dst, m.mode & 0o7777)
+                    continue
+                if not m.issym() and not m.isreg():
+                    continue
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                names.append(dst)
+                if os.path.lexists(dst + NEW):
+                    os.remove(dst + NEW)
+                if m.issym():
+                    os.symlink(m.linkname, dst + NEW)
+                    continue
+                with tf.extractfile(m) as src, open(dst + NEW, "wb") as out:
+                    while b := src.read(1 << 20):
                         out.write(b)
-                os.chmod(tmp, m.mode & 0o7777)
-                if ROOT == "/": os.chown(tmp, 0, 0)
-            else:
-                continue
-            os.replace(tmp, dst)
-            n += 1
-    say(f"{n} Dateien eingespielt")
-    for f in os.listdir(DEST):
-        os.remove(os.path.join(DEST, f))
+                os.chmod(dst + NEW, m.mode & 0o7777)
+                if ROOT == "/": os.chown(dst + NEW, 0, 0)
+    except (OSError, EOFError, lzma.LZMAError, tarfile.TarError) as e:
+        for dst in names:
+            if os.path.lexists(dst + NEW):
+                os.remove(dst + NEW)
+        say(f"nicht ausgepackt, das System bleibt, wie es war: {e}")
+        return False
+    # die Dateien müssen auf der Platte sein, bevor die Liste sagt, dass sie es sind
+    subprocess.run(["sync"])
+    with open(NAMES + ".neu", "w") as f:
+        f.write("".join(dst + "\n" for dst in names))
+        f.flush(); os.fsync(f.fileno())
+    os.replace(NAMES + ".neu", NAMES)
+    subprocess.run(["sync"])
     return True
 
 

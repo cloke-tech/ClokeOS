@@ -269,23 +269,7 @@ if [ "$A" = arm64 ]; then
     fi
   done
 fi
-# Update-Archiv (CLOKEOS_UPDATE_TAR=<datei.tar.xz>): derselbe Systembaum als Datei-Update für "clokeos-update", ohne Medium-Marke
-# und ohne Dateien, die auf dem installierten System schon Eigenes enthalten (hosts, Voreinstellungen).
-# Kernel und Zusatztreiber liegen darin unter /usr/standalone/ClokeOS, clokeos-update setzt sie gemeinsam ein
-if [ -n "${CLOKEOS_UPDATE_TAR:-}" ]; then
-  echo "Update-Archiv"
-  ur="$stage/updroot"; rm -rf "$ur"; mkdir -p "$ur"
-  for pair in "${args[@]}"; do
-    src="${pair%%=*}"; dst="${pair#*=}"; src="${src#@}"
-    case "$dst" in /.pd-install-media|/etc/hosts|/Library/Preferences/*) continue ;; "$auxkc") dst=/usr/standalone/ClokeOS/aux.kc ;; esac
-    mkdir -p "$ur$(dirname "$dst")"
-    if [ -d "$src" ]; then mkdir -p "$ur$dst"; rsync -a --exclude '._*' --exclude .DS_Store "$src"/ "$ur$dst"/
-    else cp -p "$src" "$ur$dst"; fi
-  done
-  [ -z "${CLOKEOS_KERNEL:-}" ] || cp "$CLOKEOS_KERNEL" "$ur/usr/standalone/ClokeOS/kernel"
-  python3 "$here/scrub.py" "$ur"
-  COPYFILE_DISABLE=1 tar -C "$ur" -cf - . | xz -T0 -6 > "$CLOKEOS_UPDATE_TAR"
-fi
+export CLOKEOS_INJECT_LIST="$stage/inject.list"; rm -f "$CLOKEOS_INJECT_LIST"   # alles, was ab hier ins Image kommt
 "$here/inject.sh" "$out" "${args[@]}"
 [ -z "${CLOKEOS_KERNEL:-}" ] || mcopy -o -i "$out@@1048576" "$CLOKEOS_KERNEL" ::/EFI/BOOT/kernel
 # Mac-Programme (Homebrew, Bottles): Compat-libSystem, git über https, macOS-Pfade, flock, codesign (pd26/macsys.sh)
@@ -297,3 +281,21 @@ if [ "$A" != arm64 ]; then echo "a64run"; "$here/a64run.sh" "$base" "$out" "$sta
 # Benutzer bei jedem Programmstart alle Schriften neu. Mit 0775 weicht es auf ~/.cache/fontconfig aus.
 ( source "$top/config.sh" >/dev/null; read -r s _ < <(gpt_part "$out" "$GUID_LINUX_FS")
   "$DEBUGFS" -w -R "sif /var/cache/fontconfig mode 040775" "$out?offset=$((s * 512))" 2>&1 | grep -v "^debugfs " || true )
+# Update-Archiv (CLOKEOS_UPDATE_TAR=<datei.tar.xz>): dieselben Dateien als Update für "clokeos-update", ohne Medium-Marke
+# und ohne Dateien, die auf dem installierten System schon Eigenes enthalten (hosts, Voreinstellungen).
+# Kernel und Zusatztreiber liegen darin unter /usr/standalone/ClokeOS, clokeos-update setzt sie gemeinsam ein
+if [ -n "${CLOKEOS_UPDATE_TAR:-}" ]; then
+  echo "Update-Archiv"
+  ur="$stage/updroot"; rm -rf "$ur"; mkdir -p "$ur"
+  while IFS= read -r pair; do
+    src="${pair%%=*}" dst="${pair#*=}" links=L
+    case "$src" in @*) src="${src#@}" links="" ;; esac   # wie inject.sh: nur "@"-Bäume behalten ihre Links
+    case "$dst" in /.pd-install-media|/etc/hosts|/Library/Preferences/*) continue ;; "$auxkc") dst=/usr/standalone/ClokeOS/aux.kc ;; esac
+    mkdir -p "$ur$(dirname "$dst")"
+    if [ -d "$src" ]; then mkdir -p "$ur$dst"; rsync -a$links --exclude '._*' --exclude .DS_Store "$src"/ "$ur$dst"/
+    else cp -pf "$src" "$ur$dst"; fi
+  done < "$CLOKEOS_INJECT_LIST"
+  [ -z "${CLOKEOS_KERNEL:-}" ] || cp "$CLOKEOS_KERNEL" "$ur/usr/standalone/ClokeOS/kernel"
+  python3 "$here/scrub.py" "$ur"
+  COPYFILE_DISABLE=1 tar -C "$ur" -cf - . | xz -T0 -6 > "$CLOKEOS_UPDATE_TAR"
+fi

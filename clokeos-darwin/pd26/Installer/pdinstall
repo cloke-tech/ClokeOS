@@ -24,6 +24,7 @@ run() {
 }
 
 cleanup() {
+	[ -z "$METER" ] || kill "$METER" 2>/dev/null
 	umount "$BOOTESP" 2>/dev/null
 	umount "$ESP" 2>/dev/null
 	umount "$TARGET" 2>/dev/null
@@ -123,6 +124,14 @@ check_disk() {
 	[ "$1" != "$(boot_disk)" ] || fail "$1 holds the running system"
 }
 
+# ClokeOS: das Kopieren dauert Minuten; der Fortschritt (15 bis 70 %) kommt aus dem belegten Platz auf dem Ziel
+copy_meter() {
+	all=$(df -k / | awk 'END { print $3 }')
+	while sleep 2; do
+		df -k "$TARGET" | awk -v all="$all" 'END { p = 15 + 55 * $3 / all; print "progress " int(p > 69 ? 69 : p) }'
+	done
+}
+
 # the running system onto the mounted target: everything at the top of / except what only exists while running
 copy_system() {
 	say "step Copying the system"
@@ -136,7 +145,11 @@ copy_system() {
 		esac
 	done
 	say "run tar -C / -cf - $* | tar -C $TARGET -xpf -"
+	copy_meter &
+	METER=$!
 	(tar -C / -cf - "$@" | tar -C "$TARGET" -xpf -) >> "$LOG" 2>&1 || fail "copying the system failed"
+	kill "$METER"
+	METER=
 	say "progress 70"
 	# /private without the running system's temporary and runtime state
 	(cd / && tar -cf - --exclude private/tmp/* --exclude private/var/run/* --exclude private/var/tmp/* \

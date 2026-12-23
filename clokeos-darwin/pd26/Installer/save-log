@@ -15,7 +15,7 @@ done
 t=/tmp/save-log.txt
 {
 	echo "==== $(date) $(sysctl -n kern.bootargs)"
-	uptime; sysctl machdep.cpu.brand_string hw.memsize kern.uuid
+	sysctl kern.boottime machdep.cpu.brand_string hw.memsize kern.uuid
 	echo "==== Treiberwächter"; cat /var/run/cloke-drivers; tail -n +1 /var/db/clokeos-drivers/*; /usr/libexec/cloke-drivers status
 	echo "==== Schreibtisch (Compositor, Dock, Menüleiste)"; tail -n 400 /var/log/argon.log
 	echo "==== Grafik"; ls -l /dev/dri; ps ax | grep -i "neuswc\|pdkext\|WindowServer" | grep -v grep

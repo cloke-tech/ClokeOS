@@ -2286,6 +2286,9 @@ static NSString *mbString(double bytes)
                         if (status == 0) {
                             upScheduled = YES;
                             ckPowerRequest("org.puredarwin.loginwindow.restart");   // loginwindow beendet die Sitzung und startet neu
+                        } else {
+                            upError = [NSLocalizedString(@"Only an administrator can install updates.", @"") retain];
+                            upState = UpFailed;
                         }
                         [self setNeedsDisplay:YES];
                     });

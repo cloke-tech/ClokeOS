@@ -4,9 +4,11 @@
 # Ist die Quelle ein Ordner, kommt er ganz hinein (Dateien und Unterordner, symbolische Links als Kopie ihres Ziels).
 # Mit "@" vor dem Ordner (@<ordner>=<ziel>) kommt er als echter Baum hinein: symbolische Links bleiben Links, Rechte
 # (auch setuid) bleiben, Besitzer root. So kommt z. B. das Alpine-Wurzelverzeichnis für tux (/TUX) ins Image.
+# CLOKEOS_INJECT_LIST=<datei> hängt die Paare dort an; pd26/build.sh macht daraus das Update-Archiv.
 set -euo pipefail
 source "$(dirname "$0")/../config.sh" >/dev/null
 img="$1"; shift
+[ -z "${CLOKEOS_INJECT_LIST:-}" ] || printf '%s\n' "$@" >> "$CLOKEOS_INJECT_LIST"
 # Wurzelpartition "Darwin ext4 Root" (Linux-Dateisystem-GUID) suchen
 read -r s _ < <(gpt_part "$img" "$GUID_LINUX_FS")
 cmds=$(mktemp)
