@@ -201,11 +201,12 @@ def launch(app, exe, files, translate=False):
     # (NSBundle …) Darlings verdrängen, und AppKit findet kein Backend mehr ("Failed to connect to a window server").
     if os.path.isdir("/Library/ClokeOS/MacLibs"):
         env["DYLD_LIBRARY_PATH"] = "/Library/ClokeOS/MacLibs"
-    # der Compositor läuft als root, sein Socket liegt auch bei angemeldeten Benutzern unter /var/run/user/0 (session/argon-session)
-    env.setdefault("WAYLAND_DISPLAY", "wayland-0")
-    if "XDG_RUNTIME_DIR" not in env:
-        own = "/var/run/user/%d" % os.getuid()
-        env["XDG_RUNTIME_DIR"] = own if os.path.exists(os.path.join(own, env["WAYLAND_DISPLAY"])) else "/var/run/user/0"
+    # Der Compositor läuft als root, sein Socket liegt auch bei angemeldeten Benutzern unter /var/run/user/0
+    # (session/argon-session). Die Login-Shell setzt XDG_RUNTIME_DIR auf den eigenen, dort leeren Ordner.
+    disp = env.setdefault("WAYLAND_DISPLAY", "wayland-0")
+    own = env.setdefault("XDG_RUNTIME_DIR", "/var/run/user/%d" % os.getuid())
+    if not os.path.exists(os.path.join(own, disp)) and os.path.exists(os.path.join("/var/run/user/0", disp)):
+        env["XDG_RUNTIME_DIR"] = "/var/run/user/0"
     prog, args = exe, [exe]
     if translate:
         prog, args = A64RUN, [A64RUN, exe]

@@ -264,3 +264,8 @@ fi
 "$here/macsys.sh" "$base" "$out"
 # arm64-Mac-Programme auf x86_64 (a64run); nach macsys.sh, das /etc/profile und /etc/zshrc ändert
 if [ "$A" != arm64 ]; then echo "a64run"; "$here/a64run.sh" "$base" "$out" "$stage/a64"; fi
+# Schriften-Cache: fontconfig prüft einen nicht beschreibbaren Ordner mit chmod(ordner, 0755). Hat er diese Rechte schon, meldet
+# der Kernel auch Fremden Erfolg; fontconfig nimmt dann /var/cache/fontconfig, kann dort nicht schreiben und liest als normaler
+# Benutzer bei jedem Programmstart alle Schriften neu. Mit 0775 weicht es auf ~/.cache/fontconfig aus.
+( source "$top/config.sh" >/dev/null; read -r s _ < <(gpt_part "$out" "$GUID_LINUX_FS")
+  "$DEBUGFS" -w -R "sif /var/cache/fontconfig mode 040775" "$out?offset=$((s * 512))" 2>&1 | grep -v "^debugfs " || true )
