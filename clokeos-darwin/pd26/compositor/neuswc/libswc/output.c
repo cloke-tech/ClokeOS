@@ -195,6 +195,27 @@ output_new_fb_modes(const struct mode *modes, int count, int preferred, const ch
 	return output;
 }
 
+// ClokeOS: die Anzeige hängt an einem anderen Framebuffer mit eigenen Modi. Das alte Feld bleibt stehen: Clients und
+// angefangene Einstellungen zeigen noch hinein
+bool
+output_replace_modes(struct output *output, const struct mode *modes, int count, int current)
+{
+	struct wl_array fresh;
+	struct mode *mode;
+
+	wl_array_init(&fresh);
+	mode = wl_array_add(&fresh, (size_t)count * sizeof(*mode));
+	if (!mode)
+		return false;
+	for (int i = 0; i < count; i++) {
+		mode[i] = modes[i];
+		mode[i].preferred = i == current;
+	}
+	output->modes = fresh;
+	output->preferred_mode = mode + current;
+	return true;
+}
+
 // a mode change, told again to every client bound to the output
 void
 output_send_current(struct output *output)

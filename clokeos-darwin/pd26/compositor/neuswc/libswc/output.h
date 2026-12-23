@@ -2,6 +2,7 @@
 #define SWC_OUTPUT_H
 
 #include <pixman.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <wayland-util.h>
 #ifdef ENABLE_DRM
@@ -39,6 +40,8 @@ output_new(drmModeConnector *connector);
 #endif
 struct output *
 output_new_fb_modes(const struct mode *modes, int count, int preferred, const char *name);
+bool
+output_replace_modes(struct output *output, const struct mode *modes, int count, int current);
 void
 output_send_current(struct output *output);
 struct output *

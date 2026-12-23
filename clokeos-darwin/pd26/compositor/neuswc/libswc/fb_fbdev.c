@@ -198,6 +198,7 @@ int framebuffer_scanout_dmabufs(int *fds, uint32_t *width, uint32_t *height, uin
 int framebuffer_back_index(void) { return -1; }
 bool framebuffer_flip(int index) { (void)index; return false; }
 bool framebuffer_reattach(struct swc_fb *fb) { (void)fb; return false; }
+int framebuffer_takeover(struct swc_fb *fb) { (void)fb; return -1; }
 int framebuffer_extra_count(void) { return 0; }
 bool framebuffer_extra_size(int i, uint32_t *width, uint32_t *height) { (void)i; (void)width; (void)height; return false; }
 bool framebuffer_extra_present(int i, const uint32_t *pixels, size_t pitch, uint32_t width, uint32_t height) { (void)i; (void)pixels; (void)pitch; (void)width; (void)height; return false; }

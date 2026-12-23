@@ -95,6 +95,8 @@ struct mode;
 bool
 screen_set_mode(struct screen *screen, const struct mode *mode);
 void
+screen_replace_modes(struct screen *screen, const struct mode *modes, int count, int current);
+void
 screens_update_pointer_region(void);
 
 #endif

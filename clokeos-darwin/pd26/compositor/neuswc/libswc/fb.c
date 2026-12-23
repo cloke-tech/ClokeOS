@@ -424,26 +424,96 @@ fb_create_extra_screens(struct wl_list *screens)
 	}
 }
 
-bool
-fb_create_screens(struct wl_list *screens)
-{
-	struct fb_mode found[64];
-	struct mode modes[64];
-	struct output *output;
-	struct screen *screen;
-	int count = framebuffer_modes(found, 64), current = 0;
+#define FB_MAX_MODES 64
 
-	// every mode the framebuffer offers, the one it is in now as the preferred
+// every mode the framebuffer offers, the one it is in now as the preferred
+static int
+fb_collect_modes(struct mode modes[FB_MAX_MODES], int *current)
+{
+	struct fb_mode found[FB_MAX_MODES];
+	int count = framebuffer_modes(found, FB_MAX_MODES);
+	bool sure = false;
+
+	*current = 0;
 	for (int i = 0; i < count; i++) {
 		mode_initialize_simple(&modes[i], found[i].width, found[i].height, 60000);
 		modes[i].fb_id = found[i].id;
-		if (found[i].current || (found[i].width == swc_fb.width && found[i].height == swc_fb.height))
-			current = i;
+		if (found[i].current || (!sure && found[i].width == swc_fb.width && found[i].height == swc_fb.height))
+			*current = i;
+		sure = sure || found[i].current;
 	}
 	if (count == 0) {
 		mode_initialize_simple(&modes[0], swc_fb.width, swc_fb.height, 60000);
 		count = 1;
 	}
+	return count;
+}
+
+// ClokeOS: ein Grafiktreiber, der erst nach dem Schreibtisch hochkommt, nimmt dem Firmware-Bild die Karte weg. Solange der
+// Kernel einen erwartet, wird zweimal je Sekunde nachgesehen und dann auf dessen Framebuffer umgezogen
+static struct wl_event_source *takeover_timer;
+#define TAKEOVER_INTERVAL_MS 500
+
+static void
+fb_move_screen(void)
+{
+	struct mode modes[FB_MAX_MODES];
+	struct screen *screen;
+	int count, current;
+	uint32_t *pixels = calloc(swc_fb.height, (size_t)swc_fb.width * sizeof(*pixels));
+
+	if (pixels) {
+		free(swc_fb.pixels);
+		swc_fb.pixels = pixels;
+		swc_fb.pitch = (size_t)swc_fb.width * sizeof(*swc_fb.pixels);
+	}
+#ifdef __PUREDARWIN__
+	// the scanout belonged to the old framebuffer, the next present looks for a way onto the new one
+	if (gpu.flip) {
+		pixman_region32_fini(&gpu.pending[0]);
+		pixman_region32_fini(&gpu.pending[1]);
+	}
+	gpu.flip = gpu.direct = gpu.direct_tried = false;
+#endif
+	fb_damage.valid = false;
+	fb_damage.last_width = 0;
+	count = fb_collect_modes(modes, &current);
+	wl_list_for_each(screen, &swc.screens, link)
+	{
+		if (screen->id != 0)
+			continue;
+		screen_replace_modes(screen, modes, count, current);
+		break;
+	}
+	compositor_damage_all();
+}
+
+static int
+fb_watch_takeover(void *data)
+{
+	int result = framebuffer_takeover(&swc_fb);
+
+	(void)data;
+	if (result == 0) {
+		wl_event_source_timer_update(takeover_timer, TAKEOVER_INTERVAL_MS);
+		return 0;
+	}
+	if (result == 1)
+		fb_move_screen();
+	wl_event_source_remove(takeover_timer);
+	takeover_timer = NULL;
+	return 0;
+}
+
+bool
+fb_create_screens(struct wl_list *screens)
+{
+	struct mode modes[FB_MAX_MODES];
+	struct output *output;
+	struct screen *screen;
+	int count, current;
+
+	count = fb_collect_modes(modes, &current);
 	output = output_new_fb_modes(modes, count, current, framebuffer_name());
 	if (!output) {
 		return false;
@@ -457,6 +527,9 @@ fb_create_screens(struct wl_list *screens)
 	output->screen = screen;
 	wl_list_insert(screens, &screen->link);
 	fb_create_extra_screens(screens);
+	takeover_timer = wl_event_loop_add_timer(swc.event_loop, fb_watch_takeover, NULL);
+	if (takeover_timer)
+		wl_event_source_timer_update(takeover_timer, TAKEOVER_INTERVAL_MS);
 	return true;
 }
 
