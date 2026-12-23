@@ -1,5 +1,5 @@
 #!/bin/bash
-# Treiberteile von ClokeOS außer dem Kernel (docs/pd26.md, "Drivers"): Treiberwächter, Startoptionen, cloke-graphics mit NVIDIA auf Wunsch,
+# Treiberteile von ClokeOS außer dem Kernel (docs/drivers.md): Treiberwächter, Startoptionen, cloke-graphics mit NVIDIA auf Wunsch,
 # dazu die Firmware, die dem Basis-Image fehlt.
 #   pd26/drivers/build.sh <stage>     danach in <stage>/inject.args die Paare für pd26/inject.sh (eins pro Zeile)
 # elftrans, glibc und die Firmware kommen aus PureDarwins Quellbaum (parts.nix, gebaut in der Linux-VM von ../nix.sh) und werden je Stand unter

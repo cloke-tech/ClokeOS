@@ -6,6 +6,7 @@
 #   pd26/build.sh <puredarwin-wayland-...-arm64.img> <ausgabe.img>    (arm64-Basis mit Argon, docs/pd26.md "arm64 base")
 #
 # Die Architektur kommt aus CLOKEOS_ARCH oder aus dem Namen des Basis-Images (...-arm64.img).
+# CLOKEOS_KERNEL=<datei> ersetzt Kernel und Zusatztreiber durch das Paar aus pd26/kernel.sh (<datei> und <datei>.aux.kc).
 #
 # Programme werden mit Apples SDK gebaut: PureDarwins AppKit führt Mac-Programme unverändert aus.
 # Was entsteht:
@@ -214,14 +215,24 @@ cat > "$stage/ClokeOSVersion.plist" <<'PLIST'
 </dict></plist>
 PLIST
 args+=("$stage/ClokeOSVersion.plist=/System/Library/CoreServices/ClokeOSVersion.plist")
+# Lila als Akzentfarbe für alle Programme, solange der Benutzer keine wählt; PureDarwins AppKit nähme sonst Blau (Menüs, Listen, Knöpfe)
+cat > "$stage/GlobalPreferences.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+	<key>AppleAccentColor</key><integer>5</integer>
+</dict></plist>
+PLIST
+args+=("$stage/GlobalPreferences.plist=/Library/Preferences/.GlobalPreferences.plist")
 # Anmeldung, Einrichtung und Branding: loginwindow mit Assistent, Sitzungsskripte, Rechnername, clokefetch,
 # Zeitzonen vom Mac (PD hat keine; der Assistent verlinkt /etc/localtime)
 # Zonen wie bei macOS unter /var/db/timezone/zoneinfo (dort sucht PDs CFTimeZone), /usr/share/zoneinfo als Link dorthin
 rm -rf "$stage/tzshare"; mkdir -p "$stage/tzshare"; ln -s /var/db/timezone/zoneinfo "$stage/tzshare/zoneinfo"
-cat > "$stage/clokeos-release" <<'REL'
+cat > "$stage/clokeos-release" <<REL
 NAME=ClokeOS
 VERSION=4.0
 CODENAME=Venus
+BUILD=${CLOKEOS_BUILD:-}
 BASE="PureDarwin 26.5"
 REL
 if [ "$A" != arm64 ]; then
@@ -244,6 +255,8 @@ args+=("$stage/loginwindow.app=/System/Library/CoreServices/loginwindow.app" "$h
        "@/usr/share/zoneinfo=/var/db/timezone/zoneinfo" "@$stage/tzshare=/usr/share")
 [ -n "${CLOKEOS_NO_TUX:-}" ] || while IFS= read -r a; do args+=("$a"); done < "$stage/tux/inject.args"
 while IFS= read -r a; do args+=("$a"); done < "$stage/drivers/inject.args"
+auxkc=/Library/KernelCollections/AuxiliaryKernelExtensions.kc
+[ -z "${CLOKEOS_KERNEL:-}" ] || args+=("$CLOKEOS_KERNEL.aux.kc=$auxkc")
 # arm64: PDs Swift-Laufzeit maskiert den isa wie macOS, PDs libobjc packt ihn wie iOS (pd26/arm64/isamask.py)
 if [ "$A" = arm64 ]; then
   rm -rf "$stage/swiftrt"; mkdir -p "$stage/swiftrt"
@@ -256,21 +269,25 @@ if [ "$A" = arm64 ]; then
     fi
   done
 fi
-# Update-Archiv (CLOKEOS_UPDATE_TAR=<datei.tar.xz>): derselbe Systembaum als Datei-Update für "clokeos-update" (ohne Medium-Marke und hosts)
+# Update-Archiv (CLOKEOS_UPDATE_TAR=<datei.tar.xz>): derselbe Systembaum als Datei-Update für "clokeos-update", ohne Medium-Marke
+# und ohne Dateien, die auf dem installierten System schon Eigenes enthalten (hosts, Voreinstellungen).
+# Kernel und Zusatztreiber liegen darin unter /usr/standalone/ClokeOS, clokeos-update setzt sie gemeinsam ein
 if [ -n "${CLOKEOS_UPDATE_TAR:-}" ]; then
   echo "Update-Archiv"
   ur="$stage/updroot"; rm -rf "$ur"; mkdir -p "$ur"
   for pair in "${args[@]}"; do
     src="${pair%%=*}"; dst="${pair#*=}"; src="${src#@}"
-    case "$dst" in /.pd-install-media|/etc/hosts) continue ;; esac
+    case "$dst" in /.pd-install-media|/etc/hosts|/Library/Preferences/*) continue ;; "$auxkc") dst=/usr/standalone/ClokeOS/aux.kc ;; esac
     mkdir -p "$ur$(dirname "$dst")"
     if [ -d "$src" ]; then mkdir -p "$ur$dst"; rsync -a --exclude '._*' --exclude .DS_Store "$src"/ "$ur$dst"/
     else cp -p "$src" "$ur$dst"; fi
   done
+  [ -z "${CLOKEOS_KERNEL:-}" ] || cp "$CLOKEOS_KERNEL" "$ur/usr/standalone/ClokeOS/kernel"
   python3 "$here/scrub.py" "$ur"
   COPYFILE_DISABLE=1 tar -C "$ur" -cf - . | xz -T0 -6 > "$CLOKEOS_UPDATE_TAR"
 fi
 "$here/inject.sh" "$out" "${args[@]}"
+[ -z "${CLOKEOS_KERNEL:-}" ] || mcopy -o -i "$out@@1048576" "$CLOKEOS_KERNEL" ::/EFI/BOOT/kernel
 # Mac-Programme (Homebrew, Bottles): Compat-libSystem, git über https, macOS-Pfade, flock, codesign (pd26/macsys.sh)
 "$here/macsys.sh" "$base" "$out"
 # arm64-Mac-Programme auf x86_64 (a64run); nach macsys.sh, das /etc/profile und /etc/zshrc ändert

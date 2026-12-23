@@ -3,6 +3,7 @@
 //   cloke-bootargs show                     die Zeile, mit der dieses System beim nächsten Mal startet
 //   cloke-bootargs set "<optionen>"         die ganze Zeile ersetzen
 //   cloke-bootargs edit +name=wert -name …  einzelne Optionen setzen oder entfernen, der Rest bleibt
+//   cloke-bootargs kernel <datei>           den Kernel daneben ersetzen (Softwareupdate)
 //
 // Die Zeile steht in boot-args.txt neben dem Startprogramm. Ein installiertes System liest sie aus EFI/ClokeOS (und trägt dort die Kennung
 // seiner ext4-Partition), ein Stick oder Abbild aus EFI/BOOT. Gesucht wird auf dem Datenträger, von dem das System läuft: Ein Stick darf nicht
@@ -187,6 +188,44 @@ write_line(const char *path, const char *line)
 	return ok;
 }
 
+// den Kernel ersetzen: erst ganz daneben schreiben, dann umbenennen. Bricht der Strom vorher weg, startet der alte
+static const char *
+write_kernel(const char *from, const char *line_path)
+{
+	static char message[PATH_MAX + 128], buffer[1 << 20];
+	char path[PATH_MAX], fresh[PATH_MAX];
+	int dir = (int)(strrchr(line_path, '/') - line_path), in, out;
+	struct statfs volume;
+	struct stat info;
+	off_t done = 0;
+	ssize_t n = 0;
+
+	snprintf(path, sizeof(path), "%.*s/kernel", dir, line_path);
+	snprintf(fresh, sizeof(fresh), "%.*s/kernel.new", dir, line_path);
+	if ((in = open(from, O_RDONLY)) < 0 || fstat(in, &info) != 0)
+		return "cannot read the new kernel";
+	unlink(fresh);
+	if (statfs(line_path, &volume) == 0 && (off_t)volume.f_bavail * volume.f_bsize < info.st_size) {
+		close(in);
+		snprintf(message, sizeof(message), "%s has no room for a second kernel", volume.f_mntonname);
+		return message;
+	}
+	if ((out = open(fresh, O_WRONLY | O_CREAT | O_TRUNC, 0644)) >= 0) {
+		while ((n = read(in, buffer, sizeof(buffer))) > 0 && write(out, buffer, (size_t)n) == n)
+			done += n;
+		if (fsync(out) != 0)
+			n = -1;
+		close(out);
+	}
+	close(in);
+	if (out < 0 || n != 0 || done != info.st_size || rename(fresh, path) != 0) {
+		snprintf(message, sizeof(message), "cannot write %s: %s", path, strerror(errno));
+		unlink(fresh);
+		return message;
+	}
+	return NULL;
+}
+
 static bool
 option_is(const char *word, const char *name, size_t len)
 {
@@ -246,12 +285,13 @@ main(int argc, char **argv)
 	static const char *const places[] = { "EFI/ClokeOS/boot-args.txt", "EFI/BOOT/boot-args.txt" };
 	const char *op = argc > 1 ? argv[1] : "";
 	bool show = !strcmp(op, "show") && argc == 2, set = !strcmp(op, "set") && argc == 3, edit = !strcmp(op, "edit") && argc > 2;
+	bool kernel = !strcmp(op, "kernel") && argc == 3;
 	size_t len = sizeof(running) - 1;
 	struct esp esps[16];
 	int n, done = 0;
 
-	if (!show && !set && !edit) {
-		fputs("usage: cloke-bootargs show | set \"<options>\" | edit +name[=value] -name ...\n", stderr);
+	if (!show && !set && !edit && !kernel) {
+		fputs("usage: cloke-bootargs show | set \"<options>\" | edit +name[=value] -name ... | kernel <file>\n", stderr);
 		return 2;
 	}
 	if (geteuid() != 0)
@@ -285,6 +325,14 @@ main(int argc, char **argv)
 				if (show) {
 					if (done == 0)
 						puts(line);
+				} else if (kernel) {
+					const char *error = write_kernel(argv[2], path);
+
+					if (error) {
+						if (own)
+							unmount(where, 0);
+						fail(error, NULL);
+					}
 				} else {
 					check_line(line);
 					if (!write_line(path, line)) {

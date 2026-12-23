@@ -7,16 +7,15 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 base="${CLOKEOS_PD26_BASE:-$HOME/ClokeOS-work/download/pd-2026.12/puredarwin-wayland-2026.12.20261212.1945.24f0058-x86_64.img}"
 version=4.0
+export CLOKEOS_BUILD="${CLOKEOS_BUILD:-4A2}"   # zählt mit jedem veröffentlichten Bau weiter, clokeos-update vergleicht damit
 out="${1:-$HOME/ClokeOS-work/dist/pd26-$version}"
 mkdir -p "$out"
 img="$out/clokeos-$version-x86_64.img"
 upd="$out/clokeos-$version-update-x86_64.tar.xz"
-CLOKEOS_INSTALL_MEDIA=1 CLOKEOS_UPDATE_TAR="$upd" "$here/build.sh" "$base" "$img"
-# Kernel und Zusatztreiber mit ClokeOS' Korrekturen (Touchpad, WLAN, Grafik, NVIDIA). Beide gehören zusammen
+# Kernel und Zusatztreiber mit ClokeOS' Korrekturen (Touchpad, WLAN, Grafik, NVIDIA)
 echo "Kernel"
-CLOKEOS_WIFI_DEBUG=0 "$here/kernel.sh" "$out/kernel" | tail -1
-mcopy -o -i "$img@@1048576" "$out/kernel" ::/EFI/BOOT/kernel
-"$here/inject.sh" "$img" "$out/kernel.aux.kc=/Library/KernelCollections/AuxiliaryKernelExtensions.kc" | tail -1
+"$here/kernel.sh" "$out/kernel" | tail -1
+CLOKEOS_KERNEL="$out/kernel" CLOKEOS_INSTALL_MEDIA=1 CLOKEOS_UPDATE_TAR="$upd" "$here/build.sh" "$base" "$img"
 rm "$out/kernel" "$out/kernel.aux.kc"
 
 # Pfade des Bauenden raus, Abbruch bei Apple-signiertem Inhalt
@@ -28,7 +27,7 @@ xz -T0 -6 -k -f "$img"
 # Manifest für Softwareupdate und Wiederherstellung (ein Format, Schlüssel update= = Datei-Update des Systembaums)
 rawsize=$(xz -l --robot "$upd" | awk '$1 == "totals" { print $5 }')
 {
-  echo "version=$version"; echo "build=${CLOKEOS_BUILD:-4A1}"; echo "codename=Venus"; echo "arch=x86_64"
+  echo "version=$version"; echo "build=$CLOKEOS_BUILD"; echo "codename=Venus"; echo "arch=x86_64"
   echo "update=$(basename "$upd") $rawsize $(stat -f %z "$upd") $(shasum -a 256 "$upd" | cut -d' ' -f1)"
 } > "$out/clokeos-x86_64.txt"
 ls -la "$out"
