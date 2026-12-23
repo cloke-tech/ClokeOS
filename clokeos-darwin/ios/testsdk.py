@@ -39,7 +39,7 @@ for root, sub in ((sdk, fwdir), (cat, fwdir), (sdk, subdir), (cat, subdir)):   #
     for fw in sorted(os.listdir(base)) if os.path.isdir(base) else []:
         name = fw[:-len(".framework")]
         t = os.path.join(base, fw, name + ".tbd")
-        if not fw.endswith(".framework") or not os.path.exists(t):
+        if not fw.endswith(".framework") or not (os.path.exists(t) or os.path.exists(os.path.join(base, fw, "Headers"))):
             continue
         d = os.path.join(dst, fwdir, fw)   # auch SubFrameworks: clang findet sie dort ohne weitere Suchpfade
         shutil.rmtree(d, ignore_errors=True)
@@ -47,5 +47,6 @@ for root, sub in ((sdk, fwdir), (cat, fwdir), (sdk, subdir), (cat, subdir)):   #
         for h in ("Headers", "Modules"):
             if os.path.exists(os.path.join(base, fw, h)):
                 os.symlink(os.path.realpath(os.path.join(base, fw, h)), os.path.join(d, h))
-        tbd(t, os.path.join(d, name + ".tbd"))
+        if os.path.exists(t):   # CoreAudioTypes besteht nur aus Headern
+            tbd(t, os.path.join(d, name + ".tbd"))
 print(dst)

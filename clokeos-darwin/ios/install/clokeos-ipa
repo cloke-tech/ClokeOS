@@ -98,7 +98,7 @@ class Lib:
     cache = {}
 
     def __init__(self, path):
-        self.names, self.re = set(), []
+        self.names, self.re, self.deps = set(), [], []
         with open(path, "rb") as f:
             data = f.read()
         s = next((x for x in slices(data) if x[0] == ARM64), None) or (slices(data) or [None])[0]
@@ -106,6 +106,8 @@ class Lib:
             return
         m = data[s[1]:s[1] + s[2]]
         for c, p, z in commands(m):
+            if c in LOADS:
+                self.deps.append(cstr(m, p + struct.unpack_from("<I", m, p + 8)[0], p + z))
             if c == REEXPORT:
                 self.re.append(cstr(m, p + struct.unpack_from("<I", m, p + 8)[0], p + z))
             elif c in (0x22, 0x22 | REQ):
@@ -153,6 +155,18 @@ def locate(name):
         if os.path.exists(c):
             return c
     return None
+
+
+def foreign(path, seen=None):
+    """Zieht die Bibliothek PureDarwins eigenes AppKit nach? Es verträgt sich nicht mit Darlings (WebKit.framework von PureDarwin)."""
+    seen = seen if seen is not None else set()
+    if path in seen or path.startswith((ROOT + IOSFW, ROOT + MACFW, ROOT + IOSLIBS, ROOT + MACLIBS)):
+        return False
+    seen.add(path)
+    if "/AppKit.framework/" in path:
+        return True
+    l = Lib.load(path)
+    return bool(l) and any(foreign(q, seen) for q in (locate(d) for d in l.deps) if q)
 
 
 def has(lib, sym, seen=None):
@@ -250,6 +264,10 @@ def adapt(m, where, report, inside):
             path = None
             if not name.startswith("@") and os.path.basename(name) not in inside:
                 path = locate(name)
+                if path and foreign(path):                  # dyld lädt auch schwache Bibliotheken, wenn es sie gibt: Dateinamen ungültig machen
+                    e = p + o + len(name.encode()) - 1      # (der Ordner genügt nicht, dyld sucht X.framework/X auch in /System)
+                    m[e:e + 1] = b"-"
+                    path = None
                 if path is None:
                     report["libs"].add(name)
                     if c in (0xC, 0x23 | REQ, 0x20):
