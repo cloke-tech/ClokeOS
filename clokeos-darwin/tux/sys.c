@@ -118,8 +118,8 @@ const char *tux_errstr(int e)
 #define E(x) ({ long _r = (long)(x); _r == -1 ? ERR() : _r; })
 
 // ---------------------------------------------------------------------------------------------
-// Pfade: /TUX ist die Wurzel; /dev, /tmp, /Users, /Volumes und /var/run/user (über /run/user, siehe tux_resolve) sind die des Macs
-static const char *const through[] = {"/dev", "/tmp", "/Users", "/Volumes", "/private/tmp", "/var/run/user", NULL};
+// Pfade: /TUX ist die Wurzel; /dev, /tmp, /Users, /Volumes, /Applications und /var/run/user (über /run/user, siehe tux_resolve) sind die des Macs
+static const char *const through[] = {"/dev", "/tmp", "/Users", "/Volumes", "/Applications", "/private/tmp", "/var/run/user", NULL};
 
 static int is_through(const char *g)
 {
