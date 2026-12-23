@@ -342,6 +342,8 @@ swc_window_set_position(struct swc_window *base, int32_t x, int32_t y)
 	window->move.x = x;
 	window->move.y = y;
 	window->move.pending = true;
+	// a placement from the client or the window manager ends what is left of a resize
+	window->resize.settling = false;
 
 	/* If we don't have a configure pending, perform the move now. */
 	if (!window->configure.pending) {
@@ -499,20 +501,29 @@ resize_motion(struct pointer_handler *handler, uint32_t time, wl_fixed_t fx,
 		return true;
 	}
 
+	// a dragged left or top edge is measured from the fixed opposite edge, not the moving origin,
+	// which fed each step's growth back into the next and ran the window off the screen
 	if (window->resize.edges & SWC_WINDOW_EDGE_LEFT) {
-		width -= wl_fixed_to_int(fx) + window->resize.offset.x - geometry->x;
+		int32_t w = window->resize.anchor_right -
+		            (wl_fixed_to_int(fx) + window->resize.offset.x);
+		width = w > 1 ? w : 1;
 	} else if (window->resize.edges & SWC_WINDOW_EDGE_RIGHT) {
 		width = wl_fixed_to_int(fx) + window->resize.offset.x - geometry->x;
 	}
 
 	if (window->resize.edges & SWC_WINDOW_EDGE_TOP) {
-		height -= wl_fixed_to_int(fy) + window->resize.offset.y - geometry->y;
+		int32_t h = window->resize.anchor_bottom -
+		            (wl_fixed_to_int(fy) + window->resize.offset.y);
+		height = h > 1 ? h : 1;
 	} else if (window->resize.edges & SWC_WINDOW_EDGE_BOTTOM) {
 		height = wl_fixed_to_int(fy) + window->resize.offset.y - geometry->y;
 	}
 
 	clamp_window_size(window, &width, &height);
 	window->impl->configure(window, width, height);
+	window->resize.settling = true;
+	window->resize.settle_width = width;
+	window->resize.settle_height = height;
 
 	return true;
 }
@@ -541,6 +552,10 @@ handle_attach(struct view_handler *handler)
 
 	if (window->configure.acknowledged) {
 		flush(window);
+		// the drag's last size has landed and handle_resize placed it, an older answer can still follow the ack
+		if (window->view->base.geometry.width == window->resize.settle_width &&
+		    window->view->base.geometry.height == window->resize.settle_height)
+			window->resize.settling = false;
 	}
 	window->configure.pending = false;
 	if (has_buffer == window->has_buffer)
@@ -565,16 +580,19 @@ handle_resize(struct view_handler *handler, uint32_t old_width,
 	// the strip is redrawn at the new width
 	if (window->view->base.geometry.width != old_width)
 		pd_decoration_window_changed(window);
-	if (window->resize.interaction.active &&
+	// the client can answer the drag's last configures after the button is up, those sizes keep the anchors too
+	if ((window->resize.interaction.active || window->resize.settling) &&
+	    window->mode == WINDOW_MODE_STACKED &&
 	    window->resize.edges & (SWC_WINDOW_EDGE_TOP | SWC_WINDOW_EDGE_LEFT)) {
 		const struct swc_rectangle *geometry = &window->view->base.geometry;
 		int32_t x = geometry->x, y = geometry->y;
 
+		// keep the opposite edges where the drag started, whatever size the client chose
 		if (window->resize.edges & SWC_WINDOW_EDGE_LEFT) {
-			x += old_width - geometry->width;
+			x = window->resize.anchor_right - (int32_t)geometry->width;
 		}
 		if (window->resize.edges & SWC_WINDOW_EDGE_TOP) {
-			y += old_height - geometry->height;
+			y = window->resize.anchor_bottom - (int32_t)geometry->height;
 		}
 
 		view_move(&window->view->base, x, y);
@@ -634,6 +652,7 @@ window_initialize(struct window *window, const struct window_impl *impl,
 	window->configure.width = 0;
 	window->configure.height = 0;
 	window->resize.interaction.active = false;
+	window->resize.settling = false;
 	window->resize.interaction.handler = (struct pointer_handler){
 	    .motion = resize_motion,
 		.button = handle_button,
@@ -744,6 +763,7 @@ window_begin_move(struct window *window, struct button *button)
 
 	begin_interaction(&window->move.interaction, button);
 	window->move.last_time = 0;
+	window->resize.settling = false;
 	window->move.offset.x = geometry->x - px;
 	window->move.offset.y = geometry->y - py;
 }
@@ -767,6 +787,7 @@ window_begin_resize(struct window *window, uint32_t edges,
 
 	begin_interaction(&window->resize.interaction, button);
 	window->resize.last_time = 0;
+	window->resize.settling = false;
 
 	if (!edges) {
 		edges |= (px < geometry->x + geometry->width / 2)
@@ -783,6 +804,8 @@ window_begin_resize(struct window *window, uint32_t edges,
 	window->resize.offset.y =
 	    geometry->y - py +
 	    ((edges & SWC_WINDOW_EDGE_BOTTOM) ? geometry->height : 0);
+	window->resize.anchor_right = geometry->x + (int32_t)geometry->width;
+	window->resize.anchor_bottom = geometry->y + (int32_t)geometry->height;
 	window->resize.edges = edges;
 }
 

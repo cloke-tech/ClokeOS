@@ -298,6 +298,7 @@ void wld_flush(struct wld_renderer *renderer);
 struct wld_renderer *wld_gl_create_renderer(void);
 // gpu is ARGON_GPU's syntax: NULL or "auto", "soft", a render node, a pci id or a gallium driver
 struct wld_renderer *wld_gl_create_renderer_on(const char *gpu);
+struct wld_renderer *wld_gl_create_renderer_nvgl(void);
 
 enum wld_gl_present_result {
 	WLD_GL_PRESENT_FAILED,
@@ -308,11 +309,26 @@ enum wld_gl_present_result wld_gl_present_damage(struct wld_renderer *renderer, 
                                                  struct wld_buffer *cursor, int32_t cursor_x, int32_t cursor_y,
                                                  const pixman_region32_t *damage, uint32_t *pixels, size_t pitch);
 uint32_t wld_gl_scanout_resource(struct wld_renderer *renderer);
+// the most displays that get their own imported flip pair
+#define WLD_GL_MAX_OUTPUTS 8
+// the display's own flip pair imported as render targets, output 0 is the first display
+bool wld_gl_set_output_dmabufs(struct wld_renderer *renderer, int output, const int *fds, int count,
+                               uint32_t width, uint32_t height, uint32_t pitch);
+enum wld_gl_present_result wld_gl_present_output(struct wld_renderer *renderer, int output, struct wld_buffer *buffer,
+                                                 struct wld_buffer *cursor, int32_t cursor_x, int32_t cursor_y,
+                                                 const pixman_region32_t *damage, int index);
+// the render node of a PCI device, by vvvv:dddd, false when it has none
+bool wld_gl_pci_render_node(const char *pci, char *path, size_t size);
 bool wld_gl_set_scanout_dmabufs(struct wld_renderer *renderer, const int *fds, int count,
                                 uint32_t width, uint32_t height, uint32_t pitch);
 enum wld_gl_present_result wld_gl_present_scanout(struct wld_renderer *renderer, struct wld_buffer *buffer,
                                                   struct wld_buffer *cursor, int32_t cursor_x, int32_t cursor_y,
                                                   const pixman_region32_t *damage, int index);
 const char *wld_gl_renderer_name(struct wld_renderer *renderer);
+// the render node the GL renderer draws on, NULL when it has none or it is not known
+const char *wld_gl_renderer_render_node(struct wld_renderer *renderer);
+// a client's dma-buf (a DRM fourcc, one plane) as a buffer the renderer draws from without a copy, NULL when it cannot be imported
+struct wld_buffer *wld_gl_import_dmabuf(struct wld_renderer *renderer, int fd, uint32_t width, uint32_t height, uint32_t format,
+                                        uint32_t pitch, uint32_t offset, uint64_t modifier);
 
 #endif

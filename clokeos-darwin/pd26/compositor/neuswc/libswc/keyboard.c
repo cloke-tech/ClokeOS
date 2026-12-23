@@ -29,6 +29,8 @@
 #include "compositor.h"
 #include "internal.h"
 #include "linux_client.h"
+#include "pointer.h"
+#include "seat.h"
 #include "surface.h"
 #include "swc.h"
 #include "util.h"
@@ -95,6 +97,14 @@ modifiers_for_client(struct keyboard *keyboard, struct keyboard_modifier_state s
 	return state;
 }
 
+// keys and pointer events reach a client in the order they happened
+static void
+send_held_motion(void)
+{
+	if (swc.seat)
+		pointer_send_held_motion(swc.seat->pointer);
+}
+
 static void
 enter(struct input_focus_handler *handler,
       struct wl_list *resources,
@@ -117,6 +127,7 @@ enter(struct input_focus_handler *handler,
 	wl_array_for_each(key, &keys)
 	    *key = key_for_client(keyboard, *key);
 
+	send_held_motion();
 	serial = wl_display_next_serial(swc.display);
 	wl_resource_for_each(resource, resources)
 	{
@@ -143,6 +154,7 @@ leave(struct input_focus_handler *handler,
 	// a view whose surface is gone has no client left to tell
 	if (!view || !view->surface)
 		return;
+	send_held_motion();
 	serial = wl_display_next_serial(swc.display);
 	wl_resource_for_each(resource, resources)
 	    wl_keyboard_send_leave(resource, serial, view->surface->resource);
@@ -173,6 +185,7 @@ client_handle_key(struct keyboard *keyboard,
 		}
 	}
 
+	send_held_motion();
 	wl_resource_for_each(resource, &keyboard->focus.active)
 	    wl_keyboard_send_key(
 	        resource, key->press.serial, time, key_for_client(keyboard, key->press.value), state);
@@ -192,6 +205,7 @@ client_handle_modifiers(struct keyboard *keyboard,
 	}
 	state = &translated;
 
+	send_held_motion();
 	serial = wl_display_next_serial(swc.display);
 	wl_resource_for_each(resource, &keyboard->focus.active)
 	    wl_keyboard_send_modifiers(resource,

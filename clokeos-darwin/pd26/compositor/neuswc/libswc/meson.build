@@ -53,7 +53,7 @@ libswc_src = files(
   xwayland.found() ? ['xserver.c', 'xwm.c'] : [],  
 
   video_backend == 'drm' ? ['dmabuf.c', 'drm.c', 'plane.c'] : [],
-  framebuffer_backend == 'darwin' ? ['fb.c', 'fb_darwin.c'] : [],
+  framebuffer_backend == 'darwin' ? ['fb.c', 'fb_darwin.c', 'dmabuf_gl.c'] : [],
   framebuffer_backend == 'fbdev' ? ['fb.c', 'fb_fbdev.c'] : [],
   framebuffer_backend == 'wsdisplay' ? ['fb.c', 'fb_wsdisplay.c'] : [],
 )

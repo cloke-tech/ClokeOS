@@ -25,8 +25,14 @@
 #define SWC_DMABUF_H
 
 struct wl_display;
+struct wld_renderer;
 
 struct wl_global *
 swc_dmabuf_create(struct wl_display *display);
+
+// linux-dmabuf for a GL compositor, buffers imported by its renderer and drawn from in place, version 4 feedback naming
+// render_node as the main device when it is not NULL
+struct wl_global *
+swc_dmabuf_create_gl(struct wl_display *display, struct wld_renderer *renderer, const char *render_node);
 
 #endif

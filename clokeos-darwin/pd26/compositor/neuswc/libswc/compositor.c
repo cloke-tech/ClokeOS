@@ -87,6 +87,8 @@ uint32_t notify_cancel(int token);
 
 #define DEFAULT_BG 0xff000000u
 
+static uint32_t window_style_byte(int shift, uint32_t fallback);
+
 static inline int32_t
 clamp_i32(int64_t v)
 {
@@ -150,6 +152,8 @@ static struct {
 	uint32_t scheduled_updates;
 
 	bool updating;
+	// compositor_damage_all() came during an update, whose end clears the damage and the schedule
+	bool damage_all_after_update;
 	struct wl_global *global;
 	bool initialized;
 
@@ -308,6 +312,23 @@ compositor_screen_resized(struct screen *screen)
 
 /* Rendering {{{ */
 
+static void
+clip_to_subsurface_parent(struct compositor_view *view, pixman_region32_t *region)
+{
+	struct subsurface *sub = view->surface ? view->surface->subsurface : NULL;
+
+	while (sub && sub->parent && sub->parent->view) {
+		struct compositor_view *parent = compositor_view(sub->parent->view);
+		const struct swc_rectangle *pg = &parent->base.geometry;
+		pixman_region32_t parent_rect;
+
+		pixman_region32_init_rect(&parent_rect, pg->x, pg->y, pg->width, pg->height);
+		pixman_region32_intersect(region, region, &parent_rect);
+		pixman_region32_fini(&parent_rect);
+		sub = sub->parent->subsurface;
+	}
+}
+
 /* check the client's window buffer is opaque */
 static bool
 view_buffer_is_opaque(struct compositor_view *view)
@@ -418,6 +439,7 @@ repaint_view(struct target *target, struct compositor_view *view,
 	} else {
 		pixman_region32_init_rect(&buffer_region, buf_x, buf_y, buf_w, buf_h);
 	}
+	clip_to_subsurface_parent(view, &buffer_region);
 	pixman_region32_init_rect(&border_region,
 	                          geom->x - (int32_t)total_border,
 	                          geom->y - (int32_t)total_border,
@@ -436,16 +458,38 @@ repaint_view(struct target *target, struct compositor_view *view,
 	// the shadow goes down first, the window and its rounded corners are drawn over it
 	// a tiny or off-screen helper window gets none, its shadow would only smudge the edge of the screen
 	if (view->shadow && geom->width >= 32 && geom->height >= 32 && geom->y + (int32_t)geom->height > target_geom->y) {
-		pixman_region32_t shadow;
+		pixman_region32_t shadow, interior;
+		int32_t win_y = geom->y - (int32_t)view->decor.top;
+		uint32_t win_h = geom->height + view->decor.top;
+		uint32_t r = view->corner_radius;
 
 		pixman_region32_init(&shadow);
 		pixman_region32_copy(&shadow, &view_damage);
-		pixman_region32_translate(&shadow, -target_geom->x, -target_geom->y);
-		// the shadow falls under the title strip and the content as one window
-		wld_draw_shadow(swc.backend->renderer, &shadow, geom->x - target_geom->x,
-		                geom->y - (int32_t)view->decor.top - target_geom->y,
-		                geom->width, geom->height + view->decor.top, view->corner_radius, WINDOW_SHADOW_BLUR,
-		                WINDOW_SHADOW_OFFSET, WINDOW_SHADOW_ALPHA);
+		// clip out the window interior (keeping the 4 corner squares for rounded corners) so
+		// the shadow never darkens translucent windows or place_below subsurfaces (CALayerHost)
+		pixman_region32_init(&interior);
+		if (r == 0) {
+			pixman_region32_union_rect(&interior, &interior, geom->x, win_y, geom->width, win_h);
+		} else {
+			if (geom->width > 2 * r)
+				pixman_region32_union_rect(&interior, &interior, geom->x + (int32_t)r, win_y,
+				                           geom->width - 2 * r, win_h);
+			if (win_h > 2 * r)
+				pixman_region32_union_rect(&interior, &interior, geom->x, win_y + (int32_t)r,
+				                           geom->width, win_h - 2 * r);
+		}
+		pixman_region32_subtract(&shadow, &shadow, &interior);
+		pixman_region32_fini(&interior);
+		if (pixman_region32_not_empty(&shadow)) {
+			pixman_region32_translate(&shadow, -target_geom->x, -target_geom->y);
+			// the shadow falls under the title strip and the content as one window
+			wld_draw_shadow(swc.backend->renderer, &shadow, geom->x - target_geom->x,
+			                win_y - target_geom->y,
+			                geom->width, win_h, view->corner_radius,
+			                window_style_byte(8, WINDOW_SHADOW_BLUR),
+			                window_style_byte(16, WINDOW_SHADOW_OFFSET),
+			                window_style_byte(24, WINDOW_SHADOW_ALPHA));
+		}
 		pixman_region32_fini(&shadow);
 	}
 
@@ -801,11 +845,21 @@ static void schedule_updates(uint32_t screens);
 static int window_style_token = -1;
 static uint64_t window_style;
 
+// the shadow's blur, offset and alpha ride in bytes 1, 2 and 3 of the state, 0 keeps the default
+static uint32_t
+window_style_byte(int shift, uint32_t fallback)
+{
+	uint32_t v = (uint32_t)(window_style >> shift) & 0xff;
+
+	return v ? v : fallback;
+}
+
 void
 compositor_apply_window_style(struct compositor_view *view)
 {
 	view->corner_radius = (window_style & WINDOW_STYLE_SQUARE) ? 0 : WINDOW_CORNER_RADIUS;
-	view->shadow = (window_style & WINDOW_STYLE_FLAT) ? 0 : WINDOW_SHADOW_BLUR + WINDOW_SHADOW_OFFSET;
+	view->shadow = (window_style & WINDOW_STYLE_FLAT) ? 0 :
+	    window_style_byte(8, WINDOW_SHADOW_BLUR) + window_style_byte(16, WINDOW_SHADOW_OFFSET);
 }
 
 static int
@@ -885,12 +939,28 @@ compositor_damage_all(void)
 		return;
 	}
 
+	if (compositor.updating) {
+		compositor.damage_all_after_update = true;
+		return;
+	}
+
 	wl_list_for_each(screen, &swc.screens, link)
 	{
 		pixman_region32_union_rect(
 		    &compositor.damage, &compositor.damage, screen->base.geometry.x,
 		    screen->base.geometry.y, screen->base.geometry.width,
 		    screen->base.geometry.height);
+	}
+
+	schedule_updates(-1);
+}
+
+// a repaint with no new damage, for the cursor: the present redraws only where it was and where it is now
+void
+compositor_schedule_present(void)
+{
+	if (!compositor.initialized) {
+		return;
 	}
 
 	schedule_updates(-1);
@@ -1457,6 +1527,29 @@ raise_children(struct compositor_view *view)
 	}
 }
 
+// a new window placed exactly over another one, such as a second Terminal started on its own, steps down and
+// right until it lands clear, as macOS cascades, so the one under it stays visible
+void
+cascade_position(struct compositor_view *view, int32_t *x, int32_t *y)
+{
+	struct compositor_view *other;
+	bool moved = true;
+
+	for (int tries = 0; moved && tries < 32; tries++) {
+		moved = false;
+		wl_list_for_each(other, &compositor.views, link) {
+			if (other == view || !other->window || !other->visible)
+				continue;
+			if (other->base.geometry.x == *x && other->base.geometry.y == *y) {
+				*x += 26;
+				*y += 26;
+				moved = true;
+				break;
+			}
+		}
+	}
+}
+
 void
 raise_window(struct compositor_view *view)
 {
@@ -1959,6 +2052,7 @@ calculate_damage(void)
 
 		pixman_region32_init_rect(&view_region, geom->x, geom->y, geom->width,
 		                          geom->height);
+		clip_to_subsurface_parent(view, &view_region);
 
 		/* Clip the surface by the opaque region covering it. */
 		pixman_region32_copy(&view->clip, &compositor.opaque);
@@ -2159,6 +2253,11 @@ perform_update(void *data)
 	pixman_region32_clear(&compositor.damage);
 	compositor.scheduled_updates &= ~updates;
 	compositor.updating = false;
+
+	if (compositor.damage_all_after_update) {
+		compositor.damage_all_after_update = false;
+		compositor_damage_all();
+	}
 }
 
 // the window whose title strip is under the point, if nothing above it covers the point
@@ -2269,6 +2368,16 @@ handle_terminate(void *data, uint32_t time, uint32_t value, uint32_t state)
 	}
 }
 
+// Command (the Windows key on a PC keyboard) with Space opens Lookout, the menu bar's search, as
+// Spotlight's shortcut does on a Mac. MenuBar watches the notification
+static void
+handle_lookout(void *data, uint32_t time, uint32_t value, uint32_t state)
+{
+	if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+		notify_post("org.puredarwin.lookout.toggle");
+	}
+}
+
 static void
 handle_switch_vt(void *data, uint32_t time, uint32_t value, uint32_t state)
 {
@@ -2356,6 +2465,7 @@ compositor_initialize(void)
 	compositor.scheduled_updates = 0;
 	compositor.pending_flips = 0;
 	compositor.updating = false;
+	compositor.damage_all_after_update = false;
 	compositor.zoom = 1.0f;
 	compositor.zoom_buffer = NULL;
 	if (!decor_initialize()) {
@@ -2375,6 +2485,8 @@ compositor_initialize(void)
 
 	swc_add_binding(SWC_BINDING_KEY, SWC_MOD_CTRL | SWC_MOD_ALT,
 	                XKB_KEY_BackSpace, &handle_terminate, NULL);
+
+	swc_add_binding(SWC_BINDING_KEY, SWC_MOD_LOGO, XKB_KEY_space, &handle_lookout, NULL);
 
 	for (keysym = XKB_KEY_XF86Switch_VT_1; keysym <= XKB_KEY_XF86Switch_VT_12;
 	     ++keysym) {

@@ -12,8 +12,181 @@
 #include <stdlib.h>
 #include <time.h>
 #include <string.h>
+#include <stdarg.h>
 #include <strings.h>
 #include <sys/sysctl.h>
+
+// EGL and GL load on first use: libgallium is large, and a CPU-composited session must not wait for it at launch
+#define GL_FUNCS(X) \
+	X(eglBindAPI) \
+	X(eglChooseConfig) \
+	X(eglCreateContext) \
+	X(eglCreatePbufferSurface) \
+	X(eglDestroyContext) \
+	X(eglDestroySurface) \
+	X(eglGetError) \
+	X(eglGetPlatformDisplay) \
+	X(eglGetProcAddress) \
+	X(eglInitialize) \
+	X(eglMakeCurrent) \
+	X(eglTerminate) \
+	X(glActiveTexture) \
+	X(glAttachShader) \
+	X(glBindAttribLocation) \
+	X(glBindBuffer) \
+	X(glBindFramebuffer) \
+	X(glBindRenderbuffer) \
+	X(glBindTexture) \
+	X(glBindVertexArray) \
+	X(glBlendFunc) \
+	X(glBlitFramebuffer) \
+	X(glBufferData) \
+	X(glCheckFramebufferStatus) \
+	X(glClear) \
+	X(glClearColor) \
+	X(glCompileShader) \
+	X(glCreateProgram) \
+	X(glCreateShader) \
+	X(glDeleteBuffers) \
+	X(glDeleteFramebuffers) \
+	X(glDeleteProgram) \
+	X(glDeleteRenderbuffers) \
+	X(glDeleteShader) \
+	X(glDeleteTextures) \
+	X(glDeleteVertexArrays) \
+	X(glDisable) \
+	X(glDrawArrays) \
+	X(glEnable) \
+	X(glEnableVertexAttribArray) \
+	X(glFinish) \
+	X(glFlush) \
+	X(glFramebufferRenderbuffer) \
+	X(glFramebufferTexture2D) \
+	X(glGenBuffers) \
+	X(glGenFramebuffers) \
+	X(glGenRenderbuffers) \
+	X(glGenTextures) \
+	X(glGenVertexArrays) \
+	X(glGetError) \
+	X(glGetProgramiv) \
+	X(glGetShaderiv) \
+	X(glGetString) \
+	X(glGetUniformLocation) \
+	X(glLinkProgram) \
+	X(glMapBufferRange) \
+	X(glPixelStorei) \
+	X(glReadBuffer) \
+	X(glReadPixels) \
+	X(glScissor) \
+	X(glShaderSource) \
+	X(glTexImage2D) \
+	X(glTexParameteri) \
+	X(glTexSubImage2D) \
+	X(glUniform1f) \
+	X(glUniform1i) \
+	X(glUniform2f) \
+	X(glUniform4f) \
+	X(glUnmapBuffer) \
+	X(glUseProgram) \
+	X(glVertexAttribPointer) \
+	X(glViewport) \
+
+#define GL_DECLARE(name) static __typeof__(name) *p_##name;
+GL_FUNCS(GL_DECLARE)
+
+static bool load_gl(void)
+{
+	static int state;
+	if(state) return state>0;
+	state=-1;
+	void *egl=dlopen("/usr/lib/libEGL.1.dylib",RTLD_NOW|RTLD_GLOBAL);
+	void *gl=dlopen("/usr/lib/libGL.1.dylib",RTLD_NOW|RTLD_GLOBAL);
+	if(!egl || !gl) {
+		fprintf(stderr,"neuwld: no GL libraries: %s\n",dlerror());
+		return false;
+	}
+#define GL_LOAD(name) \
+	if(!(p_##name=dlsym(gl,#name)) && !(p_##name=dlsym(egl,#name))) { \
+		fprintf(stderr,"neuwld: no %s\n",#name); \
+		return false; \
+	}
+	GL_FUNCS(GL_LOAD)
+	state=1;
+	return true;
+}
+
+#define eglBindAPI p_eglBindAPI
+#define eglChooseConfig p_eglChooseConfig
+#define eglCreateContext p_eglCreateContext
+#define eglCreatePbufferSurface p_eglCreatePbufferSurface
+#define eglDestroyContext p_eglDestroyContext
+#define eglDestroySurface p_eglDestroySurface
+#define eglGetError p_eglGetError
+#define eglGetPlatformDisplay p_eglGetPlatformDisplay
+#define eglGetProcAddress p_eglGetProcAddress
+#define eglInitialize p_eglInitialize
+#define eglMakeCurrent p_eglMakeCurrent
+#define eglTerminate p_eglTerminate
+#define glActiveTexture p_glActiveTexture
+#define glAttachShader p_glAttachShader
+#define glBindAttribLocation p_glBindAttribLocation
+#define glBindBuffer p_glBindBuffer
+#define glBindFramebuffer p_glBindFramebuffer
+#define glBindRenderbuffer p_glBindRenderbuffer
+#define glBindTexture p_glBindTexture
+#define glBindVertexArray p_glBindVertexArray
+#define glBlendFunc p_glBlendFunc
+#define glBlitFramebuffer p_glBlitFramebuffer
+#define glBufferData p_glBufferData
+#define glCheckFramebufferStatus p_glCheckFramebufferStatus
+#define glClear p_glClear
+#define glClearColor p_glClearColor
+#define glCompileShader p_glCompileShader
+#define glCreateProgram p_glCreateProgram
+#define glCreateShader p_glCreateShader
+#define glDeleteBuffers p_glDeleteBuffers
+#define glDeleteFramebuffers p_glDeleteFramebuffers
+#define glDeleteProgram p_glDeleteProgram
+#define glDeleteRenderbuffers p_glDeleteRenderbuffers
+#define glDeleteShader p_glDeleteShader
+#define glDeleteTextures p_glDeleteTextures
+#define glDeleteVertexArrays p_glDeleteVertexArrays
+#define glDisable p_glDisable
+#define glDrawArrays p_glDrawArrays
+#define glEnable p_glEnable
+#define glEnableVertexAttribArray p_glEnableVertexAttribArray
+#define glFinish p_glFinish
+#define glFlush p_glFlush
+#define glFramebufferRenderbuffer p_glFramebufferRenderbuffer
+#define glFramebufferTexture2D p_glFramebufferTexture2D
+#define glGenBuffers p_glGenBuffers
+#define glGenFramebuffers p_glGenFramebuffers
+#define glGenRenderbuffers p_glGenRenderbuffers
+#define glGenTextures p_glGenTextures
+#define glGenVertexArrays p_glGenVertexArrays
+#define glGetError p_glGetError
+#define glGetProgramiv p_glGetProgramiv
+#define glGetShaderiv p_glGetShaderiv
+#define glGetString p_glGetString
+#define glGetUniformLocation p_glGetUniformLocation
+#define glLinkProgram p_glLinkProgram
+#define glMapBufferRange p_glMapBufferRange
+#define glPixelStorei p_glPixelStorei
+#define glReadBuffer p_glReadBuffer
+#define glReadPixels p_glReadPixels
+#define glScissor p_glScissor
+#define glShaderSource p_glShaderSource
+#define glTexImage2D p_glTexImage2D
+#define glTexParameteri p_glTexParameteri
+#define glTexSubImage2D p_glTexSubImage2D
+#define glUniform1f p_glUniform1f
+#define glUniform1i p_glUniform1i
+#define glUniform2f p_glUniform2f
+#define glUniform4f p_glUniform4f
+#define glUnmapBuffer p_glUnmapBuffer
+#define glUseProgram p_glUseProgram
+#define glVertexAttribPointer p_glVertexAttribPointer
+#define glViewport p_glViewport
 
 struct gl_target {
 	struct wld_buffer *buffer;
@@ -65,12 +238,18 @@ struct gl_renderer {
 	bool present_new;
 	uint32_t present_resource;
 	// the display's own buffers imported from dma-bufs, the composite is blitted straight into one
-	EGLImageKHR scanout_image[2];
-	GLuint scanout_rb[2], scanout_fbo[2];
-	int scanout_count;
-	uint32_t scanout_width, scanout_height;
+	// one pair per display, output 0 is the first display, the others are extra displays
+	struct gl_scanout {
+		EGLImageKHR image[2];
+		GLuint rb[2], fbo[2];
+		int count;
+		uint32_t width, height;
+	} scanout[WLD_GL_MAX_OUTPUTS];
 	bool failed;
 	unsigned presents, fail_after;
+	// a robust context reports a GPU reset instead of Mesa aborting the compositor, reset_after simulates one
+	GLenum (*reset_status)(void);
+	unsigned reset_after;
 	// the device the display was opened on, for the log
 	char device[96];
 };
@@ -247,6 +426,11 @@ static bool pci_render_node(const char *want, char *path, size_t size)
 	return found;
 }
 
+EXPORT bool wld_gl_pci_render_node(const char *pci, char *path, size_t size)
+{
+	return pci && pci_render_node(pci, path, size);
+}
+
 // an egl device by its render node or primary node path, or the software one
 static EGLDeviceEXT find_device(const char *node, bool software)
 {
@@ -310,7 +494,17 @@ static EGLDisplay open_display(struct gl_renderer *r, const char *gpu)
 		}
 		// virpipe, zink and the other sw-winsys drivers have no node
 		setenv("GALLIUM_DRIVER", gpu, 1);
-		snprintf(r->device, sizeof(r->device), "gallium %s", gpu);
+		if (!strcmp(gpu, "zink")) {
+			setenv("MESA_LOADER_DRIVER_OVERRIDE", "zink", 1);
+			device = find_device(NULL, true);
+			snprintf(r->device, sizeof(r->device), "gallium zink (%s)", device ? "egl software device" : "surfaceless");
+			if (device) {
+				display = eglGetPlatformDisplay(EGL_PLATFORM_DEVICE_EXT, device, NULL);
+				if (display != EGL_NO_DISPLAY) return display;
+			}
+		} else {
+			snprintf(r->device, sizeof(r->device), "gallium %s", gpu);
+		}
 		return eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, NULL);
 	}
 	device = find_device(node, false);
@@ -333,12 +527,33 @@ static bool initialize(struct gl_renderer *r, const char *gpu)
 		EGL_CONTEXT_MINOR_VERSION, 2, EGL_CONTEXT_OPENGL_PROFILE_MASK,
 		EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT, EGL_NONE };
 	r->display = open_display(r, gpu);
-	if (r->display == EGL_NO_DISPLAY || !eglInitialize(r->display, NULL, NULL) ||
-	    !eglBindAPI(EGL_OPENGL_API) ||
-	    !eglChooseConfig(r->display, config_attr, &config, 1, &count) || !count)
+	// each step says why it failed, so a machine that falls back to the CPU leaves the reason in the log
+	if (r->display == EGL_NO_DISPLAY) {
+		fprintf(stderr, "neuwld: no EGL display, error 0x%x\n", eglGetError());
 		return false;
+	}
+	if (!eglInitialize(r->display, NULL, NULL)) {
+		fprintf(stderr, "neuwld: eglInitialize failed, error 0x%x\n", eglGetError());
+		return false;
+	}
+	if (!eglBindAPI(EGL_OPENGL_API) || !eglChooseConfig(r->display, config_attr, &config, 1, &count) || !count) {
+		fprintf(stderr, "neuwld: no EGL config for desktop GL, error 0x%x\n", eglGetError());
+		return false;
+	}
 	r->surface = eglCreatePbufferSurface(r->display, config, surface_attr);
-	r->context = eglCreateContext(r->display, config, EGL_NO_CONTEXT, context_attr);
+	// asked for first with reset notification: a non-robust radeonsi context aborts the process when the GPU is reset
+	// (amdgpu_ctx_set_sw_reset_status), a robust one reports it and the compositor falls back to the CPU
+	if (!getenv("ARGON_GFX_NO_ROBUST")) {
+		const EGLint robust_attr[] = { EGL_CONTEXT_MAJOR_VERSION, 3,
+			EGL_CONTEXT_MINOR_VERSION, 2, EGL_CONTEXT_OPENGL_PROFILE_MASK,
+			EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT, EGL_CONTEXT_OPENGL_RESET_NOTIFICATION_STRATEGY,
+			EGL_LOSE_CONTEXT_ON_RESET, EGL_NONE };
+		r->context = eglCreateContext(r->display, config, EGL_NO_CONTEXT, robust_attr);
+	}
+	if (r->context == EGL_NO_CONTEXT)
+		r->context = eglCreateContext(r->display, config, EGL_NO_CONTEXT, context_attr);
+	else
+		fprintf(stderr, "neuwld: robust context, a GPU reset is reported\n");
 	// a gpu with core 3.1 but not 3.2 (freedreno's a3xx): the same renderer, glsl 1.40
 	if (r->context == EGL_NO_CONTEXT) {
 		const EGLint context_31[] = { EGL_CONTEXT_MAJOR_VERSION, 3,
@@ -355,8 +570,11 @@ static bool initialize(struct gl_renderer *r, const char *gpu)
 		if (glsl_120)
 			fprintf(stderr, "neuwld: no gl 3.1, compositing on a gl 2.1 context with glsl 1.20\n");
 	}
-	if (r->surface == EGL_NO_SURFACE || r->context == EGL_NO_CONTEXT ||
-	    !make_current(r)) return false;
+	if (r->surface == EGL_NO_SURFACE || r->context == EGL_NO_CONTEXT || !make_current(r)) {
+		fprintf(stderr, "neuwld: no GL %s, error 0x%x\n", r->surface == EGL_NO_SURFACE ? "surface" :
+		        r->context == EGL_NO_CONTEXT ? "context" : "current context", eglGetError());
+		return false;
+	}
 	GLuint vs = compile(GL_VERTEX_SHADER, vertex_source);
 	GLuint fs = compile(GL_FRAGMENT_SHADER, fragment_source);
 	if (!vs || !fs) return false;
@@ -491,8 +709,49 @@ static bool upload(struct gl_renderer *r, struct wld_buffer *src, const pixman_b
 	return ok;
 }
 
+
+// the dma-buf import steps and failures, on stderr
+static void dmabuf_trace(const char *fmt, ...)
+{
+	va_list ap;
+
+	va_start(ap, fmt);
+	vfprintf(stderr, fmt, ap);
+	va_end(ap);
+}
+
+// a client's dma-buf imported as a texture of the renderer's own context: drawn from in place, nothing is uploaded
+struct gl_dmabuf {
+	struct buffer base;
+	struct gl_renderer *renderer;
+	EGLImageKHR image;
+	GLuint texture;
+};
+
+static bool dmabuf_map(struct buffer *buffer) { return false; }
+static bool dmabuf_unmap(struct buffer *buffer) { return true; }
+
+static void dmabuf_destroy(struct buffer *buffer)
+{
+	struct gl_dmabuf *d=(struct gl_dmabuf *)buffer;
+	PFNEGLDESTROYIMAGEKHRPROC destroy_image=(PFNEGLDESTROYIMAGEKHRPROC)eglGetProcAddress("eglDestroyImageKHR");
+
+	if(make_current(d->renderer)) {
+		if(d->texture) glDeleteTextures(1,&d->texture);
+		eglMakeCurrent(d->renderer->display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
+	}
+	if(d->image!=EGL_NO_IMAGE_KHR && destroy_image) destroy_image(d->renderer->display,d->image);
+	free(d);
+}
+
+static const struct wld_buffer_impl gl_dmabuf_impl={ .map=dmabuf_map, .unmap=dmabuf_unmap, .destroy=dmabuf_destroy };
+
 static bool upload_buffer(struct gl_renderer *r, struct wld_buffer *src, const pixman_box32_t *boxes, int count)
 {
+	if (src && src->impl==&gl_dmabuf_impl) {
+		r->active_upload=((struct gl_dmabuf *)src)->texture;
+		return true;
+	}
 	if (!src || !src->width || !src->height || src->width > UINT32_MAX/4 ||
 	    src->pitch < src->width*4 ||
 	    !wld_map(src)) return false;
@@ -577,14 +836,35 @@ static uint32_t capabilities(struct wld_renderer *base, struct buffer *buffer)
 	return WLD_CAPABILITY_READ;
 }
 
+static void free_target(struct gl_renderer *r, struct gl_target *t)
+{
+	if (r->target==t) r->target=NULL;
+	glDeleteFramebuffers(1,&t->fbo); glDeleteTextures(1,&t->texture);
+	wld_buffer_unreference(t->buffer);
+	t->buffer=NULL; t->fbo=t->texture=0;
+}
+
+// a target whose buffer only the renderer still holds belongs to a surface that is gone, as after a mode
+// switch, so its slot, texture and buffer are freed
+static void drop_orphaned_targets(struct gl_renderer *r)
+{
+	for (unsigned i=0;i<ARRAY_LENGTH(r->targets);i++) {
+		struct gl_target *t=&r->targets[i];
+		if (t->buffer && ((struct buffer *)t->buffer)->ref==1) free_target(r,t);
+	}
+}
+
 static bool set_target(struct wld_renderer *base, struct buffer *buffer)
 {
 	struct gl_renderer *r=gl_renderer(base);
 	if (!make_current(r)) return false;
 	if (!buffer) { r->target=NULL; return true; }
+	drop_orphaned_targets(r);
+	// freed slots leave holes, so a buffer already in a later slot has to be found before an empty one is taken
+	for (unsigned i=0;i<ARRAY_LENGTH(r->targets);i++)
+		if (r->targets[i].buffer == &buffer->base) { r->target=&r->targets[i]; return true; }
 	for (unsigned i=0;i<ARRAY_LENGTH(r->targets);i++) {
 		struct gl_target *t=&r->targets[i];
-		if (t->buffer == &buffer->base) { r->target=t; return true; }
 		if (t->buffer) continue;
 		t->buffer=&buffer->base;
 		wld_buffer_reference(t->buffer);
@@ -597,12 +877,17 @@ static bool set_target(struct wld_renderer *base, struct buffer *buffer)
 		glGenFramebuffers(1,&t->fbo);
 		glBindFramebuffer(GL_FRAMEBUFFER,t->fbo);
 		glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,t->texture,0);
-		if (glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE) return false;
+		if (glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE) {
+			free_target(r,t);
+			r->target=NULL;
+			return false;
+		}
 		glViewport(0,0,buffer->base.width,buffer->base.height);
 		glClearColor(0,0,0,1); glClear(GL_COLOR_BUFFER_BIT);
 		r->target=t;
 		return true;
 	}
+	r->target=NULL;
 	return false;
 }
 
@@ -930,6 +1215,7 @@ EXPORT struct wld_renderer *wld_gl_create_renderer(void)
 
 EXPORT struct wld_renderer *wld_gl_create_renderer_on(const char *gpu)
 {
+	if(!load_gl()) return NULL;
 	struct gl_renderer *r=calloc(1,sizeof(*r));
 	if(!r) return NULL;
 	r->display=EGL_NO_DISPLAY; r->surface=EGL_NO_SURFACE;
@@ -942,6 +1228,11 @@ EXPORT struct wld_renderer *wld_gl_create_renderer_on(const char *gpu)
 	fprintf(stderr,"neuwld: gpu %s on %s, GL_RENDERER %s\n",gpu&&*gpu?gpu:"auto",r->device,(const char *)glGetString(GL_RENDERER));
 	const char *fail_after=getenv("ARGON_GFX_FAIL_AFTER");
 	r->fail_after=fail_after?(unsigned)atoi(fail_after):0;
+	const char *reset_after=getenv("ARGON_GFX_RESET_AFTER");
+	r->reset_after=reset_after?(unsigned)atoi(reset_after):0;
+	r->reset_status=(GLenum (*)(void))eglGetProcAddress("glGetGraphicsResetStatus");
+	if(!r->reset_status) r->reset_status=(GLenum (*)(void))eglGetProcAddress("glGetGraphicsResetStatusARB");
+	if(!r->reset_status) r->reset_status=(GLenum (*)(void))eglGetProcAddress("glGetGraphicsResetStatusKHR");
 	renderer_initialize(&r->base,&gl_impl);
 	eglMakeCurrent(r->display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
 	return &r->base;
@@ -962,6 +1253,17 @@ static enum wld_gl_present_result present_to_scanout(struct wld_renderer *base, 
 	}
 	// ARGON_GFX_FAIL_AFTER=N: lose the context after N presents, to test the fallback
 	if(++r->presents > r->fail_after && r->fail_after) r->failed=true;
+	// a GPU reset: nothing this context holds is valid any more, neuswc composites on the CPU from here
+	// ARGON_GFX_RESET_AFTER=N reports one after N presents, to test this path where no reset can be forced
+	if(!r->failed) {
+		GLenum status=r->reset_status ? r->reset_status() : GL_NO_ERROR;
+		if(status==GL_NO_ERROR && r->reset_after && r->presents > r->reset_after) status=GL_UNKNOWN_CONTEXT_RESET;
+		if(status!=GL_NO_ERROR) {
+			fprintf(stderr,"neuwld: the GPU was reset (status 0x%x), the GL context is lost\n",status);
+			r->failed=true;
+			return WLD_GL_PRESENT_FAILED;
+		}
+	}
 	for(unsigned i=0;i<ARRAY_LENGTH(r->targets) && !r->failed;i++) {
 		struct gl_target *t=&r->targets[i];
 		if(t->buffer!=buffer) continue;
@@ -1108,33 +1410,57 @@ static enum wld_gl_present_result present_to_scanout(struct wld_renderer *base, 
 	return WLD_GL_PRESENT_FAILED;
 }
 
+extern bool wld_nvgl_is(struct wld_renderer *base);
+extern bool wld_nvgl_set_scanout_dmabufs(struct wld_renderer *base, const int *fds, int count,
+                                         uint32_t width, uint32_t height, uint32_t pitch);
+extern enum wld_gl_present_result wld_nvgl_present_damage(struct wld_renderer *base, struct wld_buffer *buffer,
+                                                          struct wld_buffer *cursor, int32_t cursor_x, int32_t cursor_y,
+                                                          const pixman_region32_t *damage, uint32_t *pixels, size_t pitch);
+extern enum wld_gl_present_result wld_nvgl_present_scanout(struct wld_renderer *base, struct wld_buffer *buffer,
+                                                           struct wld_buffer *cursor, int32_t cursor_x, int32_t cursor_y,
+                                                           const pixman_region32_t *damage, int index);
+extern const char *wld_nvgl_renderer_name(struct wld_renderer *base);
+
 EXPORT enum wld_gl_present_result wld_gl_present_damage(struct wld_renderer *base, struct wld_buffer *buffer,
                                                        struct wld_buffer *cursor, int32_t cursor_x, int32_t cursor_y,
                                                        const pixman_region32_t *damage,
                                                        uint32_t *pixels, size_t pitch)
 {
+	if (wld_nvgl_is(base)) return wld_nvgl_present_damage(base, buffer, cursor, cursor_x, cursor_y, damage, pixels, pitch);
 	return present_to_scanout(base,buffer,cursor,cursor_x,cursor_y,damage,pixels,pitch,true,0);
+}
+
+static void drop_output(struct gl_renderer *r, int output)
+{
+	PFNEGLDESTROYIMAGEKHRPROC destroy_image=(PFNEGLDESTROYIMAGEKHRPROC)eglGetProcAddress("eglDestroyImageKHR");
+	struct gl_scanout *o=&r->scanout[output];
+
+	for(int i=0;i<o->count;i++) {
+		if(o->fbo[i]) glDeleteFramebuffers(1,&o->fbo[i]);
+		if(o->rb[i]) glDeleteRenderbuffers(1,&o->rb[i]);
+		if(o->image[i]!=EGL_NO_IMAGE_KHR && destroy_image) destroy_image(r->display,o->image[i]);
+		o->fbo[i]=o->rb[i]=0;
+		o->image[i]=EGL_NO_IMAGE_KHR;
+	}
+	o->count=0;
 }
 
 static void drop_scanout(struct gl_renderer *r)
 {
-	PFNEGLDESTROYIMAGEKHRPROC destroy_image=(PFNEGLDESTROYIMAGEKHRPROC)eglGetProcAddress("eglDestroyImageKHR");
-
-	for(int i=0;i<r->scanout_count;i++) {
-		if(r->scanout_fbo[i]) glDeleteFramebuffers(1,&r->scanout_fbo[i]);
-		if(r->scanout_rb[i]) glDeleteRenderbuffers(1,&r->scanout_rb[i]);
-		if(r->scanout_image[i]!=EGL_NO_IMAGE_KHR && destroy_image) destroy_image(r->display,r->scanout_image[i]);
-		r->scanout_fbo[i]=r->scanout_rb[i]=0;
-		r->scanout_image[i]=EGL_NO_IMAGE_KHR;
-	}
-	r->scanout_count=0;
+	for(int i=0;i<WLD_GL_MAX_OUTPUTS;i++)
+		drop_output(r,i);
 }
 
 // the display's XRGB8888 linear buffers as render targets, count 0 drops them again
-EXPORT bool wld_gl_set_scanout_dmabufs(struct wld_renderer *base, const int *fds, int count,
-                                       uint32_t width, uint32_t height, uint32_t pitch)
+// output names the display, 0 the first one
+EXPORT bool wld_gl_set_output_dmabufs(struct wld_renderer *base, int output, const int *fds, int count,
+                                      uint32_t width, uint32_t height, uint32_t pitch)
 {
+	if (wld_nvgl_is(base))
+		return output==0 && wld_nvgl_set_scanout_dmabufs(base, fds, count, width, height, pitch);
+	if (output<0 || output>=WLD_GL_MAX_OUTPUTS) return false;
 	struct gl_renderer *r=gl_renderer(base);
+	struct gl_scanout *o=&r->scanout[output];
 	PFNEGLCREATEIMAGEKHRPROC create_image=(PFNEGLCREATEIMAGEKHRPROC)eglGetProcAddress("eglCreateImageKHR");
 	PFNGLEGLIMAGETARGETRENDERBUFFERSTORAGEOESPROC target_storage=
 		(PFNGLEGLIMAGETARGETRENDERBUFFERSTORAGEOESPROC)eglGetProcAddress("glEGLImageTargetRenderbufferStorageOES");
@@ -1142,7 +1468,7 @@ EXPORT bool wld_gl_set_scanout_dmabufs(struct wld_renderer *base, const int *fds
 	GLenum status=0,glerr=GL_NO_ERROR;
 
 	if(!make_current(r)) return false;
-	drop_scanout(r);
+	drop_output(r,output);
 	if(count>2 || (count && (!create_image || !target_storage))) ok=false;
 	for(int i=0;i<count && ok;i++) {
 		const EGLint attr[]={ EGL_WIDTH,(EGLint)width, EGL_HEIGHT,(EGLint)height,
@@ -1150,49 +1476,134 @@ EXPORT bool wld_gl_set_scanout_dmabufs(struct wld_renderer *base, const int *fds
 			EGL_DMA_BUF_PLANE0_FD_EXT,fds[i], EGL_DMA_BUF_PLANE0_OFFSET_EXT,0,
 			EGL_DMA_BUF_PLANE0_PITCH_EXT,(EGLint)pitch,
 			EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT,0, EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT,0, EGL_NONE };
-		r->scanout_count=i+1;
-		r->scanout_image[i]=create_image(r->display,EGL_NO_CONTEXT,EGL_LINUX_DMA_BUF_EXT,NULL,attr);
-		if(r->scanout_image[i]==EGL_NO_IMAGE_KHR) {
+		o->count=i+1;
+		o->image[i]=create_image(r->display,EGL_NO_CONTEXT,EGL_LINUX_DMA_BUF_EXT,NULL,attr);
+		if(o->image[i]==EGL_NO_IMAGE_KHR) {
 			// without a modifier the driver takes the buffer's own layout, linear here
 			EGLint plain[ARRAY_LENGTH(attr)];
 			memcpy(plain,attr,sizeof(attr));
 			plain[12]=EGL_NONE;
 			fprintf(stderr,"neuwld: dma-buf import with a linear modifier failed (egl 0x%x), trying without\n",eglGetError());
-			r->scanout_image[i]=create_image(r->display,EGL_NO_CONTEXT,EGL_LINUX_DMA_BUF_EXT,NULL,plain);
+			o->image[i]=create_image(r->display,EGL_NO_CONTEXT,EGL_LINUX_DMA_BUF_EXT,NULL,plain);
 		}
-		if(r->scanout_image[i]==EGL_NO_IMAGE_KHR) { ok=false; break; }
-		glGenRenderbuffers(1,&r->scanout_rb[i]);
-		glBindRenderbuffer(GL_RENDERBUFFER,r->scanout_rb[i]);
-		target_storage(GL_RENDERBUFFER,r->scanout_image[i]);
-		glGenFramebuffers(1,&r->scanout_fbo[i]);
-		glBindFramebuffer(GL_FRAMEBUFFER,r->scanout_fbo[i]);
-		glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_RENDERBUFFER,r->scanout_rb[i]);
+		if(o->image[i]==EGL_NO_IMAGE_KHR) { ok=false; break; }
+		glGenRenderbuffers(1,&o->rb[i]);
+		glBindRenderbuffer(GL_RENDERBUFFER,o->rb[i]);
+		target_storage(GL_RENDERBUFFER,o->image[i]);
+		glGenFramebuffers(1,&o->fbo[i]);
+		glBindFramebuffer(GL_FRAMEBUFFER,o->fbo[i]);
+		glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_RENDERBUFFER,o->rb[i]);
 		status=glCheckFramebufferStatus(GL_FRAMEBUFFER);
 		glerr=glGetError();
 		ok=status==GL_FRAMEBUFFER_COMPLETE && glerr==GL_NO_ERROR;
 	}
 	if(!ok) {
 		fprintf(stderr,"neuwld: dma-buf import failed, egl 0x%x gl 0x%x fbo 0x%x\n",eglGetError(),glerr,status);
-		drop_scanout(r);
+		drop_output(r,output);
 	}
-	r->scanout_width=width; r->scanout_height=height;
+	o->width=width; o->height=height;
 	eglMakeCurrent(r->display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
 	return ok;
 }
 
+EXPORT bool wld_gl_set_scanout_dmabufs(struct wld_renderer *base, const int *fds, int count,
+                                       uint32_t width, uint32_t height, uint32_t pitch)
+{
+	return wld_gl_set_output_dmabufs(base,0,fds,count,width,height,pitch);
+}
+
+// a dma-buf of another process as a buffer drawn from in place. NULL when the driver will not import it (a layout it cannot sample)
+EXPORT struct wld_buffer *wld_gl_import_dmabuf(struct wld_renderer *base, int fd, uint32_t width, uint32_t height, uint32_t format,
+                                               uint32_t pitch, uint32_t offset, uint64_t modifier)
+{
+	if (wld_nvgl_is(base)) return NULL;
+	struct gl_renderer *r=gl_renderer(base);
+	PFNEGLCREATEIMAGEKHRPROC create_image=(PFNEGLCREATEIMAGEKHRPROC)eglGetProcAddress("eglCreateImageKHR");
+	PFNGLEGLIMAGETARGETTEXTURE2DOESPROC target=(PFNGLEGLIMAGETARGETTEXTURE2DOESPROC)eglGetProcAddress("glEGLImageTargetTexture2DOES");
+	struct gl_dmabuf *d;
+	// the driver takes the layout it made the buffer with when the modifier is not named
+	const bool named=modifier!=0x00ffffffffffffffull;
+	const EGLint attr[]={ EGL_WIDTH,(EGLint)width, EGL_HEIGHT,(EGLint)height,
+		EGL_LINUX_DRM_FOURCC_EXT,(EGLint)format,
+		EGL_DMA_BUF_PLANE0_FD_EXT,fd, EGL_DMA_BUF_PLANE0_OFFSET_EXT,(EGLint)offset,
+		EGL_DMA_BUF_PLANE0_PITCH_EXT,(EGLint)pitch,
+		EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT,(EGLint)(modifier&0xffffffffu), EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT,(EGLint)(modifier>>32),
+		EGL_NONE };
+	EGLint plain[ARRAY_LENGTH(attr)];
+
+	if(!create_image || !target || !width || !height || !make_current(r)) {
+		dmabuf_trace("neuwld: cannot import a client dma-buf (EGL %p %p, context %d)\n",(void *)create_image,(void *)target,0);
+		return NULL;
+	}
+	d=calloc(1,sizeof(*d));
+	if(!d) { eglMakeCurrent(r->display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT); return NULL; }
+	memcpy(plain,attr,sizeof(attr));
+	plain[12]=EGL_NONE;
+	d->renderer=r;
+	d->image=create_image(r->display,EGL_NO_CONTEXT,EGL_LINUX_DMA_BUF_EXT,NULL,named ? attr : plain);
+	if(d->image==EGL_NO_IMAGE_KHR) {
+		dmabuf_trace("neuwld: no EGLImage for a client dma-buf %ux%u fourcc %x modifier %llx pitch %u offset %u, egl 0x%x\n",width,height,format,
+		        (unsigned long long)modifier,pitch,offset,eglGetError());
+		free(d);
+		eglMakeCurrent(r->display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
+		return NULL;
+	}
+	glGetError();
+	glGenTextures(1,&d->texture);
+	glBindTexture(GL_TEXTURE_2D,d->texture);
+	glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+	target(GL_TEXTURE_2D,d->image);
+	if(glGetError()!=GL_NO_ERROR) {
+		dmabuf_trace("neuwld: a client dma-buf image does not bind as a texture\n");
+		glDeleteTextures(1,&d->texture);
+		d->texture=0;
+		eglMakeCurrent(r->display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
+		dmabuf_destroy(&d->base);
+		return NULL;
+	}
+	if(getenv("NEUWLD_TRACE")) {
+		// what the import holds, a corner of it read through a framebuffer
+		GLuint fbo; uint32_t px[4]={0};
+		glGenFramebuffers(1,&fbo);
+		glBindFramebuffer(GL_FRAMEBUFFER,fbo);
+		glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,d->texture,0);
+		GLenum st=glCheckFramebufferStatus(GL_FRAMEBUFFER);
+		glReadPixels(width/2,height/2,2,2,GL_BGRA,GL_UNSIGNED_BYTE,px);
+		dmabuf_trace("neuwld: imported dma-buf %ux%u fourcc %x modifier %llx pitch %u offset %u: fbo 0x%x, middle pixels %08x %08x gl 0x%x\n",
+		        width,height,format,(unsigned long long)modifier,pitch,offset,st,px[0],px[1],glGetError());
+		glBindFramebuffer(GL_FRAMEBUFFER,0);
+		glDeleteFramebuffers(1,&fbo);
+	}
+	eglMakeCurrent(r->display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
+	buffer_initialize(&d->base,&gl_dmabuf_impl,width,height,format==0x34325258 ? WLD_FORMAT_XRGB8888 : WLD_FORMAT_ARGB8888,pitch);
+	return &d->base.base;
+}
+
 // composites into scanout buffer index, finished on the GPU when this returns so it can be flipped
+EXPORT enum wld_gl_present_result wld_gl_present_output(struct wld_renderer *base, int output, struct wld_buffer *buffer,
+                                                        struct wld_buffer *cursor, int32_t cursor_x, int32_t cursor_y,
+                                                        const pixman_region32_t *damage, int index)
+{
+	if (wld_nvgl_is(base))
+		return output==0 ? wld_nvgl_present_scanout(base, buffer, cursor, cursor_x, cursor_y, damage, index) : WLD_GL_PRESENT_FAILED;
+	struct gl_renderer *r=gl_renderer(base);
+	struct gl_scanout *o=output>=0 && output<WLD_GL_MAX_OUTPUTS ? &r->scanout[output] : NULL;
+
+	if(!o || index<0 || index>=o->count || buffer->width!=o->width || buffer->height!=o->height) {
+		fprintf(stderr,"neuwld: no scanout target %d of output %d for %ux%u\n",index,output,buffer->width,buffer->height);
+		return WLD_GL_PRESENT_FAILED;
+	}
+	return present_to_scanout(base,buffer,cursor,cursor_x,cursor_y,damage,NULL,0,true,o->fbo[index]);
+}
+
 EXPORT enum wld_gl_present_result wld_gl_present_scanout(struct wld_renderer *base, struct wld_buffer *buffer,
                                                          struct wld_buffer *cursor, int32_t cursor_x, int32_t cursor_y,
                                                          const pixman_region32_t *damage, int index)
 {
-	struct gl_renderer *r=gl_renderer(base);
-
-	if(index<0 || index>=r->scanout_count || buffer->width!=r->scanout_width || buffer->height!=r->scanout_height) {
-		fprintf(stderr,"neuwld: no scanout target %d of %d for %ux%u (scanout %ux%u)\n",index,r->scanout_count,
-		        buffer->width,buffer->height,r->scanout_width,r->scanout_height);
-		return WLD_GL_PRESENT_FAILED;
-	}
-	return present_to_scanout(base,buffer,cursor,cursor_x,cursor_y,damage,NULL,0,true,r->scanout_fbo[index]);
+	return wld_gl_present_output(base,0,buffer,cursor,cursor_x,cursor_y,damage,index);
 }
 
 // GL interop's view of a texture, version 2 of Mesa's mesa_glinterop.h, which Mesa does not install
@@ -1215,6 +1626,7 @@ struct gl_interop_out {
 // the virtio-gpu resource behind the scanout copy, 0 when the driver can not say (not virgl)
 EXPORT uint32_t wld_gl_scanout_resource(struct wld_renderer *base)
 {
+	if (wld_nvgl_is(base)) return 0;
 	struct gl_renderer *r=gl_renderer(base);
 	int (*export_object)(EGLDisplay, EGLContext, struct gl_interop_in *, struct gl_interop_out *);
 	uint32_t resource=0;
@@ -1235,9 +1647,36 @@ EXPORT uint32_t wld_gl_scanout_resource(struct wld_renderer *base)
 	return resource;
 }
 
+// the render node the renderer draws on, so clients can draw on the same GPU: the node ARGON_GPU or the display named,
+// else the one EGL reports for the display (EGL_EXT_device_query), NULL with no node (software, vtest)
+EXPORT const char *wld_gl_renderer_render_node(struct wld_renderer *base)
+{
+	static char node[96];
+	// pdnvgl draws in its own process on the NVIDIA blob, there is no render node to hand clients
+	if (wld_nvgl_is(base)) return NULL;
+	struct gl_renderer *r=gl_renderer(base);
+	PFNEGLQUERYDISPLAYATTRIBEXTPROC query_display=(void *)eglGetProcAddress("eglQueryDisplayAttribEXT");
+	PFNEGLQUERYDEVICESTRINGEXTPROC query_string=(void *)eglGetProcAddress("eglQueryDeviceStringEXT");
+	EGLAttrib device=0;
+
+	if(!strncmp(r->device,"/dev/dri/renderD",16)) return r->device;
+	if(query_display && query_string && query_display(r->display,EGL_DEVICE_EXT,&device) && device) {
+		const char *ext=query_string((EGLDeviceEXT)device,EGL_EXTENSIONS);
+		const char *file=ext && strstr(ext,"EGL_EXT_device_drm_render_node") ?
+			query_string((EGLDeviceEXT)device,EGL_DRM_RENDER_NODE_FILE_EXT) : NULL;
+
+		if(file && !strncmp(file,"/dev/dri/renderD",16)) {
+			snprintf(node,sizeof(node),"%s",file);
+			return node;
+		}
+	}
+	return NULL;
+}
+
 // what the renderer runs on, for the log and to turn down software rasterisers
 EXPORT const char *wld_gl_renderer_name(struct wld_renderer *base)
 {
+	if (wld_nvgl_is(base)) return wld_nvgl_renderer_name(base);
 	static char name[128];
 	struct gl_renderer *r=gl_renderer(base);
 
