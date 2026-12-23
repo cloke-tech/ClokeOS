@@ -339,8 +339,7 @@ def update_runtime():
     with open(ROOT + "/.clokeos-lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         print("Updating the Android runtime")
-        user = [] if os.geteuid() == 0 else ["--usermode"]
-        rc, _ = run_root(["/sbin/apk", "upgrade", "--no-interactive", "--no-cache"] + user, shutil.which("tux"), quiet=False)
+        rc, _ = run_root(["/sbin/apk", "upgrade", "--no-interactive", "--no-cache"], shutil.which("tux"), quiet=False)
         _finish()
     ok, why = probe()
     if not ok:
