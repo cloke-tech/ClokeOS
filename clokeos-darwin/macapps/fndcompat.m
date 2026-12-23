@@ -21,6 +21,8 @@
 #import <Foundation/NSURLRequest.h>
 #import <Foundation/NSURLResponse.h>
 #include <CoreFoundation/CFNumber.h>
+#include <limits.h>
+#include <math.h>
 #import <objc/runtime.h>
 
 #define CLOKE_IMMORTAL                                        \
@@ -84,6 +86,14 @@ static NSComparisonResult compareNumbers(NSNumber *a, NSNumber *b) {
   -(NSString *)descriptionWithLocale:(id)locale { return [self stringValue]; }                \
   -(NSComparisonResult)_reverseCompare:(NSNumber *)other { return compareNumbers(other, self); }
 
+/* Hashwert wie CFNumber (_CFHashInt/_CFHashDouble in ForFoundationOnly.h): gleiche Zahlen müssen gleich streuen, sonst findet
+ * d[@1] nichts, was unter +numberWithInt: abgelegt wurde (Logic Pros Kopfleiste neben dem Lineal blieb deshalb weg). */
+static NSUInteger hashNumber(double d) {
+  if (d < 0) d = -d;
+  double i = floor(d + 0.5);
+  return (NSUInteger)(2654435761U * (NSUInteger)fmod(i, (double)ULONG_MAX) + (NSUInteger)((d - i) * ULONG_MAX));
+}
+
 @implementation NSConstantIntegerNumber
 CLOKE_IMMORTAL
 CLOKE_NUMBER_ACCESSORS(_value, _value)
@@ -111,7 +121,7 @@ CLOKE_NUMBER_COMMON
     return [NSString stringWithFormat:@"%llu", (unsigned long long)_value];
   return [NSString stringWithFormat:@"%lld", _value];
 }
-- (NSUInteger)hash { return (NSUInteger)_value; }
+- (NSUInteger)hash { return hashNumber(_value); }
 @end
 
 @implementation NSConstantDoubleNumber
@@ -122,7 +132,7 @@ CLOKE_NUMBER_COMMON
 - (void)getValue:(void *)buffer { *(double *)buffer = _value; }
 - (CFNumberType)_cfNumberType { return kCFNumberDoubleType; }
 - (NSString *)stringValue { return [NSString stringWithFormat:@"%.17g", _value]; }
-- (NSUInteger)hash { return (NSUInteger)_value; }
+- (NSUInteger)hash { return hashNumber(_value); }
 @end
 
 @implementation NSConstantFloatNumber
@@ -133,7 +143,7 @@ CLOKE_NUMBER_COMMON
 - (void)getValue:(void *)buffer { *(float *)buffer = _value; }
 - (CFNumberType)_cfNumberType { return kCFNumberFloatType; }
 - (NSString *)stringValue { return [NSString stringWithFormat:@"%.9g", (double)_value]; }
-- (NSUInteger)hash { return (NSUInteger)_value; }
+- (NSUInteger)hash { return hashNumber(_value); }
 @end
 
 /* --- NSThread mit Block ------------------------------------------------------------------------ */
