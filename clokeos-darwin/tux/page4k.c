@@ -251,7 +251,11 @@ long tux_p4k_mmap(uint64_t addr, uint64_t len, int prot, int flags, int fd, int6
 	uint64_t b = addr + len, f = UP(addr, H), l = DOWN(b, H);
 	if (shw) {                       // muss Darwin selbst abbilden, das geht nur ausgerichtet
 		if (addr & (H - 1) || off & (H - 1) || (b != l && !range_free(b, l + H))) {
-			if (tux_trace) fprintf(stderr, "tux: page4k: geteilte Abbildung bei %llx, Versatz %llx nicht möglich\n", (unsigned long long)addr, (unsigned long long)off);
+			if (tux_trace) {
+				char fn[1024] = "?";
+				fcntl(fd, F_GETPATH, fn);
+				fprintf(stderr, "tux: page4k: geteilte Abbildung bei %llx+%llx, Versatz %llx nicht möglich (%s)\n", (unsigned long long)addr, (unsigned long long)len, (unsigned long long)off, fn);
+			}
 			r = -tux_errno(EINVAL); goto out;
 		}
 		r = tux_host_mmap(addr, len, prot, flags, fd, off);

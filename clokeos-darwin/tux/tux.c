@@ -784,14 +784,23 @@ static void bundle_mode(int *argcp, char ***argvp)
 	snprintf(cf, sizeof cf, "%.*s.app/Contents/Resources/tux-command", (int)(m - real), real);
 	FILE *f = fopen(cf, "r");
 	if (!f) return;
-	char **nv = calloc((size_t)*argcp + 66, sizeof *nv);
+	char **nv = calloc((size_t)*argcp + 70, sizeof *nv);
 	int n = 0;
 	nv[n++] = (*argvp)[0];
-	nv[n++] = "--";
 	char line[4096];
+	int first = 1;
 	while (n < 64 && fgets(line, sizeof line, f)) {
 		line[strcspn(line, "\n")] = 0;
-		if (line[0]) nv[n++] = strdup(line);
+		if (!line[0]) continue;
+		if (first && !strcmp(line, "-r")) {   // anderer Linux-Baum (Android-Apps: /TUX-android), der Pfad steht in der nächsten Zeile
+			nv[n++] = "-r";
+			if (fgets(line, sizeof line, f)) { line[strcspn(line, "\n")] = 0; nv[n++] = strdup(line); }
+			first = 0;
+			nv[n++] = "--";
+			continue;
+		}
+		if (first) { nv[n++] = "--"; first = 0; }
+		nv[n++] = strdup(line);
 	}
 	fclose(f);
 	for (int k = 1; k < *argcp; k++) if (strncmp((*argvp)[k], "-psn", 4)) nv[n++] = (*argvp)[k];   // Dateien zum Öffnen

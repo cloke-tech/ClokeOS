@@ -73,6 +73,7 @@ typedef struct tux_thr {
 	int ldt_idx;                 // x86_64: LDT-Eintrag für FS
 	uint64_t ldt_cur;
 	uint64_t defer_addr, defer_len;   // eigener Stapel, dessen munmap erst auf dem pthread-Stapel passiert
+	uint64_t rt_pend, rt_mask;   // TUX_LOW: anstehende und gesperrte Echtzeitsignale (Bit n-1 = Signal n, sig.c)
 	struct tux_vfork *vf;        // gesetzt, solange dieser Thread ein vfork-Kind (CLONE_VM|CLONE_VFORK) ist (vfork.c)
 	struct tux_thr *next;
 } tux_thr;
@@ -106,6 +107,9 @@ extern int tux_fork_child;   // gesetzt im Kind nach fork(), bis der Handler zur
 extern uint64_t tux_stack_lo;   // unteres Ende des Hauptstapels
 void tux_thread_exit(int code) __attribute__((noreturn));
 long tux_tgkill(long pid, long tid, long sig);
+long tux_membarrier(long cmd, long flags);
+int tux_rt_carrier(int sig);     // Darwin-Signal, das ein Echtzeitsignal trägt; 0 = kein Handler (sig.c)
+void tux_rt_recheck(tux_thr *t);
 long tux_futex(uint32_t *uaddr, int op, uint32_t val, const struct timespec *to, uint32_t *uaddr2, uint32_t val3);
 long tux_thread_spawn(tux_regs *r, unsigned long fl, uint64_t stack, uint64_t ptid, uint64_t ctid, uint64_t tls);
 void tux_tls_new(uint64_t tls);   // neuer Thread: Thread-Zeiger setzen (x86_64: eigener LDT-Eintrag)

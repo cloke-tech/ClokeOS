@@ -2,6 +2,7 @@
 // futex (Wartelisten mit Bedingungsvariablen), das Beenden eines Threads und tgkill.
 #include "tux.h"
 #include <errno.h>
+#include <mach/mach.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -99,6 +100,7 @@ tux_thr *tux_thread_new(void)
 	pthread_mutex_lock(&tl);
 	t->tid = next_tid++;
 	t->ldt_idx = -1;
+	if (self) t->rt_mask = self->rt_mask;
 	pthread_mutex_unlock(&tl);
 	return t;
 }
@@ -170,18 +172,62 @@ void tux_thread_exit(int code)
 	__builtin_unreachable();
 }
 
+// membarrier: jeder andere Thread muss eine Speicherbarriere hinter sich haben. Darwin hat keinen solchen Aufruf; den
+// Registerstand eines Threads abzufragen hält ihn an und wirkt genauso (so machen es auch die .NET- und Go-Laufzeiten).
+// Ohne den Aufruf schickt musl bei dlopen Signal 34 an alle Threads und wartet auf deren Antwort.
+long tux_membarrier(long cmd, long flags)
+{
+	if (flags) return -tux_errno(EINVAL);
+	switch (cmd) {
+	case 0: return 1 | 8 | 16;             // Abfrage: GLOBAL, PRIVATE_EXPEDITED, REGISTER_PRIVATE_EXPEDITED
+	case 16: return 0;
+	case 1: case 8: break;
+	default: return -tux_errno(EINVAL);
+	}
+	thread_act_array_t th;
+	mach_msg_type_number_t n = 0;
+	__atomic_thread_fence(__ATOMIC_SEQ_CST);
+	if (task_threads(mach_task_self(), &th, &n) != KERN_SUCCESS) return -tux_errno(ENOMEM);
+	thread_t me = mach_thread_self();
+	for (mach_msg_type_number_t i = 0; i < n; i++) {
+		if (th[i] != me) {
+#ifdef TUX_ARM64
+			arm_thread_state64_t st;
+			mach_msg_type_number_t c = ARM_THREAD_STATE64_COUNT;
+			thread_get_state(th[i], ARM_THREAD_STATE64, (thread_state_t)&st, &c);
+#else
+			x86_thread_state64_t st;
+			mach_msg_type_number_t c = x86_THREAD_STATE64_COUNT;
+			thread_get_state(th[i], x86_THREAD_STATE64, (thread_state_t)&st, &c);
+#endif
+		}
+		mach_port_deallocate(mach_task_self(), th[i]);
+	}
+	mach_port_deallocate(mach_task_self(), me);
+	vm_deallocate(mach_task_self(), (vm_address_t)th, n * sizeof *th);
+	__atomic_thread_fence(__ATOMIC_SEQ_CST);
+	return 0;
+}
+
 long tux_tgkill(long pid, long tid, long sig)
 {
 	int s = sig ? tux_sig_l2d((int)sig) : 0;
 #ifdef TUX_LOW
-	if (sig > 31 && sig < 65) return 0;   // Echtzeitsignale: angenommen, aber nicht zugestellt (sig.c)
+	int rt = sig > 31 && sig < 65;
+	if (rt) { s = tux_rt_carrier((int)sig); if (!s) return 0; }
 #endif
 	if (sig && s < 0) return -tux_errno(EINVAL);
 	if (pid > 0 && pid != getpid()) return kill((pid_t)pid, s) ? -tux_errno(errno) : 0;
 	pthread_t pt = 0;
 	pthread_mutex_lock(&tl);
 	for (tux_thr *t = threads; t; t = t->next)
-		if (t->tid == tid) { pt = t->pt; break; }
+		if (t->tid == tid) {
+			pt = t->pt;
+#ifdef TUX_LOW
+			if (rt) __atomic_fetch_or(&t->rt_pend, 1ULL << (sig - 1), __ATOMIC_SEQ_CST);
+#endif
+			break;
+		}
 	pthread_mutex_unlock(&tl);
 	if (!pt) return -tux_errno(ESRCH);
 	if (!s) return 0;

@@ -1433,7 +1433,7 @@ static long syscall_inner(tux_regs *r)
 		for (int i = 0; i < n * 3; i++) if (d[i]) return -tux_errno(EPERM);
 		return 0;
 	}
-	case N_membarrier: return a0 == 0 ? 0 : -tux_errno(EINVAL);   // Abfrage: keine Befehle (Programme fallen auf Sperren zurück)
+	case N_membarrier: return tux_membarrier(a0, a1);
 	case N_sched_get_priority_max: return a0 == 0 || a0 == 3 || a0 == 5 ? 0 : 99;   // SCHED_OTHER/BATCH/IDLE: 0, FIFO/RR: 99
 	case N_sched_get_priority_min: return a0 == 0 || a0 == 3 || a0 == 5 ? 0 : 1;
 	case N_geteuid: return geteuid();
