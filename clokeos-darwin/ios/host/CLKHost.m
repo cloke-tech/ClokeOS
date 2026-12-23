@@ -1,6 +1,7 @@
 /* Ein NSWindow ohne Titelleiste, dessen Pixel UIKit selbst malt (ios/QuartzCore). Die Ampel liegt über dem Statusleistenstreifen.
  * Der WS-Backend-Puffer ist BGRA vormultipliziert, oben zuerst: gemalt wird ohne Umweg hinein. */
 #import <AppKit/AppKit.h>
+#import <objc/runtime.h>
 #include "clkhost.h"
 
 static clkhost_callbacks cb;
@@ -105,7 +106,13 @@ static NSMenu *menu(NSString *name, id d) {
     return bar;
 }
 
+/* AppKit meldet Ausnahmen aus Ereignissen nur und läuft weiter; ein iOS-Programm endet dann */
+static void report(id self, SEL s, NSException *e) {
+    fprintf(stderr, "*** Terminating app due to uncaught exception '%s', reason: '%s'\n", e.name.UTF8String, e.reason.UTF8String);
+    for (NSString *l in e.callStackSymbols) fprintf(stderr, "    %s\n", l.UTF8String); abort();
+}
 int clkhost_run(const clkhost_callbacks *c, CFStringRef name) {
+    class_replaceMethod([NSApplication class], @selector(reportException:), (IMP)report, "v@:@");
     cb = *c;
     static CLKHostDelegate *d;
     NSApplication *app = [NSApplication sharedApplication];

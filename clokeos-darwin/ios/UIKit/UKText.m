@@ -2,46 +2,21 @@
  * Klassen rund um Absätze und TextKit. Ohne Unterschneidung, Ligaturen und Schreibrichtung rechts-nach-links. */
 #import "UK.h"
 
-/* --- Zeichen -> Glyphe über die cmap-Tabelle der Schrift (Format 4 und 12), je Schrift gemerkt --- */
-typedef struct UKFace { CGFontRef f; const uint8_t *t; size_t n; uint32_t off4, off12; int upm; CFDataRef d; uint16_t *bmp; int *adv; int glyphs; struct UKFace *next; } UKFace;
-static uint32_t b32(const uint8_t *p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
-static uint32_t b16(const uint8_t *p) { return p[0] << 8 | p[1]; }
+/* --- Zeichen -> Glyphe über CoreText (Darlings CoreGraphics gibt die cmap-Tabelle nicht heraus), je Schrift gemerkt --- */
+typedef struct UKFace { CGFontRef f; int upm; uint16_t *bmp; int *adv; int glyphs; struct UKFace *next; } UKFace;
+extern void CGFontGetGlyphsForUnichars_(CGFontRef f, const unichar *c, CGGlyph *g, size_t n);
 static UKFace *face(UIFont *u) {
     static UKFace *all; CGFontRef f = [u ukCGFont];
     for (UKFace *x = all; x; x = x->next) if (x->f == f) return x;
     UKFace *x = calloc(1, sizeof *x); x->f = f; x->upm = CGFontGetUnitsPerEm(f) ?: 1000; x->glyphs = (int)CGFontGetNumberOfGlyphs(f);
-    x->d = CGFontCopyTableForTag(f, 'cmap');
-    if (x->d) {
-        x->t = CFDataGetBytePtr(x->d); x->n = CFDataGetLength(x->d);
-        for (uint32_t i = 0, k = x->n > 4 ? b16(x->t + 2) : 0; i < k && 4 + i * 8 + 8 <= x->n; i++) {
-            uint32_t o = b32(x->t + 4 + i * 8 + 4); if (o + 16 > x->n) continue; uint32_t fm = b16(x->t + o), pl = b16(x->t + 4 + i * 8);
-            if (pl != 0 && pl != 3) continue;
-            if (fm == 4) x->off4 = o; else if (fm == 12) x->off12 = o;
-        }
-    } else uk_missing("CGFontCopyTableForTag(cmap)");
     x->bmp = malloc(65536 * 2); memset(x->bmp, 0xff, 65536 * 2);
     x->adv = malloc(sizeof(int) * (x->glyphs + 1)); for (int i = 0; i <= x->glyphs; i++) x->adv[i] = INT32_MIN;
     x->next = all; all = x; return x;
 }
-static uint32_t cmap(UKFace *x, uint32_t c) {
-    if (x->off12) {
-        const uint8_t *p = x->t + x->off12; uint32_t n = b32(p + 12), a = 0, b = n; if (x->off12 + 16 + (size_t)n * 12 > x->n) return 0;
-        while (a < b) { uint32_t m = (a + b) / 2; const uint8_t *g = p + 16 + m * 12; if (c < b32(g)) b = m; else if (c > b32(g + 4)) a = m + 1; else return b32(g + 8) + c - b32(g); }
-        return 0;
-    }
-    if (x->off4 && c < 65536) {
-        const uint8_t *p = x->t + x->off4, *end = x->t + x->n; uint32_t s = b16(p + 6) / 2; if (p + 16 + s * 8 > end) return 0;
-        for (uint32_t i = 0; i < s; i++) { uint32_t e = b16(p + 14 + i * 2); if (c > e) continue; uint32_t st = b16(p + 16 + s * 2 + i * 2); if (c < st) return 0;
-            uint32_t d = b16(p + 16 + s * 4 + i * 2); const uint8_t *r = p + 16 + s * 6 + i * 2; uint32_t ro = b16(r); if (!ro) return (c + d) & 0xffff;
-            const uint8_t *q = r + ro + (c - st) * 2; if (q + 2 > end) return 0; uint32_t g = b16(q); return g ? (g + d) & 0xffff : 0; }
-    }
-    return 0;
-}
 static CGGlyph glyph(UIFont *u, uint32_t c) {
     UKFace *x = face(u); if (c < 65536 && x->bmp[c] != 0xffff) return x->bmp[c];
-    uint32_t g = cmap(x, c);
-    if (!g && !x->d && c < 65536) { NSUInteger k = 0; unichar h = c; id ns = [u forwardingTargetForSelector:@selector(self)]; if ([ns respondsToSelector:@selector(getGlyphs:forCharacters:length:)]) ((void (*)(id, SEL, NSUInteger *, unichar *, NSUInteger))objc_msgSend)(ns, @selector(getGlyphs:forCharacters:length:), &k, &h, 1); g = (uint32_t)k; }
-    if (c < 65536) x->bmp[c] = g; return g;
+    unichar h[2] = {c, 0}; CGGlyph g[2] = {0}; int n = 1; if (c > 65535) { h[0] = 0xd800 + ((c - 0x10000) >> 10); h[1] = 0xdc00 + ((c - 0x10000) & 0x3ff); n = 2; }
+    CGFontGetGlyphsForUnichars_(x->f, h, g, n); if (g[0] > x->glyphs) g[0] = 0; if (c < 65536) x->bmp[c] = g[0]; return g[0];
 }
 static double advance(UIFont *u, CGGlyph g) {
     UKFace *x = face(u); if (g > x->glyphs) return 0;
