@@ -375,6 +375,9 @@ def _verify_scheme(f, block, v3, start, cd, eocd):
         cs, j = _take(signed, j)
         if v3 and struct.unpack_from("<II", signed, j) != rng:
             raise BadSignature("SDK range differs from the signed one")
+        # v2 kann sagen, dass die Datei auch v3 trägt: dann ist die v3-Signatur entfernt worden (0xbeeff00d in AOSPs ApkSignatureSchemeV2Verifier)
+        if not v3 and any(len(x) >= 8 and struct.unpack_from("<II", x) == (0xBEEFF00D, 3) for x in _lp(_take(signed, j)[0])):
+            raise BadSignature("the APK says it has a v3 signature, but that signature is missing")
         ds = [(struct.unpack_from("<I", d)[0], _take(d, 4)[0]) for d in _lp(ds)]
         sigs = [(struct.unpack_from("<I", x)[0], _take(x, 4)[0]) for x in _lp(sigs)]
         if [a for a, _ in ds] != [a for a, _ in sigs]:

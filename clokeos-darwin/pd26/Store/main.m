@@ -626,7 +626,7 @@ static void glyph(int i, NSPoint c, NSColor *col)
     if (remove) {
         _busy[key] = NSLocalizedString(@"Removing…", @"");
         [self setNeedsDisplay:YES];
-        runCloke(@[ @"remove", r[@"name"] ?: r[@"id"] ], ^(int st, NSData *d) {
+        runCloke(@[ @"remove", r[@"id"], @"--from", r[@"backend"] ], ^(int st, NSData *d) {
             [_busy removeObjectForKey:key];
             if (st) _message = NSLocalizedString(@"Removing failed.", @"");
             [self reload];
@@ -909,6 +909,8 @@ static void centered(NSString *t, NSDictionary *a, NSRect r)
     NSArray *av = [[NSProcessInfo processInfo] arguments];
     if (!_file && [av count] > 1 && [[NSFileManager defaultManager] fileExistsAtPath:[av lastObject]]) _file = [av lastObject];
     if (_file) [self application:NSApp openFile:_file];
+    // F-Droids Katalog im Hintergrund erneuern, damit die Suche Android-Apps findet (cloke tut das nur, wenn sie hier laufen)
+    runCloke(@[ @"cache", @"refresh" ], ^(int st, NSData *d) {});
 }
 // Dateien kommen über LaunchServices oder, wenn PDs open die App erst startet, als Argument
 - (BOOL)application:(NSApplication *)a openFile:(NSString *)f

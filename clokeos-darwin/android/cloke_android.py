@@ -140,10 +140,30 @@ def pick(app):
     return next((v for v in app["versions"] if not v["abi"] or arch() in v["abi"]), None)
 
 
+def stale():
+    """Katalog fehlt oder ist alt: mit Laufzeit nach einem Tag, ohne (niemand nutzt Android-Apps) nach einer Woche."""
+    data, ts = C.cache_read("fdroid-index")
+    return not data or data.get("pin") != PIN or time.time() - ts > (1 if installed() else 7) * 86400
+
+
+def refresh():
+    os.makedirs(C.CACHE, exist_ok=True)
+    with open(os.path.join(C.CACHE, "fdroid.lock"), "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return          # lädt schon jemand
+        if stale():
+            index()
+
+
 def search(q, explicit=False):
-    """[(Paket, Name, Beschreibung, Fassung, Punkte, passt)]. Der Katalog wird nur geladen, wenn ausdrücklich nach F-Droid gefragt ist
-    oder die Laufzeit schon da ist; sonst kostete jede Suche nach irgendetwas 20 MB."""
-    apps = index(fetch=explicit or installed())
+    """[(Paket, Name, Beschreibung, Fassung, Punkte, passt)]. Eine allgemeine Suche wartet nie auf den Katalog (20 MB): Sie nimmt, was
+    da ist, und erneuert ihn im Hintergrund. Nur wer ausdrücklich nach F-Droid fragt, wartet."""
+    if not explicit and not C.OFFLINE and stale():
+        subprocess.Popen([sys.executable, C.__file__, "cache", "refresh"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    apps = index(fetch=explicit)
     out = []
     for pid, a in (apps or {}).items():
         s = 3 if pid.lower() == q.lower() else C.match_score(q, a["name"], pid.rsplit(".", 1)[-1])
@@ -269,12 +289,14 @@ def _load_runtime(T):
     for d in ("var/log", "var/cache/apk", "etc/apk", "etc/ssl/certs", "etc/gtk-4.0", "lib/apk/db", "tmp", "root", "dev", "proc", "sbin", "usr/lib", "bin"):
         os.makedirs(f"{ROOT}/{d}", exist_ok=True)
     # apk leiht sich zum Start seine Bibliotheken aus /TUX und installiert sich dann selbst neu
+    # (apk selbst zuletzt: fehlt es, war der Anfang unvollständig und wird wiederholt)
     if not os.path.exists(ROOT + "/sbin/apk"):
-        shutil.copy(T + "/sbin/apk", ROOT + "/sbin/apk")
         for sub in ("lib", "usr/lib"):
             for n in os.listdir(f"{T}/{sub}"):
                 if re.match(r"(ld-musl-|libapk\.so|libcrypto\.so|libssl\.so|libz\.so|libzstd\.so)", n) and os.path.isfile(f"{T}/{sub}/{n}"):
                     shutil.copy(f"{T}/{sub}/{n}", f"{ROOT}/{sub}/{n}")
+        shutil.copy(T + "/sbin/apk", ROOT + "/sbin/apk.neu")
+        os.rename(ROOT + "/sbin/apk.neu", ROOT + "/sbin/apk")
     shutil.copytree(T + "/etc/apk/keys", ROOT + "/etc/apk/keys", dirs_exist_ok=True)
     for n in ("etc/resolv.conf", "etc/machine-id", "etc/gtk-4.0/settings.ini"):
         if os.path.exists(f"{T}/{n}"):
@@ -407,6 +429,7 @@ def install_apk(path, want=None, icon=None, source="file"):
     scheme, signer, info, old = check(path, want)
     pid = info["package"]
     install_runtime()
+    # das Laden der Laufzeit dauert Minuten: geprüft wird die Kopie, die wirklich installiert wird
     app = _target(info["label"], pid, old)
     if os.path.exists(app) and not old:
         raise RuntimeError(f"{app} already exists and is not this Android app")
@@ -419,6 +442,8 @@ def install_apk(path, want=None, icon=None, source="file"):
         apk = f"{pid}.apk"
         shutil.copyfile(path, os.path.join(res, apk))
         os.chmod(os.path.join(res, apk), 0o644)
+        if check(os.path.join(res, apk), want)[:3] != (scheme, signer, info):
+            raise RuntimeError("the APK changed during the installation; nothing was installed")
         shutil.copyfile(tux(), os.path.join(macos, "androidapp"))
         os.chmod(os.path.join(macos, "androidapp"), 0o755)
         args = ["-r", ROOT, "/usr/lib/clokeos/android-run", os.path.join(app, "Contents/Resources", apk), "--sdk-int", str(min(99, max(21, info["min_sdk"])))]

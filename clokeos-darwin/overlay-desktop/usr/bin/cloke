@@ -1589,9 +1589,16 @@ def cmd_install(a):
 
 def cmd_remove(a):
     rows = all_state()
-    hit = [r for r in rows if norm(r["name"]) == norm(a.name) or norm(r["id"]) == norm(a.name)]
+    rows = [r for r in rows if getattr(a, "from_", None) in (None, r["backend"])]
+    # die genaue Kennung zählt vor dem Namen: Android-Apps heißen oft gleich ("Notes")
+    hit = [r for r in rows if r["id"] == a.name] or [r for r in rows if norm(r["name"]) == norm(a.name) or norm(r["id"]) == norm(a.name)]
     if not hit:
         err(f"'{a.name}' was not installed by cloke (see 'cloke list')")
+        return 1
+    if len({(r["backend"], r["id"]) for r in hit}) > 1:
+        err(f"'{a.name}' is the name of several installed programs; nothing was removed. Name one of them:")
+        for r in hit:
+            err(f"  cloke remove {r['id']} --from {r['backend']}")
         return 1
     rc = 0
     for r in hit:
@@ -1839,13 +1846,21 @@ def cmd_cache(a):
         shutil.rmtree(CACHE, ignore_errors=True)
         print("cache cleared")
         return 0
+    if a.name == "refresh":     # vom App Store beim Start und von Suchen im Hintergrund aufgerufen
+        if layer_available("android") and caps().get("android", {}).get("ok"):
+            try:
+                android().refresh()
+            except (RuntimeError, OSError) as e:
+                err(str(e))
+                return 1
+        return 0
     size = n = 0
     for d, _, fs in os.walk(CACHE):
         for f in fs:
             n += 1
             size += os.path.getsize(os.path.join(d, f))
     print(f"{CACHE}: {n} files, {size / 1e6:.1f} MB (searches, the app index, downloaded packages)")
-    print("'cloke cache clear' empties it; --offline (or CLOKE_OFFLINE=1) uses only the cache")
+    print("'cloke cache clear' empties it, 'cloke cache refresh' renews the F-Droid catalog; --offline (or CLOKE_OFFLINE=1) uses only the cache")
     return 0
 
 

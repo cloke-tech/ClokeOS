@@ -120,14 +120,14 @@ def lp(*parts):
     return b"".join(struct.pack("<I", len(p)) + p for p in parts)
 
 
-def sign_v2(raw, key, alg=0x0103, block=0x7109871A, cert_key=None):
+def sign_v2(raw, key, alg=0x0103, block=0x7109871A, cert_key=None, attrs=b""):
     ck = cert_key or key
     eocd = raw.rfind(b"PK\5\6")
     cd = struct.unpack_from("<I", raw, eocd + 16)[0]
     f = io.BytesIO(raw)
     dig = apkfile.content_digest(f, "sha256", cd, cd, eocd)
     rng = struct.pack("<II", 24, 0x7FFFFFFF) if block == apkfile.V3 else b""
-    signed = lp(lp(struct.pack("<I", alg) + lp(dig)), lp(ck.cert)) + rng + lp(b"")
+    signed = lp(lp(struct.pack("<I", alg) + lp(dig)), lp(ck.cert)) + rng + lp(attrs)
     sig = key.sign(signed, pss=alg == 0x0101)
     signer = lp(signed) + rng + lp(lp(struct.pack("<I", alg) + lp(sig)), key.spki)
     val = lp(lp(signer))
@@ -198,6 +198,10 @@ class Signatures(unittest.TestCase):
     def test_unsigned_and_stripped(self):
         self.bad(apk(), "not signed")
         self.bad(sign_jar(apk(), DEV, extra=b"X-Android-APK-Signed: 2\r\n"), "v2/v3 signature")
+
+    def test_stripped_v3_is_noticed_in_v2(self):
+        self.bad(sign_v2(apk(), DEV, attrs=lp(struct.pack("<II", 0xBEEFF00D, 3))), "v3 signature")
+        self.assertEqual(self.check(sign_v2(apk(), DEV, attrs=lp(struct.pack("<II", 0x12345678, 3))))[0], "v2")
 
     def test_jar_changes(self):
         self.bad(sign_jar(apk(), DEV, change={"classes.dex": b"evil"}), "classes.dex does not match")
@@ -384,6 +388,39 @@ class Backend(unittest.TestCase):
             with mock.patch.object(cloke, "_CAPS", caps):
                 self.assertNotIn("fdroid", [p.backend for p in cloke.find("firefox")])
                 self.assertEqual(cloke.find("firefox", None, "fdroid")[0].as_dict()["missing"], [cloke.CAPS["android"]])
+
+    def test_apps_with_the_same_name_are_removed_one_by_one(self):
+        self.file("org.f.app", 1)
+        self.file("org.g.app", 1)
+        rc, out = self.cloke("remove", "Test")
+        self.assertEqual(rc, 1)
+        self.assertIn("cloke remove org.g.app --from android", out)
+        self.assertEqual(len(A.bundles()), 2)
+        self.assertEqual(self.cloke("remove", "org.f.app", "--from", "android")[0], 0)
+        self.assertEqual(list(A.bundles()), ["org.g.app"])
+
+    def test_general_search_never_waits_for_the_catalog(self):
+        self.add("org.test.app", 1, name="Notes")
+        self.publish()
+        with mock.patch.object(A.subprocess, "Popen") as bg:
+            self.assertEqual(A.search("notes"), [])
+            self.assertEqual(bg.call_args[0][0][-2:], ["cache", "refresh"])
+        self.assertEqual(self.cloke("cache", "refresh")[0], 0)
+        with mock.patch.object(A.subprocess, "Popen") as bg:
+            self.assertEqual([r[0] for r in A.search("notes")], ["org.test.app"])
+            self.assertFalse(bg.called)
+
+    def test_file_exchanged_while_the_runtime_loads(self):
+        p = self.d + "/x.apk"
+        with open(p, "wb") as f:
+            f.write(sign_v2(apk("org.x.app"), DEV))
+
+        def swap():
+            with open(p, "wb") as f:
+                f.write(sign_v2(apk("org.x.app"), EVIL))
+        with mock.patch.object(A, "install_runtime", swap):
+            self.assertIn("changed during the installation", self.cloke("install", p)[1])
+        self.assertEqual(os.listdir(self.d + "/Applications"), [])
 
     def test_search_shows_several_apps(self):
         for i, n in enumerate(("Notes", "Notes Plus", "Notesy")):
