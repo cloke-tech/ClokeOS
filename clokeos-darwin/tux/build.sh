@@ -45,6 +45,25 @@ clang -target "$target" -isysroot "$(xcrun --show-sdk-path)" -std=gnu11 -O2 -fno
   -Wno-deprecated-declarations -nostdlib -Wl,-platform_version,macos,11.0,11.5 -Wl,-no_fixup_chains ${extra[@]+"${extra[@]}"} \
   -o "$out/tux" tux.c sys.c sig.c thr.c fdx.c sock.c proc.c inotify.c vfork.c gs.c input.c "$libs/libSystem.B.dylib"
 strip -x "$out/tux" 2>/dev/null || true
+# tux-low (nur arm64): dasselbe Programm mit freiem Speicher unter 4 GiB, für Androids ART (docs/android-apps.md). Ein Kernel ohne
+# pd26/arm64/lowmem.py beendet es sofort mit SIGKILL, darum ein eigenes Programm. x86_64 hat den Platz ohnehin.
+# Seite 0 wird erst nach dem Binden verkleinert: Mit -pagezero_size läge das Programm selbst im freien Bereich, und -segaddr
+# scheitert in ld an den Thread-Variablen.
+if [ "$arch" = arm64 ]; then
+  clang -target "$target" -isysroot "$(xcrun --show-sdk-path)" -std=gnu11 -O2 -fno-stack-check -Wall -Wno-unused-function -DTUX_LOW \
+    -Wno-deprecated-declarations -nostdlib -Wl,-platform_version,macos,11.0,11.5 -Wl,-no_fixup_chains \
+    -o "$out/tux-low" page4k.c tux.c sys.c sig.c thr.c fdx.c sock.c proc.c inotify.c vfork.c gs.c input.c "$libs/libSystem.B.dylib"
+  strip -x "$out/tux-low" 2>/dev/null || true
+  python3 - "$out/tux-low" <<'PY'
+import struct, sys
+d = bytearray(open(sys.argv[1], "rb").read())
+seg = d.index(b"__PAGEZERO\0") + 24          # segment_command_64: segname[16], vmaddr, vmsize
+assert struct.unpack_from("<Q", d, seg)[0] == 1 << 32
+struct.pack_into("<Q", d, seg, 0x4000)
+open(sys.argv[1], "wb").write(d)
+PY
+  codesign -f -s - "$out/tux-low" 2>/dev/null
+fi
 nm -u "$out/tux" | sort > "$out/tux.undefined"
 file "$out/tux"
 echo "Undefinierte Symbole: $(wc -l < "$out/tux.undefined") ($out/tux.undefined)"

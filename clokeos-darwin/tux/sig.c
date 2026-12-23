@@ -1,6 +1,7 @@
 // Signale: Nummern und Strukturen von Linux auf Darwin abbilden, Handler des Programms aufrufen.
 #include "tux.h"
 #include <errno.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -80,6 +81,29 @@ long tux_sigprocmask(long how, const uint64_t *set, uint64_t *old, size_t size)
 	return pthread_sigmask(h, &ns, NULL) ? -tux_errno(EINVAL) : 0;
 }
 
+// Darwin hat sigwait, aber keine Fassung mit Frist: dann alle 10 ms nachsehen, ob ein Signal ansteht
+long tux_sigtimedwait(const uint64_t *set, void *info, const struct timespec *to, size_t size)
+{
+	if (size != 8) return -tux_errno(EINVAL);
+	sigset_t w, p;
+	tux_guest_to_host_sigset(*set, &w);
+	if (to) {
+		int64_t left = to->tv_sec * 1000 + to->tv_nsec / 1000000;
+		for (;; left -= 10) {
+			if (sigpending(&p)) return -tux_errno(errno);
+			int hit = 0;
+			for (int i = 1; i < 32; i++) hit |= sigismember(&w, i) == 1 && sigismember(&p, i) == 1;
+			if (hit) break;
+			if (left <= 0) return -tux_errno(EAGAIN);
+			usleep(left < 10 ? (useconds_t)left * 1000 : 10000);
+		}
+	}
+	int d = 0, e = sigwait(&w, &d);
+	if (e) return -tux_errno(e);
+	if (info) { memset(info, 0, 128); *(int32_t *)info = tux_sig_d2l(d); }
+	return tux_sig_d2l(d);
+}
+
 struct gact { uint64_t handler, flags, mask; };
 static struct gact acts[65];
 
@@ -118,8 +142,27 @@ __attribute__((used)) void tux_tramp(int dsig, siginfo_t *si, void *uc)
 		if (dsig == SIGSEGV || dsig == SIGBUS || dsig == SIGILL || dsig == SIGFPE) lsi.a = (uint64_t)si->si_addr;
 		else { lsi.a = (uint32_t)si->si_pid | ((uint64_t)(uint32_t)si->si_uid << 32); }
 	}
+#ifdef TUX_LOW
+	// Registerstand im Aufbau von Linux: ART liest pc, sp und die Register und setzt sie um, um aus einem Zugriff auf null eine
+	// NullPointerException zu machen. Auf dem Stapel, weil Handler sich verschachteln.
+	struct { uint64_t flags, link, ssp, ssfl, sssz, mask[17]; uint64_t fault, x[31], sp, pc, pstate, pad;
+		uint32_t magic, size, fpsr, fpcr; uint8_t v[512]; uint32_t end[4]; uint8_t rest[256]; } luc_s __attribute__((aligned(16)));
+	_Static_assert(offsetof(typeof(luc_s), fault) == 176 && offsetof(typeof(luc_s), magic) == 464, "ucontext wie in Linux");
+	void *luc = &luc_s;
+	memset(luc, 0, sizeof luc_s);
+	_STRUCT_MCONTEXT64 *mc = uc ? ((ucontext_t *)uc)->uc_mcontext : NULL;
+	if (mc) {
+		luc_s.mask[0] = host_to_guest_set(&((ucontext_t *)uc)->uc_sigmask);
+		luc_s.fault = si ? (uint64_t)si->si_addr : 0;
+		memcpy(luc_s.x, mc->__ss.__x, 29 * 8);
+		luc_s.x[29] = mc->__ss.__fp; luc_s.x[30] = mc->__ss.__lr; luc_s.sp = mc->__ss.__sp; luc_s.pc = mc->__ss.__pc; luc_s.pstate = mc->__ss.__cpsr;
+		luc_s.magic = 0x46508001; luc_s.size = 528; luc_s.fpsr = mc->__ns.__fpsr; luc_s.fpcr = mc->__ns.__fpcr;
+		memcpy(luc_s.v, mc->__ns.__v, 512);
+	}
+#else
 	static __thread uint8_t luc[4096] __attribute__((aligned(16)));
 	memset(luc, 0, sizeof luc);
+#endif
 	if (g.flags & L_SA_RESETHAND) {
 		struct sigaction sa;
 		memset(&sa, 0, sizeof sa);
@@ -155,6 +198,19 @@ __attribute__((used)) void tux_tramp(int dsig, siginfo_t *si, void *uc)
 		struct gcall c = {g.handler, g.flags & L_SA_SIGINFO, ls, &lsi, luc};
 		tux_gs_guest_call(guest_handler, &c);   // mit der GS-Basis des Gastes (gs.c)
 	}
+#ifdef TUX_LOW
+	if (mc && g.handler > 1) {
+		sigset_t ns;
+		tux_guest_to_host_sigset(luc_s.mask[0], &ns);
+		((ucontext_t *)uc)->uc_sigmask = ns;
+		memcpy(mc->__ss.__x, luc_s.x, 29 * 8);
+		mc->__ss.__fp = luc_s.x[29]; mc->__ss.__lr = luc_s.x[30]; mc->__ss.__sp = luc_s.sp; mc->__ss.__pc = luc_s.pc;
+		mc->__ss.__cpsr = (uint32_t)luc_s.pstate;
+		mc->__ns.__fpsr = luc_s.fpsr; mc->__ns.__fpcr = luc_s.fpcr;
+		memcpy(mc->__ns.__v, luc_s.v, 512);
+		keep18 = mc->__ss.__x[18];
+	}
+#endif
 #ifdef TUX_ARM64
 	if (keep18 && uc) {
 		_STRUCT_ARM_THREAD_STATE64 *ss = &((ucontext_t *)uc)->uc_mcontext->__ss;
@@ -256,6 +312,14 @@ long tux_sigaction(long sig, const void *actp, void *oldp, size_t size)
 {
 	if (size != 8 || sig <= 0 || sig > 64) return -tux_errno(EINVAL);
 	int ds = tux_sig_l2d((int)sig);
+#ifdef TUX_LOW
+	if (sig > 31) {   // Echtzeitsignale kennt Darwin nicht; ART meldet nur einen Handler für seine Zeitüberwachung an
+		const uint64_t *a = actp;
+		if (oldp) { ((uint64_t *)oldp)[0] = acts[sig].handler; ((uint64_t *)oldp)[1] = acts[sig].flags; ((uint64_t *)oldp)[2] = acts[sig].mask; }
+		if (a) acts[sig] = (struct gact){a[0], a[1], a[2]};
+		return 0;
+	}
+#endif
 	if (ds < 0) return actp ? (sig == 16 || sig == 30 ? 0 : -tux_errno(EINVAL)) : 0;
 	if (sig == 9 || sig == 19) return actp ? -tux_errno(EINVAL) : 0;
 	// Kernel-Aufbau: arm64 handler, flags, mask; x86_64 handler, flags, restorer, mask
@@ -295,6 +359,9 @@ long tux_sigaction(long sig, const void *actp, void *oldp, size_t size)
 		sa.sa_flags = SA_SIGINFO;
 		if (n.flags & L_SA_RESTART) sa.sa_flags |= SA_RESTART;
 		if (n.flags & L_SA_NODEFER) sa.sa_flags |= SA_NODEFER;
+#ifdef TUX_LOW
+		if (n.flags & 0x08000000) sa.sa_flags |= SA_ONSTACK;   // Stapelüberlauf: ART fängt ihn auf dem Ersatzstapel
+#endif
 		tux_guest_to_host_sigset(n.mask, &sa.sa_mask);
 	}
 	if (n.flags & L_SA_NOCLDSTOP) sa.sa_flags |= SA_NOCLDSTOP;

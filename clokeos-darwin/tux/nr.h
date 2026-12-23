@@ -10,6 +10,11 @@
 #endif
 enum {
 	NR(io_setup, 0, 206)
+	NR(rt_sigtimedwait, 137, 128)
+	NR(sched_setparam, 118, 142)
+	NR(sched_setscheduler, 119, 144)
+	NR(sched_getscheduler, 120, 145)
+	NR(sched_getparam, 121, 143)
 	NR(getcwd, 17, 79)
 	NR(eventfd2, 19, 290)
 	NR(inotify_init1, 26, 294)

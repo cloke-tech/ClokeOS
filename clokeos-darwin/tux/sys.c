@@ -774,7 +774,12 @@ void tux_touch(void *addr, size_t len, int prot)
 #endif
 }
 
+#ifdef TUX_LOW
+#define sys_mmap tux_p4k_mmap
+long tux_host_mmap(uint64_t addr, uint64_t len, int prot, int flags, int fd, int64_t off)
+#else
 static long sys_mmap(uint64_t addr, uint64_t len, int prot, int flags, int fd, int64_t off)
+#endif
 {
 	if (!len) return -tux_errno(EINVAL);
 	len = (len + tux_page - 1) & ~(tux_page - 1);
@@ -830,6 +835,9 @@ static long sys_mmap(uint64_t addr, uint64_t len, int prot, int flags, int fd, i
 
 static long sys_mprotect(uint64_t addr, uint64_t len, int prot)
 {
+#ifdef TUX_LOW
+	return tux_p4k_mprotect(addr, len, prot);
+#endif
 	if (addr & (tux_page - 1)) return -tux_errno(EINVAL);
 	len = (len + tux_page - 1) & ~(tux_page - 1);
 	if (prot & PROT_EXEC) {
@@ -1334,12 +1342,19 @@ static long syscall_inner(tux_regs *r)
 		// ein Thread, der seinen eigenen Stapel freigibt (musl: __unmapself), würde sich den Boden wegziehen
 		if ((uintptr_t)*r->sp >= a0 && (uintptr_t)*r->sp < a0 + a1) {
 			tux_cur()->defer_addr = a0;   // thread_finish gibt ihn frei, sobald der pthread auf eigenem Stapel läuft
-			tux_cur()->defer_len = (a1 + tux_page - 1) & ~(tux_page - 1);
+			tux_cur()->defer_len = (a1 + TUX_GPAGE - 1) & ~(TUX_GPAGE - 1);
 			return 0;
 		}
+#ifdef TUX_LOW
+		return tux_p4k_munmap(a0, a1);
+#endif
 		return E(munmap((void *)a0, (a1 + tux_page - 1) & ~(tux_page - 1)));
 	case N_mprotect: return sys_mprotect(a0, a1, (int)a2);
 	case N_mremap: {
+#ifdef TUX_LOW
+		if (!(a3 & 1) && tux_stack_lo && a0 < tux_stack_lo && a0 + 64 * tux_page >= tux_stack_lo) return -tux_errno(EFAULT);
+		return tux_p4k_mremap(a0, a1, a2, (int)a3, a4);
+#endif
 		size_t os = (a1 + tux_page - 1) & ~(tux_page - 1), ns = (a2 + tux_page - 1) & ~(tux_page - 1);
 		if (ns <= os) { if (ns < os) munmap((char *)a0 + ns, os - ns); return a0; }
 		// Unbelegte alte Adresse: Linux meldet EFAULT. Firefox sucht so das Ende seines Stapels (Seite für Seite nach
@@ -1361,15 +1376,28 @@ static long syscall_inner(tux_regs *r)
 		munmap((void *)a0, os);
 		return (long)p;
 	}
+#ifdef TUX_LOW
+	case N_msync:   // ART sucht damit freien Platz unter 4 GiB
+		if (!tux_p4k_mapped(a0, a1)) return -tux_errno(ENOMEM);
+		msync((void *)(a0 & ~(tux_page - 1)), (a1 + (a0 & (tux_page - 1)) + tux_page - 1) & ~(tux_page - 1), a2 ? (int)a2 : MS_ASYNC);
+		return 0;
+	case N_madvise: return a2 == 4 ? tux_p4k_dontneed(a0, a1) : 0;   // MADV_DONTNEED
+#else
 	case N_msync: return E(msync((void *)a0, a1, (int)a2));
 	case N_madvise: return 0;
+#endif
 	case N_mincore: {   // Darwin: gleiche Bedeutung von Bit 0 (Seite im Speicher), unbelegt -> ENOMEM wie Linux
 		// __PAGEZERO ist unter Darwin ein Mapping ohne Rechte: mincore meldet dort Erfolg, Linux ENOMEM. Mesas EGL prüft so,
 		// ob das erste Feld von wl_egl_window ein Zeiger ist (Version 3 -> Seite 0), und griff sonst ins Leere.
-#ifdef TUX_ARM64
+#if defined(TUX_ARM64) && !defined(TUX_LOW)
 		if (a0 < 0x100000000UL) return -tux_errno(ENOMEM);
 #else
 		if (a0 < 0x1000UL) return -tux_errno(ENOMEM);
+#endif
+#ifdef TUX_LOW
+		if (!tux_p4k_mapped(a0, a1)) return -tux_errno(ENOMEM);
+		memset((void *)a2, 1, (a1 + TUX_GPAGE - 1) / TUX_GPAGE);
+		return 0;
 #endif
 		if (mincore((void *)a0, a1, (char *)a2) != 0) return ERR();
 		for (size_t i = 0, n = (a1 + tux_page - 1) / tux_page; i < n; i++) ((unsigned char *)a2)[i] &= 1;
@@ -1433,6 +1461,8 @@ static long syscall_inner(tux_regs *r)
 	case N_set_tid_address: tux_cur()->clear_tid = a0; return tux_cur()->tid;
 	case N_set_robust_list: return 0;
 	case N_rseq: return -tux_errno(ENOSYS);
+	case N_sched_getscheduler: case N_sched_setscheduler: case N_sched_setparam: return 0;   // immer SCHED_OTHER
+	case N_sched_getparam: if (!a1) return -tux_errno(EINVAL); *(int *)a1 = 0; return 0;
 	case N_sched_yield: sched_yield(); return 0;
 	case N_sched_getaffinity: {
 		if (a1 < 8) return -tux_errno(EINVAL);
@@ -1537,6 +1567,7 @@ static long syscall_inner(tux_regs *r)
 	}
 	case N_rt_sigaction: return tux_sigaction(a0, (void *)a1, (void *)a2, a3);
 	case N_rt_sigprocmask: return tux_sigprocmask(a0, (const uint64_t *)a1, (uint64_t *)a2, a3);
+	case N_rt_sigtimedwait: return tux_sigtimedwait((const uint64_t *)a0, (void *)a1, (const struct timespec *)a2, a3);
 	case N_rt_sigpending: {
 		sigset_t s;
 		if (sigpending(&s)) return ERR();

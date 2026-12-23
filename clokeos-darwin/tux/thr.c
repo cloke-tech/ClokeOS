@@ -78,6 +78,9 @@ long tux_pdeath_set(int sig)
 
 void tux_threads_after_fork(void)
 {
+#ifdef TUX_LOW
+	tux_p4k_after_fork();
+#endif
 	tux_forked = 1;
 	tux_pdeath_sig = 0;
 	tux_fork_child = 1;   // tux.c: Rückkehr aus dem Handler ohne sigreturn
@@ -128,7 +131,11 @@ static void thread_finish(void *arg)
 		__atomic_store_n((uint32_t *)t->clear_tid, 0, __ATOMIC_SEQ_CST);
 		tux_futex((uint32_t *)t->clear_tid, 1, INT_MAX, NULL, NULL, 0);
 	}
+#ifdef TUX_LOW
+	if (t->defer_len) tux_p4k_munmap(t->defer_addr, t->defer_len);
+#else
 	if (t->defer_len) munmap((void *)t->defer_addr, t->defer_len);
+#endif
 	tux_tls_free();
 #ifdef TUX_ARM64
 	extern void tux_x18_free(void);
@@ -166,6 +173,9 @@ void tux_thread_exit(int code)
 long tux_tgkill(long pid, long tid, long sig)
 {
 	int s = sig ? tux_sig_l2d((int)sig) : 0;
+#ifdef TUX_LOW
+	if (sig > 31 && sig < 65) return 0;   // Echtzeitsignale: angenommen, aber nicht zugestellt (sig.c)
+#endif
 	if (sig && s < 0) return -tux_errno(EINVAL);
 	if (pid > 0 && pid != getpid()) return kill((pid_t)pid, s) ? -tux_errno(errno) : 0;
 	pthread_t pt = 0;

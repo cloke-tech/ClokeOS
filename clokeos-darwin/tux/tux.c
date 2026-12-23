@@ -121,6 +121,10 @@ void *tux_mmap(void *want, size_t len, int prot, int flags)
 			cur += 0x1000000UL;
 		}
 	}
+#elif defined(TUX_LOW)
+	// tux-low: unter 4 GiB liegt nur, was das Programm ausdrücklich dort haben will (ART legt seinen Heap dorthin);
+	// Darwin nähme sonst immer den untersten freien Platz und machte den Bereich voll
+	if (!want && !(flags & MAP_FIXED)) want = (void *)0x100000000UL;
 #endif
 	return mmap(want, len, prot, flags, -1, 0);
 }
@@ -649,7 +653,7 @@ static uint64_t build_stack(elfinfo *prog, elfinfo *interp, const char *execfn, 
 	AUX(AT_PHDR, prog->phdr);
 	AUX(AT_PHENT, prog->phent);
 	AUX(AT_PHNUM, prog->phnum);
-	AUX(AT_PAGESZ, tux_page);
+	AUX(AT_PAGESZ, TUX_GPAGE);
 	AUX(AT_BASE, interp ? interp->base : 0);
 	AUX(AT_FLAGS, 0);
 	AUX(AT_ENTRY, prog->entry);

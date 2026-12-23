@@ -82,6 +82,21 @@ index 3a5559bc..6674642e 100644
  	uint64_t pfr0;
  	__asm__ volatile ("mrs %0, ID_AA64PFR0_EL1" : "=r"(pfr0));
  	return ((pfr0 >> 24) & 0xf) == 0;
+diff --git a/src/Kernel/xnu/bsd/kern/mach_loader.c b/src/Kernel/xnu/bsd/kern/mach_loader.c
+--- a/src/Kernel/xnu/bsd/kern/mach_loader.c
++++ b/src/Kernel/xnu/bsd/kern/mach_loader.c
+@@ -1090,8 +1090,9 @@
+ 	}
+ #endif /* __ARM_MIXED_PAGE_SIZE__ */
+ 	if (enforce_hard_pagezero && result->is_64bit_addr && (header->cputype == CPU_TYPE_ARM64)) {
+-		/* 64 bit ARM binary must have "hard page zero" of 4GB to cover the lower 32 bit address space */
+-		if (vm_map_has_hard_pagezero(map, 0x100000000) == FALSE) {
++		// ClokeOS: a program linked with a smaller __PAGEZERO may use the low 4GB, as on x86_64
++		// (Android's ART keeps 32-bit object references, tux-low); one page stays mandatory
++		if (vm_map_has_hard_pagezero(map, 0x1000) == FALSE) {
+ 			imgp->ip_free_map = map;
+ 			return LOAD_BADMACHO;
+ 		}
 diff --git a/src/Kernel/xnu/osfmk/arm64/sleh.c b/src/Kernel/xnu/osfmk/arm64/sleh.c
 index f970731d..fc35442a 100644
 --- a/src/Kernel/xnu/osfmk/arm64/sleh.c

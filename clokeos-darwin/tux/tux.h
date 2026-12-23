@@ -24,6 +24,20 @@
 // Seitengröße, die dem Linux-Programm gemeldet wird (AT_PAGESZ): die des Darwin-Kerns,
 // 16 KiB auf arm64 und 4 KiB auf x86_64
 extern size_t tux_page;
+// Seitengröße aus Sicht des Linux-Programms: wie tux_page, außer in tux-low (page4k.c), das immer 4 KiB meldet
+#ifdef TUX_LOW
+#define TUX_GPAGE 4096UL
+long tux_host_mmap(uint64_t addr, uint64_t len, int prot, int flags, int fd, int64_t off);   // sys.c: Darwin-Seiten
+long tux_p4k_mmap(uint64_t addr, uint64_t len, int prot, int flags, int fd, int64_t off);
+long tux_p4k_munmap(uint64_t a, uint64_t len);
+long tux_p4k_mprotect(uint64_t a, uint64_t len, int prot);
+long tux_p4k_mremap(uint64_t a, uint64_t os, uint64_t ns, int flags, uint64_t to);
+long tux_p4k_dontneed(uint64_t a, uint64_t len);
+int tux_p4k_mapped(uint64_t a, uint64_t len);
+void tux_p4k_after_fork(void);
+#else
+#define TUX_GPAGE tux_page
+#endif
 void tux_touch(void *addr, size_t len, int prot);   // Seiten nach mprotect einmal anfassen (arm64: Seitenfehler löschen x18)
 
 // Zustand des Linux-Prozesses
@@ -175,6 +189,7 @@ uint64_t tux_get_tp(void);
 // Signale
 void tux_signals_init(void);
 long tux_sigaction(long sig, const void *act, void *old, size_t size);
+long tux_sigtimedwait(const uint64_t *set, void *info, const struct timespec *to, size_t size);   // sig.c
 long tux_sigprocmask(long how, const uint64_t *set, uint64_t *old, size_t size);
 int tux_sig_l2d(int s);
 int tux_sig_d2l(int s);
