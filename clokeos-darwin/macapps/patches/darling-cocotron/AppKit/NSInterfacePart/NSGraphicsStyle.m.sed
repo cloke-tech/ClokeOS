@@ -30,3 +30,64 @@ s/^    if \(bezeled\)$/    CGFloat clk_h = MIN(6, rect.size.height);\
     return;\
 &/
 }
+# ClokeOS: Ankreuz- und Auswahlfelder wie bei macOS (14 pt, abgerundet; an = blau mit weißem Haken/Punkt) statt der 10-px-Bilder von Cocotron
+/^- \(NSSize\) sizeOfButtonImage: \(NSImage \*\) image$/i\
+static int clk_toggle(NSImage *image) {   /* 0 nein, 1 Kästchen, 2 Kreis; +4 = an */\
+    NSString *n = [image name];\
+    if ([n isEqualToString: @"NSSwitch"]) return 1;\
+    if ([n isEqualToString: @"NSHighlightedSwitch"]) return 5;\
+    if ([n isEqualToString: @"NSRadioButton"]) return 2;\
+    if ([n isEqualToString: @"NSHighlightedRadioButton"]) return 6;\
+    return 0;\
+}\
+static void clk_draw_toggle(int kind, NSRect r, BOOL enabled, BOOL mixed) {\
+    Class c = NSClassFromString(@"NSAppearance");\
+    SEL s = NSSelectorFromString(@"_clokeIsDark");\
+    BOOL dark = [c respondsToSelector: s] \&\& ((BOOL (*)(id, SEL)) [c methodForSelector: s])(c, s), on = (kind \& 4) || mixed;\
+    CGFloat a = enabled ? 1.0 : 0.4;\
+    r = NSInsetRect(r, 0.5, 0.5);\
+    CGFloat rad = (kind \& 3) == 2 ? r.size.width / 2 : 3.5;\
+    NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect: r xRadius: rad yRadius: rad];\
+    if (on) [[NSColor colorWithCalibratedRed: 0.0 green: 0.48 blue: 1.0 alpha: a] setFill];\
+    else [[NSColor colorWithCalibratedWhite: 1.0 alpha: dark ? 0.12 * a : a] setFill];\
+    [p fill];\
+    if (!on) {\
+        [[NSColor colorWithCalibratedWhite: dark ? 1.0 : 0.0 alpha: 0.28 * a] setStroke];\
+        [p setLineWidth: 1];\
+        [p stroke];\
+        return;\
+    }\
+    CGFloat x = r.origin.x, y = r.origin.y, w = r.size.width, h = r.size.height;\
+    [[NSColor colorWithCalibratedWhite: 1.0 alpha: a] set];\
+    if (mixed) {\
+        NSRectFill(NSMakeRect(x + w * 0.25, y + floor(h / 2) - 0.5, w * 0.5, 2));\
+    } else if ((kind \& 3) == 2) {\
+        [[NSBezierPath bezierPathWithOvalInRect: NSInsetRect(r, w * 0.32, h * 0.32)] fill];\
+    } else {\
+        NSBezierPath *m = [NSBezierPath bezierPath];\
+        [m moveToPoint: NSMakePoint(x + w * 0.26, y + h * 0.48)];\
+        [m lineToPoint: NSMakePoint(x + w * 0.44, y + h * 0.27)];\
+        [m lineToPoint: NSMakePoint(x + w * 0.75, y + h * 0.74)];\
+        [m setLineWidth: 1.8];\
+        [m stroke];\
+    }\
+}\
+
+/^- \(NSSize\) sizeOfButtonImage: \(NSImage \*\) image$/,/^\}$/s/^    return \[image size\];$/    return clk_toggle(image) ? NSMakeSize(14, 14) : [image size];/
+/^- \(void\) drawButtonImage: \(NSImage \*\) image$/,/^\}$/s/^\{$/{\
+    int clk_kind = clk_toggle(image);\
+    if (clk_kind) {\
+        clk_draw_toggle(clk_kind, rect, enabled, mixed);\
+        return;\
+    }/
+# ClokeOS: Tabellenkopf flach wie bei macOS (Grund der Tabelle, Trennlinie unten) statt des erhabenen Knopfs
+/^- \(void\) drawTableViewHeaderInRect: \(NSRect\) rect$/,/^\}$/{
+s/^    NSDrawButton\(rect, rect\);$/    [[NSColor controlBackgroundColor] setFill];\
+    NSRectFill(rect);\
+    [[NSColor gridColor] setFill];\
+    NSRectFill(NSMakeRect(rect.origin.x, [_view isFlipped] ? NSMaxY(rect) - 1 : rect.origin.y, rect.size.width, 1));\
+    NSRectFill(NSMakeRect(NSMaxX(rect) - 1, rect.origin.y + 3, 1, MAX(0, rect.size.height - 7)));/
+s/^        \[\[NSColor darkGrayColor\] setFill\];$/        [[NSColor colorWithCalibratedWhite: 0.5 alpha: 0.35] setFill];/
+}
+/^- \(void\) drawTableViewCornerInRect: \(NSRect\) rect \{$/,/^\}$/s/^    NSDrawButton\(rect, rect\);$/    [[NSColor controlBackgroundColor] setFill];\
+    NSRectFill(rect);/

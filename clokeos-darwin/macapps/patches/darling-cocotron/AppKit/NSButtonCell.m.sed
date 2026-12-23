@@ -28,3 +28,19 @@ static BOOL clkButtonDark(void) {\
     SEL s = NSSelectorFromString(@"_clokeIsDark");\
     return [c respondsToSelector: s] && ((BOOL (*)(id, SEL)) objc_msgSend)(c, s);\
 }
+# ClokeOS: Druckknöpfe in Auto Layout sind so hoch wie ihr Körper (24/20/16 pt, die Ausrichtungsränder sind schon abgezogen); der Einzug für
+# die 32 pt hohen Rahmen alter Nibs machte daraus 14 pt flache, unten abgeschnittene Knöpfe.
+s/^    \} else if \(\(_bezelStyle == NSRoundedBezelStyle\) &&$/    } else if ((_bezelStyle == NSRoundedBezelStyle) \&\&\
+               !([_controlView isKindOfClass: [NSButton class]] \&\& [_controlView frame].size.height <= 25) \&\&/
+# ClokeOS: Ankreuz- und Auswahlfelder: 14-pt-Kästchen (NSGraphicsStyle.m.sed) am Rand, Titel mit 6 pt Abstand wie bei macOS
+s/^        imageOrigin.x = frame.origin.x \+ kImageMargin;$/        imageOrigin.x = frame.origin.x + (clkIsToggle(image) ? 0 : kImageMargin);/
+/^    case NSImageLeft:$/,/^        break;$/{
+s/^        titleRect.origin.x \+= imageSize.width \+ 4;$/        titleRect.origin.x += imageSize.width + (clkIsToggle(image) ? 6 : 4);/
+s/^        titleRect.size.width -= imageSize.width \+ 4;$/        titleRect.size.width -= imageSize.width + (clkIsToggle(image) ? 6 : 4);/
+}
+/^static const CGFloat kImageMargin = 2.;$/a\
+static BOOL clkIsToggle(NSImage *i) {\
+    NSString *n = [i name];\
+    return [n isEqualToString: @"NSSwitch"] || [n isEqualToString: @"NSHighlightedSwitch"] || [n isEqualToString: @"NSRadioButton"] ||\
+           [n isEqualToString: @"NSHighlightedRadioButton"];\
+}

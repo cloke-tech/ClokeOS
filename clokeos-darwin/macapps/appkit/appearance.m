@@ -112,6 +112,8 @@ static const struct { const char *sel; CGFloat w, a; } dark_colors[] = {
     { "windowBackgroundColor", 0.196, 1 },    { "controlBackgroundColor", 0.118, 1 }, { "textBackgroundColor", 0.118, 1 },
     { "underPageBackgroundColor", 0.157, 1 }, { "controlColor", 1, 0.25 },            { "headerColor", 0.196, 1 },
     { "gridColor", 0.1, 1 },                  { "separatorColor", 1, 0.1 },           { "systemFillColor", 1, 0.1 },
+    { "secondarySelectedControlColor", 0.275, 1 }, { "unemphasizedSelectedContentBackgroundColor", 0.275, 1 },
+    { "unemphasizedSelectedTextBackgroundColor", 0.275, 1 },
 };
 static IMP dark_orig[sizeof dark_colors / sizeof *dark_colors];
 
