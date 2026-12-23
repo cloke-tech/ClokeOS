@@ -884,8 +884,11 @@ def reason(e):
 
 
 try:
-    import ssl  # noqa: F401
+    import ssl
     HAVE_SSL = True
+    # Auf x86_64 zeigt Pythons OpenSSL auf einen Zertifikatspfad aus dem Bau, den es im Image nicht gibt: das Bündel des Systems nennen
+    if not ssl.get_default_verify_paths().cafile and "SSL_CERT_FILE" not in os.environ and os.path.exists("/etc/ssl/cert.pem"):
+        os.environ["SSL_CERT_FILE"] = "/etc/ssl/cert.pem"
 except ImportError:      # Pythons auf ClokeOS hat kein ssl-Modul; https geht dann über curl
     HAVE_SSL = False
 
