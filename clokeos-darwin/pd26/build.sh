@@ -37,16 +37,21 @@ cc_mac() {   # <ausgabe> <quellen...>: Objective-C mit ARC für die Architektur 
     -Wno-unguarded-availability-new -I"$here/include" -include "$here/include/pdprivate.h" "$@" -framework AppKit -framework Foundation -o "$o"
 }
 
+# PDs libSystem hat ___chkstk_darwin für arm64 nicht: große Stapelrahmen (WLAN-Listen, Einstellungen) würden ins Leere springen
+xcrun clang -arch $A -mmacosx-version-min=$MINV -c "$top/libcompat/chkstk.S" -o "$stage/chkstk.o"
+
 echo "Dock"
 cc_mac "$stage/bin/Dock" "$here/Dock/main.m"
 
 echo "MenuBar"
-# PureDarwins WLAN-Teile (wifiutil: PDWiFiUI.m, pdwifi.c) unverändert, wie bei PureDarwin in die Leiste gebaut; ohne ARC
+# PureDarwins WLAN-Teile (wifiutil, PDWiFiUI.m, pdwifi.c) aus demselben Stand wie der Kernel (nix.sh), wie dort in die Leiste gebaut; ohne ARC
 w="$here/MenuBar/wifi"
 xcrun clang -arch $A -mmacosx-version-min=$MINV -fno-objc-arc -Wno-deprecated-declarations -Wno-unguarded-availability-new \
   -I"$here/include" -I"$w" -include "$here/include/pdprivate.h" -c "$w/PDWiFiUI.m" -o "$stage/PDWiFiUI.o"
 xcrun clang -arch $A -mmacosx-version-min=$MINV -I"$w" -c "$w/pdwifi.c" -o "$stage/pdwifi.o"
-cc_mac "$stage/bin/MenuBar" "$here"/MenuBar/*.m "$stage/PDWiFiUI.o" "$stage/pdwifi.o" -I"$w" -framework IOKit -framework CoreAudio
+# wifiutil verbindet auch beim Start (LaunchDaemon wifi-autojoin) und teilt sich mit der Leiste die gemerkten Netze: beide aus einer Quelle
+xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -fno-stack-protector -Wl,-bind_at_load -I"$w" "$w/wifiutil.c" "$w/pdwifi.c" "$stage/chkstk.o" -o "$stage/bin/wifiutil"
+cc_mac "$stage/bin/MenuBar" "$here"/MenuBar/*.m "$stage/PDWiFiUI.o" "$stage/pdwifi.o" "$stage/chkstk.o" -I"$w" -framework IOKit -framework CoreAudio
 mb="$stage/menubar"; rm -rf "$mb"; mkdir -p "$mb"
 r() { swift "$here/MenuBar/art/render.swift" "$here/MenuBar/art/$1.svg" "$mb/$2" "$3"; }
 r logo beak.png 16; r logo beak@2x.png 32; r spot search.png 16; r spot search@2x.png 32; r cc cc.png 16; r cc cc@2x.png 32
@@ -75,11 +80,9 @@ cp "$here/loginwindow/Info.plist" "$lw/"
 echo "Einstellungen"
 # ClokeOS-Fassung von PureDarwins Settings (pd26/Settings, ohne ARC wie das Original): ersetzt /Applications/Settings.app
 se="$stage/Settings.app/Contents"; rm -rf "$stage/Settings.app"; mkdir -p "$se/MacOS" "$se/Resources"
-# PDs libSystem hat ___chkstk_darwin nicht, große Stapelrahmen in Settings würden ins Leere springen (libcompat/chkstk.S)
-xcrun clang -arch $A -mmacosx-version-min=$MINV -c "$top/libcompat/chkstk.S" -o "$stage/settings-chkstk.o"
 xcrun clang -arch $A -mmacosx-version-min=$MINV -fno-objc-arc -fblocks -Wno-deprecated-declarations -Wno-unguarded-availability-new \
   -Wno-objc-method-access -I"$here/Settings" -I"$here/include" -I"$here/loginwindow" -I"$here/MenuBar/wifi" -include "$here/include/pdprivate.h" \
-  "$here"/Settings/{main,SettingsView,SettingsData,AccountSheet,SoundPane,GraphicsPane,RunTool}.m "$stage/settings-chkstk.o" "$stage/PDWiFiUI.o" "$stage/pdwifi.o" "$stage/pdaccounts_client.o" \
+  "$here"/Settings/{main,SettingsView,SettingsData,AccountSheet,SoundPane,GraphicsPane,RunTool}.m "$stage/chkstk.o" "$stage/PDWiFiUI.o" "$stage/pdwifi.o" "$stage/pdaccounts_client.o" \
   -framework AppKit -framework Foundation -framework IOKit -framework CoreAudio -framework SystemConfiguration -framework Carbon -Wl,-bind_at_load -o "$se/MacOS/Settings"
 cp "$here/Settings/Info.plist" "$se/"
 for l in "$here"/Settings/*.lproj; do mkdir -p "$se/Resources/$(basename "$l")"; cp "$l"/*.strings "$se/Resources/$(basename "$l")/"; done
@@ -158,6 +161,10 @@ echo "Linux (tux)"
 # CLOKEOS_NO_TUX=1 lässt es weg
 [ -n "${CLOKEOS_NO_TUX:-}" ] || "$here/tux.sh" "$base" "$stage/tux" | tail -1
 
+echo "Treiber"
+# Treiberwächter, cloke-graphics, NVIDIA auf Wunsch und die Firmware, die dem Basis-Image fehlt; CLOKEOS_NO_PARTS=1 kommt ohne Linux-VM aus
+"$here/drivers/build.sh" "$stage/drivers" | tail -1
+
 echo "Image"
 cp -c "$base" "$out" 2>/dev/null || cp "$base" "$out"
 args=("$stage/bin/Dock=/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock")
@@ -179,7 +186,7 @@ rm -rf "$stage/thumbs"; mkdir -p "$stage/thumbs"
 for f in "$pics"/*.jpg; do sips -s format jpeg -s formatOptions 70 -Z 320 "$f" --out "$stage/thumbs/$(basename "$f")" >/dev/null; done
 cp "$stage/thumbs/ClokeOS Light.jpg" "$stage/thumbs/ClokeOS.jpg"
 for f in "$stage/thumbs"/*.jpg; do args+=("$f=/System/Library/Desktop Pictures/.thumbnails/$(basename "$f")"); done
-args+=("$stage/bin/MenuBar=/System/Library/CoreServices/MenuBar.app/Contents/MacOS/MenuBar")
+args+=("$stage/bin/MenuBar=/System/Library/CoreServices/MenuBar.app/Contents/MacOS/MenuBar" "$stage/bin/wifiutil=/usr/sbin/wifiutil")
 for f in "$mb"/*.png; do args+=("$f=/System/Library/CoreServices/MenuBar.app/Contents/Resources/$(basename "$f")"); done
 if [ -d "$stage/mac/Library/ClokeOS/MacFrameworks/AppKit.framework" ]; then
   args+=("@$stage/mac/Library/ClokeOS/MacFrameworks=/Library/ClokeOS/MacFrameworks" "@$stage/mac/Library/ClokeOS/MacLibs=/Library/ClokeOS/MacLibs"
@@ -236,6 +243,7 @@ args+=("$stage/loginwindow.app=/System/Library/CoreServices/loginwindow.app" "$h
        "$stage/clokeos-release=/etc/clokeos-release" "$top/overlay/usr/bin/clokefetch=/usr/bin/clokefetch"
        "@/usr/share/zoneinfo=/var/db/timezone/zoneinfo" "@$stage/tzshare=/usr/share")
 [ -n "${CLOKEOS_NO_TUX:-}" ] || while IFS= read -r a; do args+=("$a"); done < "$stage/tux/inject.args"
+while IFS= read -r a; do args+=("$a"); done < "$stage/drivers/inject.args"
 # arm64: PDs Swift-Laufzeit maskiert den isa wie macOS, PDs libobjc packt ihn wie iOS (pd26/arm64/isamask.py)
 if [ "$A" = arm64 ]; then
   rm -rf "$stage/swiftrt"; mkdir -p "$stage/swiftrt"

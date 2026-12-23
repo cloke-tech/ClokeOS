@@ -868,6 +868,7 @@
 "Drivers at startup" = "Treiber beim Start";
 "Load extra drivers" = "Zusatztreiber laden";
 "Intel, AMD and nouveau graphics, Wi-Fi and network cards" = "Intel-, AMD- und nouveau-Grafik, WLAN und Netzwerkkarten";
+"After a start that did not come through, the desktop is drawn without the graphics card’s help." = "Nach einem misslungenen Start zeichnet ClokeOS den Schreibtisch ohne die Hilfe der Grafikkarte.";
 "A start did not come through with these drivers, so they were left out." = "Ein Start blieb mit diesen Treibern hängen, deshalb wurden sie ausgelassen.";
 "This start" = "Dieser Start";
 "Safe mode, no extra drivers" = "Abgesichert, ohne Zusatztreiber";

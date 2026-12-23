@@ -8,9 +8,10 @@
 //
 // Ein Grafiktreiber, der beim Laden abstürzt oder den Bildschirm schwarz macht, würde sonst jeden Start verderben. Deshalb steht vor dem
 // Laden "loading" auf der Platte, und erst ein Schreibtisch, der zwei Minuten steht, macht daraus "ok". Findet ein Start noch "loading"
-// vor, kam der letzte nicht durch: einmal wird ohne den Treiber gestartet, dann noch einmal mit ihm, danach bleibt er aus, bis
-// jemand es ausdrücklich wieder versucht. Ein neuer Kernel oder eine andere Grafikkarte beginnt von vorn, ebenso ein anderer Rechner
-// am selben Stick: Der Stand gilt je Rechner, Karten und Kernel.
+// vor, kam der letzte nicht durch: einmal wird ohne den Treiber gestartet, dann noch einmal vorsichtig mit ihm (neuswc zeichnet
+// dann mit dem Prozessor statt mit der Grafikkarte), danach bleibt er aus. Gelingt der vorsichtige Start, bleibt es bei dieser Art,
+// bis jemand es ausdrücklich wieder anders versucht. Ein neuer Kernel oder eine andere Grafikkarte beginnt von vorn, ebenso ein
+// anderer Rechner am selben Stick: Der Stand gilt je Rechner, Karten und Kernel.
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
 #include <errno.h>
@@ -31,7 +32,8 @@
 extern char **environ;
 
 #define STATE_DIR   "/var/db/clokeos-drivers"
-#define RUN_FILE    "/var/run/cloke-drivers"        // für neuswc und die Einstellungen: "loaded" oder "off <grund>"
+// was dieser Start tut, für neuswc und die Einstellungen: "loading", dann "loaded", mit " careful" dahinter, oder "off <grund>"
+#define RUN_FILE    "/var/run/cloke-drivers"
 #define AUX_KC      "/Library/KernelCollections/AuxiliaryKernelExtensions.kc"
 #define PDKEXT      "/usr/sbin/pdkext"
 #define NVIDIA_BLOB "/usr/share/nvidia/580.196.07/nv-kernel.o_binary"
@@ -385,11 +387,11 @@ wait_for_desktop(int seconds)
 }
 
 static void
-conclude(struct unit *u, bool good)
+conclude(struct unit *u, bool good, bool careful)
 {
 	u->phase = good ? OK : SHORT;
 	u->shorts = good ? 0 : u->shorts + 1;
-	if (good)
+	if (good && !careful)
 		u->failures = 0;
 }
 
@@ -398,7 +400,7 @@ boot(void)
 {
 	struct sigaction term = { .sa_handler = on_term };
 	char mode[16] = "";
-	bool nvidia, safe = boot_arg("-noaux", NULL, 0), recorded;
+	bool nvidia, safe = boot_arg("-noaux", NULL, 0), recorded, careful;
 
 	sigaction(SIGTERM, &term, NULL);
 	unlink(RUN_FILE);
@@ -420,6 +422,7 @@ boot(void)
 	judge(&units[DRIVERS], !nvidia_failed);
 	judge(&units[NVIDIA], true);
 	judge(&units[PERF], true);
+	careful = units[DRIVERS].failures > 0;
 
 	if (access(AUX_KC, R_OK) != 0) {
 		units[DRIVERS].go = false;
@@ -433,11 +436,13 @@ boot(void)
 		recorded = write_state();
 		if (!recorded)
 			say("no record of this start, a crash cannot be noticed");
+		// neuswc wartet schon auf den Treiber und muss es wissen, bevor er da ist
+		write_run_file(careful ? "loading careful" : "loading");
 		if (run(PDKEXT, "boot", NULL) != 0)
 			say("pdkext reported an error");
 		units[DRIVERS].phase = LOADED;
 		write_state();
-		write_run_file("loaded");
+		write_run_file(careful ? "loaded careful" : "loaded");
 	}
 
 	if (nvidia) {
@@ -458,9 +463,9 @@ boot(void)
 
 	bool good = wait_for_desktop(GOOD_AFTER);
 	if (units[DRIVERS].go)
-		conclude(&units[DRIVERS], good);
+		conclude(&units[DRIVERS], good, careful);
 	if (units[NVIDIA].go)
-		conclude(&units[NVIDIA], good);
+		conclude(&units[NVIDIA], good, false);
 	write_state();
 	say(good ? "this start is good" : "shut down before this start counted as good");
 	if (!good || !units[NVIDIA].go || !units[PERF].go || !performance_wanted())
@@ -471,7 +476,7 @@ boot(void)
 	write_state();
 	if (run(GRAPHICS, "perf", "apply") != 0)
 		say("nvidia: the performance mode could not be set completely");
-	conclude(&units[PERF], wait_for_desktop(PERF_AFTER));
+	conclude(&units[PERF], wait_for_desktop(PERF_AFTER), false);
 	write_state();
 	return 0;
 }

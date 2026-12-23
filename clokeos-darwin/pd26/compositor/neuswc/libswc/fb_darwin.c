@@ -224,8 +224,35 @@ present_flipped(struct swc_fb *fb)
 // Grund in PDDRMStatus an der Karte. Ohne diese Angaben (älterer Kernel) bleibt es offen
 enum gpu_outlook { GPU_UNKNOWN, GPU_NOT_EXPECTED, GPU_EXPECTED, GPU_LATER, GPU_WILL_NOT_COME };
 
-// was der Treiberwächter (cloke-drivers) über diesen Start sagt: "off" ausgelassen, "loaded" geladen
-#define DRIVER_STATE_FILE "/var/run/cloke-drivers"
+// was der Treiberwächter (cloke-drivers) über diesen Start sagt: "off" ausgelassen, "loading" und "loaded" geladen, mit "careful"
+// dahinter nach einem Start, der nicht durchkam. since: Sekunden, seit es dort steht
+static void
+guard_state(char *state, size_t size, time_t *since)
+{
+	int fd = open("/var/run/cloke-drivers", O_RDONLY | O_CLOEXEC);
+	struct stat st;
+
+	memset(state, 0, size);
+	*since = 0;
+	if (fd < 0)
+		return;
+	if (read(fd, state, size - 1) < 0)
+		state[0] = 0;
+	if (fstat(fd, &st) == 0)
+		*since = time(NULL) - st.st_mtime;
+	close(fd);
+}
+
+// dann zeichnet der Prozessor, die Karte zeigt nur an
+bool
+framebuffer_careful(void)
+{
+	char state[32];
+	time_t since;
+
+	guard_state(state, sizeof(state), &since);
+	return strstr(state, "careful") != NULL;
+}
 
 static bool
 is_boot_framebuffer(const char *name)
@@ -270,11 +297,11 @@ gpu_driver_attached(io_registry_entry_t gpu)
 static enum gpu_outlook
 driver_outlook(io_service_t gop)
 {
-	char expected[64] = "", status[256] = "", state[32] = "";
+	char expected[64] = "", status[256] = "", state[32];
 	CFTypeRef gave_up = IORegistryEntryCreateCFProperty(gop, CFSTR("PDDRMGaveUp"), kCFAllocatorDefault, 0);
 	bool gone = gave_up == kCFBooleanTrue, attached;
 	io_registry_entry_t gpu;
-	struct stat st;
+	time_t since;
 
 	if (gave_up)
 		CFRelease(gave_up);
@@ -284,15 +311,7 @@ driver_outlook(io_service_t gop)
 		return GPU_UNKNOWN;
 
 	// der Wächter hat die Treiber nach einem Absturz ausgelassen
-	int fd = open(DRIVER_STATE_FILE, O_RDONLY | O_CLOEXEC);
-	time_t since = 0;
-	if (fd >= 0) {
-		if (read(fd, state, sizeof(state) - 1) < 0)
-			state[0] = 0;
-		if (fstat(fd, &st) == 0)
-			since = time(NULL) - st.st_mtime;
-		close(fd);
-	}
+	guard_state(state, sizeof(state), &since);
 	// NVIDIAs Treiber steckt im Startkernel, die anderen lädt der Wächter
 	bool loadable = strcmp(expected, "nvidia") != 0;
 	if (loadable && !strncmp(state, "off", 3))

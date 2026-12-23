@@ -868,6 +868,7 @@
 "Drivers at startup" = "Drivers at startup";
 "Load extra drivers" = "Load extra drivers";
 "Intel, AMD and nouveau graphics, Wi-Fi and network cards" = "Intel, AMD and nouveau graphics, Wi-Fi and network cards";
+"After a start that did not come through, the desktop is drawn without the graphics card’s help." = "After a start that did not come through, the desktop is drawn without the graphics card’s help.";
 "A start did not come through with these drivers, so they were left out." = "A start did not come through with these drivers, so they were left out.";
 "This start" = "This start";
 "Safe mode, no extra drivers" = "Safe mode, no extra drivers";

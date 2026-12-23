@@ -63,6 +63,8 @@ bool framebuffer_flip(int index);
 bool framebuffer_reattach(struct swc_fb *fb);
 // moves from the firmware framebuffer to the one of the gpu driver that took the gpu over: 1 moved, 0 not yet, -1 none will
 int framebuffer_takeover(struct swc_fb *fb);
+// ClokeOS: der letzte Start mit dem Grafiktreiber kam nicht durch, also ohne GL
+bool framebuffer_careful(void);
 // the displays past the first, each its own framebuffer, frames copied in on the cpu
 int framebuffer_extra_count(void);
 bool framebuffer_extra_size(int i, uint32_t *width, uint32_t *height);

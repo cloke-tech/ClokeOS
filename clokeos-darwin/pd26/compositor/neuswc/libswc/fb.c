@@ -214,6 +214,10 @@ gpu_mode(void)
 
 	gpu.device = getenv("ARGON_GPU");
 	gpu.separate = gpu.device && *gpu.device && strcmp(gpu.device, "auto");
+	if (framebuffer_careful()) {
+		fprintf(stderr, "neuswc: a start with this graphics driver failed before, no GL this time\n");
+		return GPU_OFF;
+	}
 	// gl is the default
 	// set ARGON_GFX=cpu to force Pixman for comparison
 	if (!mode || !*mode)

@@ -2396,6 +2396,9 @@ static NSString *mbString(double bytes)
     if ([start isEqualToString:@"off failed before"] || [guard[@"nvidia_failures"] intValue] > 0 || [guard[@"perf_failures"] intValue] > 0)
         [rows addObject:[self buttonRow:NSLocalizedString(@"Try Again", @"")
                                    note:NSLocalizedString(@"A start did not come through with these drivers, so they were left out.", @"") action:^{ if (!busy) [g retry]; }]];
+    else if ([start hasSuffix:@"careful"])
+        [rows addObject:[self buttonRow:NSLocalizedString(@"Try Again", @"")
+                                   note:NSLocalizedString(@"After a start that did not come through, the desktop is drawn without the graphics card’s help.", @"") action:^{ if (!busy) [g retry]; }]];
     else if ([start isEqualToString:@"off safe mode"])
         [rows addObject:[self valueRow:NSLocalizedString(@"This start", @"") value:NSLocalizedString(@"Safe mode, no extra drivers", @"")]];
     y = [self card:rows at:y];
