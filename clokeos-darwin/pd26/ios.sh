@@ -1,0 +1,22 @@
+#!/bin/bash
+# iOS-Programme für PureDarwin 26.5 (docs/ios-apps.md): baut UIKit & Co. (ios/build.sh) und nennt die Dateien fürs Image.
+#
+#   pd26/ios.sh <stage>     danach in <stage>/inject.args die Paare für pd26/inject.sh (eins pro Zeile)
+#
+# Braucht Darlings Frameworks für dieselbe Architektur (macapps/). Auf x86_64 kommt nur das Werkzeug mit: es nennt den Grund,
+# wenn ein Programm dort nicht läuft (iOS-Programme sind arm64).
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+top="$(dirname "$here")"
+st="$1"
+export CLOKEOS_ARCH="${CLOKEOS_ARCH:-x86_64}" CLOKEOS_FLAVOR=desktop
+source "$top/config.sh" >/dev/null
+rm -rf "$st"; mkdir -p "$st"
+echo "$top/ios/install/clokeos-ipa=/usr/libexec/clokeos-ipa" > "$st/inject.args"
+if [ "$CLOKE_ARCH" = arm64 ]; then
+  "$top/ios/build.sh" > "$st/build.log" 2>&1 || { tail -30 "$st/build.log" >&2; exit 1; }
+  cp -R "$WORK/out/ios-arm64/IOSFrameworks" "$WORK/out/ios-arm64/IOSLibs" "$st/"
+  strip -x "$st"/IOSFrameworks/*.framework/{UIKit,QuartzCore,UIKitHost} "$st"/IOSLibs/*.dylib 2>/dev/null || true
+  printf '@%s=/Library/ClokeOS/%s\n' "$st/IOSFrameworks" IOSFrameworks "$st/IOSLibs" IOSLibs >> "$st/inject.args"
+fi
+echo "ios: $(du -sh "$st" | cut -f1), $(wc -l < "$st/inject.args") Einträge"

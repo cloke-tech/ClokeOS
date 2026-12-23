@@ -81,3 +81,10 @@ find "$obj/uk" -name '*.o' ! -name 'gen_*' -print0 | xargs -0 nm -gjU 2>/dev/nul
 python3 -I "$here/gen.py" "$gen/alle.i" "$gen/have.txt" "$gen"
 compile uk ios "$gen"/gen_{const,class,table}.m "$gen/gen_func.c"
 framework UIKit uk "${sys[@]}" "$dst/QuartzCore.framework/QuartzCore" "$dst/UIKitHost.framework/UIKitHost" "$fw/ImageIO.framework/ImageIO" "$pd/libz.1.dylib" "$fw/Onyx2D.framework/Onyx2D"
+# IOSLibs: libobjc und libSystem mit Zusätzen; clokeos-ipa schreibt die Pfade der Programme darauf um (ios/shim)
+echo IOSLibs; libs="$out/IOSLibs"; mkdir -p "$libs"
+[ "$A" != arm64 ] || clang -target arm64-apple-macos11.0 -c "$here/shim/objc.s" -o "$obj/objc_shim.o"
+[ "$A" = arm64 ] || clang -target "$A-apple-macos11.0" -c -x c - -o "$obj/objc_shim.o" <<< 'void *objc_retainAutoreleasedReturnValue(void *); void *objc_claimAutoreleasedReturnValue(void *o) { return objc_retainAutoreleasedReturnValue(o); }'
+"${LD[@]}" -o "$libs/libobjc.I.dylib" "$obj/objc_shim.o" -install_name /usr/lib/libobjc.I.dylib -compatibility_version 1 -current_version 900 -Wl,-reexport_library,"$pd/libobjc.A.dylib" "$pd/libSystem.B.dylib" 2>/dev/null
+clang -target "$A-apple-macos11.0" -isysroot "$sdk" -O2 -c "$here/shim/system.c" -o "$obj/system_shim.o" -w
+"${LD[@]}" -o "$libs/libSystem.I.dylib" "$obj/system_shim.o" -install_name /usr/lib/libSystem.I.dylib -compatibility_version 1 -current_version 2000 -Wl,-reexport_library,"$pd/libSystem.B.dylib" 2>/dev/null

@@ -156,6 +156,8 @@ echo "Linux (tux)"
 [ -n "${CLOKEOS_NO_TUX:-}" ] || "$here/tux.sh" "$base" "$stage/tux" | tail -1
 # Android-Apps (docs/android-apps.md) laufen im Android Translation Layer unter tux
 [ -n "${CLOKEOS_NO_TUX:-}" ] || "$here/android.sh" "$base" "$stage/android" | tail -1
+# iOS-Programme (docs/ios-apps.md): UIKit auf Darlings Frameworks, Werkzeug für .ipa; CLOKEOS_NO_IOS=1 lässt es weg
+[ -n "${CLOKEOS_NO_IOS:-}" ] || "$here/ios.sh" "$stage/ios" | tail -1
 
 echo "Image"
 cp -c "$base" "$out" 2>/dev/null || cp "$base" "$out"
@@ -235,6 +237,7 @@ args+=("$stage/loginwindow.app=/System/Library/CoreServices/loginwindow.app" "$h
        "$stage/clokeos-release=/etc/clokeos-release" "$top/overlay/usr/bin/clokefetch=/usr/bin/clokefetch"
        "@/usr/share/zoneinfo=/var/db/timezone/zoneinfo" "@$stage/tzshare=/usr/share")
 [ -n "${CLOKEOS_NO_TUX:-}" ] || while IFS= read -r a; do args+=("$a"); done < <(cat "$stage/tux/inject.args" "$stage/android/inject.args")
+[ -n "${CLOKEOS_NO_IOS:-}" ] || while IFS= read -r a; do args+=("$a"); done < "$stage/ios/inject.args"
 # arm64: PDs Swift-Laufzeit maskiert den isa wie macOS, PDs libobjc packt ihn wie iOS (pd26/arm64/isamask.py)
 if [ "$A" = arm64 ]; then
   rm -rf "$stage/swiftrt"; mkdir -p "$stage/swiftrt"

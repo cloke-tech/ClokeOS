@@ -2,6 +2,7 @@
 """cloke - one package manager for ClokeOS, macOS, Linux and Windows software.
 
   cloke install <name>      search every backend, let you pick a version, install it
+  cloke install <file.ipa>  install an unencrypted iPhone or iPad app
   cloke search <name>       show what is available and from where
   cloke remove <name>       remove a package that cloke installed
   cloke list                packages installed through cloke
@@ -22,6 +23,7 @@ import argparse
 import json
 import os
 import platform
+import plistlib
 import re
 import shutil
 import subprocess
@@ -66,7 +68,7 @@ for _b in ("/opt/homebrew/bin", "/usr/local/bin"):
 HOST = {"darwin": "macos", "linux": "linux", "win32": "windows", "cygwin": "windows"}.get(sys.platform, "linux")
 ARCH = platform.machine().lower()
 
-OS_LABEL = {"macos": "macOS", "linux": "Linux", "windows": "Windows", "android": "Android"}
+OS_LABEL = {"macos": "macOS", "linux": "Linux", "windows": "Windows", "android": "Android", "ios": "iOS"}
 # Native first, then the order in which the OSes make sense as a fallback.
 OS_ORDER = {
     "macos": ["macos", "linux", "windows", "android"],
@@ -1555,9 +1557,34 @@ def cmd_search(a):
     return 0
 
 
+IPA_TOOL = os.environ.get("CLOKE_IPA_TOOL", "/usr/libexec/clokeos-ipa")
+
+
+def install_ipa(path):
+    """An .ipa file (docs/ios-apps.md): clokeos-ipa checks, adapts and wraps it; its last line names the installed app."""
+    if not os.path.isfile(path):
+        err(f"no such file: {path}")
+        return 1
+    if not os.access(IPA_TOOL, os.X_OK):
+        err("this system cannot run iOS apps (" + IPA_TOOL + " is missing)")
+        return 1
+    r = subprocess.run([IPA_TOOL, "install", path], stdout=subprocess.PIPE, text=True)
+    print(r.stdout.strip())
+    app = next((l[10:] for l in r.stdout.splitlines() if l.startswith("Installed ")), "")
+    if r.returncode or not app:
+        return r.returncode or 1
+    with open(os.path.join(app, "Contents", "Info.plist"), "rb") as f:
+        d = plistlib.load(f)
+    record({"name": d["CFBundleName"], "backend": "apps", "id": d["CFBundleIdentifier"], "os": "ios",
+            "version": str(d.get("CFBundleShortVersionString") or ""), "scope": SCOPE, "path": app, "time": int(time.time())})
+    return 0
+
+
 def cmd_install(a):
     if a.name.lower().endswith(".apk") and os.path.isfile(a.name):
         return install_apk_file(os.path.abspath(a.name))
+    if a.name.lower().endswith(".ipa"):
+        return install_ipa(a.name)
     picks = candidates(a)
     if not picks:
         return 1

@@ -5,6 +5,7 @@
 // - Mac-Programme (Apples SDK) startet /usr/libexec/clokeos-macapp mit ClokeOS' Mac-Frameworks (pd26/include/clokemacapp.h)
 // - .dmg: /usr/libexec/clokeos-dmg packt das Image nach /Volumes/<Name> aus, danach öffnet sich der Ordner
 // - .pkg: Rückfrage, dann /usr/sbin/clokeos-pkginstall; das Ergebnis kommt als Meldung
+// - .ipa: Rückfrage, dann /usr/libexec/clokeos-ipa install (ios/install); danach startet das Programm
 // - alles andere über NSWorkspace (PDs LaunchServices)
 #import <AppKit/AppKit.h>
 #import "clokemacapp.h"
@@ -154,6 +155,27 @@ static BOOL openPKG(NSString *path)
     return rc == 0;
 }
 
+static BOOL openIPA(NSString *path)
+{
+    NSString *tool = @"/usr/libexec/clokeos-ipa", *name = path.lastPathComponent, *out = nil, *app = nil;
+    NSAlert *a = [NSAlert new];
+    a.messageText = [NSString stringWithFormat:T(@"Install “%@”?", @"„%@“ installieren?"), name];
+    a.informativeText = T(@"The iPhone or iPad app is added to your applications and then opened.",
+                          @"Das iPhone- oder iPad-Programm kommt zu deinen Programmen und wird dann geöffnet.");
+    [a addButtonWithTitle:T(@"Install", @"Installieren")];
+    [a addButtonWithTitle:T(@"Cancel", @"Abbrechen")];
+    if (ClokeRunAlert(a) != NSAlertFirstButtonReturn) return YES;
+    int rc = run(tool, @[ @"install", path ], &out);
+    for (NSString *l in [out componentsSeparatedByString:@"\n"])
+        if ([l hasPrefix:@"Installed "]) app = [l substringFromIndex:10];
+    if (rc || !app) {
+        message([NSString stringWithFormat:T(@"“%@” could not be installed.", @"„%@“ ließ sich nicht installieren."), name],
+                [out stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]);
+        return NO;
+    }
+    return ClokeOpenMacApp(app, nil);
+}
+
 static NSString *appForBundleID(NSString *bid)
 {
     NSString *p = [[NSWorkspace sharedWorkspace] absolutePathForAppBundleWithIdentifier:bid];
@@ -197,6 +219,8 @@ static int openFiles(NSString *app, NSArray *files)
             ok &= openDMG(f);
         } else if ([ext isEqualToString:@"pkg"] || [ext isEqualToString:@"mpkg"]) {
             ok &= openPKG(f);
+        } else if ([ext isEqualToString:@"ipa"]) {
+            ok &= openIPA(f);
         } else {
             BOOL dir = NO;
             if ([[NSFileManager defaultManager] fileExistsAtPath:f isDirectory:&dir] && dir) ok &= openFolder(f);
@@ -207,7 +231,7 @@ static int openFiles(NSString *app, NSArray *files)
     return ok ? 0 : 1;
 }
 
-// Mit Fenstern (.dmg, .pkg): PDs runModal liefert Klicks erst innerhalb von -[NSApplication run], also dort arbeiten
+// Mit Fenstern (.dmg, .pkg, .ipa): PDs runModal liefert Klicks erst innerhalb von -[NSApplication run], also dort arbeiten
 @interface OpenDelegate : NSObject <NSApplicationDelegate>
 @property (strong) NSString *app;
 @property (strong) NSArray *files;
@@ -253,7 +277,7 @@ int main(int argc, const char **argv)
         }
         BOOL windows = NO;
         for (NSString *f in files)
-            if ([@[ @"dmg", @"pkg", @"mpkg" ] containsObject:f.pathExtension.lowercaseString]) windows = YES;
+            if ([@[ @"dmg", @"pkg", @"mpkg", @"ipa" ] containsObject:f.pathExtension.lowercaseString]) windows = YES;
         if (!windows) return openFiles(app, files);
         OpenDelegate *d = [OpenDelegate new];
         d.app = app;

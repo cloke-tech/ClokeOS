@@ -75,7 +75,8 @@ static BOOL g_dark, g_inFrame;
 /* AppleInterfaceStyle wie die Systemeinstellung; NSUserDefaults merkt sich den Wert, darum die Datei, sobald sie sich ändert */
 bool clkhost_dark(void) {
     static NSDate *stamp; static BOOL dark, known;
-    NSString *f = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Preferences/.GlobalPreferences.plist"];
+    const char *h = getenv("CLOKEOS_HOME");   // echter Benutzerordner; NSHomeDirectory() ist der Datenordner des Programms
+    NSString *f = [(h ? @(h) : NSHomeDirectory()) stringByAppendingPathComponent:@"Library/Preferences/.GlobalPreferences.plist"];
     NSDate *m = [[NSFileManager defaultManager] attributesOfItemAtPath:f error:NULL][NSFileModificationDate];
     if (!known || !(m == stamp || [m isEqualToDate:stamp])) {
         stamp = m; known = YES;
