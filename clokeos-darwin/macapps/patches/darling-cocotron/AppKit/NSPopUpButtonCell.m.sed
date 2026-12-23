@@ -40,3 +40,90 @@ s/static int clk_sync_depth;/static char clk_alters_key;\
 static int clk_sync_depth;/
 s/^#import <AppKit\/NSPopUpButtonCell.h>$/#import <AppKit\/NSPopUpButtonCell.h>\
 #import <objc\/runtime.h>/
+# ClokeOS: Zeichnen in Schritten wie bei Apple (drawBorderAndBackgroundWithFrame:, drawImageWithFrame:, drawTitleWithFrame:) und Maße vom Mac
+/^- \(NSRect\) titleRectForBounds: \(NSRect\) rect \{$/,/^\}$/d
+s/static int clk_sync_depth;/\/* Maße wie auf dem Mac (compat-Test popt): links 3 (mit Rahmen) oder 8, Bild + 4, rechts Platz für die Pfeile, Text senkrecht mittig *\/\
+- (BOOL) _clkMenuItemLayout {\
+    return ![self isBordered] || [self bezelStyle] == 0;\
+}\
+- (CGFloat) _clkRightInset {\
+    BOOL b = [self isBordered];\
+    if (_arrowPosition == NSPopUpNoArrow || (_arrowPosition == NSPopUpArrowAtCenter \&\& [self bezelStyle] == 0))\
+        return 3;\
+    switch ([self controlSize]) {\
+    case NSSmallControlSize: return b ? 13 : 14;\
+    case NSMiniControlSize: return b ? 3 : 13;\
+    default: return b ? 16 : 17;\
+    }\
+}\
+- (NSMenuItem *) menuItem {\
+    NSArray *items = [_menu itemArray];\
+    NSInteger i = (_selectedIndex < 0 || _pullsDown) ? 0 : _selectedIndex;\
+    return i < (NSInteger) [items count] ? [items objectAtIndex: i] : [super menuItem];\
+}\
+- (NSRect) imageRectForBounds: (NSRect) rect {\
+    NSRect r = [super imageRectForBounds: rect];\
+    if (![self _clkMenuItemLayout])\
+        return r;\
+    CGFloat left = [self isBordered] ? 3 : 8;\
+    if (r.size.width <= 0 || r.size.height <= 0)\
+        return NSMakeRect(rect.origin.x + 3, 0, 0, 0);\
+    r.origin.x = rect.origin.x + left;\
+    if ([self imagePosition] == NSImageOnly)\
+        r.origin.x += (rect.size.width - left - [self _clkRightInset] - r.size.width) \/ 2;\
+    r.origin.y = rect.origin.y + (rect.size.height - r.size.height) \/ 2;\
+    return r;\
+}\
+- (NSRect) titleRectForBounds: (NSRect) rect {\
+    if (![self _clkMenuItemLayout]) {\
+        rect = [super titleRectForBounds: rect];\
+        if (_arrowPosition != NSPopUpNoArrow) {\
+            NSRect arrowRect = [self _arrowRectForRect: rect];\
+            rect.size.width = NSMinX(arrowRect) - NSMinX(rect) - 5.;\
+        }\
+        return rect;\
+    }\
+    if ([self imagePosition] == NSImageOnly)\
+        return NSZeroRect;\
+    CGFloat left = [self isBordered] ? 3 : 8;\
+    NSSize i = [super imageRectForBounds: rect].size;\
+    if (i.width > 0 \&\& i.height > 0)\
+        left += i.width + 4;\
+    CGFloat h = ceil([[self attributedTitle] size].height);\
+    return NSMakeRect(rect.origin.x + left, rect.origin.y + (rect.size.height - h) \/ 2,\
+                      MAX(0, rect.size.width - left - [self _clkRightInset]), h);\
+}\
+\/* Zeichenfolge wie bei Apple: Rahmen, Bild und Titel über eigene, überschreibbare Methoden. Logic Pros MAPopUpButtonCell ersetzt alle drei\
+ * (im Inspektor kein Rahmen, eigene Pfeile und Farben). *\/\
+- (void) drawBorderAndBackgroundWithFrame: (NSRect) frame inView: (NSView *) view {\
+    [self drawBezelWithFrame: frame inView: view];\
+}\
+- (void) drawImageWithFrame: (NSRect) frame inView: (NSView *) view {\
+    NSImage *image = [self imageForHighlight];\
+    NSRect r = [self imageRectForBounds: frame];\
+    if (image != nil \&\& r.size.width > 0 \&\& r.size.height > 0)\
+        [self drawImage: image withFrame: r inView: view];\
+}\
+- (void) drawTitleWithFrame: (NSRect) frame inView: (NSView *) view {\
+    NSRect r = [self titleRectForBounds: frame];\
+    if (r.size.width > 0 \&\& r.size.height > 0)\
+        [self drawTitle: [self titleForHighlight] withFrame: r inView: view];\
+}\
+- (void) drawInteriorWithFrame: (NSRect) frame inView: (NSView *) view {\
+    if (![self _clkMenuItemLayout]) {\
+        [super drawInteriorWithFrame: frame inView: view];\
+        return;\
+    }\
+    if ([self isTransparent])\
+        return;\
+    [self drawImageWithFrame: frame inView: view];\
+    [self drawTitleWithFrame: frame inView: view];\
+}\
+- (void) drawWithFrame: (NSRect) frame inView: (NSView *) view {\
+    _controlView = view;\
+    if ([self isTransparent])\
+        return;\
+    [self drawBorderAndBackgroundWithFrame: frame inView: view];\
+    [self drawInteriorWithFrame: frame inView: view];\
+}\
+static int clk_sync_depth;/
