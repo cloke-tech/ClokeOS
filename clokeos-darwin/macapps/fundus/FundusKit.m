@@ -1696,7 +1696,7 @@ static FKQuickLookView *gQLView;
 + (NSImage *)fk_iconForPath:(NSString *)path {
 	BOOL dir = NO;
 	[[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&dir];
-	return iconFor(path, fc_kind_of([path fileSystemRepresentation], dir), NO);
+	return iconFor(path, fc_kind_of([path fileSystemRepresentation], dir));
 }
 + (NSArray *)fk_runPanelWithOptions:(NSDictionary *)o {
 	FKPanelController *c = [[FKPanelController alloc] init];
