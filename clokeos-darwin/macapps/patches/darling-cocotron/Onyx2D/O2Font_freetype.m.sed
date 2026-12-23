@@ -27,7 +27,7 @@ static NSString *clkSystemFontPattern(NSString *name) {\
     NSString *w = @"";\
     static NSString *const map[][2] = { { @"semibold", @":semibold" }, { @"demibold", @":semibold" }, { @"extrabold", @":extrabold" },\
         { @"heavy", @":extrabold" }, { @"black", @":black" }, { @"bold", @":bold" }, { @"emphasized", @":bold" }, { @"medium", @":medium" },\
-        { @"ultralight", @":extralight" }, { @"thin", @":thin" }, { @"light", @":light" } };\
+        { @"ultralight", @":thin" }, { @"thin", @":extralight" }, { @"light", @":light" } };\
     for (int i = 0; i < (int) (sizeof map / sizeof *map); i++)\
         if ([n rangeOfString: map[i][0]].location != NSNotFound) {\
             w = map[i][1];\

@@ -12,7 +12,7 @@ s/^- \(void\) _wasDrawnWithFrame: \(NSRect\) cellFrame inView: \(NSView \*\) con
 # Automatisch breite Segmente bekommen wie bei Apple Platz für den Pfeil; sonst waren Logic Pros Menü-Segmente zu schmal für ihre Titel.
 s/^(#import <AppKit\/NSSegmentedCell.h>)$/\1\n#import <objc\/runtime.h>\nstatic char clk_menu_shown;\n#define CLK_MENU_INDICATOR_WIDTH 16/
 s/^@implementation NSSegmentedCell$/&\n\n- (void) setMenuIndicatorShown: (BOOL) shown forSegment: (NSInteger) segment {\n    NSMutableIndexSet *s = objc_getAssociatedObject(self, \&clk_menu_shown);\n    if (s == nil) {\n        s = [NSMutableIndexSet indexSet];\n        objc_setAssociatedObject(self, \&clk_menu_shown, s, OBJC_ASSOCIATION_RETAIN_NONATOMIC);\n    }\n    if (segment < 0)\n        return;\n    if (shown)\n        [s addIndex: segment];\n    else\n        [s removeIndex: segment];\n    [_segmentComputedWidths removeAllObjects];\n}\n\n- (BOOL) isMenuIndicatorShownForSegment: (NSInteger) segment {\n    return segment >= 0 \&\& [objc_getAssociatedObject(self, \&clk_menu_shown) containsIndex: segment];\n}\n/
-s/^            w = \[cell cellSize\]\.width;$/&\n            if ([self isMenuIndicatorShownForSegment: i])\n                w += CLK_MENU_INDICATOR_WIDTH;/
+s/^            w = \[cell cellSize\]\.width;$/            w = [self _clkNaturalWidthOfSegment: i];/
 # ClokeOS: Zeichenablauf wie bei Apple (compat-Test segt): drawWithFrame: -> _drawBackgroundWithFrame:inView: (Rahmen, Trenner, Menüpfeile)
 # -> drawInteriorWithFrame:inView: -> drawSegment: je Segment (nur Bild und Titel). Logic Pros MASegmentedCell bereitet im überschriebenen
 # Hintergrund auch die eingefärbten Symbole vor; ohne den Aufruf fehlten Rahmen, blaue Markierung und Pfeile, Werkzeugsymbole waren schwarz.
@@ -76,3 +76,28 @@ s/^            w = \[cell cellSize\]\.width;$/&\n            if ([self isMenuInd
 &/
 s/^- \(void\) _recomputeSegmentWidths;$/&\
 - (NSRect) _rectForSegment: (NSInteger) segment inFrame: (NSRect) frame;/
+# ClokeOS: natürliche Segmentbreite und Zellhöhe wie bei Apple (Test segw): Text + 24, Bild + 10, Bild und Text + 26, Menüpfeil + 14; kleine und
+# Mini-Größe schmaler. Vorher maß cellSize Knopfzellen ohne Menüpfeil (Logic Pros Menüleiste Edit/Functions/View war zu eng).
+/^- \(void\) _recomputeSegmentWidths \{$/i\
+- (CGFloat) _clkNaturalWidthOfSegment: (NSInteger) idx {\
+    static const struct { CGFloat text, both, menu; } pad[] = { { 24, 26, 14 }, { 20, 22, 11.5 }, { 16, 18, 11.5 } };\
+    int k = [self controlSize] == NSSmallControlSize ? 1 : [self controlSize] == NSMiniControlSize ? 2 : 0;\
+    NSSegmentItem *segment = [_segments objectAtIndex: idx];\
+    NSImage *image = [segment image];\
+    CGFloat w = image ? [image size].width : 0;\
+    if ([[segment label] length]) {\
+        NSFont *f = [self font] ? [self font] : [NSFont systemFontOfSize: [NSFont systemFontSize]];\
+        w += ceil([[segment label] sizeWithAttributes: [NSDictionary dictionaryWithObject: f forKey: NSFontAttributeName]].width) +\
+             (image ? pad[k].both : pad[k].text);\
+    } else\
+        w += k == 2 ? 8 : 10;\
+    return [self isMenuIndicatorShownForSegment: idx] ? w + pad[k].menu : w;\
+}\
+
+/^            NSCell \*cell = \[self _cellForSegment: i\];$/d
+/^    NSSize cellSize = NSMakeSize\(0\., 0\.\);$/,/^    return cellSize;$/{
+/^        NSCell \*cell = \[self _cellForSegment: i\];$/d
+/^        NSSize size = \[cell cellSize\];$/d
+s/^        cellSize\.width \+= size\.width;$/        cellSize.width += [[_segments objectAtIndex: i] width] > 0 ? [[_segments objectAtIndex: i] width] : [self _clkNaturalWidthOfSegment: i];/
+s/^        cellSize\.height = MAX\(size\.height, cellSize\.height\);$/        cellSize.height = [self controlSize] == NSSmallControlSize ? 20 : [self controlSize] == NSMiniControlSize ? 16 : 24;/
+}

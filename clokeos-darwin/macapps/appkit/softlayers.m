@@ -118,17 +118,23 @@ static void add_prop(Class cls, const char *name, char type, BOOL isGetter) {
 
 /* --- Malen ------------------------------------------------------------------------------------------------------------------------ */
 
-static CGPathRef rounded(CGRect r, CGFloat rad) {
+/* corners wie CACornerMask: 1 minXminY, 2 maxXminY, 4 minXmaxY, 8 maxXmaxY */
+static CGPathRef rounded_corners(CGRect r, CGFloat rad, unsigned corners) {
     CGMutablePathRef p = CGPathCreateMutable();
     rad = MIN(rad, MIN(r.size.width, r.size.height) / 2);
-    if (rad <= 0) { CGPathAddRect(p, NULL, r); return p; }
-    CGPathMoveToPoint(p, NULL, CGRectGetMinX(r) + rad, CGRectGetMinY(r));
-    CGPathAddArcToPoint(p, NULL, CGRectGetMaxX(r), CGRectGetMinY(r), CGRectGetMaxX(r), CGRectGetMaxY(r), rad);
-    CGPathAddArcToPoint(p, NULL, CGRectGetMaxX(r), CGRectGetMaxY(r), CGRectGetMinX(r), CGRectGetMaxY(r), rad);
-    CGPathAddArcToPoint(p, NULL, CGRectGetMinX(r), CGRectGetMaxY(r), CGRectGetMinX(r), CGRectGetMinY(r), rad);
-    CGPathAddArcToPoint(p, NULL, CGRectGetMinX(r), CGRectGetMinY(r), CGRectGetMaxX(r), CGRectGetMinY(r), rad);
+    if (rad <= 0 || (corners & 15) == 0) { CGPathAddRect(p, NULL, r); return p; }
+    CGFloat x0 = CGRectGetMinX(r), x1 = CGRectGetMaxX(r), y0 = CGRectGetMinY(r), y1 = CGRectGetMaxY(r);
+    CGPathMoveToPoint(p, NULL, (x0 + x1) / 2, y0);
+    if (corners & 2) CGPathAddArcToPoint(p, NULL, x1, y0, x1, y1, rad); else CGPathAddLineToPoint(p, NULL, x1, y0);
+    if (corners & 8) CGPathAddArcToPoint(p, NULL, x1, y1, x0, y1, rad); else CGPathAddLineToPoint(p, NULL, x1, y1);
+    if (corners & 4) CGPathAddArcToPoint(p, NULL, x0, y1, x0, y0, rad); else CGPathAddLineToPoint(p, NULL, x0, y1);
+    if (corners & 1) CGPathAddArcToPoint(p, NULL, x0, y0, x1, y0, rad); else CGPathAddLineToPoint(p, NULL, x0, y0);
     CGPathCloseSubpath(p);
     return p;
+}
+static unsigned corner_mask(CALayer *l) {   /* maskedCorners, nie gesetzt: alle vier */
+    id v = props(l)[@"maskedCorners"];
+    return v ? [v unsignedIntValue] : 15;
 }
 
 static CGColorRef as_cgcolor(id c) {
@@ -156,7 +162,7 @@ static void paint_background(CALayer *l, CGContextRef c) {
         }
     }
     if (bg == NULL || CGColorGetAlpha(bg) <= 0) return;
-    CGPathRef p = rounded([l bounds], g_f(l, @selector(cornerRadius)));
+    CGPathRef p = rounded_corners([l bounds], g_f(l, @selector(cornerRadius)), corner_mask(l));
     CGContextSaveGState(c);
     CGContextSetFillColorWithColor(c, bg);
     CGContextAddPath(c, p);
@@ -170,7 +176,7 @@ static void paint_border(CALayer *l, CGContextRef c) {
     CGColorRef bc = as_cgcolor(get(l, @"borderColor"));
     if (w <= 0) return;
     CGRect b = CGRectInset([l bounds], w / 2, w / 2);
-    CGPathRef p = rounded(b, MAX(0, g_f(l, @selector(cornerRadius)) - w / 2));
+    CGPathRef p = rounded_corners(b, MAX(0, g_f(l, @selector(cornerRadius)) - w / 2), corner_mask(l));
     CGContextSaveGState(c);
     if (bc) CGContextSetStrokeColorWithColor(c, bc); else CGContextSetRGBStrokeColor(c, 0, 0, 0, 1);
     CGContextSetLineWidth(c, w);
@@ -344,7 +350,7 @@ static void paint_layer(CALayer *l, CGContextRef c, BOOL parentFlipped, int dept
     g_op *= op;
     if (g_op < 0.999f) CGContextSetAlpha(c, g_op);
     if (g_b(l, @selector(masksToBounds))) {
-        CGPathRef p = rounded(b, g_f(l, @selector(cornerRadius)));
+        CGPathRef p = rounded_corners(b, g_f(l, @selector(cornerRadius)), corner_mask(l));
         CGContextAddPath(c, p);
         CGContextClip(c);
         CGPathRelease(p);
@@ -405,8 +411,18 @@ static void v_draw_layer_backed(NSView *self, SEL cmd, NSRect rect) {
     if (upd && [l contents] == nil && as_cgcolor(get(l, @"backgroundColor")) == NULL && [[l sublayers] count] == 0)
         upd = NO;
     if (!upd) {
+        /* Abgerundete Ansichtsebene: was drawRect: malt, endet an den Ecken (Logic Pros LCD füllt seine ganzen bounds) */
+        CGFloat rad = g_f(l, @selector(cornerRadius));
+        if (rad > 0) {
+            CGContextSaveGState(c);
+            CGPathRef p = rounded_corners(vb, rad, corner_mask(l));
+            CGContextAddPath(c, p);
+            CGContextClip(c);
+            CGPathRelease(p);
+        }
         @try { [self drawRect: rect]; }
-        @catch (id e) { g_painting--; @throw; }
+        @catch (id e) { if (rad > 0) CGContextRestoreGState(c); g_painting--; @throw; }
+        if (rad > 0) CGContextRestoreGState(c);
     }
     if (!g_b(l, @selector(hidden))) {
         CGContextSaveGState(c);

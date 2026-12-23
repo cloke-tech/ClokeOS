@@ -64,9 +64,18 @@
 #include <ctype.h>
 #include <stdio.h>
 
-/* Gewicht wie NSFontWeight (-1 … 1); ab Medium (0.23) fett, mehr Stufen hat Cocotrons Schriftwahl nicht */
+/* Gewicht wie NSFontWeight (-0.8 … 0.62): nächster Schnitt; Onyx2D macht aus "San Francisco <Schnitt>" den Inter-Schnitt */
 static id f_sys_weight(Class c, SEL s, CGFloat size, CGFloat weight) {
-    return weight >= 0.23 ? [NSFont boldSystemFontOfSize:size] : [NSFont systemFontOfSize:size];
+    static const struct { CGFloat w; const char *name; } cut[] = { { -0.8, "Ultralight" }, { -0.6, "Thin" }, { -0.4, "Light" }, { 0, NULL }, { 0.23, "Medium" },
+        { 0.3, "Semibold" }, { 0.4, "Bold" }, { 0.56, "Heavy" }, { 0.62, "Black" } };
+    unsigned best = 3;
+    for (unsigned i = 0; i < sizeof cut / sizeof *cut; i++)
+        if (fabs(cut[i].w - weight) < fabs(cut[best].w - weight)) best = i;
+    if (cut[best].name == NULL) return [NSFont systemFontOfSize:size];
+    if (best == 6) return [NSFont boldSystemFontOfSize:size];
+    if (size <= 0) size = [NSFont systemFontSize];
+    NSFont *f = [NSFont fontWithName: [NSString stringWithFormat: @"San Francisco %s", cut[best].name] size: size];
+    return f ? f : best > 3 ? [NSFont boldSystemFontOfSize:size] : [NSFont systemFontOfSize:size];
 }
 static id f_mono_weight(Class c, SEL s, CGFloat size, CGFloat weight) {
     id f = [NSFont userFixedPitchFontOfSize:size];
