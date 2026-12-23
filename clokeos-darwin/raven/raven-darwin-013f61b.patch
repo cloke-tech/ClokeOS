@@ -4168,17 +4168,18 @@ index cd55d120..a0b00084 100644
  	// valid request (enable or disable, perhaps permanent) is accepted and anything else is refused as Windows refuses it.
  	registry.add("SetSearchPathMode", 1, [](ApiCall &call) {
 diff --git a/native/nt/process_info_api.cpp b/native/nt/process_info_api.cpp
-index 0de14888..90b91773 100644
+index 0de14888..0639c95c 100644
 --- a/native/nt/process_info_api.cpp
 +++ b/native/nt/process_info_api.cpp
-@@ -1,3 +1,6 @@
+@@ -1,3 +1,7 @@
 +#ifdef __APPLE__
 +#include <sys/sysctl.h>
 +#endif
++#include "../platform/host_processes.h"
  #include "access_token.h"
  #include "child_process.h"
  #include "elevation.h"
-@@ -74,6 +77,9 @@ uint64_t filetime_now()
+@@ -74,6 +78,9 @@ uint64_t filetime_now()
  // CPU time a running child has used so far, in nanoseconds; 0 once the host no longer lists it.
  static uint64_t child_cpu_nanoseconds(pid_t pid)
  {
@@ -4188,7 +4189,7 @@ index 0de14888..90b91773 100644
  	std::ifstream stat("/proc/" + std::to_string(pid) + "/stat");
  	std::string text;
  	std::getline(stat, text);
-@@ -614,6 +620,19 @@ void register_process_info_api(ApiRegistry &registry, KernelContext &context)
+@@ -614,6 +621,19 @@ void register_process_info_api(ApiRegistry &registry, KernelContext &context)
  			call.store<uint16_t>(call[2], 0x8664);
  		call.ret(1);
  	});
@@ -4208,7 +4209,7 @@ index 0de14888..90b91773 100644
  	// The machine runs x64 programs in user and kernel mode and 32-bit x86 ones in the WOW64 container; nothing else.
  	registry.add("GetMachineTypeAttributes", 2, [](ApiCall &call) {
  		if (!call[1]) {
-@@ -715,12 +734,12 @@ void register_process_info_api(ApiRegistry &registry, KernelContext &context)
+@@ -715,12 +735,12 @@ void register_process_info_api(ApiRegistry &registry, KernelContext &context)
  			call.store<uint64_t>(call[2], total / 2);
  		call.ret(1);
  	});
@@ -4223,7 +4224,70 @@ index 0de14888..90b91773 100644
  		for (size_t index = 0; index < 3; ++index)
  			if (call[index])
  				call.store_pointer(call[index], pointers[index]);
-@@ -1206,7 +1225,14 @@ void register_process_info_api(ApiRegistry &registry, KernelContext &context)
+@@ -994,11 +1014,8 @@ void register_process_info_api(ApiRegistry &registry, KernelContext &context)
+ 			ids.push_back(uint32_t(::getpid()));
+ 			const WindowsProcesses processes;
+ 			std::error_code error;
+-			for (const auto &entry : std::filesystem::directory_iterator("/proc", error)) {
++			for (const auto pid : host::processes(error)) {
+ 				if (ids.size() == capacity) break;
+-				const auto name = entry.path().filename().string();
+-				if (name.empty() || !std::all_of(name.begin(), name.end(), [](char c) { return c >= '0' && c <= '9'; })) continue;
+-				const auto pid = pid_t(std::stol(name));
+ 				if (pid != ::getpid() && processes.contains(pid)) ids.push_back(uint32_t(pid));
+ 			}
+ 			if (error) {
+@@ -1108,19 +1125,14 @@ void register_process_info_api(ApiRegistry &registry, KernelContext &context)
+ 			const WindowsProcesses processes;
+ 			snapshot->processes.push_back({uint32_t(::getpid()), processes.contains(::getppid()) ? uint32_t(::getppid()) : 0, image.substr(image.find_last_of(u'\\') + 1)});
+ 			std::error_code error;
+-			for (const auto &entry : std::filesystem::directory_iterator("/proc", error)) {
+-				const auto name = entry.path().filename().string();
+-				if (name.empty() || !std::all_of(name.begin(), name.end(), [](char c) { return c >= '0' && c <= '9'; }))
+-					continue;
+-				const auto pid = pid_t(std::stol(name));
++			for (const auto pid : host::processes(error)) {
+ 				if (pid == ::getpid() || !processes.contains(pid))
+ 					continue;
+-				std::ifstream arguments(entry.path() / "cmdline", std::ios::binary);
+ 				// The program is the runtime's first argument that is not an option: the last one for the processes it starts, and
+ 				// the one before -- and the program's own arguments when it was started by hand.
+-				std::string argument, last;
++				std::string last;
+ 				bool first = true;
+-				while (std::getline(arguments, argument, '\0')) {
++				for (const auto &argument : host::arguments(pid)) {
+ 					if (std::exchange(first, false) || argument.empty())
+ 						continue;
+ 					if (argument == "--")
+@@ -1130,12 +1142,7 @@ void register_process_info_api(ApiRegistry &registry, KernelContext &context)
+ 						break;
+ 					}
+ 				}
+-				std::ifstream stat(entry.path() / "stat");
+-				std::string text;
+-				std::getline(stat, text);
+-				pid_t parent = 0;
+-				if (const auto close = text.rfind(')'); close != std::string::npos)
+-					std::sscanf(text.c_str() + close + 2, "%*c %d", &parent);
++				const pid_t parent = host::parent(pid);
+ 				snapshot->processes.push_back({uint32_t(pid), processes.contains(parent) ? uint32_t(parent) : 0,
+ 					from_utf8(std::filesystem::path(last).filename().string())});
+ 			}
+@@ -1163,11 +1170,7 @@ void register_process_info_api(ApiRegistry &registry, KernelContext &context)
+ 			};
+ 			append_threads(uint32_t(::getpid()), objects.process_request(request));
+ 			std::error_code error;
+-			for (const auto &entry : std::filesystem::directory_iterator("/proc", error)) {
+-				const auto name = entry.path().filename().string();
+-				if (name.empty() || !std::all_of(name.begin(), name.end(), [](char c) { return c >= '0' && c <= '9'; }))
+-					continue;
+-				const auto pid = pid_t(std::stol(name));
++			for (const auto pid : host::processes(error)) {
+ 				if (pid == ::getpid())
+ 					continue;
+ 				// A new child already has its parent channel while its process listener is still being initialized.
+@@ -1206,7 +1209,14 @@ void register_process_info_api(ApiRegistry &registry, KernelContext &context)
  					call.ret(0xc0000005U);
  					return;
  				}
@@ -4978,10 +5042,15 @@ index 28388790..8df5c4d4 100644
  		return false;
  	if (std::getenv("RAVEN_TRACE_FILE") || std::getenv("RAVEN_BACKTRACE"))
 diff --git a/native/nt/winsock_api.cpp b/native/nt/winsock_api.cpp
-index fbef49da..bdbafa30 100644
+index fbef49da..59ec55bf 100644
 --- a/native/nt/winsock_api.cpp
 +++ b/native/nt/winsock_api.cpp
-@@ -151,6 +151,22 @@ constexpr uint16_t windows_inet6 = 23;
+@@ -1,3 +1,4 @@
++#include "../platform/host_processes.h"
+ #include "child_process.h"
+ #include "completion_port.h"
+ #include "kernel_context.h"
+@@ -151,6 +152,22 @@ constexpr uint16_t windows_inet6 = 23;
  int host_family(int family) { return family == windows_inet6 ? AF_INET6 : family; }
  int windows_family(int family) { return family == AF_INET6 ? windows_inet6 : family; }
  
@@ -5004,7 +5073,7 @@ index fbef49da..bdbafa30 100644
  // Whether the sandbox lets the program send to an address of the host's layout.
  bool reachable(const std::vector<uint8_t> &address)
  {
-@@ -165,7 +181,17 @@ std::vector<uint8_t> host_address(ApiCall &call, uint64_t address, size_t length
+@@ -165,7 +182,17 @@ std::vector<uint8_t> host_address(ApiCall &call, uint64_t address, size_t length
  		uint16_t family;
  		std::memcpy(&family, bytes.data(), 2);
  		family = uint16_t(host_family(family));
@@ -5022,7 +5091,7 @@ index fbef49da..bdbafa30 100644
  	}
  	return bytes;
  }
-@@ -176,12 +202,7 @@ void put_address(ApiCall &call, uint64_t address, uint64_t length_address, const
+@@ -176,12 +203,7 @@ void put_address(ApiCall &call, uint64_t address, uint64_t length_address, const
  		return;
  	const uint32_t capacity = call.load<uint32_t>(length_address);
  	std::vector<uint8_t> bytes(reinterpret_cast<const uint8_t *>(&storage), reinterpret_cast<const uint8_t *>(&storage) + length);
@@ -5036,7 +5105,43 @@ index fbef49da..bdbafa30 100644
  	call.write(address, std::span<const uint8_t>(bytes.data(), std::min<size_t>(bytes.size(), capacity)));
  	call.store<uint32_t>(length_address, uint32_t(length));
  }
-@@ -843,7 +864,9 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
+@@ -454,6 +476,7 @@ bool set_socket_completion_modes(NativeObjects &objects, uint64_t handle, uint32
+ 	return true;
+ }
+ 
++#ifndef __APPLE__
+ static uint32_t windows_tcp_state(unsigned host)
+ {
+ 	static constexpr uint32_t states[] = {0, 5, 3, 4, 6, 7, 11, 1, 8, 10, 2, 9};
+@@ -526,6 +549,27 @@ static std::vector<TcpEntry> tcp_entries(bool v6)
+ 	return entries;
+ }
+ 
++#else
++// Windows' MIB_TCP_STATE zu Darwins TSI_S_*.
++static std::vector<TcpEntry> tcp_entries(bool v6)
++{
++	static constexpr uint32_t states[] = {1, 2, 3, 4, 5, 8, 6, 9, 10, 7, 11};
++	std::vector<TcpEntry> entries;
++	for (const auto &connection : host::tcp_connections(v6)) {
++		TcpEntry entry;
++		entry.v6 = v6;
++		entry.local = connection.local;
++		entry.remote = connection.remote;
++		entry.local_port = connection.local_port;
++		entry.remote_port = connection.remote_port;
++		entry.state = connection.state >= 0 && size_t(connection.state) < std::size(states) ? states[connection.state] : 1;
++		entry.pid = uint32_t(connection.pid);
++		entries.push_back(entry);
++	}
++	return entries;
++}
++#endif
++
+ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
+ {
+ 	auto &objects = context.objects;
+@@ -843,7 +887,9 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
  		uint32_t flags, const sockaddr *to, socklen_t to_length) -> int64_t {
  		const auto bytes = call.read(buffer, length);
  		if (std::getenv("RAVEN_TRACE_SOCKETS"))
@@ -5047,7 +5152,7 @@ index fbef49da..bdbafa30 100644
  		size_t sent = 0;
  		while (sent < bytes.size() || bytes.empty()) {
  			const ssize_t count = ::sendto(socket->descriptor, bytes.data() + sent, bytes.size() - sent, host_flags(flags) | MSG_DONTWAIT, to, to_length);
-@@ -982,12 +1005,7 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
+@@ -982,12 +1028,7 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
  			}
  			if (transfer.from) {
  				std::vector<uint8_t> raw(reinterpret_cast<const uint8_t *>(&from), reinterpret_cast<const uint8_t *>(&from) + from_length);
@@ -5061,7 +5166,7 @@ index fbef49da..bdbafa30 100644
  				process.write_memory(transfer.from, raw);
  				if (transfer.from_length) {
  					const uint32_t length = uint32_t(from_length);
-@@ -1169,7 +1187,9 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
+@@ -1169,7 +1210,9 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
  				const auto bytes = call.read(buffer.address, buffer.length);
  				transfer.outgoing.insert(transfer.outgoing.end(), bytes.begin(), bytes.end());
  				if (std::getenv("RAVEN_TRACE_SOCKETS"))
@@ -5072,7 +5177,7 @@ index fbef49da..bdbafa30 100644
  			}
  			start(call, std::move(transfer), call[3]);
  			return;
-@@ -1434,15 +1454,18 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
+@@ -1434,15 +1477,18 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
  			const int accepted = ::accept4(listener->descriptor, reinterpret_cast<sockaddr *>(&peer), &peer_length, SOCK_NONBLOCK | SOCK_CLOEXEC);
  			if (accepted < 0)
  				return errno == EAGAIN || errno == EWOULDBLOCK ? -1 : int(wsa_error(errno));
@@ -5095,7 +5200,24 @@ index fbef49da..bdbafa30 100644
  				process.write_memory(at, raw);
  			};
  			sockaddr_storage local{};
-@@ -2528,14 +2551,34 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
+@@ -2068,6 +2114,16 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
+ 			for (size_t at = 0; at < value.size(); ++at)
+ 				widened |= int(value[at]) << (8 * at);
+ 			result = ::setsockopt(socket->descriptor, option->level, option->name, &widened, sizeof(widened));
++#ifdef __APPLE__
++		} else if (option->level == SOL_SOCKET && (option->name == SO_SNDBUF || option->name == SO_RCVBUF) && value.size() >= 4) {
++			// Null schaltet unter Windows den Puffer des Systems ab (Steam tut das bei jedem Socket); Darwin lehnt sie mit EINVAL ab, und mehr
++			// als kern.ipc.maxsockbuf mit ENOBUFS. Linux begrenzt beides still.
++			int size;
++			std::memcpy(&size, value.data(), 4);
++			result = 0;
++			while (size > 0 && (result = ::setsockopt(socket->descriptor, option->level, option->name, &size, sizeof(size))) && errno == ENOBUFS)
++				size /= 2;
++#endif
+ 		} else {
+ 			result = ::setsockopt(socket->descriptor, option->level, option->name, value.data(), socklen_t(value.size()));
+ 		}
+@@ -2528,14 +2584,34 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
  		if (call[4]) {
  			const auto seconds = call.load<int32_t>(call[4]), micros = call.load<int32_t>(call[4] + 4);
  			wake = std::chrono::steady_clock::now() + std::chrono::seconds(std::max(seconds, 0)) + std::chrono::microseconds(std::max(micros, 0));
@@ -5133,7 +5255,7 @@ index fbef49da..bdbafa30 100644
  		};
  		std::vector<pollfd> entries;
  		int ready = poll_once(entries);
-@@ -2758,12 +2801,7 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
+@@ -2758,12 +2834,7 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
  			else
  				call.store<uint64_t>(self + length_at, entry->ai_addrlen);
  			std::vector<uint8_t> bytes(reinterpret_cast<const uint8_t *>(entry->ai_addr), reinterpret_cast<const uint8_t *>(entry->ai_addr) + entry->ai_addrlen);
@@ -5147,7 +5269,7 @@ index fbef49da..bdbafa30 100644
  			call.write(address, bytes);
  			call.store_pointer(self + address_at, address);
  			if (entry->ai_canonname) {
-@@ -2787,15 +2825,21 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
+@@ -2787,15 +2858,21 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
  	registry.add("GetAddrInfoW", 4, [resolve_names](ApiCall &call) { resolve_names(call, true); });
  	// GetAddrInfoEx resolves at once even when the caller passes an OVERLAPPED: the answer is the result, which the caller handles as a
  	// call that completed without waiting, and OVERLAPPED.Internal holds it for GetAddrInfoExOverlappedResult. No lookup stays pending,
@@ -6030,6 +6152,176 @@ index 00000000..e1dd69d2
 +inline int raven_futex_wake(void *word, bool all, bool shared = false)
 +{
 +	return __ulock_wake((shared ? RAVEN_UL_COMPARE_AND_WAIT_SHARED : 1u) | (all ? RAVEN_ULF_WAKE_ALL : 0u), word, 0);
++}
+diff --git a/native/platform/host_processes.h b/native/platform/host_processes.h
+new file mode 100644
+index 00000000..bf4d8b5a
+--- /dev/null
++++ b/native/platform/host_processes.h
+@@ -0,0 +1,164 @@
++#pragma once
++// Prozesse des Hosts und ihre TCP-Verbindungen. Linux liest beides aus /proc; Darwin fragt den Kern über libproc.
++#include <algorithm>
++#include <array>
++#include <cstdint>
++#include <cstdio>
++#include <cstring>
++#include <string>
++#include <system_error>
++#include <vector>
++#include <sys/types.h>
++#ifdef __APPLE__
++#include <libproc.h>
++#include <sys/proc_info.h>
++#include <sys/socket.h>
++#include <sys/sysctl.h>
++#include <netinet/in.h>
++#else
++#include <filesystem>
++#include <fstream>
++#endif
++
++namespace raven::host {
++
++// Die Nummern aller Prozesse, aufsteigend; `error` nur, wenn der Host keine Liste gibt.
++inline std::vector<pid_t> processes(std::error_code &error)
++{
++	std::vector<pid_t> result;
++	error.clear();
++#ifdef __APPLE__
++	for (size_t room = 1024;; room *= 2) {
++		result.assign(room, 0);
++		const int count = ::proc_listallpids(result.data(), int(room * sizeof(pid_t)));
++		if (count <= 0) {
++			error = std::error_code(errno, std::generic_category());
++			result.clear();
++			return result;
++		}
++		if (size_t(count) < room) {
++			result.resize(size_t(count));
++			break;
++		}
++	}
++	std::erase_if(result, [](pid_t pid) { return pid <= 0; });
++#else
++	for (const auto &entry : std::filesystem::directory_iterator("/proc", error)) {
++		const auto name = entry.path().filename().string();
++		if (!name.empty() && std::all_of(name.begin(), name.end(), [](char c) { return c >= '0' && c <= '9'; }))
++			result.push_back(pid_t(std::stol(name)));
++	}
++#endif
++	std::sort(result.begin(), result.end());
++	return result;
++}
++
++inline pid_t parent(pid_t pid)
++{
++#ifdef __APPLE__
++	proc_bsdinfo info{};
++	return ::proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof info) == int(sizeof info) ? pid_t(info.pbi_ppid) : 0;
++#else
++	std::ifstream stat("/proc/" + std::to_string(pid) + "/stat");
++	std::string text;
++	std::getline(stat, text);
++	pid_t result = 0;
++	if (const auto close = text.rfind(')'); close != std::string::npos)
++		std::sscanf(text.c_str() + close + 2, "%*c %d", &result);
++	return result;
++#endif
++}
++
++// Die Argumente eines Prozesses, das erste ist sein Name.
++inline std::vector<std::string> arguments(pid_t pid)
++{
++	std::vector<std::string> result;
++#ifdef __APPLE__
++	int name[] = {CTL_KERN, KERN_PROCARGS2, pid}, limit_name[] = {CTL_KERN, KERN_ARGMAX}, limit = 0;
++	size_t size = sizeof limit;
++	if (::sysctl(limit_name, 2, &limit, &size, nullptr, 0) || limit <= 0)
++		limit = 1 << 20;
++	std::vector<char> data(static_cast<size_t>(limit));
++	size = data.size();
++	if (::sysctl(name, 3, data.data(), &size, nullptr, 0) || size <= sizeof(int))
++		return result;
++	int count = 0;
++	std::memcpy(&count, data.data(), sizeof count);
++	const char *at = data.data() + sizeof count, *const end = data.data() + size;
++	// Vor den Argumenten steht der Pfad der Programmdatei, mit Nullbytes aufgefüllt.
++	at = std::find(at, end, '\0');
++	while (at < end && !*at)
++		++at;
++	for (; count > 0 && at < end; --count) {
++		const char *const stop = std::find(at, end, '\0');
++		result.emplace_back(at, stop);
++		at = stop + 1;
++	}
++#else
++	std::ifstream input("/proc/" + std::to_string(pid) + "/cmdline", std::ios::binary);
++	std::string argument;
++	while (std::getline(input, argument, '\0'))
++		result.push_back(argument);
++#endif
++	return result;
++}
++
++#ifdef __APPLE__
++struct TcpConnection {
++	std::array<uint8_t, 16> local{}, remote{}; // in Netzreihenfolge, IPv4 in den ersten vier Bytes
++	uint16_t local_port = 0, remote_port = 0;  // in Hostreihenfolge
++	int state = 0;                             // TSI_S_*
++	pid_t pid = 0;
++};
++
++// Die TCP-Sockets aller Prozesse, die der Kern uns zeigt. Haben mehrere Prozesse denselben Socket, zählt der älteste (kleinste Nummer).
++inline std::vector<TcpConnection> tcp_connections(bool v6)
++{
++	std::vector<TcpConnection> result;
++	std::vector<uint64_t> seen;
++	std::error_code error;
++	for (const pid_t pid : processes(error)) {
++		const int needed = ::proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nullptr, 0);
++		if (needed <= 0)
++			continue;
++		std::vector<proc_fdinfo> descriptors(size_t(needed) / sizeof(proc_fdinfo) + 32);
++		const int got = ::proc_pidinfo(pid, PROC_PIDLISTFDS, 0, descriptors.data(), int(descriptors.size() * sizeof(proc_fdinfo)));
++		descriptors.resize(got > 0 ? size_t(got) / sizeof(proc_fdinfo) : 0);
++		for (const auto &descriptor : descriptors) {
++			if (descriptor.proc_fdtype != PROX_FDTYPE_SOCKET)
++				continue;
++			socket_fdinfo info{};
++			if (::proc_pidfdinfo(pid, descriptor.proc_fd, PROC_PIDFDSOCKETINFO, &info, sizeof info) < int(sizeof info))
++				continue;
++			const auto &socket = info.psi;
++			if (socket.soi_kind != SOCKINFO_TCP || socket.soi_family != (v6 ? AF_INET6 : AF_INET))
++				continue;
++			if (socket.soi_so && std::find(seen.begin(), seen.end(), socket.soi_so) != seen.end())
++				continue;
++			seen.push_back(socket.soi_so);
++			const auto &tcp = socket.soi_proto.pri_tcp;
++			const auto &ends = tcp.tcpsi_ini;
++			TcpConnection entry;
++			const auto address = [&](const auto &from, std::array<uint8_t, 16> &to) {
++				if (!v6)
++					std::memcpy(to.data(), &from.ina_46.i46a_addr4, 4);
++				else if (ends.insi_vflag == INI_IPV4) {
++					to[10] = to[11] = 0xff;
++					std::memcpy(to.data() + 12, &from.ina_46.i46a_addr4, 4);
++				} else
++					std::memcpy(to.data(), &from.ina_6, 16);
++			};
++			address(ends.insi_laddr, entry.local);
++			address(ends.insi_faddr, entry.remote);
++			entry.local_port = ntohs(uint16_t(ends.insi_lport));
++			entry.remote_port = ntohs(uint16_t(ends.insi_fport));
++			entry.state = tcp.tcpsi_state;
++			entry.pid = pid;
++			result.push_back(entry);
++		}
++	}
++	return result;
++}
++#endif
++
 +}
 diff --git a/native/platform/include/sys/epoll.h b/native/platform/include/sys/epoll.h
 new file mode 100644

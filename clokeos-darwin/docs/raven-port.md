@@ -284,6 +284,12 @@ of a console program take about 2 s.
     * 2026-12-23: a kernel crash left 306 zero bytes in front of the last record of a registry layer (`Raven.layers/*.reg`); from then on
       the program ended at once with "registry hive contains an unknown record". Leading zero bytes are now skipped and a line that
       is damaged otherwise is reported and left out, for the hive and for the layers.
+    * 2026-12-23: with that the webhelper stays up ("BrowserReady") and loads Steam's UI. The UI talks to steam.exe over a WebSocket on
+      127.0.0.1; steam.exe crashed on it (`dup3` in `AcceptEx`, which the newest Mac SDK has and PureDarwin does not) and then
+      answered "Connection rejected", because it looks up the process behind each connection and Raven's TCP table was empty.
+      `GetExtendedTcpTable` with owners, `EnumProcesses`, Toolhelp process and thread lists now ask the kernel through libproc
+      (`native/platform/host_processes.h`) instead of `/proc`, and `SO_SNDBUF` 0 is accepted. Tests: `acc64`, `tcpt64`.
+      Check after each build that no symbol is missing in the guest: compare `nm -m` of the runtime with the guest's libSystem.
     * Open: after the cancel a webhelper thread jumped to an unmapped address (0x1390b2d6c).
 * Ruled out on 013f61b with 32-bit test programs (`cx32.exe`, `px32.exe`, `gp32.exe`): `WSASocketW` overlapped + completion port +
   `SetFileCompletionNotificationModes` + `ConnectEx` + `GetQueuedCompletionStatusEx` + `SO_UPDATE_CONNECT_CONTEXT` + `WSASend`/
