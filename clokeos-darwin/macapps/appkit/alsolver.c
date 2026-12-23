@@ -323,6 +323,19 @@ int al_add(al_solver *s, int n, const int *vars, const double *coefs, double con
     return res;
 }
 
+int al_is_free(al_solver *s, int n, const int *vars, const double *coefs) {
+    row r; memset(&r, 0, sizeof r);
+    for (int i = 0; i < n; i++) {
+        int sym = s->var2sym[vars[i]];
+        if (s->basic[sym] >= 0) row_add_row(&r, &s->rows[s->basic[sym]], coefs[i]);
+        else row_add(&r, sym, coefs[i]);
+    }
+    int frei = 0;
+    for (int i = 0; i < r.n && !frei; i++) if (s->type[r.sym[i]] == S_EXT && !nz(r.c[i])) frei = 1;
+    row_free(&r);
+    return frei;
+}
+
 double al_value(al_solver *s, int var) {
     int sym = s->var2sym[var];
     return s->basic[sym] >= 0 ? s->rows[s->basic[sym]].k : 0;

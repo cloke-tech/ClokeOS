@@ -140,14 +140,17 @@ static id symbol_missing(NSString *name) {
     return [[[NSImage alloc] initWithSize: NSMakeSize(16, 16)] autorelease];
 }
 static id img_symbol(Class c, SEL s, id name, id other) {
+    /* Namen mit "/" kennt auch Apple nicht: nil, damit der Ersatzweg des Programms greift (Logic Pro fragt "/waveform", dann "waveform") */
+    if ([name isKindOfClass: [NSString class]] && [name hasPrefix: @"/"]) return nil;
     id img = symbol_file(name);
     return img ? [[img copy] autorelease] : symbol_missing(name);
 }
 static id img_symbol3(Class c, SEL s, id name, id bundle, double value) {
-    NSImage *img = [bundle isKindOfClass: [NSBundle class]] ? [bundle imageForResource: name] : nil;
+    NSImage *img = [bundle isKindOfClass: [NSBundle class]] ? [bundle imageForResource: name] : [[NSBundle mainBundle] imageForResource: name];
     if (img) { [img setTemplate: YES]; return img; }
     return img_symbol(c, s, name, bundle);
 }
+static id img_symbol2(Class c, SEL s, id name, double value) { return img_symbol3(c, s, name, nil, value); }
 
 static id c_space_components(Class c, SEL s, id space, const CGFloat *comp, NSInteger count) {
     if (comp == NULL || count <= 0) return [NSColor blackColor];
@@ -639,7 +642,7 @@ __attribute__((constructor)) static void clk_modern_appkit(void) {
     Class im = object_getClass([NSImage class]);
     class_addMethod(im, sel_registerName("imageWithSystemSymbolName:accessibilityDescription:"), (IMP)img_symbol, "@@:@@");
     class_addMethod(im, sel_registerName("imageWithSymbolName:bundle:variableValue:"), (IMP)img_symbol3, "@@:@@d");
-    class_addMethod(im, sel_registerName("imageWithSymbolName:variableValue:"), (IMP)img_symbol, "@@:@d");
+    class_addMethod(im, sel_registerName("imageWithSymbolName:variableValue:"), (IMP)img_symbol2, "@@:@d");
     class_addMethod([NSNumberFormatter class], @selector(stringForObjectValue:), (IMP)fmt_number, "@@:@");
     class_addMethod([NSDateFormatter class], @selector(stringForObjectValue:), (IMP)fmt_date, "@@:@");
     Class fm = object_getClass([NSFont class]), cm = object_getClass([NSColor class]);

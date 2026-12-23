@@ -44,3 +44,12 @@ static BOOL clkIsToggle(NSImage *i) {\
     return [n isEqualToString: @"NSSwitch"] || [n isEqualToString: @"NSHighlightedSwitch"] || [n isEqualToString: @"NSRadioButton"] ||\
            [n isEqualToString: @"NSHighlightedRadioButton"];\
 }
+# ClokeOS: Standardknopf (Eingabetaste) wie bei macOS in der Akzentfarbe mit weißem Titel; Cocotron kannte nur den per setDefaultButtonCell:
+# gesetzten und malte ihm einen schwarzen Rand. Knöpfe aus Nibs und aus dem Code haben als Kennzeichen nur das Tastenkürzel.
+/^static const CGFloat kImageMargin = 2.;$/a\
+static BOOL clkIsDefault(NSButtonCell *c) {\
+    return [c isBordered] \&\& [c isEnabled] \&\& [c bezelStyle] == NSRoundedBezelStyle \&\& [[c keyEquivalent] isEqualToString: @"\\r"] \&\&\
+           ![c isKindOfClass: [NSPopUpButtonCell class]];\
+}
+/^- \(void\) drawBezelWithFrame: \(NSRect\) frame inView: \(NSView \*\) controlView \{$/,/^\}$/s/^    BOOL defaulted = \(\[\[controlView window\] defaultButtonCell\] == self\);$/    BOOL defaulted = clkIsDefault(self);/
+/^- \(NSAttributedString \*\) attributedTitle \{$/,/^\}$/s/^            \[attributes setObject: \[NSColor controlTextColor\]$/            [attributes setObject: clkIsDefault(self) ? [NSColor whiteColor] : [NSColor controlTextColor]/

@@ -4,3 +4,43 @@
 s/^@implementation NSTextFieldCell$/NSColor *ClkCellTextColor(NSCell *cell, NSColor *color);\n\n&/
 /^- \(NSAttributedString \*\) attributedStringValue \{$/,/^\}$/s/^            if \(_textColor != nil\)$/            if (ClkCellTextColor(self, _textColor ?: [NSColor controlTextColor]) != nil)/
 /^- \(NSAttributedString \*\) attributedStringValue \{$/,/^\}$/s/^                \[attributes setObject: _textColor$/                [attributes setObject: ClkCellTextColor(self, _textColor ?: [NSColor controlTextColor])/
+# ClokeOS: Rechtecke wie auf dem Mac gemessen (macOS 27): ohne Rahmen ist die Textfläche das ganze Feld, mit Rahmen 4 Punkte Rand seitlich und
+# je nach Höhe 2 bis 4 oben/unten; die Schrift beginnt darin 2 Punkte weiter rechts. Gezeichnet und bearbeitet wird in drawingRectForBounds:,
+# nicht in titleRectForBounds: – darüber zentrieren Programme ihre Texte (Logic Pros MATextFieldCell; die Beschriftungen im Inspektor saßen zu hoch).
+/^- \(NSRect\) _valueRectForBounds: \(NSRect\) rect \{$/,/^\}$/c\
+- (NSRect) _valueRectForBounds: (NSRect) rect {\
+    if ([self isBezeled]) {\
+        CGFloat pad = (rect.size.height - 16) / 2;\
+        pad = pad < 2 ? 2 : pad > 4 ? 4 : pad;\
+        rect = NSInsetRect(rect, 4, pad);\
+    }\
+    return rect;\
+}\
+\
+- (NSRect) _clkTextRectForBounds: (NSRect) rect {\
+    /* Such- und Kombinationsfeld halten im titleRect Platz für ihre Knöpfe frei */\
+    BOOL title = [self isKindOfClass: NSClassFromString(@"NSSearchFieldCell")] || [self isKindOfClass: NSClassFromString(@"NSComboBoxCell")];\
+    NSRect r = NSInsetRect(title ? [self titleRectForBounds: rect] : [self drawingRectForBounds: rect], 2, 0);\
+    /* private Eigenschaft _verticallyCentered (macapps/appkit/modern.m): Text senkrecht mittig */\
+    if ([self respondsToSelector: @selector(_isVerticallyCentered)] \&\& ((BOOL (*)(id, SEL)) objc_msgSend)(self, @selector(_isVerticallyCentered))) {\
+        CGFloat h = ceil([[self attributedStringValue] size].height);\
+        if (h > 0 \&\& h < r.size.height) {\
+            r.origin.y += floor((r.size.height - h) / 2);\
+            r.size.height = h;\
+        }\
+    }\
+    return r;\
+}
+s/^    frame = \[self titleRectForBounds: frame\];$/    frame = [self _clkTextRectForBounds: frame];/
+s/^    NSRect titleRect = \[self titleRectForBounds: frame\];$/    NSRect titleRect = [self _clkTextRectForBounds: frame];/
+# ... und der Hintergrund richtet sich nach dem Rahmen, nicht nach der Textfläche
+/^- \(void\) drawWithFrame: \(NSRect\) frame inView: \(NSView \*\) control \{$/,/^\}$/{
+s/^    NSRect backRect = \[self drawingRectForBounds: frame\];$/    NSRect backRect = frame;/
+s/^            backRect = NSInsetRect\(backRect, -1, -1\);$/            backRect = NSInsetRect(frame, [self isBezeled] ? 2 : 1, [self isBezeled] ? 2 : 1);/
+}
+/^- copyWithZone: \(NSZone \*\) zone \{$/,/^\}$/s/^    return cell;$/    if ([self respondsToSelector: @selector(_isVerticallyCentered)] \&\& ((BOOL (*)(id, SEL)) objc_msgSend)(self, @selector(_isVerticallyCentered)))\
+        ((void (*)(id, SEL, BOOL)) objc_msgSend)(cell, @selector(_setVerticallyCentered:), YES);\
+    return cell;/
+s/^#import <AppKit\/NSTextFieldCell.h>$/&\
+#import <objc\/message.h>\
+#include <math.h>/

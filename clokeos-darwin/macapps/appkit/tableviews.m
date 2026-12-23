@@ -394,6 +394,10 @@ static void place_cell(NSTableView *t, CLKTableRow *e, NSInteger col, NSInteger 
     NSRect f = cell_frame(t, col, row, rowRect);
     f.origin.y -= rowRect.origin.y;
     if (![e->rowView isFlipped]) f.origin.y = rowRect.size.height - f.origin.y - f.size.height;
+    /* Ankreuzfeld in einer schmalen Spalte: auf dem Mac ragt das Kästchen über die Spalte hinaus (Ansichten schneiden dort nicht ab), hier
+     * wäre es angeschnitten (Logic Pros Zielliste im Bounce-Dialog: Spalte 8 pt, Kästchen 14 pt). */
+    if (f.size.width < 16 && [v isKindOfClass: [NSButton class]] && ![(NSButton *) v isBordered] && [(NSButton *) v imagePosition] == NSImageOnly)
+        f = NSInsetRect(f, (f.size.width - 16) / 2, 0);
     if (!NSEqualRects([v frame], f)) [v setFrame: f];
 }
 

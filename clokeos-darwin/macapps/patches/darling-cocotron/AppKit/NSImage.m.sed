@@ -11,3 +11,6 @@ s/^            fraction: fraction\];$/            fraction: fraction];\n    if (
 /^                graphicsContextWithWindow: \[\(NSCachedImageRep \*\) representation$/,/^ +window\]\];$/c\
                 graphicsContextWithGraphicsPort: (CGContextRef) [(id) representation performSelector: @selector(_clkGraphicsPort)]\
                                         flipped: NO];
+# ClokeOS: lockFocus legte das Bild selbst auf den Fokusstapel statt der dafür gebauten Ersatzansicht: +[NSView focusView] lieferte ein NSImage, und
+# jede Nachricht an die vermeintliche Ansicht (window, bounds, ...) war eine Ausnahme.
+s/^    \[\[context focusStack\] addObject: self\];$/    [[context focusStack] addObject: view];/

@@ -91,3 +91,9 @@ s/^        \[\[NSColor darkGrayColor\] setFill\];$/        [[NSColor colorWithCa
 }
 /^- \(void\) drawTableViewCornerInRect: \(NSRect\) rect \{$/,/^\}$/s/^    NSDrawButton\(rect, rect\);$/    [[NSColor controlBackgroundColor] setFill];\
     NSRectFill(rect);/
+# ClokeOS: Standardknopf in der Akzentfarbe (siehe NSButtonCell.m.sed) statt mit schwarzem Rand
+/^- \(void\) drawPushButtonNormalInRect: \(NSRect\) rect defaulted: \(BOOL\) defaulted \{$/,/^\}$/{
+s/^        \[\[NSColor blackColor\] setFill\];$/        [[NSColor colorWithCalibratedRed: 0.04 green: 0.48 blue: 1.0 alpha: 1.0] setFill];/
+s/^        NSRectFill\(rect\);$/        [[NSBezierPath bezierPathWithRoundedRect: rect xRadius: 5 yRadius: 5] fill];\
+        return;/
+}

@@ -8,7 +8,7 @@
 /^void NSRectFillListWithColors\(/i\
 static BOOL clkSharedBacking(void) {\
     NSView *v = [NSView focusView];\
-    return v != nil \&\& [[NSGraphicsContext currentContext] isDrawingToScreen] \&\& [[v window] isOpaque] \&\&\
+    return [v isKindOfClass: [NSView class]] \&\& [[NSGraphicsContext currentContext] isDrawingToScreen] \&\& [[v window] isOpaque] \&\&\
            [[v window] cgContext] == NSCurrentGraphicsPort();\
 }\
 static CGBlendMode clkCopyMode(void) { return clkSharedBacking() ? kCGBlendModeNormal : kCGBlendModeCopy; }\

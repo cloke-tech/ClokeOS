@@ -878,29 +878,26 @@ static NSSize solve_tree(NSView *root, int mode, BOOL *any) {
     }
     NSUInteger ncs = [cs count] - [gs count], ci = 0;
     for (NSLayoutConstraint *c in cs) add_constraint(e, c, ci++ >= ncs);
-    /* Was die Bedingungen offen lassen, bleibt, wo es ist: Größe und Abstand zur Oberansicht wie bisher, senkrecht von deren
-     * Ursprung aus gemessen (bei nicht gespiegelten Oberansichten von unten), wie AppKits Löser, der minX/minY in Koordinaten der
-     * Oberansicht führt. Ohne das landeten offene Werte bei 0 (etwa die Höhe einer Tab-Ansicht ohne Höhenbedingung), und Kinder
-     * einer verschobenen Ansicht blieben an der alten Stelle im Fenster stehen. */
+    /* Offene Größen bleiben, wie sie sind (sonst fiele etwa eine Tab-Ansicht ohne Höhenbedingung auf 0 zusammen). Offene Lagen gehen wie bei
+     * Apple auf 0 in Koordinaten der Oberansicht (auf dem Mac nachgemessen, compat-Test ambt): der Reihe nach und nur, was wirklich noch frei
+     * ist. Gleichrangige Wünsche für alle zogen sonst am falschen Ende – Logic Pros Zeitfelder binden ihre Knöpfe an einen Hintergrund ohne
+     * eigene Lagebedingung; festgehalten wurde der Knopf, und der Hintergrund rutschte um (2, 4) aus dem Feld. */
+    for (int i = 0; i < e->nn; i++) {
+        alnode *n = &e->n[i];
+        if (n->root || n->tamic || n->parent < 0) continue;
+        add_var_rel(e, n->W, 1, n->cw, 0, 0.5);
+        add_var_rel(e, n->H, 1, n->ch, 0, 0.5);
+    }
     for (int i = 0; i < e->nn; i++) {
         alnode *n = &e->n[i];
         if (n->root || n->tamic || n->parent < 0) continue;
         alnode *p = &e->n[n->parent];
-        NSView *pv = p->obj;
-        int vh[2] = { n->L, p->L };
-        double ch[2] = { 1, -1 };
-        al_add(e->s, 2, vh, ch, -(n->cl - p->cl), AL_EQ, 0.5);
-        if ([pv isFlipped]) {
-            int vv[2] = { n->T, p->T };
-            al_add(e->s, 2, vv, ch, -(n->ct - p->ct), AL_EQ, 0.5);
-        } else {
-            /* (p.T + p.H) - (n.T + n.H) == Abstand von unten */
-            int vv[4] = { p->T, p->H, n->T, n->H };
-            double cv[4] = { 1, 1, -1, -1 };
-            al_add(e->s, 4, vv, cv, -((p->ct + p->ch) - (n->ct + n->ch)), AL_EQ, 0.5);
-        }
-        add_var_rel(e, n->W, 1, n->cw, 0, 0.5);
-        add_var_rel(e, n->H, 1, n->ch, 0, 0.5);
+        int vh[2] = { n->L, p->L }, vv[4] = { p->T, p->H, n->T, n->H }, vf[2] = { n->T, p->T };
+        double ch[2] = { 1, -1 }, cv[4] = { 1, 1, -1, -1 };
+        if (al_is_free(e->s, 2, vh, ch)) al_add(e->s, 2, vh, ch, 0, AL_EQ, 0.5);
+        if ([(NSView *) p->obj isFlipped]) {
+            if (al_is_free(e->s, 2, vf, ch)) al_add(e->s, 2, vf, ch, 0, AL_EQ, 0.5);
+        } else if (al_is_free(e->s, 4, vv, cv)) al_add(e->s, 4, vv, cv, 0, AL_EQ, 0.5);   /* Abstand von unten */
     }
     /* Ergebnis: Kanten runden; Wurzel bei (0, 0) */
     for (int i = 0; i < e->nn; i++) {

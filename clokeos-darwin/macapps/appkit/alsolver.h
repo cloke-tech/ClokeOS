@@ -18,5 +18,7 @@ int al_var(al_solver *s);
 /* Bedingung hinzufügen; 0 = aufgenommen, 1 = überflüssig (schon erfüllt), -1 = Pflicht nicht erfüllbar (verworfen) */
 int al_add(al_solver *s, int n, const int *vars, const double *coefs, double constant, int op, double priority);
 double al_value(al_solver *s, int var);
+/* 1 = der Ausdruck hängt noch von einer völlig freien Variablen ab (keine Bedingung legt ihn fest oder begrenzt ihn) */
+int al_is_free(al_solver *s, int n, const int *vars, const double *coefs);
 
 #endif
