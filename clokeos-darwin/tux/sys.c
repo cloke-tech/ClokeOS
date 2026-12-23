@@ -854,6 +854,29 @@ static long sys_mprotect(uint64_t addr, uint64_t len, int prot)
 	return r;
 }
 
+// Bereichssperren (F_GETLK/F_SETLK/F_SETLKW und die F_OFD_-Fassungen). SQLite im WAL-Modus verlässt sich auf die Antwort von F_GETLK.
+// Dateisysteme ohne Sperren: wie früher so tun, als gäbe es keine fremden.
+static long file_lock(int fd, long cmd, void *arg)
+{
+	struct lflock { int16_t type, whence; int64_t start, len; int32_t pid; } *l = arg;
+	static const int dcmd[] = {F_GETLK, F_SETLK, F_SETLKW}, dofd[] = {92, 90, 91};   // F_OFD_GETLK, F_OFD_SETLK, F_OFD_SETLKW
+	static const short l2d[] = {F_RDLCK, F_WRLCK, F_UNLCK};
+	if (!l) return -tux_errno(EFAULT);
+	if (l->type < 0 || l->type > 2) return -tux_errno(EINVAL);
+	int get = cmd == 5 || cmd == 36;
+	struct flock d = {.l_start = l->start, .l_len = l->len, .l_type = l2d[l->type], .l_whence = l->whence};
+	if (fcntl(fd, cmd >= 36 ? dofd[cmd - 36] : dcmd[cmd - 5], &d) < 0) {
+		if (errno != ENOTSUP && errno != EOPNOTSUPP && errno != ENOTTY && errno != ENOSYS) return ERR();
+		if (get) l->type = 2;
+		return 0;
+	}
+	if (get) {
+		if (d.l_type == F_UNLCK) l->type = 2;
+		else *l = (struct lflock){d.l_type == F_RDLCK ? 0 : 1, d.l_whence, d.l_start, d.l_len, d.l_pid};
+	}
+	return 0;
+}
+
 static long fcntl_l2d(int fd, long cmd, long arg)
 {
 	switch (cmd) {
@@ -875,7 +898,7 @@ static long fcntl_l2d(int fd, long cmd, long arg)
 		if (arg & 02000) d |= O_APPEND;
 		return E(fcntl(fd, F_SETFL, d));
 	}
-	case 5: case 6: case 7: return 0;   // Sperren: so tun, als gäbe es sie
+	case 5: case 6: case 7: case 36: case 37: case 38: return file_lock(fd, cmd, (void *)arg);
 	case 1031: case 1032: return 65536;  // F_SETPIPE_SZ, F_GETPIPE_SZ
 	case 1033: case 1034: {
 		// F_ADD_SEALS/F_GET_SEALS: Siegel einer memfd stehen als erweitertes Attribut an der Datei, damit auch ein
