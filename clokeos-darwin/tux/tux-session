@@ -18,6 +18,10 @@ log="${TUX_SESSION_LOG:-/tmp/tux-session.log}"
 audio_host="${TUX_AUDIO_HOST:-10.0.2.2}"   # der Mac aus Sicht der QEMU-VM
 audio_port="${TUX_AUDIO_PORT:-8733}"
 
+# PulseAudio aus /TUX, sonst aus der Android-Laufzeit (/TUX-android, docs/android-apps.md): auf einem frischen System gibt es nur die
+proot="$root"
+[ -x "$proot/usr/bin/pulseaudio" ] || [ ! -x /TUX-android/usr/bin/pulseaudio ] || proot=/TUX-android
+
 alive() { [ -S "$1" ] && return 0; return 1; }
 
 start_bus() {
@@ -27,9 +31,9 @@ start_bus() {
     ( /usr/bin/tux -r "$root" /usr/bin/dbus-daemon --session --nofork --address="unix:path=$rt/bus" </dev/null >>"$log" 2>&1 & )
 }
 start_pulse() {
-    [ -x "$root/usr/bin/pulseaudio" ] || return 0
+    [ -x "$proot/usr/bin/pulseaudio" ] || return 0
     alive "$rt/pulse/native" && return 0
-    ( /usr/bin/tux -r "$root" /usr/bin/pulseaudio --daemonize=no -n --exit-idle-time=-1 \
+    ( /usr/bin/tux -r "$proot" /usr/bin/pulseaudio --daemonize=no -n --exit-idle-time=-1 \
         --load="module-native-protocol-unix auth-anonymous=1" \
         --load="module-null-sink sink_name=tux-mac rate=48000 channels=2 format=s16le" \
         </dev/null >>"$log" 2>&1 & )
@@ -38,9 +42,9 @@ start_pulse() {
 # Monitor des Sinks -> TCP zum Mac. Ein Null-Sink läuft im Takt der Uhr; ein Pipe-Sink würde so schnell schreiben, wie der Leser liest.
 # Ohne Empfänger schlägt nc fehl und wird nach 2 s neu versucht.
 start_audio_pump() {
-    [ -x "$root/usr/bin/parec" ] && [ -x "$root/bin/busybox" ] || return 0
+    [ -x "$proot/usr/bin/parec" ] && [ -x "$proot/bin/busybox" ] || return 0
     pgrep -f "parec -d tux-mac" >/dev/null 2>&1 && return 0
-    ( /bin/sh -c "while :; do PULSE_SERVER=unix:$rt/pulse/native /usr/bin/tux -r '$root' /bin/sh -c \"parec -d tux-mac.monitor --format=s16le --rate=48000 --channels=2 --latency-msec=40 | busybox nc $audio_host $audio_port\" >/dev/null 2>&1; sleep 2; done" </dev/null >>"$log" 2>&1 & )
+    ( /bin/sh -c "while :; do PULSE_SERVER=unix:$rt/pulse/native /usr/bin/tux -r '$proot' /bin/sh -c \"parec -d tux-mac.monitor --format=s16le --rate=48000 --channels=2 --latency-msec=40 | busybox nc $audio_host $audio_port\" >/dev/null 2>&1; sleep 2; done" </dev/null >>"$log" 2>&1 & )
 }
 start_input() {   # läuft es schon, beendet sich tux-input gleich wieder (Sperrdatei)
     [ -x /usr/bin/tux-input ] || return 0
@@ -86,7 +90,7 @@ case "${1:-ensure}" in
 ensure)
     start_bus; start_pulse; start_x11; start_input
     [ -x "$root/usr/bin/dbus-daemon" ] && wait_for "$rt/bus"
-    [ -x "$root/usr/bin/pulseaudio" ] && wait_for "$rt/pulse/native"
+    [ -x "$proot/usr/bin/pulseaudio" ] && wait_for "$rt/pulse/native"
     [ -s "$rt/x11-display" ] && d=$(cat "$rt/x11-display") && wait_for "/tmp/.X11-unix/X${d#:}"
     [ -x /usr/bin/tux-input ] && wait_for "/var/run/user/$uid/tux-input/udevd"
     exit 0 ;;

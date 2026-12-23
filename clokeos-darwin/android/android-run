@@ -1,0 +1,12 @@
+#!/bin/sh
+# android-run <datei.apk> [Optionen für ATL]: Android-App im Linux-Baum /TUX-android starten (docs/android-apps.md).
+# Die Bundles in /Applications rufen nur dieses Skript auf; was für alle Apps gilt, steht hier.
+#   -Xusejit:false, -Xnoimage-dex2oat   ART rechnet im Interpreter: übersetzter Code braucht ein Boot-Abbild, das es hier nicht gibt
+#   --sdk-int 21                       64-Bit-Apps gibt es erst ab Android 5; ATL meldet sonst 9, und Spiele verweigern den Start
+#   GIO_USE_NETWORK_MONITOR=base        GLib sucht Netze über netlink, das tux nicht kennt; so gilt das Netz als vorhanden
+#   GSK_RENDERER=cairo                  GTKs GL-Renderer bekommt unter tux-low keinen Puffer; OpenGL der Apps geht trotzdem
+#   ORC_CODE=backup                     GStreamers Codegenerator (orc) stürzt unter tux ab; so nimmt er seine C-Funktionen (Ton)
+export ORC_CODE=backup GIO_USE_NETWORK_MONITOR=base GSK_RENDERER="${GSK_RENDERER:-cairo}" MESA_SHADER_CACHE_DISABLE="${MESA_SHADER_CACHE_DISABLE:-true}"
+export LD_PRELOAD=/usr/lib/clokeos/libclokeos-atl.so
+apk="$1"; shift
+exec /usr/bin/android-translation-layer -X -Xnoimage-dex2oat -X -Xusejit:false -w "${ANDROID_WIDTH:-420}" -h "${ANDROID_HEIGHT:-760}" --sdk-int 21 "$@" "$apk"

@@ -106,6 +106,14 @@ static NSImage *iconFor(NSString *path, fc_kind kind) {
 	if ([path isEqualToString:[NSString stringWithUTF8String:fc_special_path(FC_TRASH)]])
 		return CLNamedIcon(fc_trash_count() > 0 ? @"trash-full" : @"trash");
 	if (kind == FC_EXECUTABLE) return CLNamedIcon(@"document-executable");
+	// Dokumente eines Programms (Logic-Projekt …): dessen Symbol; für bekannte Arten bleiben die Symbole aus dem gemeinsamen Satz
+	if (kind == FC_PACKAGE || kind == FC_FILE || kind == FC_DOCUMENT) {
+		static NSImage *(*docIcon)(NSString *);
+		static dispatch_once_t once;
+		dispatch_once(&once, ^{ docIcon = (NSImage * (*)(NSString *)) dlsym(RTLD_DEFAULT, "ClkDocumentIcon"); });
+		NSImage *d = docIcon ? docIcon([path pathExtension]) : nil;
+		if (d) return d;
+	}
 	return CLPathIcon(path);
 }
 
@@ -1684,6 +1692,12 @@ static FKQuickLookView *gQLView;
 @end
 
 @implementation FKPanel
+// Symbol für -[NSWorkspace iconForFile:] (appkit/docicon.m)
++ (NSImage *)fk_iconForPath:(NSString *)path {
+	BOOL dir = NO;
+	[[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&dir];
+	return iconFor(path, fc_kind_of([path fileSystemRepresentation], dir), NO);
+}
 + (NSArray *)fk_runPanelWithOptions:(NSDictionary *)o {
 	FKPanelController *c = [[FKPanelController alloc] init];
 	c.save = [o[@"purpose"] isEqualToString:@"save"];

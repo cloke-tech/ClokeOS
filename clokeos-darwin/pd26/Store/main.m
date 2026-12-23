@@ -1,4 +1,5 @@
-// ClokeOS App Store: Oberfläche für den Paketmanager cloke (macOS-, Linux- und Windows-Software)
+// ClokeOS App Store: Oberfläche für den Paketmanager cloke (macOS-, Linux-, Windows- und Android-Software)
+// .apk-Dateien (Doppelklick in Fundus) installiert er nach einer Rückfrage mit Name und Unterzeichner (cloke info/install <datei>)
 // Entdecken = ClokeOS-App-Index (cloke catalog), Suche = alle Quellen (cloke search), Installiert = cloke list
 #import <AppKit/AppKit.h>
 #import "CLGlass.h"
@@ -39,22 +40,23 @@ static NSString *osLabel(NSString *os)
 {
     if ([os isEqualToString:@"windows"]) return @"Windows";
     if ([os isEqualToString:@"linux"]) return @"Linux";
+    if ([os isEqualToString:@"android"]) return @"Android";
     return @"Mac";
 }
 
 static NSString *backendLabel(NSString *b)
 {
     NSDictionary *m = @{ @"apps": @"ClokeOS", @"brew": @"Homebrew", @"apk": @"Alpine", @"winget": @"winget", @"raven": @"Raven",
-                         @"flatpak": @"Flatpak", @"appimage": @"AppImage", @"dnf": @"Fedora", @"apt": @"Debian" };
+                         @"flatpak": @"Flatpak", @"appimage": @"AppImage", @"dnf": @"Fedora", @"apt": @"Debian", @"fdroid": @"F-Droid", @"android": @"APK" };
     return m[b] ?: b;
 }
 
 // Rang einer Quelle, kleiner ist besser: nativ vor Linux vor Windows, innerhalb davon die zuverlässigste
 static int rank(NSDictionary *r)
 {
-    NSArray *order = @[ @"apps", @"brew", @"flatpak", @"apk", @"dnf", @"apt", @"pacman", @"appimage", @"winget", @"raven", @"choco" ];
+    NSArray *order = @[ @"apps", @"brew", @"flatpak", @"apk", @"dnf", @"apt", @"pacman", @"appimage", @"winget", @"raven", @"choco", @"fdroid", @"android" ];
     NSString *os = r[@"os"];
-    int o = [os isEqualToString:@"macos"] ? 0 : [os isEqualToString:@"linux"] ? 1 : 2;
+    int o = [os isEqualToString:@"macos"] ? 0 : [os isEqualToString:@"linux"] ? 1 : [os isEqualToString:@"android"] ? 3 : 2;
     NSUInteger b = [order indexOfObject:r[@"backend"]];
     return o * 100 + (b == NSNotFound ? 50 : (int)b);
 }
@@ -124,6 +126,8 @@ typedef enum { PageDiscover, PageInstalled, PageUpdates, PageSearch } Page;
     BOOL _loading, _nt;
     CGFloat _scroll;
     NSInteger _hoverButton;
+    NSDictionary *_ask;              // Rückfrage: title, text, icon, ok ("" = nur Schließen)
+    void (^_askThen)(void);
 }
 
 - (BOOL)isFlipped { return YES; }
@@ -308,6 +312,8 @@ typedef enum { PageDiscover, PageInstalled, PageUpdates, PageSearch } Page;
 
     if ([path isKindOfClass:[NSString class]] && [path hasSuffix:@".app"] && [[NSFileManager defaultManager] fileExistsAtPath:path])
         img = CLAppIcon(path);
+    else if ([self imageAt:r[@"png"]] != nil)   // Bild aus dem Paket (Android)
+        img = CLFramedIcon([self imageAt:r[@"png"]], r[@"png"]);
     else if ([self imageAt:meta] != nil)
         img = CLFramedIcon([self imageAt:meta], meta);
     // die Grundform hat ringsum Platz für ihren Schatten, der Rahmen hier ist die sichtbare Kachel
@@ -536,6 +542,7 @@ static void glyph(int i, NSPoint c, NSColor *col)
     [lens stroke];
     [_search setFrame:_nt ? NSMakeRect(NSMinX(sf) + 12, NSMidY(sf) - 9, NSWidth(sf) - 44, 18)
                           : NSMakeRect(NSMinX(sf) + 28, NSMidY(sf) - 9, NSWidth(sf) - 36, 18)];
+    if (_ask) [self drawAsk];
 }
 
 - (NSRect)updateAllRect
@@ -576,7 +583,7 @@ static void glyph(int i, NSPoint c, NSColor *col)
     if (remove) {
         _busy[key] = NSLocalizedString(@"Removing…", @"");
         [self setNeedsDisplay:YES];
-        runCloke(@[ @"remove", r[@"name"] ?: r[@"id"] ], ^(int st, NSData *d) {
+        runCloke(@[ @"remove", r[@"id"], @"--from", r[@"backend"] ], ^(int st, NSData *d) {
             [_busy removeObjectForKey:key];
             if (st) _message = NSLocalizedString(@"Removing failed.", @"");
             [self reload];
@@ -595,6 +602,130 @@ static void glyph(int i, NSPoint c, NSColor *col)
             [self setNeedsDisplay:YES];
         });
         [self reload];
+    });
+}
+
+// Rückfrage als Karte über dem Inhalt (PDs NSAlert zeichnet im dunklen Modus schwarz auf dunkel und kürzt die Knöpfe)
+- (void)ask:(NSString *)title text:(NSString *)text icon:(NSString *)icon ok:(NSString *)ok then:(void (^)(void))then
+{
+    _ask = @{ @"title": title, @"text": text, @"icon": icon ?: @"", @"ok": ok ?: @"" };
+    _askThen = then;
+    [_search setHidden:YES];
+    [[self window] makeFirstResponder:self];
+    [self setNeedsDisplay:YES];
+}
+
+- (void)answer:(BOOL)yes
+{
+    void (^then)(void) = _askThen;
+    _ask = nil;
+    _askThen = nil;
+    [_search setHidden:NO];
+    [self setNeedsDisplay:YES];
+    if (yes && then) then();
+}
+
+- (NSRect)askCard
+{
+    NSRect b = [self bounds];
+    CGFloat w = 340, h = 300;
+    return NSMakeRect(floor((NSWidth(b) - w) / 2), floor((NSHeight(b) - h) / 2), w, h);
+}
+
+// i = 0: abbrechen/schließen, 1: zustimmen; ohne Zustimmung füllt der eine Knopf die Breite
+- (NSRect)askButton:(int)i
+{
+    NSRect c = [self askCard];
+    BOOL two = [_ask[@"ok"] length] > 0;
+    CGFloat w = two ? (NSWidth(c) - 50) / 2 : NSWidth(c) - 40;
+    return NSMakeRect(NSMinX(c) + 20 + (i ? w + 10 : 0), NSMaxY(c) - 50, w, 30);
+}
+
+// Zeilen selbst umbrechen und mitten setzen: NSTextAlignmentCenter hat auf arm64 (SDK) und in PDs AppKit verschiedene Werte
+static void centered(NSString *t, NSDictionary *a, NSRect r)
+{
+    CGFloat y = NSMinY(r), lh = ceil([@"Ag" sizeWithAttributes:a].height);
+    for (NSString *para in [t componentsSeparatedByString:@"\n"]) {
+        NSString *line = @"";
+        NSMutableArray *words = [[para componentsSeparatedByString:@" "] mutableCopy];
+        [words addObject:[NSNull null]];
+        for (id w in words) {
+            NSString *n = w == [NSNull null] ? nil : [line length] ? [NSString stringWithFormat:@"%@ %@", line, w] : w;
+            if (n && [n sizeWithAttributes:a].width <= NSWidth(r)) { line = n; continue; }
+            if (y + lh > NSMaxY(r) + 1) return;
+            line = fit(line, a, NSWidth(r));
+            [line drawAtPoint:NSMakePoint(floor(NSMidX(r) - [line sizeWithAttributes:a].width / 2), y) withAttributes:a];
+            y += lh;
+            line = n ? w : @"";
+        }
+    }
+}
+
+- (void)drawAsk
+{
+    BOOL dk = dark();
+    [[NSColor colorWithCalibratedWhite:0 alpha:dk ? .45 : .22] setFill];
+    NSRectFillUsingOperation([self bounds], NSCompositeSourceOver);
+    NSRect c = [self askCard];
+    NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:c xRadius:_nt ? 8 : 22 yRadius:_nt ? 8 : 22];
+    [(dk ? rgb(0x2c, 0x2a, 0x33, 1) : rgb(0xfb, 0xfa, 0xfd, 1)) setFill];
+    [p fill];
+    [[NSColor colorWithCalibratedWhite:dk ? 1 : 0 alpha:.12] setStroke];
+    [p setLineWidth:.5];
+    [p stroke];
+    [self drawIcon:@{ @"name": _ask[@"title"], @"os": @"android", @"png": _ask[@"icon"] } in:NSMakeRect(NSMidX(c) - 28, NSMinY(c) + 20, 56, 56)];
+    centered(_ask[@"title"], attrs(14, YES, ink()), NSMakeRect(NSMinX(c) + 20, NSMinY(c) + 88, NSWidth(c) - 40, 36));
+    centered(_ask[@"text"], attrs(11.5, NO, sub()), NSMakeRect(NSMinX(c) + 20, NSMinY(c) + 128, NSWidth(c) - 40, 116));
+    BOOL two = [_ask[@"ok"] length] > 0;
+    for (int i = 0; i < (two ? 2 : 1); i++) {
+        NSRect r = [self askButton:i];
+        BOOL main = i == 1;
+        [(main ? accent() : [ink() colorWithAlphaComponent:.1]) setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:r xRadius:_nt ? 4 : 15 yRadius:_nt ? 4 : 15] fill];
+        NSString *l = main ? _ask[@"ok"] : two ? NSLocalizedString(@"Cancel", @"") : NSLocalizedString(@"Close", @"");
+        NSDictionary *la = attrs(13, YES, main ? [NSColor whiteColor] : ink());
+        NSSize ls = [l sizeWithAttributes:la];
+        [l drawAtPoint:NSMakePoint(NSMidX(r) - ls.width / 2, NSMidY(r) - ls.height / 2) withAttributes:la];
+    }
+}
+
+// APK-Datei: erst zeigen, was es ist und wer es signiert hat, dann installieren und öffnen
+- (void)openPackage:(NSString *)file
+{
+    [self ask:[file lastPathComponent] text:NSLocalizedString(@"Checking the signature…", @"") icon:nil ok:nil then:nil];
+    runCloke(@[ @"info", file, @"--json" ], ^(int st, NSData *d) {
+        NSDictionary *i = [d length] ? [NSJSONSerialization JSONObjectWithData:d options:0 error:NULL] : nil;
+        if (![i isKindOfClass:[NSDictionary class]] || i[@"error"]) {
+            [self ask:[NSString stringWithFormat:NSLocalizedString(@"“%@” cannot be installed", @""), [file lastPathComponent]]
+                 text:[i isKindOfClass:[NSDictionary class]] ? i[@"error"] : NSLocalizedString(@"The file could not be read.", @"") icon:nil ok:nil then:nil];
+            return;
+        }
+        NSString *text = [NSString stringWithFormat:NSLocalizedString(@"Version %@\n%@\nSigned by %@…\n\n%@", @""), i[@"version"], i[@"id"],
+                          [[i[@"signer"] firstObject] substringToIndex:16], i[@"note"]];
+        [self ask:[NSString stringWithFormat:NSLocalizedString(@"Install the Android app “%@”?", @""), i[@"name"]] text:text icon:i[@"icon"]
+               ok:NSLocalizedString(@"Install", @"") then:^{ [self installPackage:file info:i]; }];
+    });
+}
+
+- (void)installPackage:(NSString *)file info:(NSDictionary *)i
+{
+    [self ask:[NSString stringWithFormat:NSLocalizedString(@"Installing %@…", @""), i[@"name"]]
+         text:[i[@"runtime"] boolValue] ? NSLocalizedString(@"The app opens when it is ready.", @"")
+             : NSLocalizedString(@"The app opens when it is ready. The first Android app takes several minutes because the Android runtime is loaded.", @"")
+         icon:i[@"icon"] ok:nil then:nil];
+    NSDictionary *mine = _ask;
+    runCloke(@[ @"install", file, @"-y" ], ^(int st, NSData *d) {
+        if (_ask == mine) [self answer:NO];
+        [self reload];
+        if (st) {
+            [self ask:[NSString stringWithFormat:NSLocalizedString(@"%@ could not be installed", @""), i[@"name"]]
+                 text:[NSString stringWithFormat:NSLocalizedString(@"For details run in Terminal:\ncloke install %@", @""), file] icon:i[@"icon"] ok:nil then:nil];
+            return;
+        }
+        runCloke(@[ @"list", @"--json" ], ^(int st2, NSData *d2) {
+            for (NSDictionary *r in parse(d2))
+                if ([r[@"id"] isEqual:i[@"id"]] && [r[@"os"] isEqual:@"android"]) [[NSWorkspace sharedWorkspace] openFile:r[@"path"]];
+        });
     });
 }
 
@@ -628,6 +759,11 @@ static void glyph(int i, NSPoint c, NSColor *col)
 - (void)mouseDown:(NSEvent *)e
 {
     NSPoint p = [self convertPoint:[e locationInWindow] fromView:nil];
+    if (_ask) {
+        if ([_ask[@"ok"] length] && NSPointInRect(p, [self askButton:1])) [self answer:YES];
+        else if (NSPointInRect(p, [self askButton:0])) [self answer:NO];
+        return;
+    }
     if (NSPointInRect(p, [self searchRect])) { [[self window] makeFirstResponder:_search]; return; }
     for (int i = 0; i < 3; i++)
         if (NSPointInRect(p, [self sideItem:i])) {
@@ -656,8 +792,16 @@ static void glyph(int i, NSPoint c, NSColor *col)
             }
 }
 
+- (BOOL)acceptsFirstResponder { return YES; }
+
 - (void)keyDown:(NSEvent *)e
 {
+    unichar ch = [[e charactersIgnoringModifiers] length] ? [[e charactersIgnoringModifiers] characterAtIndex:0] : 0;
+    if (_ask) {
+        if (ch == 27) [self answer:NO];
+        else if (ch == '\r' || ch == 3) [self answer:[_ask[@"ok"] length] > 0];
+        return;
+    }
     if ([[e charactersIgnoringModifiers] isEqualToString:@"f"] && ([e modifierFlags] & NSEventModifierFlagCommand))
         [[self window] makeFirstResponder:_search];
     else [super keyDown:e];
@@ -669,6 +813,7 @@ static void glyph(int i, NSPoint c, NSColor *col)
 
 @implementation AppDelegate {
     NSWindow *_win;
+    NSString *_file, *_opened;    // beim Start übergebene und zuletzt geöffnete APK-Datei
 }
 - (void)applicationWillFinishLaunching:(NSNotification *)n
 {
@@ -718,6 +863,21 @@ static void glyph(int i, NSPoint c, NSColor *col)
         for (NSView *s in [v subviews]) if ([s isKindOfClass:[NSTextField class]]) [(NSTextField *)s setStringValue:q];
         [v performSelector:@selector(doSearch:) withObject:nil];
     }
+    NSArray *av = [[NSProcessInfo processInfo] arguments];
+    if (!_file && [av count] > 1 && [[NSFileManager defaultManager] fileExistsAtPath:[av lastObject]]) _file = [av lastObject];
+    if (_file) [self application:NSApp openFile:_file];
+    // F-Droids Katalog im Hintergrund erneuern, damit die Suche Android-Apps findet (cloke tut das nur, wenn sie hier laufen)
+    runCloke(@[ @"cache", @"refresh" ], ^(int st, NSData *d) {});
+}
+// Dateien kommen über LaunchServices oder, wenn PDs open die App erst startet, als Argument
+- (BOOL)application:(NSApplication *)a openFile:(NSString *)f
+{
+    if (![[[f pathExtension] lowercaseString] isEqualToString:@"apk"]) return NO;
+    if (!_win) { _file = f; return YES; }
+    if ([f isEqual:_opened]) return YES;
+    _opened = f;
+    dispatch_async(dispatch_get_main_queue(), ^{ [(StoreView *)[_win contentView] openPackage:f]; });
+    return YES;
 }
 - (void)reloadStore:(id)s { [(StoreView *)[_win contentView] performSelector:@selector(reload)]; }
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)a { return YES; }

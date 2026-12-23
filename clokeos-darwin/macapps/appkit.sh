@@ -318,7 +318,7 @@ for d in nib.subproj NSColorPicker.subproj NSMenu.subproj NSTextView.subproj NSE
 # appkit/alsolver.c) setzen sie um. NSTableCellView.m/NSTableRowView.m ebenso; appkit/tableviews.m (ansichtsbasierte Tabellen)
 sources AppKit AppKit_sources NSGridView.m NSLayoutGuide.m NSTableCellView.m NSTableRowView.m NSRunningApplication.m > "$obj/ak.list"
 printf '%s\n' "$M/appkit/sysstubs.c" "$M/appkit/nibarchive.m" "$M/appkit/modern.m" "$M/appkit/autolayout.m" "$M/appkit/alsolver.c" \
-  "$M/appkit/gridview.m" "$M/appkit/tableviews.m" \
+  "$M/appkit/gridview.m" "$M/appkit/viewcache.m" "$M/appkit/docicon.m" "$M/appkit/appearance.m" "$M/appkit/tableviews.m" \
   "$M/appkit/akcompat.m" "$M/appkit/runningapp.m" "$M/appkit/customview.m" "$M/appkit/carreader.c" "$M/appkit/lzfsedec.c" >> "$obj/ak.list"
 compile_all "$obj/ak" "$src/AppKit" "$obj/ak.list" "${ak[@]}"
 framework AppKit C 45 1499.11 "$obj/ak" -Wl,-reexport_library,"$fnd" -Wl,-reexport_library,"$(fwlib ApplicationServices)" \
@@ -341,7 +341,7 @@ framework Cocoa A 1 22 "$obj/cc" -Wl,-reexport_library,"$(fwlib AppKit)" -Wl,-re
 # --- X11-Backends ------------------------------------------------------------------------------
 echo "Baue X11-Backends"
 sed -n '/^add_backend(X11/,/INFO_PLIST/p' "$src/AppKit/CMakeLists.txt" | grep -oE 'X11\.backend/[A-Za-z0-9_]+\.m' > "$obj/akx.list"
-printf '%s\n' "$M/appkit/x11present.m" "$M/appkit/clokemenu.m" "$M/appkit/nsbundle_images.m" "$M/appkit/lenient.m" "$M/appkit/layout.m" "$M/appkit/softlayers.m" "$M/appkit/appearance.m" "$M/appkit/accessibility.m" "$M/appkit/scrollinsets.m" "$M/appkit/overlayscrollers.m" "$M/appkit/recttrace.m" "$M/appkit/titlebar.m" "$M/appkit/fundusbridge.m" "$M/appkit/ordering.m" "$M/appkit/xdnd.m" "$M/appkit/xkbrules.c" "$M/appkit/sysstubs.c" >> "$obj/akx.list"
+printf '%s\n' "$M/appkit/x11present.m" "$M/appkit/clokemenu.m" "$M/appkit/nsbundle_images.m" "$M/appkit/lenient.m" "$M/appkit/layout.m" "$M/appkit/softlayers.m" "$M/appkit/accessibility.m" "$M/appkit/scrollinsets.m" "$M/appkit/overlayscrollers.m" "$M/appkit/recttrace.m" "$M/appkit/titlebar.m" "$M/appkit/fundusbridge.m" "$M/appkit/ordering.m" "$M/appkit/xdnd.m" "$M/appkit/xkbrules.c" "$M/appkit/sysstubs.c" >> "$obj/akx.list"
 compile_all "$obj/akx" "$src/AppKit" "$obj/akx.list" "${ak[@]}"
 backend AppKit C "$obj/akx" "$(fwlib AppKit)" "$(fwlib Onyx2D)" "$(fwlib CoreGraphics)" "$(fwlib QuartzCore)" \
   "$fnd" "$cf" "${sys[@]}" "${x11[@]}"
@@ -368,7 +368,7 @@ if [ -n "$pd26" ] && [ -f "$pd26" ]; then
   install_name_tool -id @loader_path/libWindowServer.dylib \
     -change /usr/lib/libCoreFoundation.dylib /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation "$wsl" 2>/dev/null
   printf '%s\n' "$M/appkit/ws/WSDisplay.m" "$M/appkit/ws/WSWindow.m" "$M/appkit/ws/WSMenu.m" "$M/appkit/titlebar.m" "$M/appkit/nsbundle_images.m" \
-    "$M/appkit/lenient.m" "$M/appkit/layout.m" "$M/appkit/softlayers.m" "$M/appkit/appearance.m" "$M/appkit/accessibility.m" \
+    "$M/appkit/lenient.m" "$M/appkit/layout.m" "$M/appkit/softlayers.m" "$M/appkit/accessibility.m" \
     "$M/appkit/scrollinsets.m" "$M/appkit/overlayscrollers.m" "$M/appkit/recttrace.m" "$M/appkit/fundusbridge.m" "$M/appkit/sysstubs.c" > "$obj/akw.list"
   compile_all "$obj/akw" "$src/AppKit" "$obj/akw.list" "${ak[@]}" -I"$M/appkit/ws" -DCLOKE_WS=1
   BK=WS backend AppKit C "$obj/akw" "$(fwlib AppKit)" "$(fwlib Onyx2D)" "$(fwlib CoreGraphics)" "$(fwlib QuartzCore)" \

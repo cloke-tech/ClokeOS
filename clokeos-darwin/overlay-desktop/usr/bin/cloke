@@ -12,10 +12,11 @@ Backends (used when present on this system): brew | dnf, apt, pacman, flatpak, A
 winget, choco. Software for another OS is offered too and installed through a compatibility
 layer: Windows programs through Raven (the installer comes from the winget-pkgs manifests),
 Linux programs through the layer named in CLOKE_LINUX_LAYER (a command that runs its arguments
-inside a Linux environment, for example "cloke-linux --").
+inside a Linux environment, for example "cloke-linux --"). Android apps come from F-Droid
+(--from fdroid) or from a file (cloke install some.apk) and run in the Android Translation Layer.
 
 Options: -y/--yes takes the recommended version without asking, --from <backend> picks a backend,
---os macos|linux|windows limits the list to one OS, --json (search) prints machine-readable output.
+--os macos|linux|windows|android limits the list to one OS, --json (search) prints machine-readable output.
 """
 import argparse
 import json
@@ -65,12 +66,12 @@ for _b in ("/opt/homebrew/bin", "/usr/local/bin"):
 HOST = {"darwin": "macos", "linux": "linux", "win32": "windows", "cygwin": "windows"}.get(sys.platform, "linux")
 ARCH = platform.machine().lower()
 
-OS_LABEL = {"macos": "macOS", "linux": "Linux", "windows": "Windows"}
+OS_LABEL = {"macos": "macOS", "linux": "Linux", "windows": "Windows", "android": "Android"}
 # Native first, then the order in which the OSes make sense as a fallback.
 OS_ORDER = {
-    "macos": ["macos", "linux", "windows"],
-    "linux": ["linux", "windows", "macos"],
-    "windows": ["windows", "linux", "macos"],
+    "macos": ["macos", "linux", "windows", "android"],
+    "linux": ["linux", "windows", "macos", "android"],
+    "windows": ["windows", "linux", "macos", "android"],
 }[HOST]
 
 # backend -> (OS it installs for, command it needs, sort rank inside that OS)
@@ -85,6 +86,8 @@ BACKENDS = {
     "appimage": ("linux", None, 4),
     "winget": ("windows", "winget", 0),
     "choco": ("windows", "choco", 1),
+    "fdroid": ("android", None, 0),
+    "android": ("android", None, 1),     # APK-Dateien, keine Suche
 }
 
 # Popular programs with their ids per backend, so other OSes' versions can be listed even where
@@ -153,7 +156,7 @@ class Pkg:
         """Compatibility layer this package needs on this system, or '' when it runs natively."""
         if self.os == HOST:
             return ""
-        return {"windows": "raven", "linux": "linux"}.get(self.os, "macos")
+        return {"windows": "raven", "linux": "linux", "android": "android"}.get(self.os, "macos")
 
 
 def norm(s):
@@ -234,6 +237,8 @@ def note(msg):
 def have(backend):
     if backend == "apk":
         return tux_root() is not None
+    if backend in ("fdroid", "android"):
+        return android() is not None
     cmd = BACKENDS[backend][1]
     return True if cmd is None else shutil.which(cmd) is not None
 
@@ -338,7 +343,7 @@ def search_appimage(q):
 
 
 SEARCHERS = {"apps": lambda q: search_apps(q), "apk": lambda q: search_apk(q), "brew": search_brew, "dnf": search_dnf, "apt": search_apt, "pacman": search_pacman, "flatpak": search_flatpak,
-             "appimage": search_appimage, "winget": search_winget, "choco": search_choco}
+             "appimage": search_appimage, "winget": search_winget, "choco": search_choco, "fdroid": lambda q: search_fdroid(q), "android": lambda q: []}
 
 
 def catalog_entry(q):
@@ -354,13 +359,17 @@ def find(q, only_os=None, only_backend=None):
     cat_name, cat = catalog_entry(q)
     wanted = [b for b in BACKENDS if (not only_backend or b == only_backend) and (not only_os or BACKENDS[b][0] == only_os)]
     if HOST != "macos":
-        wanted = [b for b in wanted if b not in ("apps", "apk")]
+        wanted = [b for b in wanted if b not in ("apps", "apk", "fdroid", "android")]
+    elif not only_backend and only_os != "android" and "fdroid" in wanted and not (have("fdroid") and caps().get("android", {}).get("ok")):
+        wanted = [b for b in wanted if BACKENDS[b][0] != "android"]   # nur anbieten, was hier auch läuft
     if HOST != "linux":
         wanted = [b for b in wanted if b != "appimage"]   # AppImages laufen nur auf einem echten Linux
     if HOST != "linux" and have("apk") and not only_backend:
         # Mit einem Alpine unter tux gibt es echte Linux-Pakete (apk); die Kataloge von dnf, apt, flatpak
         # wären nur Namen, die in diesem Alpine nicht installierbar sind.
         wanted = [b for b in wanted if BACKENDS[b][0] != "linux" or b == "apk"]
+    global ANDROID_ASKED
+    ANDROID_ASKED = only_backend == "fdroid" or only_os == "android" or re.fullmatch(r"[A-Za-z]\w*(\.\w+){2,}", q) is not None
     live = [b for b in wanted if have(b)]
     with ThreadPoolExecutor(max_workers=8) as ex:
         results = dict(zip(live, ex.map(lambda b: cached_search(b, q), live)))
@@ -379,6 +388,8 @@ def find(q, only_os=None, only_backend=None):
         cands = [p for p in cands if p.score >= (3 if b == "appimage" else 2)]
         if cands:
             picks.append(cands[0])
+            if b == "fdroid":       # viele kleine Apps heißen ähnlich ("Currency", "Currency Converter"): nicht nur eine zeigen
+                picks.extend(cands[1:8 if ANDROID_ASKED else 3])
             if b == "brew" and cands[0].kind != "cask":
                 # Versionierte Formeln (python@3.12, node@20 ...) als weitere Wahl
                 base = cands[0].id.split("@")[0]
@@ -426,6 +437,8 @@ def layer_command(layer):
             return spec.split() if shutil.which(spec.split()[0]) else None
         root = tux_root()
         return ["tux", "-r", root] if root else None
+    if layer == "android":
+        return ["tux-low"] if android() else None
     return None
 
 
@@ -451,6 +464,7 @@ CAPS = {
     "linux-x11": "Linux X11 programs (Xwayland, windows via xwayland-satellite)",
     "linux-gamepad": "Gamepads in Linux programs (tux-input)",
     "windows": "Windows programs (Raven)",
+    "android": "Android apps (Android Translation Layer)",
 }
 
 # was ein Programm aus einer Quelle braucht, über die Grundregel der Schicht hinaus
@@ -589,12 +603,17 @@ def probe_caps():
     rc = layer_command("raven")
     # nicht nur die Datei: --selftest führt ein mitgeliefertes Windows-Konsolenprogramm aus (beim ersten Lauf richtet Raven den Prefix ein, unter TCG gut zwei Minuten)
     res["windows"] = _probe(rc + ["--selftest"], 900) if rc else (False, "Raven is not installed")
+    try:
+        res["android"] = android().probe() if android() else (False, "the Android layer is not part of this system")
+    except Exception as e:  # noqa: BLE001
+        res["android"] = (False, f"{e.__class__.__name__}: {e}")
     return {k: {"ok": bool(v[0]), "why": v[1]} for k, v in res.items()}
 
 
 def _layer_stamp():
     parts = []
-    for path in (shutil.which("raven"), shutil.which("tux"), (tux_root() or "") + "/sbin/apk", os.environ.get("CLOKE_LINUX_LAYER", ""),
+    for path in (shutil.which("raven"), shutil.which("tux"), shutil.which("tux-low"), ANDROID_DIR + "/cloke_android.py",
+                 os.environ.get("CLOKE_ANDROID_ROOT", "/TUX-android") + "/etc/clokeos-android.json", (tux_root() or "") + "/sbin/apk", os.environ.get("CLOKE_LINUX_LAYER", ""),
                  "/System/Library/Frameworks/Metal.framework"):
         try:
             parts.append(f"{path}:{os.stat(path).st_mtime_ns}" if path else "-")
@@ -629,6 +648,8 @@ def needs(p):
         return ["mac-gui"] if p.kind == "cask" else []
     if p.os == "linux":
         return ["linux"] + (["linux-userns"] if p.backend == "flatpak" else [])
+    if p.os == "android":
+        return ["android"]
     return ["windows"]
 
 
@@ -863,8 +884,11 @@ def reason(e):
 
 
 try:
-    import ssl  # noqa: F401
+    import ssl
     HAVE_SSL = True
+    # Auf x86_64 zeigt Pythons OpenSSL auf einen Zertifikatspfad aus dem Bau, den es im Image nicht gibt: das Bündel des Systems nennen
+    if not ssl.get_default_verify_paths().cafile and "SSL_CERT_FILE" not in os.environ and os.path.exists("/etc/ssl/cert.pem"):
+        os.environ["SSL_CERT_FILE"] = "/etc/ssl/cert.pem"
 except ImportError:      # Pythons auf ClokeOS hat kein ssl-Modul; https geht dann über curl
     HAVE_SSL = False
 
@@ -971,7 +995,7 @@ NET_BACKENDS = {"appimage", "winget", "choco", "flatpak"}
 def cached_search(b, q):
     """Suche eines Backends mit Offline-Cache. Lokale Datenbanken (brew, apk, dnf, apt) werden direkt
     gefragt; wenn der Befehl scheitert oder offline gearbeitet wird, gilt die letzte Antwort."""
-    if b == "apps":
+    if b in ("apps", "fdroid", "android"):    # haben ihren Katalog selbst im Cache
         return SEARCHERS[b](q)
     key = f"search-{b}-{norm(q)}"
     old, ts = cache_read(key)
@@ -1244,6 +1268,78 @@ def linux_cmd(args, needs_root):
 
 
 # ---------------------------------------------------------------- Windows über Raven
+# ---------------------------------------------------------------- Android (F-Droid und APK-Dateien)
+ANDROID_DIR = os.environ.get("CLOKE_ANDROID_LIB", "/usr/libexec/clokeos-android")
+ANDROID_ASKED = False       # ausdrücklich nach Android gefragt: dann darf die Suche den Katalog laden
+_ANDROID = None
+
+
+def android():
+    """Das Modul cloke_android oder None, wenn dieses System keine Android-Schicht mitbringt."""
+    global _ANDROID
+    if _ANDROID is None:
+        _ANDROID = False
+        if HOST == "macos" and os.path.exists(ANDROID_DIR + "/cloke_android.py"):
+            sys.path.insert(0, ANDROID_DIR)
+            import cloke_android
+            cloke_android.C = sys.modules[__name__]
+            _ANDROID = cloke_android
+    return _ANDROID or None
+
+
+def search_fdroid(q):
+    try:
+        return [Pkg("fdroid", pid, name, desc if fits else f"no version for this processor. {desc}", ver, score)
+                for pid, name, desc, ver, score, fits in android().search(q, ANDROID_ASKED)]
+    except RuntimeError as e:
+        err(str(e))
+        return []
+
+
+def android_record(info, backend):
+    """Eine Android-App steht nur einmal in der Liste, egal ob sie aus dem Katalog oder aus einer Datei kam."""
+    ver, path, name, pid = info
+    for b in ("fdroid", "android"):
+        forget({"backend": b, "id": pid})
+    record({"name": name, "backend": backend, "id": pid, "os": "android", "version": ver, "scope": SCOPE, "path": path, "time": int(time.time())})
+
+
+def info_apk_file(path, as_json):
+    m = android()
+    try:
+        if not m:
+            raise RuntimeError("this system has no Android layer")
+        i = m.describe(path)
+    except (RuntimeError, OSError) as e:
+        print(json.dumps({"error": str(e)})) if as_json else err(str(e))
+        return 1
+    if as_json:
+        print(json.dumps(i))
+    else:
+        print(f"{i['name']} {i['version']} (Android)\n   id:        {i['id']}\n   signed by: {', '.join(i['signer'])} ({i['scheme']})\n   {i['note']}")
+    return 0
+
+
+def install_apk_file(path):
+    m = android()
+    if not m:
+        err("this system has no Android layer")
+        return 2
+    ok, why = m.probe()
+    if not ok:
+        err(f"Android apps do not run on this system: {why}")
+        return 2
+    try:
+        android_record(m.install_apk(path), "android")
+        return 0
+    except NeedRoot as e:
+        err(str(e))
+        return 3
+    except (RuntimeError, OSError) as e:
+        err(str(e))
+        return 1
+
+
 def windows_via_raven(p):
     raven = layer_command("raven")  # die Befehlszeile der Schicht (eine Liste)
     try:
@@ -1322,6 +1418,9 @@ def do_install(p):
     try:
         if p.backend == "apps":
             v, path = apps_install(p)
+            return 0, v, path
+        if p.backend == "fdroid":
+            v, path, p.name, _ = android().install_fdroid(p.id)
             return 0, v, path
         if layer:
             lc = layer_command(layer)
@@ -1457,6 +1556,8 @@ def cmd_search(a):
 
 
 def cmd_install(a):
+    if a.name.lower().endswith(".apk") and os.path.isfile(a.name):
+        return install_apk_file(os.path.abspath(a.name))
     picks = candidates(a)
     if not picks:
         return 1
@@ -1481,7 +1582,9 @@ def cmd_install(a):
     p = picks[choice]
     print(f"\nInstalling {p.label()}")
     rc, ver, path = do_install(p)
-    if rc == 0:
+    if rc == 0 and p.backend == "fdroid":
+        android_record((ver, path, p.name, p.id), "fdroid")
+    elif rc == 0:
         record({"name": a.name, "backend": p.backend, "id": p.id, "os": p.os, "version": ver or p.version, "scope": SCOPE,
                 "path": path, "time": int(time.time())})
     return rc
@@ -1489,9 +1592,16 @@ def cmd_install(a):
 
 def cmd_remove(a):
     rows = all_state()
-    hit = [r for r in rows if norm(r["name"]) == norm(a.name) or norm(r["id"]) == norm(a.name)]
+    rows = [r for r in rows if getattr(a, "from_", None) in (None, r["backend"])]
+    # die genaue Kennung zählt vor dem Namen: Android-Apps heißen oft gleich ("Notes")
+    hit = [r for r in rows if r["id"] == a.name] or [r for r in rows if norm(r["name"]) == norm(a.name) or norm(r["id"]) == norm(a.name)]
     if not hit:
         err(f"'{a.name}' was not installed by cloke (see 'cloke list')")
+        return 1
+    if len({(r["backend"], r["id"]) for r in hit}) > 1:
+        err(f"'{a.name}' is the name of several installed programs; nothing was removed. Name one of them:")
+        for r in hit:
+            err(f"  cloke remove {r['id']} --from {r['backend']}")
         return 1
     rc = 0
     for r in hit:
@@ -1501,6 +1611,8 @@ def cmd_remove(a):
                 rc1 = apps_remove(r)
                 if r["id"] == "webkit":
                     err("package 'webkit' stays in /opt/webkit; remove it with: rm -rf /opt/webkit")
+            elif p.os == "android":
+                rc1 = android().remove(r) if android() else 1
             elif p.backend == "appimage":
                 try:
                     os.remove(r.get("path") or p.id)
@@ -1621,6 +1733,8 @@ def cmd_meta(a):
 
 
 def cmd_info(a):
+    if a.name.lower().endswith(".apk") and os.path.isfile(a.name):
+        return info_apk_file(a.name, a.json)
     picks = candidates(a)
     if not picks:
         return 1
@@ -1646,6 +1760,8 @@ def cmd_info(a):
                     print(f"   download:  {pk.get('size', '?')} bytes, sha256 {str(pk.get('sha256', ''))[:16]}...")
                 if ent.get("recommends"):
                     print(f"   recommends: {', '.join(ent['recommends'])}")
+        elif p.backend == "fdroid":
+            print("   installs:  /Applications (the first Android app also loads the Android runtime)")
         elif p.backend in ("brew", "apk"):
             print("   installs:  " + ("for your user (Homebrew prefix)" if p.backend == "brew" else "into /TUX (needs root or sudo)"))
         inst = [r for r in all_state() if r["backend"] == p.backend and r["id"] == p.id]
@@ -1676,7 +1792,26 @@ def cmd_update(a):
                     rc = 1
             else:
                 print(f"{r['name']} {r.get('version') or ''} is up to date")
-    for b in sorted({r["backend"] for r in rows} - {"apps"}):
+    if android() and any(r["os"] == "android" for r in rows):
+        try:
+            android().update_runtime()
+        except (NeedRoot, RuntimeError, OSError) as e:
+            err(str(e))
+            rc = 1
+    for r in [r for r in rows if r["os"] == "android"]:
+        try:
+            v = android().newer(r["id"]) if android() and r["backend"] == "fdroid" else None
+            if v:
+                print(f"Updating {r['name']} {r.get('version') or '?'} -> {v['name']}")
+                android_record(android().install_fdroid(r["id"]), "fdroid")
+            elif r["backend"] == "fdroid":
+                print(f"{r['name']} {r.get('version') or ''} is up to date")
+            else:
+                print(f"{r['name']} came from a file; install a newer file to update it")
+        except (NeedRoot, RuntimeError, OSError) as e:
+            err(str(e))
+            rc = 1
+    for b in sorted({r["backend"] for r in rows} - {"apps", "fdroid", "android"}):
         if not have(b) and b != "appimage":
             err(f"{b}: backend not available on this system, skipped")
             continue
@@ -1720,25 +1855,35 @@ def cmd_cache(a):
         shutil.rmtree(CACHE, ignore_errors=True)
         print("cache cleared")
         return 0
+    if a.name == "refresh":     # vom App Store beim Start und von Suchen im Hintergrund aufgerufen
+        if layer_available("android") and caps().get("android", {}).get("ok"):
+            try:
+                android().refresh()
+            except (RuntimeError, OSError) as e:
+                err(str(e))
+                return 1
+        return 0
     size = n = 0
     for d, _, fs in os.walk(CACHE):
         for f in fs:
             n += 1
             size += os.path.getsize(os.path.join(d, f))
     print(f"{CACHE}: {n} files, {size / 1e6:.1f} MB (searches, the app index, downloaded packages)")
-    print("'cloke cache clear' empties it; --offline (or CLOKE_OFFLINE=1) uses only the cache")
+    print("'cloke cache clear' empties it, 'cloke cache refresh' renews the F-Droid catalog; --offline (or CLOKE_OFFLINE=1) uses only the cache")
     return 0
 
 
 def cmd_backends(a):
     print(f"cloke {VERSION} on {OS_LABEL[HOST]} ({ARCH}), default scope: {SCOPE}\n")
     for b, (osn, _, _) in BACKENDS.items():
-        if HOST != "macos" and b in ("apps", "apk"):
+        if HOST != "macos" and b in ("apps", "apk", "fdroid", "android"):
             continue
         print(f"  {b:9s} {OS_LABEL[osn]:8s} {'yes' if have(b) else 'no'}")
     print("\nCompatibility layers:")
     print(f"  raven (Windows programs)  {'yes' if layer_available('raven') else 'no'}")
     print(f"  linux (tux + /TUX, or CLOKE_LINUX_LAYER) {'yes' if layer_available('linux') else 'no'}")
+    if HOST == "macos":
+        print(f"  android (F-Droid, APK files) {'yes' if layer_available('android') else 'no'}")
     print(f"\nsudo: {'yes' if shutil.which('sudo') else 'no (system-wide installs need a root shell)'}   user apps: {USER_APPS}   cache: {CACHE}")
     return 0
 
@@ -1760,7 +1905,7 @@ def main(argv=None):
         sp.add_argument("name")
         sp.add_argument("-y", "--yes", action="store_true")
         sp.add_argument("--from", dest="from_", choices=list(BACKENDS))
-        sp.add_argument("--os", choices=["macos", "linux", "windows"])
+        sp.add_argument("--os", choices=["macos", "linux", "windows", "android"])
         sp.add_argument("--json", action="store_true")
     for name in ("bootstrap", "cache"):
         sp = sub.add_parser(name, parents=[common])

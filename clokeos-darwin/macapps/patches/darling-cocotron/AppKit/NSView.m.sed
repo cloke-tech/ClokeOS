@@ -49,3 +49,17 @@ s/^    if \(_postsNotificationOnFrameChange\)$/    if (_postsNotificationOnFrame
 s/\[self setFrame: frame\]/[self _clkSetFrame: frame]/
 s/NSRect frame = \[self frame\];/NSRect frame = _frame;/
 }
+# ClokeOS: Zeichnen in ein Bitmap oder einen fremden Kontext steht in macapps/appkit/viewcache.m (hier nur NSUnimplementedMethod)
+/^- \(NSBitmapImageRep \*\) bitmapImageRepForCachingDisplayInRect: /,/^\}$/d
+/^- \(void\) cacheDisplayInRect: /,/^\}$/d
+/^- \(void\) displayRectIgnoringOpacity: \(NSRect\) rect$/,/^\}$/d
+# ClokeOS: beim Zeichnen gilt das Erscheinungsbild (hell/dunkel) der Ansicht; macapps/appkit/appearance.m
+s/^@implementation NSView$/id ClkAppearancePush(NSView *v);\
+void ClkAppearancePop(id old);\
+&/
+/^- \(void\) displayRectIgnoringOpacity: \(NSRect\) rect \{$/,/^\}$/{
+s/^        \[self lockFocus\];$/&\
+        id clkLook = ClkAppearancePush(self);/
+s/^        \[self unlockFocus\];$/        ClkAppearancePop(clkLook);\
+&/
+}

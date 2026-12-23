@@ -1,4 +1,5 @@
 /* WSWindow: Fenster über PureDarwins libWindowServer (WSWindow.h). */
+#import <objc/message.h>
 #import <AppKit/AppKit.h>
 #import <AppKit/NSDisplay.h>
 #import <AppKit/NSMenuWindow.h>
@@ -309,19 +310,20 @@ static void wsSetRGB(CGContextRef c, int rgb, CGFloat a) {
     CGContextSetRGBFillColor(c, ((rgb >> 16) & 255) / 255.0, ((rgb >> 8) & 255) / 255.0, (rgb & 255) / 255.0, a);
 }
 
-/* dunkle Darstellung des Programms (macapps/appkit/appearance.m) */
-static BOOL wsDark(void) {
-    Class c = [NSAppearance class];
-    SEL s = sel_registerName("_clokeIsDark");
-    return [c respondsToSelector: s] && ((BOOL (*)(id, SEL)) [c methodForSelector: s])(c, s);
+/* dunkle Darstellung dieses Fensters (macapps/appkit/appearance.m) */
+NSImage *ClkIconForFile(NSString *path);   /* AppKit, appkit/docicon.m */
+static BOOL wsDark(NSWindow *w) {
+    id a = [w respondsToSelector: @selector(effectiveAppearance)] ? [w effectiveAppearance] : nil;
+    SEL s = sel_registerName("_isDark");
+    return [a respondsToSelector: s] && ((BOOL (*)(id, SEL)) objc_msgSend)(a, s);
 }
 
 - (int) titlebarSignature: (uint32_t *) sig {
     int n = 0;
     BOOL key = [_delegate isKeyWindow];
-    BOOL dark = wsDark();
+    BOOL dark = wsDark(_delegate);
     NSString *title = [_delegate title];
-    sig[n++] = (uint32_t) [title hash] ^ (key ? 0x9e3779b9u : 0) ^ (dark ? 0x5bd1e995u : 0) ^ (uint32_t) _styleMask;
+    sig[n++] = (uint32_t) [title hash] ^ (uint32_t) ([[_delegate representedFilename] hash] * 31) ^ (key ? 0x9e3779b9u : 0) ^ (dark ? 0x5bd1e995u : 0) ^ (uint32_t) _styleMask;
     sig[n++] = (uint32_t) _frame.size.width ^ ((uint32_t) _frame.size.height << 16);
     sig[n++] = _hasTitlebarValues ? (uint32_t) (_titlebar[2] ^ (_titlebar[4] << 8) ^ (_titlebar[1] << 16)) : 0xffffffffu;
     if (_pixels && _pixelsW > 8 && _pixelsH > 8) {
@@ -345,7 +347,7 @@ static BOOL wsDark(void) {
     CGContextRef c = (CGContextRef)_context;
     CGFloat W = _frame.size.width, H = _frame.size.height, own = WSTitlebarHeightForStyle(_styleMask);
     BOOL key = [_delegate isKeyWindow];
-    BOOL dark = wsDark();   /* gilt für Leiste, Titel und graue Knöpfe */
+    BOOL dark = wsDark(_delegate);   /* gilt für Leiste, Titel und graue Knöpfe */
     CGContextSaveGState(c);
     /* Grundzustand: Einheitsmatrix, ganze Fläche (AppKit lässt hier seinen Zustand zurück) */
     CGAffineTransform t = CGContextGetCTM(c);
@@ -376,9 +378,18 @@ static BOOL wsDark(void) {
             NSDictionary *attr = @{NSFontAttributeName: [NSFont boldSystemFontOfSize: 13],
                                    NSForegroundColorAttributeName: [NSColor colorWithCalibratedWhite: dark ? (key ? 0.88 : 0.55) : (key ? 0.15 : 0.55) alpha: 1]};   /* Mac: Titel in der Leiste fett, 13 pt */
             NSSize s = [title sizeWithAttributes: attr];
-            CGFloat x = floor((W - s.width) / 2);
+            /* Dokumentfenster: 16-Punkt-Symbol vor dem Titel, beides zusammen mittig */
+            NSString *file = [_delegate representedFilename];
+            NSImage *icon = [file length] ? ClkIconForFile(file) : nil;
+            CGFloat iw = icon ? 21 : 0;
+            CGFloat x = floor((W - s.width - iw) / 2);
             if (x < 80 && !unified) x = 80;
             if (x < 70) x = 70;   /* nicht unter die Ampel */
+            if (icon) {
+                [icon drawInRect: NSMakeRect(x, floor(H - own + (own - 16) / 2), 16, 16) fromRect: NSZeroRect operation: NSCompositeSourceOver
+                        fraction: key ? 1 : 0.5];
+                x += iw;
+            }
             [title drawAtPoint: NSMakePoint(x, floor(H - own + (own - s.height) / 2)) withAttributes: attr];
             [NSGraphicsContext restoreGraphicsState];
         }
@@ -484,10 +495,31 @@ static void wsFlushTimer(CFRunLoopTimerRef timer, void *info) {
     [self presentNow];
 }
 
+/* Fenster mit Titel und deckender Hintergrundfarbe haben unter macOS keine Löcher: jede Ansicht zeichnet in eine eigene Ebene darüber. Hier zeichnen alle
+ * in einen Puffer; NSRectFill mit durchscheinender Farbe ersetzt dort auch die Deckkraft, und das Fenster dahinter schien durch (Logic Pro, Feld "End"
+ * im Bounce-Dialog). Solche Bildpunkte bekommen die Fensterfarbe unterlegt. Der Puffer ist vormultipliziert (BGRA). */
+- (void) fillHoles {
+    if (!(_styleMask & NSTitledWindowMask) || _pixels == NULL || ![_delegate isOpaque]) return;
+    __block NSColor *bg = nil;
+    id ap = [_delegate effectiveAppearance];
+    void (^resolve)(void) = ^{ bg = [[_delegate backgroundColor] colorUsingColorSpaceName: NSDeviceRGBColorSpace]; };
+    if (ap) ((void (*)(id, SEL, id)) objc_msgSend)(ap, sel_registerName("performAsCurrentDrawingAppearance:"), resolve); else resolve();
+    if (bg == nil || [bg alphaComponent] < 1) return;
+    const uint32_t r = [bg redComponent] * 255 + 0.5, g = [bg greenComponent] * 255 + 0.5, b = [bg blueComponent] * 255 + 0.5;
+    uint32_t *px = _pixels;
+    for (size_t i = 0, n = (size_t)_pixelsW * _pixelsH; i < n; i++) {
+        const uint32_t p = px[i], k = 255 - (p >> 24);
+        if (k == 0) continue;
+        px[i] = 0xff000000u | MIN(255, ((p >> 16) & 255) + (r * k + 127) / 255) << 16 | MIN(255, ((p >> 8) & 255) + (g * k + 127) / 255) << 8
+              | MIN(255, (p & 255) + (b * k + 127) / 255);
+    }
+}
+
 - (void) presentNow {
     if (_context == nil || !_visible || _transparent) return;
     double start = wsNow();
     O2ContextFlush(_context);
+    [self fillHoles];
     if (_styleMask & NSTitledWindowMask) {
         /* Die Titelleiste (fetter Titel, sechs Ellipsen) ist teuer und wurde bei jedem Flush neu gemalt, bei Logic Pros Bounce-Anzeige also pro Bild.
          * Neu gezeichnet wird nur noch, wenn sich Zustand oder Stichprobenpixel (Ampel, Titelmitte, Leistenfarbe) gegenüber dem letzten Zeichnen

@@ -126,6 +126,10 @@ technical limits, and it would only concern few cards.
 
 ## Updates
 
+`clokeos-update` downloads into a `.part` file, reports its progress to Settings and continues where an earlier download stopped. The
+file only gets its name when its checksum is right; if it is wrong, the download starts once more from the beginning. An update that
+is interrupted three times while it is applied is dropped, and the old system stays.
+
 The archive holds every file the image build writes into PureDarwin's system (`inject.sh` keeps the list in
 `CLOKEOS_INJECT_LIST`), except settings the installed system may have changed. It adds and replaces files, it never deletes one, and
 it does not carry PureDarwin's own files: a newer base image means a new installation or an image update through Recovery.

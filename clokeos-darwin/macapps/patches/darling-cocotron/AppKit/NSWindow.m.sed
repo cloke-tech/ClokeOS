@@ -24,3 +24,16 @@
 # Ablauf von untilDate liefert NSApp nil, das galt als "passt nicht": die Zeitgrenze wirkte nie. Verfolgungsschleifen, die bei
 # stillstehender Maus weiterarbeiten (Rand-Scrollen beim Ziehen, Fundus), blieben stehen. Apple gibt dann nil zurück.
 s/\} while \(!\(mask & NSEventMaskFromType\(\[event type\]\)\)\);/} while (event != nil \&\& !(mask \& NSEventMaskFromType([event type])));/
+# ClokeOS: Fenster sind wie bei Apple deckend, solange niemand setOpaque:NO sagt (Cocotron ließ das Feld auf NO)
+s/^    _backgroundColor = \[\[NSColor windowBackgroundColor\] copy\];$/&\
+    _isOpaque = YES;/
+# ClokeOS: representedURL (Symbol vor dem Titel, macapps/appkit/docicon.m); Cocotron: nicht umgesetzt. Ein Pfad wie bei Apple: beide Eigenschaften
+# zeigen dieselbe Datei
+/^- \(NSURL \*\) representedURL \{$/,/^\}$/{
+s/^    NSUnimplementedMethod\(\);$/    if ([_representedFilename length])\
+        return [NSURL fileURLWithPath: _representedFilename];/
+}
+/^- \(void\) setRepresentedURL: \(NSURL \*\) newURL \{$/,/^\}$/s/^    NSUnimplementedMethod\(\);$/    [self setRepresentedFilename: [newURL isFileURL] ? [newURL path] : @""];/
+/^- \(void\) setRepresentedFilename: /,/^\}$/s/^    _representedFilename = value;$/&\
+    if ([self isVisible])\
+        [self display];/

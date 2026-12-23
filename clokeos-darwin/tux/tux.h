@@ -24,6 +24,20 @@
 // Seitengröße, die dem Linux-Programm gemeldet wird (AT_PAGESZ): die des Darwin-Kerns,
 // 16 KiB auf arm64 und 4 KiB auf x86_64
 extern size_t tux_page;
+// Seitengröße aus Sicht des Linux-Programms: wie tux_page, außer in tux-low (page4k.c), das immer 4 KiB meldet
+#ifdef TUX_LOW
+#define TUX_GPAGE 4096UL
+long tux_host_mmap(uint64_t addr, uint64_t len, int prot, int flags, int fd, int64_t off);   // sys.c: Darwin-Seiten
+long tux_p4k_mmap(uint64_t addr, uint64_t len, int prot, int flags, int fd, int64_t off);
+long tux_p4k_munmap(uint64_t a, uint64_t len);
+long tux_p4k_mprotect(uint64_t a, uint64_t len, int prot);
+long tux_p4k_mremap(uint64_t a, uint64_t os, uint64_t ns, int flags, uint64_t to);
+long tux_p4k_dontneed(uint64_t a, uint64_t len);
+int tux_p4k_mapped(uint64_t a, uint64_t len);
+void tux_p4k_after_fork(void);
+#else
+#define TUX_GPAGE tux_page
+#endif
 void tux_touch(void *addr, size_t len, int prot);   // Seiten nach mprotect einmal anfassen (arm64: Seitenfehler löschen x18)
 
 // Zustand des Linux-Prozesses
@@ -59,8 +73,10 @@ typedef struct tux_thr {
 	int ldt_idx;                 // x86_64: LDT-Eintrag für FS
 	uint64_t ldt_cur;
 	uint64_t defer_addr, defer_len;   // eigener Stapel, dessen munmap erst auf dem pthread-Stapel passiert
+	uint64_t rt_pend, rt_mask;   // TUX_LOW: anstehende und gesperrte Echtzeitsignale (Bit n-1 = Signal n, sig.c)
 	struct tux_vfork *vf;        // gesetzt, solange dieser Thread ein vfork-Kind (CLONE_VM|CLONE_VFORK) ist (vfork.c)
 	struct tux_thr *next;
+	uint64_t as_sp, as_size; int as_on;     // sigaltstack: nur gemerkt, Handler laufen auf dem Stapel des Threads
 } tux_thr;
 tux_thr *tux_cur(void);
 tux_thr *tux_thread_new(void);
@@ -92,6 +108,9 @@ extern int tux_fork_child;   // gesetzt im Kind nach fork(), bis der Handler zur
 extern uint64_t tux_stack_lo;   // unteres Ende des Hauptstapels
 void tux_thread_exit(int code) __attribute__((noreturn));
 long tux_tgkill(long pid, long tid, long sig);
+long tux_membarrier(long cmd, long flags);
+int tux_rt_carrier(int sig);     // Darwin-Signal, das ein Echtzeitsignal trägt; 0 = kein Handler (sig.c)
+void tux_rt_recheck(tux_thr *t);
 long tux_futex(uint32_t *uaddr, int op, uint32_t val, const struct timespec *to, uint32_t *uaddr2, uint32_t val3);
 long tux_thread_spawn(tux_regs *r, unsigned long fl, uint64_t stack, uint64_t ptid, uint64_t ctid, uint64_t tls);
 void tux_tls_new(uint64_t tls);   // neuer Thread: Thread-Zeiger setzen (x86_64: eigener LDT-Eintrag)
@@ -175,6 +194,7 @@ uint64_t tux_get_tp(void);
 // Signale
 void tux_signals_init(void);
 long tux_sigaction(long sig, const void *act, void *old, size_t size);
+long tux_sigtimedwait(const uint64_t *set, void *info, const struct timespec *to, size_t size);   // sig.c
 long tux_sigprocmask(long how, const uint64_t *set, uint64_t *old, size_t size);
 int tux_sig_l2d(int s);
 int tux_sig_d2l(int s);

@@ -133,5 +133,5 @@ endian = 'little'
 [properties]
 needs_exe_wrapper = true
 EOF
-rm -rf "$B/wld" "$B/swc"
+rm -rf "$B/wld" "$B/neuwld" "$B/swc"
 echo "Sysroot fertig: $R"

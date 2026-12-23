@@ -547,6 +547,7 @@ struct mask_cache {
 	pixman_image_t *image;
 	uint32_t w, h, radius, blur;
 	uint8_t alpha;
+	uint32_t mw, mh, ix, iy;   // Größe der Maske und Lage der Form darin
 	unsigned generation;
 };
 
@@ -557,20 +558,22 @@ static unsigned mask_generation;
 // ClokeOS: blur = MASK_OUTLINE ergibt statt eines Schattens einen Ring von einem Pixel Breite außen um das Rechteck
 #define MASK_OUTLINE UINT32_MAX
 
+// Maske mw x mh mit einem abgerundeten Rechteck w x h bei (ix, iy)
 static pixman_image_t *
-cached_mask(struct mask_cache *caches, uint32_t w, uint32_t h, uint32_t radius, uint32_t blur, uint8_t alpha,
-            unsigned *generation)
+cached_mask_in(struct mask_cache *caches, uint32_t mw, uint32_t mh, uint32_t ix, uint32_t iy, uint32_t w, uint32_t h,
+               uint32_t radius, uint32_t blur, uint8_t alpha, unsigned *generation)
 {
 	static unsigned next;
 	struct mask_cache *cache = NULL;
 	bool ring = blur == MASK_OUTLINE;
-	uint32_t margin = ring ? 1 : blur, mw = w + 2 * margin, mh = h + 2 * margin;
+	uint32_t pad = ring ? 1 : blur;   // so weit reicht die Maske über das Rechteck hinaus
 	uint8_t *bits;
 	int stride;
 
 	// a few windows of different sizes share the cache, the oldest entry makes way
 	for (int i = 0; i < MASK_CACHE_SIZE; i++) {
-		if (caches[i].image && caches[i].w == w && caches[i].h == h && caches[i].radius == radius && caches[i].blur == blur && caches[i].alpha == alpha) {
+		if (caches[i].image && caches[i].w == w && caches[i].h == h && caches[i].radius == radius && caches[i].blur == blur &&
+		    caches[i].mw == mw && caches[i].mh == mh && caches[i].ix == ix && caches[i].iy == iy && caches[i].alpha == alpha) {
 			*generation = caches[i].generation;
 			return caches[i].image;
 		}
@@ -585,42 +588,78 @@ cached_mask(struct mask_cache *caches, uint32_t w, uint32_t h, uint32_t radius, 
 	stride = pixman_image_get_stride(cache->image);
 	// ClokeOS: gerechnet wird nur eine Ecke (Rand, Rundung, Verlauf). Dazwischen ist jede Zeile gleichmäßig, weiter innen sind alle Zeilen
 	// gleich, und links/rechts wie oben/unten sind Spiegelbilder. Eine Maske für ein großes Fenster kostet so keine Million Wurzeln mehr
-	uint32_t corner = margin + radius + (ring ? 0 : blur) + 1, cw = corner < (mw + 1) / 2 ? corner : (mw + 1) / 2, ch = corner < (mh + 1) / 2 ? corner : (mh + 1) / 2;
+	uint32_t corner = pad + radius + (ring ? 0 : blur) + 1, cw = pad + (w + 1) / 2, ch = pad + (h + 1) / 2;
+	if (cw > corner)
+		cw = corner;
+	if (ch > corner)
+		ch = corner;
+	uint8_t **built = calloc(ch + 1, sizeof(*built));   // je Abstand zur Kante die erste fertige Zeile
 
-	for (uint32_t y = 0; y < (mh + 1) / 2; y++) {
+	for (uint32_t y = 0; y < mh; y++) {
 		uint8_t *row = bits + (size_t)y * stride;
+		int64_t cy = (int64_t)y - iy;
 
-		if (y >= ch) {
-			memcpy(row, row - stride, mw);
-		} else {
-			for (uint32_t x = 0; x < cw; x++) {
-				float d = rounded_rect_distance(x + 0.5f - margin, y + 0.5f - margin, w, h, radius);
-				float a;
-
-				// a hard edge antialiased over a pixel, or a soft falloff across the blur width
-				if (ring) {
-					float out = d <= 0.5f ? 1 : d >= 1.5f ? 0 : 1.5f - d, in = d <= -0.5f ? 1 : d >= 0.5f ? 0 : 0.5f - d;
-
-					a = out - in;
-				} else if (blur == 0)
-					a = d <= -0.5f ? 1 : d >= 0.5f ? 0 : 0.5f - d;
-				else {
-					float t = (d + blur / 2.0f) / blur;
-
-					t = t < 0 ? 0 : t > 1 ? 1 : t;
-					a = 1 - t * t * (3 - 2 * t);
-				}
-				row[x] = row[mw - 1 - x] = (uint8_t)(a * alpha + 0.5f);
-			}
-			if (mw > 2 * cw)
-				memset(row + cw, row[cw - 1], mw - 2 * cw);
+		if (cy > (int64_t)h - 1 - cy)
+			cy = (int64_t)h - 1 - cy;
+		cy += pad;
+		memset(row, 0, mw);
+		if (cy < 0 || ch == 0 || cw == 0)
+			continue;
+		if (cy >= ch)
+			cy = ch - 1;
+		if (built && built[cy]) {
+			memcpy(row, built[cy], mw);
+			continue;
 		}
-		if (mh - 1 - y != y)
-			memcpy(bits + (size_t)(mh - 1 - y) * stride, row, mw);
+		if (built)
+			built[cy] = row;
+		uint8_t last = 0;
+		for (uint32_t x = 0; x < cw; x++) {
+			float d = rounded_rect_distance(x + 0.5f - pad, cy + 0.5f - pad, w, h, radius);
+			float a;
+
+			// a hard edge antialiased over a pixel, or a soft falloff across the blur width
+			if (ring) {
+				float out = d <= 0.5f ? 1 : d >= 1.5f ? 0 : 1.5f - d, in = d <= -0.5f ? 1 : d >= 0.5f ? 0 : 0.5f - d;
+
+				a = out - in;
+			} else if (blur == 0)
+				a = d <= -0.5f ? 1 : d >= 0.5f ? 0 : 0.5f - d;
+			else {
+				float t = (d + blur / 2.0f) / blur;
+
+				t = t < 0 ? 0 : t > 1 ? 1 : t;
+				a = 1 - t * t * (3 - 2 * t);
+			}
+			last = (uint8_t)(a * alpha + 0.5f);
+			int64_t left = (int64_t)ix - pad + x, right = (int64_t)ix + w - 1 + pad - x;
+			if (left >= 0 && left < mw)
+				row[left] = last;
+			if (right >= 0 && right < mw)
+				row[right] = last;
+		}
+		int64_t from = (int64_t)ix - pad + cw, to = (int64_t)ix + w + pad - cw;
+		if (from < 0)
+			from = 0;
+		if (to > mw)
+			to = mw;
+		if (to > from)
+			memset(row + from, last, to - from);
 	}
+	free(built);
 	cache->w = w, cache->h = h, cache->radius = radius, cache->blur = blur, cache->alpha = alpha;
+	cache->mw = mw, cache->mh = mh, cache->ix = ix, cache->iy = iy;
 	cache->generation = *generation = ++mask_generation;
 	return cache->image;
+}
+
+static pixman_image_t *
+cached_mask(struct mask_cache *caches, uint32_t w, uint32_t h, uint32_t radius, uint32_t blur, uint8_t alpha,
+            unsigned *generation)
+{
+	uint32_t pad = blur == MASK_OUTLINE ? 1 : blur;
+
+	return cached_mask_in(caches, w + 2 * pad, h + 2 * pad, pad, pad, w, h, radius, blur, alpha, generation);
 }
 
 static pixman_image_t *
@@ -633,7 +672,8 @@ target_image(struct wld_renderer *renderer)
 
 void
 wld_blend_region_rounded(struct wld_renderer *renderer, struct wld_buffer *buffer,
-                         int32_t dst_x, int32_t dst_y, pixman_region32_t *region, uint32_t radius)
+                         int32_t dst_x, int32_t dst_y, pixman_region32_t *region,
+                         uint32_t shape_x, uint32_t shape_y, uint32_t shape_w, uint32_t shape_h, uint32_t radius)
 {
 	static struct mask_cache cache[MASK_CACHE_SIZE];
 	pixman_image_t *src, *dst, *mask;
@@ -645,7 +685,7 @@ wld_blend_region_rounded(struct wld_renderer *renderer, struct wld_buffer *buffe
 	if (!renderer->target || !pixman_region32_not_empty(region))
 		return;
 	if (renderer->impl->blend_region_mask) {
-		mask = cached_mask(cache, buffer->width, buffer->height, radius, 0, 255, &generation);
+		mask = cached_mask_in(cache, buffer->width, buffer->height, shape_x, shape_y, shape_w, shape_h, radius, 0, 255, &generation);
 		if (mask)
 			renderer->impl->blend_region_mask(renderer, (struct buffer *)buffer, dst_x, dst_y, region, mask, generation);
 		return;
@@ -653,7 +693,7 @@ wld_blend_region_rounded(struct wld_renderer *renderer, struct wld_buffer *buffe
 	renderer->impl->flush(renderer);
 	if (!wld_map(buffer) || !wld_map(renderer->target))
 		return;
-	mask = cached_mask(cache, buffer->width, buffer->height, radius, 0, 255, &generation);
+	mask = cached_mask_in(cache, buffer->width, buffer->height, shape_x, shape_y, shape_w, shape_h, radius, 0, 255, &generation);
 	src = pixman_image_create_bits(format_wld_to_pixman(buffer->format), buffer->width, buffer->height,
 	                               buffer->map, buffer->pitch);
 	dst = target_image(renderer);

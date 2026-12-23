@@ -246,7 +246,7 @@ static id cell_unformatted_attr(NSCell *self, SEL s, id str) {
     if (tr < 0) tr = getenv("CLOKE_UNF_TRACE") != NULL;
     if (tr) fprintf(stderr, "[unf] %s '%s' ctl=%s\n", object_getClassName(self), [str UTF8String],
                     object_getClassName([self controlView]));
-    return [[[NSAttributedString alloc] initWithString: str attributes: cell_textattrs(self, s)] autorelease];
+    return [[[NSAttributedString alloc] initWithString: str attributes: ((id (*)(id, SEL)) objc_msgSend)(self, sel_registerName("_textAttributes"))] autorelease];
 }
 
 /* -[NSColor colorUsingColorSpace:] (NSColorSpace-Objekt): nach dem Farbmodell des Ziels in Grau oder RGB umrechnen, Alpha bleibt.
@@ -627,6 +627,28 @@ static id cell_contents(NSCell *self, SEL s) {
     if ([self type] == NSImageCellType) return nil;
     if ([self isKindOfClass: [NSButtonCell class]]) return [(NSButtonCell *) self title];
     return [self objectValue];
+}
+
+/* Apple zeichnet Zellentext mit -_textAttributes; Programme überschreiben die Methode (Logic Pros MATextFieldCell: Schrift und Farbe der
+ * Themen-Texte, etwa der kräftige Name in der Inspektor-Überschrift). NSCell, NSTextFieldCell und NSButtonCell fragen hier (…Cell.m.sed) nach. */
+NSColor *ClkCellTextColor(NSCell *cell, NSColor *color);
+NSDictionary *ClkCellAttributes(NSCell *cell, NSDictionary *own) {
+    SEL s = sel_registerName("_textAttributes");
+    IMP m = class_getMethodImplementation(object_getClass(cell), s);
+    if (m == (IMP) cell_textattrs || m == NULL) return own;
+    NSDictionary *d = ((id (*)(id, SEL)) m)(cell, s);
+    if (![d isKindOfClass: [NSDictionary class]] || [d count] == 0) return own;
+    NSMutableDictionary *r = [NSMutableDictionary dictionaryWithDictionary: own];
+    [r addEntriesFromDictionary: d];
+    NSColor *c = [cell isEnabled] ? ClkCellTextColor(cell, r[NSForegroundColorAttributeName]) : nil;
+    if (c != nil) r[NSForegroundColorAttributeName] = c;
+    return r;
+}
+/* Zellhöhe: Apple misst auch dann mit der Schrift der Zelle (nur die Breite folgt den überschriebenen Attributen) */
+CGFloat ClkCellTextHeight(NSCell *cell, CGFloat h) {
+    if (class_getMethodImplementation(object_getClass(cell), sel_registerName("_textAttributes")) == (IMP) cell_textattrs) return h;
+    if ([[cell objectValue] isKindOfClass: [NSAttributedString class]] || [cell font] == nil) return h;
+    return [[cell stringValue] sizeWithAttributes: @{NSFontAttributeName: [cell font]}].height;
 }
 
 /* -[NSCell calcDrawInfo:] (dokumentiert, tut bei Apple in NSCell nichts; Logic Pros MAMixerPannerCell ruft super) */

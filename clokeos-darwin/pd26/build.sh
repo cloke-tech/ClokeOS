@@ -198,6 +198,8 @@ echo "Linux (tux)"
 # Linux-Programme (docs/pd26.md): tux gegen die libSystem des Basis-Images, Alpine-Wurzel /TUX mit gcompat und bubblewrap;
 # CLOKEOS_NO_TUX=1 lässt es weg
 [ -n "${CLOKEOS_NO_TUX:-}" ] || "$here/tux.sh" "$base" "$stage/tux" | tail -1
+# Android-Apps (docs/android-apps.md) laufen im Android Translation Layer unter tux
+[ -n "${CLOKEOS_NO_TUX:-}" ] || "$here/android.sh" "$base" "$stage/android" | tail -1
 
 echo "Treiber"
 # Treiberwächter, cloke-graphics, NVIDIA auf Wunsch und die Firmware, die dem Basis-Image fehlt; CLOKEOS_NO_PARTS=1 kommt ohne Linux-VM aus
@@ -322,7 +324,7 @@ args+=("$stage/loginwindow.app=/System/Library/CoreServices/loginwindow.app" "$h
        "$here/session/pd-set-hostname=/usr/libexec/pd-set-hostname" "$here/session/hosts=/etc/hosts"
        "$stage/clokeos-release=/etc/clokeos-release" "$top/overlay/usr/bin/clokefetch=/usr/bin/clokefetch"
        "@/usr/share/zoneinfo=/var/db/timezone/zoneinfo" "@$stage/tzshare=/usr/share")
-[ -n "${CLOKEOS_NO_TUX:-}" ] || while IFS= read -r a; do args+=("$a"); done < "$stage/tux/inject.args"
+[ -n "${CLOKEOS_NO_TUX:-}" ] || while IFS= read -r a; do args+=("$a"); done < <(cat "$stage/tux/inject.args" "$stage/android/inject.args")
 while IFS= read -r a; do args+=("$a"); done < "$stage/drivers/inject.args"
 auxkc=/Library/KernelCollections/AuxiliaryKernelExtensions.kc
 [ -z "${CLOKEOS_KERNEL:-}" ] || args+=("$CLOKEOS_KERNEL.aux.kc=$auxkc")
@@ -341,6 +343,7 @@ fi
 export CLOKEOS_INJECT_LIST="$stage/inject.list"; rm -f "$CLOKEOS_INJECT_LIST"   # alles, was ab hier ins Image kommt
 "$here/inject.sh" "$out" "${args[@]}"
 [ -z "${CLOKEOS_KERNEL:-}" ] || mcopy -o -i "$out@@1048576" "$CLOKEOS_KERNEL" ::/EFI/BOOT/kernel
+[ -n "${CLOKEOS_NO_TUX:-}" ] || "$here/android.sh" --image "$out"
 # Mac-Programme (Homebrew, Bottles): Compat-libSystem, git über https, macOS-Pfade, flock, codesign (pd26/macsys.sh)
 "$here/macsys.sh" "$base" "$out"
 # arm64-Mac-Programme auf x86_64 (a64run); nach macsys.sh, das /etc/profile und /etc/zshrc ändert

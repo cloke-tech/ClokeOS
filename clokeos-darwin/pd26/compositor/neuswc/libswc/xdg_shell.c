@@ -789,12 +789,8 @@ set_window_geometry(struct wl_client *client, struct wl_resource *resource,
 	surface->window_y = y;
 	surface->window_width = width;
 	surface->window_height = height;
-	if (!surface->window_geometry_applied && surface->view &&
-	    (x != 0 || y != 0)) {
-		struct swc_rectangle *geom = &surface->view->geometry;
-		view_move(surface->view, geom->x - x, geom->y - y);
-		surface->window_geometry_applied = true;
-	}
+	// attach() in compositor.c zieht den Rand (GTKs Griffbreite) als buffer_offset ab; das Fenster hier noch einmal zu
+	// verschieben ließ jedes GTK-4-Fenster 12 px links aus dem Bild ragen
 }
 
 static const struct xdg_surface_interface xdg_surface_impl = {

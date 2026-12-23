@@ -50,3 +50,26 @@ s/^                    \[NSNumber\n                            numberWithDouble:
     CGContextSetFont(clk_cg, _cgFont);\
     CGContextSetFontSize(clk_cg, _pointSize);\
 }
+
+# ClokeOS: die Systemschrift nennt sich wie bei Apple ".AppleSystemUIFont", ".AppleSystemUIFontBold", "…Demi" (intern hieß sie "San Francisco"). Programme
+# erkennen sie am Namen: Logic Pro rückt den Text seiner Wertefelder dann 2 Punkte hoch.
+/^\+ \(NSFont \*\) fontWithName: \(NSString \*\) name size: \(CGFloat\) size \{$/i\
+static NSString *clk_system_name(NSString *name) {\
+    NSString *n = [[[name lowercaseString] stringByReplacingOccurrencesOfString: @" " withString: @""]\
+            stringByReplacingOccurrencesOfString: @"-" withString: @""];\
+    if ([n hasPrefix: @"sanfrancisco"])\
+        n = [n substringFromIndex: 12];\
+    else if ([n hasPrefix: @".applesystemuifont"])\
+        n = [n substringFromIndex: 18];\
+    else\
+        return name;\
+    static NSString *const cut[][2] = { { @"", @"" }, { @"regular", @"" }, { @"ultralight", @"UltraLight" }, { @"thin", @"Thin" }, { @"light", @"Light" },\
+        { @"medium", @"Medium" }, { @"semibold", @"Demi" }, { @"demi", @"Demi" }, { @"bold", @"Bold" }, { @"heavy", @"Heavy" }, { @"black", @"Black" } };\
+    for (unsigned i = 0; i < sizeof cut / sizeof *cut; i++)\
+        if ([n isEqualToString: cut[i][0]])\
+            return [@".AppleSystemUIFont" stringByAppendingString: cut[i][1]];\
+    return name;\
+}\
+
+/^\+ \(NSFont \*\) fontWithName: \(NSString \*\) name size: \(CGFloat\) size \{$/,/^\}$/s/^    result = \[self cachedFontWithName: name size: size\];$/    name = clk_system_name(name);\
+&/

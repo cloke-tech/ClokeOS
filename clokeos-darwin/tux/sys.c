@@ -118,8 +118,8 @@ const char *tux_errstr(int e)
 #define E(x) ({ long _r = (long)(x); _r == -1 ? ERR() : _r; })
 
 // ---------------------------------------------------------------------------------------------
-// Pfade: /TUX ist die Wurzel; /dev, /tmp, /Users, /Volumes und /var/run/user (über /run/user, siehe tux_resolve) sind die des Macs
-static const char *const through[] = {"/dev", "/tmp", "/Users", "/Volumes", "/private/tmp", "/var/run/user", NULL};
+// Pfade: /TUX ist die Wurzel; /dev, /tmp, /Users, /Volumes, /Applications und /var/run/user (über /run/user, siehe tux_resolve) sind die des Macs
+static const char *const through[] = {"/dev", "/tmp", "/Users", "/Volumes", "/Applications", "/private/tmp", "/var/run/user", NULL};
 
 static int is_through(const char *g)
 {
@@ -463,8 +463,12 @@ static int clock_l2d(long c)
 	case 2: return CLOCK_PROCESS_CPUTIME_ID;
 	case 3: return CLOCK_THREAD_CPUTIME_ID;
 	case 5: return CLOCK_REALTIME;
-	default: return -1;
 	}
+	// pthread_getcpuclockid/clock_getcpuclockid: ~Nummer << 3 | 4 (Thread) | Art; nur der eigene Thread und der eigene Prozess
+	if ((int)c >= 0) return -1;
+	int id = ~((int)c >> 3);
+	if ((int)c & 4) return !id || id == tux_cur()->tid ? CLOCK_THREAD_CPUTIME_ID : -1;
+	return !id || id == getpid() ? CLOCK_PROCESS_CPUTIME_ID : -1;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -774,7 +778,12 @@ void tux_touch(void *addr, size_t len, int prot)
 #endif
 }
 
+#ifdef TUX_LOW
+#define sys_mmap tux_p4k_mmap
+long tux_host_mmap(uint64_t addr, uint64_t len, int prot, int flags, int fd, int64_t off)
+#else
 static long sys_mmap(uint64_t addr, uint64_t len, int prot, int flags, int fd, int64_t off)
+#endif
 {
 	if (!len) return -tux_errno(EINVAL);
 	len = (len + tux_page - 1) & ~(tux_page - 1);
@@ -830,6 +839,9 @@ static long sys_mmap(uint64_t addr, uint64_t len, int prot, int flags, int fd, i
 
 static long sys_mprotect(uint64_t addr, uint64_t len, int prot)
 {
+#ifdef TUX_LOW
+	return tux_p4k_mprotect(addr, len, prot);
+#endif
 	if (addr & (tux_page - 1)) return -tux_errno(EINVAL);
 	len = (len + tux_page - 1) & ~(tux_page - 1);
 	if (prot & PROT_EXEC) {
@@ -840,6 +852,29 @@ static long sys_mprotect(uint64_t addr, uint64_t len, int prot)
 	long r = E(mprotect((void *)addr, len, prot));
 	if (r == 0) tux_touch((void *)addr, len, prot);
 	return r;
+}
+
+// Bereichssperren (F_GETLK/F_SETLK/F_SETLKW und die F_OFD_-Fassungen). SQLite im WAL-Modus verlässt sich auf die Antwort von F_GETLK.
+// Dateisysteme ohne Sperren: wie früher so tun, als gäbe es keine fremden.
+static long file_lock(int fd, long cmd, void *arg)
+{
+	struct lflock { int16_t type, whence; int64_t start, len; int32_t pid; } *l = arg;
+	static const int dcmd[] = {F_GETLK, F_SETLK, F_SETLKW}, dofd[] = {92, 90, 91};   // F_OFD_GETLK, F_OFD_SETLK, F_OFD_SETLKW
+	static const short l2d[] = {F_RDLCK, F_WRLCK, F_UNLCK};
+	if (!l) return -tux_errno(EFAULT);
+	if (l->type < 0 || l->type > 2) return -tux_errno(EINVAL);
+	int get = cmd == 5 || cmd == 36;
+	struct flock d = {.l_start = l->start, .l_len = l->len, .l_type = l2d[l->type], .l_whence = l->whence};
+	if (fcntl(fd, cmd >= 36 ? dofd[cmd - 36] : dcmd[cmd - 5], &d) < 0) {
+		if (errno != ENOTSUP && errno != EOPNOTSUPP && errno != ENOTTY && errno != ENOSYS) return ERR();
+		if (get) l->type = 2;
+		return 0;
+	}
+	if (get) {
+		if (d.l_type == F_UNLCK) l->type = 2;
+		else *l = (struct lflock){d.l_type == F_RDLCK ? 0 : 1, d.l_whence, d.l_start, d.l_len, d.l_pid};
+	}
+	return 0;
 }
 
 static long fcntl_l2d(int fd, long cmd, long arg)
@@ -863,7 +898,7 @@ static long fcntl_l2d(int fd, long cmd, long arg)
 		if (arg & 02000) d |= O_APPEND;
 		return E(fcntl(fd, F_SETFL, d));
 	}
-	case 5: case 6: case 7: return 0;   // Sperren: so tun, als gäbe es sie
+	case 5: case 6: case 7: case 36: case 37: case 38: return file_lock(fd, cmd, (void *)arg);
 	case 1031: case 1032: return 65536;  // F_SETPIPE_SZ, F_GETPIPE_SZ
 	case 1033: case 1034: {
 		// F_ADD_SEALS/F_GET_SEALS: Siegel einer memfd stehen als erweitertes Attribut an der Datei, damit auch ein
@@ -1334,12 +1369,19 @@ static long syscall_inner(tux_regs *r)
 		// ein Thread, der seinen eigenen Stapel freigibt (musl: __unmapself), würde sich den Boden wegziehen
 		if ((uintptr_t)*r->sp >= a0 && (uintptr_t)*r->sp < a0 + a1) {
 			tux_cur()->defer_addr = a0;   // thread_finish gibt ihn frei, sobald der pthread auf eigenem Stapel läuft
-			tux_cur()->defer_len = (a1 + tux_page - 1) & ~(tux_page - 1);
+			tux_cur()->defer_len = (a1 + TUX_GPAGE - 1) & ~(TUX_GPAGE - 1);
 			return 0;
 		}
+#ifdef TUX_LOW
+		return tux_p4k_munmap(a0, a1);
+#endif
 		return E(munmap((void *)a0, (a1 + tux_page - 1) & ~(tux_page - 1)));
 	case N_mprotect: return sys_mprotect(a0, a1, (int)a2);
 	case N_mremap: {
+#ifdef TUX_LOW
+		if (!(a3 & 1) && tux_stack_lo && a0 < tux_stack_lo && a0 + 64 * tux_page >= tux_stack_lo) return -tux_errno(EFAULT);
+		return tux_p4k_mremap(a0, a1, a2, (int)a3, a4);
+#endif
 		size_t os = (a1 + tux_page - 1) & ~(tux_page - 1), ns = (a2 + tux_page - 1) & ~(tux_page - 1);
 		if (ns <= os) { if (ns < os) munmap((char *)a0 + ns, os - ns); return a0; }
 		// Unbelegte alte Adresse: Linux meldet EFAULT. Firefox sucht so das Ende seines Stapels (Seite für Seite nach
@@ -1361,15 +1403,28 @@ static long syscall_inner(tux_regs *r)
 		munmap((void *)a0, os);
 		return (long)p;
 	}
+#ifdef TUX_LOW
+	case N_msync:   // ART sucht damit freien Platz unter 4 GiB
+		if (!tux_p4k_mapped(a0, a1)) return -tux_errno(ENOMEM);
+		msync((void *)(a0 & ~(tux_page - 1)), (a1 + (a0 & (tux_page - 1)) + tux_page - 1) & ~(tux_page - 1), a2 ? (int)a2 : MS_ASYNC);
+		return 0;
+	case N_madvise: return a2 == 4 ? tux_p4k_dontneed(a0, a1) : 0;   // MADV_DONTNEED
+#else
 	case N_msync: return E(msync((void *)a0, a1, (int)a2));
 	case N_madvise: return 0;
+#endif
 	case N_mincore: {   // Darwin: gleiche Bedeutung von Bit 0 (Seite im Speicher), unbelegt -> ENOMEM wie Linux
 		// __PAGEZERO ist unter Darwin ein Mapping ohne Rechte: mincore meldet dort Erfolg, Linux ENOMEM. Mesas EGL prüft so,
 		// ob das erste Feld von wl_egl_window ein Zeiger ist (Version 3 -> Seite 0), und griff sonst ins Leere.
-#ifdef TUX_ARM64
+#if defined(TUX_ARM64) && !defined(TUX_LOW)
 		if (a0 < 0x100000000UL) return -tux_errno(ENOMEM);
 #else
 		if (a0 < 0x1000UL) return -tux_errno(ENOMEM);
+#endif
+#ifdef TUX_LOW
+		if (!tux_p4k_mapped(a0, a1)) return -tux_errno(ENOMEM);
+		memset((void *)a2, 1, (a1 + TUX_GPAGE - 1) / TUX_GPAGE);
+		return 0;
 #endif
 		if (mincore((void *)a0, a1, (char *)a2) != 0) return ERR();
 		for (size_t i = 0, n = (a1 + tux_page - 1) / tux_page; i < n; i++) ((unsigned char *)a2)[i] &= 1;
@@ -1405,7 +1460,7 @@ static long syscall_inner(tux_regs *r)
 		for (int i = 0; i < n * 3; i++) if (d[i]) return -tux_errno(EPERM);
 		return 0;
 	}
-	case N_membarrier: return a0 == 0 ? 0 : -tux_errno(EINVAL);   // Abfrage: keine Befehle (Programme fallen auf Sperren zurück)
+	case N_membarrier: return tux_membarrier(a0, a1);
 	case N_sched_get_priority_max: return a0 == 0 || a0 == 3 || a0 == 5 ? 0 : 99;   // SCHED_OTHER/BATCH/IDLE: 0, FIFO/RR: 99
 	case N_sched_get_priority_min: return a0 == 0 || a0 == 3 || a0 == 5 ? 0 : 1;
 	case N_geteuid: return geteuid();
@@ -1433,6 +1488,8 @@ static long syscall_inner(tux_regs *r)
 	case N_set_tid_address: tux_cur()->clear_tid = a0; return tux_cur()->tid;
 	case N_set_robust_list: return 0;
 	case N_rseq: return -tux_errno(ENOSYS);
+	case N_sched_getscheduler: case N_sched_setscheduler: case N_sched_setparam: return 0;   // immer SCHED_OTHER
+	case N_sched_getparam: if (!a1) return -tux_errno(EINVAL); *(int *)a1 = 0; return 0;
 	case N_sched_yield: sched_yield(); return 0;
 	case N_sched_getaffinity: {
 		if (a1 < 8) return -tux_errno(EINVAL);
@@ -1537,6 +1594,7 @@ static long syscall_inner(tux_regs *r)
 	}
 	case N_rt_sigaction: return tux_sigaction(a0, (void *)a1, (void *)a2, a3);
 	case N_rt_sigprocmask: return tux_sigprocmask(a0, (const uint64_t *)a1, (uint64_t *)a2, a3);
+	case N_rt_sigtimedwait: return tux_sigtimedwait((const uint64_t *)a0, (void *)a1, (const struct timespec *)a2, a3);
 	case N_rt_sigpending: {
 		sigset_t s;
 		if (sigpending(&s)) return ERR();
@@ -1551,7 +1609,19 @@ static long syscall_inner(tux_regs *r)
 		sigsuspend(&s);
 		return -tux_errno(EINTR);
 	}
-	case N_sigaltstack: return 0;
+	case N_sigaltstack: {   // ART gibt beim Ende eines Threads den Stapel frei, den der Aufruf als bisherigen meldet
+		struct lstack { uint64_t sp; int32_t flags; uint64_t size; } *n = (void *)a0, *o = (void *)a1, old;
+		tux_thr *t = tux_cur();
+		old = (struct lstack){t->as_on ? t->as_sp : 0, t->as_on ? 0 : 2 /* SS_DISABLE */, t->as_on ? t->as_size : 0};
+		if (n) {
+			if (n->flags & 2) t->as_on = 0;
+			else if (n->flags & ~(int)0x80000001) return -tux_errno(EINVAL);
+			else if (n->size < 2048) return -tux_errno(ENOMEM);
+			else { t->as_sp = n->sp; t->as_size = n->size; t->as_on = 1; }
+		}
+		if (o) *o = old;
+		return 0;
+	}
 	case N_rt_sigreturn: return 0;
 	// Zeit
 	case N_clock_gettime: {

@@ -25,7 +25,7 @@ static NSString *clkSystemFontPattern(NSString *name) {\
     if ([n hasPrefix: @"sfnsmono"])\
         return @"Source Code Pro";\
     NSString *w = @"";\
-    static NSString *const map[][2] = { { @"semibold", @":semibold" }, { @"demibold", @":semibold" }, { @"extrabold", @":extrabold" },\
+    static NSString *const map[][2] = { { @"semibold", @":semibold" }, { @"demi", @":semibold" }, { @"extrabold", @":extrabold" },\
         { @"heavy", @":extrabold" }, { @"black", @":black" }, { @"bold", @":bold" }, { @"emphasized", @":bold" }, { @"medium", @":medium" },\
         { @"ultralight", @":thin" }, { @"thin", @":extralight" }, { @"light", @":light" } };\
     for (int i = 0; i < (int) (sizeof map / sizeof *map); i++)\

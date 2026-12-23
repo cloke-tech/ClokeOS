@@ -73,3 +73,13 @@ BOOL ClkTableAsksHeights(NSTableView *t);/
 /^- \(void\) setDelegate: delegate \{$/,/^\}$/s/^    _delegate = delegate;$/&\
     if (_dataSource != nil \&\& _delegate != nil \&\& ClkTableAsksHeights(self))\
         [self tile];/
+# ClokeOS: Quelle setzen legt wie bei Apple gleich neu (Delegate kann schon da sein). Fehlende Methoden sind dort keine Ausnahme: ansichtsbasierte
+# Gliederungen brauchen outlineView:objectValueForTableColumn:byItem: nicht.
+/^- \(void\) setDataSource: dataSource \{$/,/^\}$/c\
+- (void) setDataSource: dataSource {\
+    _dataSource = dataSource;\
+    if (dataSource != nil \&\& [dataSource respondsToSelector: @selector(outlineView:child:ofItem:)] \&\&\
+        [dataSource respondsToSelector: @selector(outlineView:isItemExpandable:)] \&\&\
+        [dataSource respondsToSelector: @selector(outlineView:numberOfChildrenOfItem:)])\
+        [self tile];\
+}

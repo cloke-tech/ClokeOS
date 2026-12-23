@@ -42,3 +42,44 @@ s/^    \[self initWithData: \(NSData \*\) CGContextCaptureBitmap\(graphicsPort, 
 /^\+ \(NSArray \*\) imageRepsWithContentsOfFile: \(NSString \*\) path \{$/i\
 extern NSArray *_clkScaledReps(NSArray *reps, NSString *path);
 /^\+ \(NSArray \*\) imageRepsWithContentsOfFile: \(NSString \*\) path \{$/,/^\}$/s/^        return \[self imageRepsWithData: data\];$/        return _clkScaledReps([self imageRepsWithData: data], path);/
+# ClokeOS: getPixel:/setPixel: für 1 bis 16 Bit je Kanal, gemischt oder in Ebenen (Ursprung oben links; 16 Bit in der Reihenfolge des Rechners)
+/^- \(void\) getPixel: \(NSUInteger\[\]\) pixel atX: \(NSInteger\) x y: \(NSInteger\) y \{$/,/^\}$/c\
+- (void) _clkPixel: (NSUInteger *) pixel atX: (NSInteger) x y: (NSInteger) y write: (BOOL) write {\
+    if (x < 0 || y < 0 || x >= [self pixelsWide] || y >= [self pixelsHigh])\
+        return;\
+    [self createBitmapIfNeeded];\
+    NSInteger bits = [self bitsPerSample];\
+    if (bits <= 0 || bits > 16 || _bitmapPlanes == NULL)\
+        return;\
+    for (int i = 0; i < _samplesPerPixel; i++) {\
+        unsigned char *row = _bitmapPlanes[_isPlanar ? i : 0];\
+        if (row == NULL)\
+            continue;\
+        row += _bytesPerRow * y;\
+        NSInteger bit = _isPlanar ? x * bits : x * _bitsPerPixel + i * bits;\
+        if (bits == 16) {\
+            uint16_t *p = (uint16_t *) (row + bit \/ 8);\
+            if (write)\
+                *p = pixel[i];\
+            else\
+                pixel[i] = *p;\
+        } else {\
+            int shift = 8 - bits - bit % 8, mask = (1 << bits) - 1;\
+            if (shift < 0)\
+                continue;\
+            unsigned char *p = row + bit \/ 8;\
+            if (write)\
+                *p = (*p \& ~(mask << shift)) | ((pixel[i] \& mask) << shift);\
+            else\
+                pixel[i] = (*p >> shift) \& mask;\
+        }\
+    }\
+}\
+\
+- (void) getPixel: (NSUInteger[]) pixel atX: (NSInteger) x y: (NSInteger) y {\
+    [self _clkPixel: pixel atX: x y: y write: NO];\
+}
+/^- \(void\) setPixel: \(NSUInteger\[\]\) pixel atX: \(NSInteger\) x y: \(NSInteger\) y \{$/,/^\}$/c\
+- (void) setPixel: (NSUInteger[]) pixel atX: (NSInteger) x y: (NSInteger) y {\
+    [self _clkPixel: pixel atX: x y: y write: YES];\
+}

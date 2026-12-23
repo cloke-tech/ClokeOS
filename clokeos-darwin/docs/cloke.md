@@ -19,7 +19,7 @@
 | `cloke doctor` | probes what runs on this system and says why something does not (see below) |
 | `cloke cache [clear]` | size of `~/.cache/cloke`; `clear` empties it |
 
-Flags: `-y`, `--from apps|brew|apk|dnf|apt|pacman|flatpak|appimage|winget|choco`, `--os`, `--json`, `--system` / `--user`, `--offline`.
+Flags: `-y`, `--from apps|brew|apk|dnf|apt|pacman|flatpak|appimage|winget|choco|fdroid`, `--os`, `--json`, `--system` / `--user`, `--offline`.
 Environment: `CLOKE_APPS_INDEX` (other index, file or URL), `CLOKE_OFFLINE=1`, `CLOKE_LINUX_LAYER`, `TUX_ROOT`.
 
 ## Which version is recommended
@@ -32,8 +32,8 @@ Environment: `CLOKE_APPS_INDEX` (other index, file or URL), `CLOKE_OFFLINE=1`, `
 3. Otherwise: a native command-line package, then Linux versions, then a native GUI cask, then Windows.
 
 `cloke doctor` probes `mac-gui` (AppKit), `mac-metal` (Metal.framework), `linux` (the layer runs `/bin/true`),
-`linux-glibc` and `linux-i386` (the glibc loaders run in the Linux root), `linux-userns` (bubblewrap runs) and
-`windows` (`raven --version`). Results are cached for a day and probed again at once when raven, tux, the Linux root or
+`linux-glibc` and `linux-i386` (the glibc loaders run in the Linux root), `linux-userns` (bubblewrap runs),
+`windows` (`raven --version`) and `android` (ART runs a small program). Results are cached for a day and probed again at once when raven, tux, the Linux root or
 Metal.framework change, so the recommendation moves as soon as a layer starts working. `--json` has `runs` and
 `missing` for each version; the App Store shows what is missing.
 
@@ -42,6 +42,7 @@ Metal.framework change, so the recommendation moves as soon as a layer starts wo
 - **apps**: `index.json` of `cloke-tech/ClokeOS-Apps` (cached 10 minutes, offline copy kept). Apps go to `~/Applications` (user) or `/Applications` (`--system`); apps of category `system` and packages such as `webkit` are system-wide only. The package is verified against the SHA-256 of the index before anything is unpacked and stays in the cache.
 - **brew**: found in `/opt/homebrew/bin` or `/usr/local/bin` even when PATH lacks it. Installs with `--force-bottle`. Versions come from `brew info --json=v2`; a formula without a Big Sur bottle (`arm64_big_sur` / `big_sur` / `all`) is marked "cannot be installed" because building from source needs a compiler. Versioned formulae (`python@3.13`, ...) are offered as extra choices. As root, brew runs as the owner of its prefix (Homebrew refuses root).
 - **apk**: `tux -r /TUX /sbin/apk ...`, Alpine v3.24, aarch64 or x86_64. On a system with `/TUX`, the dnf / apt / flatpak catalog entries are not offered (they cannot be installed in an Alpine).
+- **fdroid**, **android**: Android apps from F-Droid or from an `.apk` file, run by the Android Translation Layer under tux (`docs/android-apps.md`). Tests: `tools/test_android.py`.
 - Windows: Raven, installers from the winget-pkgs manifests. winget / choco only on a real Windows.
 
 ## Scope and root
