@@ -165,7 +165,7 @@ static NSString *graphics(void)
     return result != nil ? result : NSLocalizedString(@"Unknown", @"");
 }
 
-// the root volume's name, PureDarwin when the filesystem keeps none
+// the root volume's name, ClokeOS when the filesystem keeps none
 static NSString *startupDisk(void)
 {
     struct attrlist list = { ATTR_BIT_MAP_COUNT, 0, 0, ATTR_VOL_INFO | ATTR_VOL_NAME, 0, 0, 0 };
@@ -181,7 +181,7 @@ static NSString *startupDisk(void)
         if ([name length] > 0 && ![name isEqualToString:@"/"])
             return name;
     }
-    return @"PureDarwin";
+    return @"ClokeOS";
 }
 
 @interface AboutView : NSView {
@@ -281,7 +281,6 @@ static NSString *startupDisk(void)
     [NSLocalizedString(@"More Info…", @"") drawAtPoint:NSMakePoint(NSMinX(_button) + 14, NSMinY(_button) + floor((22 - size.height) / 2)) withAttributes:label];
 
     [self drawCentered:NSLocalizedString(@"© cloke-tech · built on PureDarwin", @"") at:NSMaxY(_button) + 14 attributes:fine];
-    [self drawCentered:@"Icons: Trenta, CC-BY-SA-4.0" at:NSMaxY(_button) + 28 attributes:fine];
 }
 
 // MenuBar runs in the background, so its panel is often not key when clicked

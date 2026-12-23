@@ -4,6 +4,7 @@
 // all through the CoreAudio HAL and its listeners
 
 #import "SoundMenu.h"
+#import "CLSymbols.h"
 #import "PDWiFiUI.h"
 #import "MenuBarView.h"
 #import <CoreAudio/CoreAudio.h>
@@ -218,34 +219,7 @@ static OSStatus soundChanged(AudioObjectID object, UInt32 n, const AudioObjectPr
 // a speaker with as many waves as the level reaches, struck through when muted
 static void drawSpeaker(NSRect r, Float32 level, BOOL muted, NSColor *ink)
 {
-    NSBezierPath *body = [NSBezierPath bezierPath];
-    CGFloat x = NSMinX(r), y = NSMinY(r), h = NSHeight(r);
-
-    [ink set];
-    [body moveToPoint:NSMakePoint(x + 1, y + h * 0.35)];
-    [body lineToPoint:NSMakePoint(x + 4, y + h * 0.35)];
-    [body lineToPoint:NSMakePoint(x + 8, y + h * 0.1)];
-    [body lineToPoint:NSMakePoint(x + 8, y + h * 0.9)];
-    [body lineToPoint:NSMakePoint(x + 4, y + h * 0.65)];
-    [body lineToPoint:NSMakePoint(x + 1, y + h * 0.65)];
-    [body closePath];
-    [body fill];
-    if (muted) {
-        NSBezierPath *x1 = [NSBezierPath bezierPath];
-        [x1 setLineWidth:1.5];
-        [x1 moveToPoint:NSMakePoint(x + 10, y + h * 0.3)];
-        [x1 lineToPoint:NSMakePoint(x + 15, y + h * 0.7)];
-        [x1 moveToPoint:NSMakePoint(x + 15, y + h * 0.3)];
-        [x1 lineToPoint:NSMakePoint(x + 10, y + h * 0.7)];
-        [x1 stroke];
-        return;
-    }
-    for (int w = 0; w < 3 && level > w / 3.0f; w++) {
-        NSBezierPath *arc = [NSBezierPath bezierPath];
-        [arc setLineWidth:1.3];
-        [arc appendBezierPathWithArcWithCenter:NSMakePoint(x + 8, y + h / 2) radius:3 + w * 2.6 startAngle:-45 endAngle:45];
-        [arc stroke];
-    }
+    CLDrawSymbol(muted || level <= 0 ? @"volume-x" : level < .4 ? @"volume-1" : @"volume-2", NSInsetRect(r, -1, -1), ink, CLSymbolFill, 2);
 }
 
 - (void)drawRect:(NSRect)dirty
@@ -459,6 +433,12 @@ static void drawSpeaker(NSRect r, Float32 level, BOOL muted, NSColor *ink)
 {
     AudioDeviceID d = defaultOutput();
     return d != kAudioObjectUnknown && (mutedOf(d) || volumeOf(d) <= 0);
+}
+
+- (float)level
+{
+    AudioDeviceID d = defaultOutput();
+    return d != kAudioObjectUnknown ? volumeOf(d) : 1;
 }
 
 - (void)relayout

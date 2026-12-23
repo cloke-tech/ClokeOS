@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Default.theme von ClokeOS: Maße und Farben für PDs AppKit, gezeichnet wird in CLTheme.m (Glass.bundle).
+     Fenster haben keine abgesetzte Titelleiste: Leiste und Inhalt haben dieselbe Farbe, keine Trennlinie. -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>org.clokeos.theme</string>
+	<key>CFBundleName</key>
+	<string>ClokeOS</string>
+	<key>codeBundle</key>
+	<string>Glass.bundle</string>
+	<key>metrics</key>
+	<dict>
+		<key>windowCornerRadius</key>
+		<integer>16</integer>
+		<key>sheetCornerRadius</key>
+		<integer>20</integer>
+		<key>windowTitleBarHeight</key>
+		<integer>32</integer>
+		<key>windowControlDiameter</key>
+		<integer>14</integer>
+		<key>windowControlSpacing</key>
+		<integer>8</integer>
+		<key>windowControlInset</key>
+		<integer>10</integer>
+		<key>windowControlInsetUnified</key>
+		<integer>18</integer>
+		<key>windowUnifiedTitleX</key>
+		<integer>96</integer>
+		<key>windowCompactTitleX</key>
+		<integer>86</integer>
+		<key>separatorWidth</key>
+		<integer>0</integer>
+		<key>pushButtonCornerRadius</key>
+		<integer>11</integer>
+		<key>menuRowHeight</key>
+		<integer>24</integer>
+	</dict>
+	<key>colors</key>
+	<dict>
+		<key>titleBar</key>
+		<dict><key>light</key><string>0.965 0.960 0.975</string><key>dark</key><string>0.145 0.140 0.160</string></dict>
+		<key>windowBackgroundColor</key>
+		<dict><key>light</key><string>0.965 0.960 0.975</string><key>dark</key><string>0.145 0.140 0.160</string></dict>
+		<key>sidebarBackground</key>
+		<dict><key>light</key><string>0.930 0.922 0.945</string><key>dark</key><string>0.180 0.172 0.200</string></dict>
+		<key>titleText</key>
+		<dict><key>light</key><string>0.14 0.12 0.18 0.86</string><key>dark</key><string>0.96 0.95 0.98 0.9</string></dict>
+		<key>titleTextInactive</key>
+		<dict><key>light</key><string>0.14 0.12 0.18 0.36</string><key>dark</key><string>0.96 0.95 0.98 0.36</string></dict>
+		<key>separator</key>
+		<dict><key>light</key><string>0 0 0 0.07</string><key>dark</key><string>1 1 1 0.08</string></dict>
+		<key>sheetBorder</key>
+		<dict><key>light</key><string>0 0 0 0.14</string><key>dark</key><string>1 1 1 0.16</string></dict>
+	</dict>
+</dict>
+</plist>

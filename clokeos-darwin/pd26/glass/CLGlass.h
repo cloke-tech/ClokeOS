@@ -1,0 +1,76 @@
+// CLGlass.h - ClokeOS: Knöpfe, Felder und Flächen aus Liquid Glass für die selbst gezeichneten Programme
+// (Anmeldung, Einrichtung, Installer, Einstellungen, Dock, Leiste, App Store). Rechnung: cloke_glass.h.
+//
+// Programme, die ihren Hintergrund selbst malen (Anmeldung), geben ihn als CLBackdrop mit: dann bricht das Glas
+// wirklich das Bild. Ohne CLBackdrop liegt das Glas auf der Fläche eines Fensters und lässt sie durchscheinen.
+#import <AppKit/AppKit.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef enum {
+    CLGlassRegular,    // mattes Glas, für fast alles
+    CLGlassClear,      // klares Glas, nur über Bildern
+    CLGlassProminent,  // getönt, für die eine Hauptaktion
+    CLGlassField,      // vertieft, für Eingabefelder
+} CLGlassStyle;
+
+enum {
+    CLHover = 1, CLPressed = 2, CLFocused = 4, CLDisabled = 8,
+    CLDark = 16,       // dunkles Erscheinungsbild
+    CLFlat = 32,       // ohne Schatten, in einer Leiste oder auf anderem Glas
+};
+
+// Hintergrund eines Fensters in Bildpunkten, füllend zugeschnitten
+@interface CLBackdrop : NSObject {
+@public
+    unsigned char *_px;
+    int _w, _h;
+    CGFloat _scale;
+    NSBitmapImageRep *_rep;
+    NSImage *_image;
+    unsigned _serial;
+}
+// shade: Farbe über dem ganzen Bild oder nil; top/bottom: Abdunklung an den Rändern, 0 bis 1
++ (CLBackdrop *)backdropWithImage:(NSImage *)image size:(NSSize)size base:(NSColor *)base shade:(NSColor *)shade
+                              top:(CGFloat)top bottom:(CGFloat)bottom;
+- (void)drawRect:(NSRect)dirty;   // der Ausschnitt an seiner Stelle, in einer gekippten Ansicht
+@end
+
+NSColor *CLAccent(void);                // Akzentfarbe des Benutzers, ohne Wahl das Lila von ClokeOS
+void CLSetAccent(NSColor *accent);
+NSFont *CLFont(CGFloat size, int weight); // 400, 500, 600, 700
+
+// Glaskörper; radius < 0: Kapsel. tint nil: Akzentfarbe bei CLGlassProminent, sonst ungetönt
+void CLDrawGlass(NSRect r, CGFloat radius, CLGlassStyle style, NSColor *tint, unsigned state, CLBackdrop *backdrop);
+// Knopf mit Text in der Mitte
+void CLDrawButton(NSRect r, NSString *title, CLGlassStyle style, unsigned state, CLBackdrop *backdrop);
+CGFloat CLButtonWidth(NSString *title, CGFloat height);
+// runder Knopf, das Symbol zeichnet der Aufrufer darüber
+void CLDrawRoundButton(NSRect r, CLGlassStyle style, unsigned state, CLBackdrop *backdrop);
+// Ring um das Element, das die Tastatur hat
+void CLDrawFocusRing(NSRect r, CGFloat radius, NSColor *color);
+// Text aus Glas (große Ziffern der Uhr), Platz des Textes wie drawAtPoint:
+void CLDrawGlassText(NSString *text, NSPoint at, NSDictionary *attributes, CLBackdrop *backdrop, unsigned state, CGFloat alpha);
+// Schalter wie in den Systemeinstellungen, 38 x 22
+void CLDrawSwitch(NSRect r, BOOL on, unsigned state);
+// Pfeil nach rechts oder links in einem Knopf
+void CLDrawArrow(NSPoint c, CGFloat size, BOOL right, NSColor *color, CGFloat width);
+void CLGlassFlush(void);                // Zwischenspeicher leeren (neuer Hintergrund, anderes Erscheinungsbild)
+
+// Vorlieben fürs Aussehen (Einstellungen > Erscheinungsbild), für alle Programme gleich
+#define CLLookChangedNotification @"org.clokeos.LookChanged"
+id CLGlobalPref(NSString *key);           // globale Voreinstellung oder nil
+CGFloat CLGlassTint(void);                // Regler "Liquid Glass": 0 ganz klar bis 1 ganz getönt
+BOOL CLReduceTransparency(void);          // Bedienungshilfe: undurchsichtige Flächen statt Glas
+// Deckkraft eines Schleiers über unscharfem Hintergrund, die der Regler verschiebt; base gilt in der Mittelstellung
+CGFloat CLVeilAlpha(CGFloat base);
+// Hell/Dunkel, Akzentfarbe, Symbolstil oder Glas haben gewechselt: erst sind die Zwischenspeicher leer, dann läuft changed
+void CLLookObserve(void (^changed)(void));
+void CLLookPost(void);                    // Einstellungen: allen Programmen Bescheid sagen
+void CLLookRegister(void (*flush)(void)); // Bausteine mit eigenem Zwischenspeicher (CLIcons)
+
+#ifdef __cplusplus
+}
+#endif

@@ -7,6 +7,9 @@
  */
 
 #import "SettingsView.h"
+#import "CLGlass.h"
+#import "CLIcons.h"
+#import "CLSymbols.h"
 #import "SettingsData.h"
 #import "PDWiFiUI.h"
 #import "AccountSheet.h"
@@ -834,18 +837,20 @@ static void drawCapsule(NSRect b, BOOL primary)
     [NSGraphicsContext restoreGraphicsState];
 }
 
+// farbige Kacheln mit den Zeichen, die alle Programme benutzen (CLSymbols)
 - (void)drawGlyph:(NSArray *)tile in:(NSRect)r
 {
-    if ([tile count] > 4) {
-        unsigned c = 0;
+    static NSDictionary *looks;
+    NSArray *l;
 
-        sscanf([tile[4] UTF8String], "%x", &c);
-        [rgb(c >> 16, c >> 8 & 0xff, c & 0xff) setFill];
-        [[NSBezierPath bezierPathWithRoundedRect:r xRadius:NSWidth(r) * 0.27 yRadius:NSWidth(r) * 0.27] fill];
-        [image(tile[3]) drawInRect:NSInsetRect(r, NSWidth(r) * 0.2, NSWidth(r) * 0.2) fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1 respectFlipped:YES hints:nil];
-        return;
-    }
-    [image(tile[3]) drawInRect:r fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1 respectFlipped:YES hints:nil];
+    if (looks == nil)
+        looks = [@{ @"appearance": @[ @"contrast", @"graphite" ], @"users": @[ @"users", @"blue" ], @"update": @[ @"cloud-download", @"teal" ],
+                    @"boot": @[ @"power", @"gray" ], @"services": @[ @"server", @"indigo" ], @"kexts": @[ @"puzzle", @"brown" ],
+                    @"session": @[ @"app-window", @"purple" ], @"displays": @[ @"monitor", @"blue" ], @"graphics": @[ @"microchip", @"green" ],
+                    @"network": @[ @"wifi", @"blue" ], @"sound": @[ @"volume-2", @"pink" ], @"power": @[ @"battery-full", @"green" ],
+                    @"input": @[ @"keyboard", @"gray" ], @"clock": @[ @"clock", @"orange" ], @"about": @[ @"info", @"gray" ] } retain];
+    l = looks[tile[0]] ?: @[ @"settings", @"gray" ];
+    CLDrawTile(r, CLTileColor(l[1]), l[0], darkNow() ? CLDark : 0);
 }
 
 - (CGFloat)drawHomeAt:(CGFloat)y
@@ -985,6 +990,7 @@ static void drawCapsule(NSRect b, BOOL primary)
                     if (dragging)
                         return;
                     PDSetGlobalPref(@"AppleAccentColor", value == 5 ? nil : @(value));
+                    CLLookPost();   // Dock, Leiste und offene Programme färben sich gleich um
                     [self setNeedsDisplay:YES];
                 }];
                 x += 16 + 8;
@@ -1206,7 +1212,7 @@ static void drawCapsule(NSRect b, BOOL primary)
 - (NSArray *)pictureChoices
 {
     NSMutableArray *all = [NSMutableArray array];
-    NSString *system = @"/Library/User Pictures/PureDarwin";
+    NSString *system = @"/Library/User Pictures/ClokeOS";
     NSArray *kinds = @[ @"png", @"jpg", @"jpeg", @"tif", @"tiff" ];
 
     for (NSString *f in [[[NSFileManager defaultManager] contentsOfDirectoryAtPath:system error:NULL] sortedArrayUsingSelector:@selector(compare:)]) {
@@ -2564,7 +2570,7 @@ static NSString *mbString(double bytes)
     }
     [[NSColor colorWithCalibratedWhite:1 alpha:darkNow() ? 0.08 : 0.85] setFill];
     [[NSBezierPath bezierPathWithRoundedRect:search xRadius:7 yRadius:7] fill];
-    [image(darkNow() ? @"search-white" : @"search") drawInRect:NSMakeRect(NSMinX(search) + 8, NSMidY(search) - 6, 12, 12) fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:0.55 respectFlipped:YES hints:nil];
+    CLDrawSymbol(@"search", NSMakeRect(NSMinX(search) + 7, NSMidY(search) - 7, 14, 14), rgb(0x6e, 0x6e, 0x6e), CLSymbolLine, 2.2);
     s = [placeholder sizeWithAttributes:field];
     [fitted(placeholder, field, NSWidth(search) - 34) drawAtPoint:NSMakePoint(NSMinX(search) + 26, NSMidY(search) - s.height / 2) withAttributes:field];
     if (_searchActive) {

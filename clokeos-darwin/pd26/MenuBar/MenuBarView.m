@@ -13,6 +13,10 @@
 #import "PDWiFiUI.h"
 #import "AboutPanel.h"
 #import "ControlCenter.h"
+#import "Battery.h"
+#import "CLGlass.h"
+#import "CLIcons.h"
+#import "CLSymbols.h"
 #include <math.h>
 #include <pwd.h>
 #include <signal.h>
@@ -68,6 +72,12 @@ static NSColor *lightDark(NSColor *light, NSColor *dark)
     return [NSColor colorWithName:nil dynamicProvider:^NSColor *(NSAppearance *a) {
         return [a _isDark] ? dark : light;
     }];
+}
+
+// ClokeOS: Schrift und Zeichen der Leiste, menubar_fg aus CloakServers Thema
+static NSColor *barInk(void)
+{
+    return darkNow() ? lookoutRGB(0xf6, 0xf3, 0xfa, 1) : lookoutRGB(0x16, 0x13, 0x1e, 1);
 }
 
 // the demo's #eee text on the dark panels
@@ -155,7 +165,6 @@ static void lookoutCentred(NSString *text, NSDictionary *attrs, CGFloat midX, CG
 @public
     NSArray *hits;
     NSInteger selection;
-    NSImage *glass;
     NSTextField *field;
     MenuBarView *owner;
 }
@@ -228,11 +237,9 @@ static void ckPowerRequest(const char *name)
     [panel setLineWidth:0.5];
     [panel stroke];
 
-    [glass drawInRect:NSMakeRect(16, (LookoutBarH - 22) / 2, 22, 22) fromRect:NSZeroRect operation:NSCompositeSourceOver
-             fraction:0.6 respectFlipped:YES hints:nil];
+    CLDrawSymbol(@"search", NSMakeRect(16, (LookoutBarH - 22) / 2, 22, 22), [ink() colorWithAlphaComponent:.6], CLSymbolLine, 2.1);
     if (selected[@"icon"] != nil)
-        [(NSImage *)selected[@"icon"] drawInRect:NSMakeRect(LookoutW - 16 - 26, (LookoutBarH - 26) / 2, 26, 26) fromRect:NSZeroRect
-                            operation:NSCompositeSourceOver fraction:1 respectFlipped:YES hints:nil];
+        CLDrawIcon(selected[@"icon"], NSMakeRect(LookoutW - 16 - 30, (LookoutBarH - 30) / 2, 30, 30), 1);
     if ([hits count] == 0)
         return;
 
@@ -258,8 +265,7 @@ static void ckPowerRequest(const char *name)
             [lookoutRGB(0x7c, 0x5c, 0xff, 1) setFill];
             [[NSBezierPath bezierPathWithRoundedRect:r xRadius:8 yRadius:8] fill];
         }
-        [(NSImage *)hit[@"icon"] drawInRect:NSMakeRect(NSMinX(r) + 8, NSMidY(r) - 10, 20, 20) fromRect:NSZeroRect
-                       operation:NSCompositeSourceOver fraction:1 respectFlipped:YES hints:nil];
+        CLDrawIcon(hit[@"icon"], NSMakeRect(NSMinX(r) + 7, NSMidY(r) - 11, 22, 22), 1);
         [hit[@"name"] drawAtPoint:NSMakePoint(NSMinX(r) + 36, NSMidY(r) - 8) withAttributes:on ? rowOn : row];
     }
 
@@ -273,8 +279,7 @@ static void ckPowerRequest(const char *name)
         lookoutCentred(NSLocalizedString(@"Return copies the result", @""), grey, mid, centre + 32);
         return;
     }
-    [(NSImage *)selected[@"icon"] drawInRect:NSMakeRect(mid - 48, centre - 80, 96, 96) fromRect:NSZeroRect
-                        operation:NSCompositeSourceOver fraction:1 respectFlipped:YES hints:nil];
+    CLDrawIcon(selected[@"icon"], NSMakeRect(mid - 56, centre - 92, 112, 112), 1);
     lookoutCentred(selected[@"name"], @{ NSFontAttributeName: lookoutFont(@"Inter-Bold", 17),
                                       NSForegroundColorAttributeName: ink() }, mid, centre + 26);
     lookoutCentred(selected[@"path"] ? [NSString stringWithFormat:@"%@ · %@", selected[@"kind"],
@@ -399,49 +404,6 @@ static NSString *lookoutAnswer(NSString *text)
     return [NSString stringWithFormat:@"%.12g", v];
 }
 
-// ClokeOS: Programmsymbole wie im Dock und im Launchpad: erst die Liquid-Glass-Symbole des Docks, dann das Symbol im Bundle,
-// sonst ein Ersatz. -[NSWorkspace iconForFile:] hängt auf PureDarwin 26.5 bei Bundles ohne Symbol.
-static NSImage *ckAppIcon(NSString *path)
-{
-    NSString *key = [[[[path lastPathComponent] stringByDeletingPathExtension] lowercaseString] stringByReplacingOccurrencesOfString:@" " withString:@""];
-    if ([key isEqualToString:@"fundus"]) key = @"files";
-    NSImage *img = [[NSImage alloc] initWithContentsOfFile:[NSString stringWithFormat:@"/System/Library/CoreServices/Dock.app/Contents/Resources/%@.png", key]];
-    if (img) return img;
-    NSBundle *b = [NSBundle bundleWithPath:path];
-    NSString *res = [b resourcePath], *file = [b objectForInfoDictionaryKey:@"CFBundleIconFile"];
-    NSMutableArray *c = [NSMutableArray array];
-    if ([file length]) {
-        [c addObject:[res stringByAppendingPathComponent:file]];
-        [c addObject:[[res stringByAppendingPathComponent:file] stringByAppendingPathExtension:@"png"]];
-        [c addObject:[[res stringByAppendingPathComponent:file] stringByAppendingPathExtension:@"icns"]];
-    }
-    [c addObject:[res stringByAppendingPathComponent:@"AppIcon.png"]];
-    for (NSString *f in c)
-        if ((img = [[NSImage alloc] initWithContentsOfFile:f])) return img;
-    NSString *letter = [[[path lastPathComponent] substringToIndex:1] uppercaseString];
-    return [NSImage imageWithSize:NSMakeSize(64, 64) flipped:NO drawingHandler:^BOOL(NSRect r) {
-        NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r, 6, 6) xRadius:12 yRadius:12];
-        [[[NSGradient alloc] initWithStartingColor:[NSColor colorWithCalibratedRed:.62 green:.60 blue:.70 alpha:1]
-                                       endingColor:[NSColor colorWithCalibratedRed:.33 green:.31 blue:.40 alpha:1]] drawInBezierPath:p angle:-90];
-        NSDictionary *at = @{ NSFontAttributeName: [NSFont boldSystemFontOfSize:28], NSForegroundColorAttributeName: [NSColor whiteColor] };
-        NSSize sz = [letter sizeWithAttributes:at];
-        [letter drawAtPoint:NSMakePoint(NSMidX(r) - sz.width / 2, NSMidY(r) - sz.height / 2) withAttributes:at];
-        return YES;
-    }];
-}
-
-// a home folder's icon, Finder's own artwork when it has one for that folder
-static NSImage *lookoutFolderIcon(NSString *path)
-{
-    NSDictionary *special = @{ @"Documents": @"folder-documents", @"Downloads": @"folder-download", @"Desktop": @"user-desktop",
-                               @"Music": @"folder-music", @"Pictures": @"folder-pictures", @"Movies": @"folder-videos" };
-    NSString *name = special[[path lastPathComponent]] ?: @"folder";
-    NSString *file = [NSString stringWithFormat:@"/System/Library/CoreServices/Finder.app/Contents/Resources/%@.png", name];
-    NSImage *icon = [[NSImage alloc] initWithContentsOfFile:file];
-
-    return icon ?: [[NSWorkspace sharedWorkspace] iconForFile:path];
-}
-
 // 3 for a prefix, 2 for a word that starts with it, 1 for anywhere in the name
 static NSInteger lookoutScore(NSString *name, NSString *query)
 {
@@ -467,22 +429,13 @@ static NSImage *loadImage(NSString *name)
 
 - (id)initWithFrame:(NSRect)frame
 {
-    NSMutableArray *status = [NSMutableArray array];
-    NSImage *image;
-
     self = [super initWithFrame:frame];
     _titleRects = [[NSMutableArray alloc] init];
     _beak = loadImage(@"beak");
-    // wi-fi is drawn live from PDWiFi, left of these
-    // ClokeOS: rechts wie CloakServer ... Lupe (Spotlight), Kontrollzentrum, Uhr
-    for (NSString *name in @[ @"volume", @"battery", @"search", @"cc" ]) {
-        image = loadImage(name);
-        if (image != nil) {
-            [status addObject:image];
-        }
-    }
-    _status = status;
+    [self readStatus];
     _open = NoMenu;
+    __weak MenuBarView *me = self;
+    CLLookObserve(^{ [me setNeedsDisplay:YES]; });
     [[NSDistributedNotificationCenter defaultCenter] addObserver:self selector:@selector(backdropChanged:)
                                                             name:@"com.clokeos.MenuBarBackdropChanged" object:nil];
     // ClokeOS: die Suche öffnet sich auch über eine verteilte Mitteilung (Tastenkürzel, andere Programme);
@@ -496,6 +449,14 @@ static NSImage *loadImage(NSString *name)
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(wifiChanged:) name:SoundChangedNotification object:nil];
     [SoundMenu shared];
     return self;
+}
+
+// wi-fi is drawn live from PDWiFi, left of these
+// ClokeOS: rechts wie CloakServer ... Lupe (Spotlight), Kontrollzentrum, Uhr; der Akku nur in Geräten, die einen haben
+- (void)readStatus
+{
+    _battery = CKBatteryNow();
+    _status = _battery.present ? @[ @"volume", @"battery", @"search", @"cc" ] : @[ @"volume", @"search", @"cc" ];
 }
 
 - (void)wifiChanged:(NSNotification *)note
@@ -528,6 +489,7 @@ static NSImage *loadImage(NSString *name)
 
 - (void)tick:(NSTimer *)timer
 {
+    [self readStatus];
     [self setNeedsDisplay:YES];
 }
 
@@ -559,8 +521,7 @@ static NSImage *loadImage(NSString *name)
 - (void)drawText:(NSString *)text bold:(BOOL)bold atX:(CGFloat)x
 {
     NSFont *font = [self fontBold:bold];
-    // ClokeOS: menubar_fg aus CloakServers Thema
-    NSDictionary *attrs = @{ NSFontAttributeName : font, NSForegroundColorAttributeName : lightDark(lookoutRGB(0x16, 0x13, 0x1e, 1), lookoutRGB(0xf6, 0xf3, 0xfa, 1)) };
+    NSDictionary *attrs = @{ NSFontAttributeName : font, NSForegroundColorAttributeName : barInk() };
     CGFloat lineHeight = [font ascender] - [font descender];
 
     [text drawAtPoint:NSMakePoint(x, floor((MenuBarHeight - lineHeight) / 2)) withAttributes:attrs];
@@ -708,6 +669,21 @@ static NSAppearance *backdropAppearance(void)
     [self setNeedsDisplay:YES];
 }
 
+// Zeichen rechts in der Leiste, aus demselben Satz wie in allen Programmen (CLSymbols)
+- (void)drawStatus:(NSString *)name in:(NSRect)r
+{
+    NSColor *color = barInk();
+
+    if ([name isEqualToString:@"battery"])
+        CKDrawBattery(_battery, NSInsetRect(r, -3, 1.5), color);
+    else if ([name isEqualToString:@"volume"]) {
+        BOOL silent = [[SoundMenu shared] silent];
+        CLDrawSymbol(silent ? @"volume-x" : [[SoundMenu shared] level] < .4 ? @"volume-1" : @"volume-2", NSInsetRect(r, -1, -1),
+                     silent ? [color colorWithAlphaComponent:.5] : color, CLSymbolFill, 2);
+    } else
+        CLDrawSymbol([name isEqualToString:@"cc"] ? @"control-center" : name, NSInsetRect(r, -.5, -.5), color, CLSymbolLine, 2.2);
+}
+
 - (void)drawBar:(NSRect)dirty
 {
     NSRect bounds = [self bounds], beakRect, rect;
@@ -743,16 +719,12 @@ static NSAppearance *backdropAppearance(void)
 
     x = NSWidth(bounds) - ItemPad - [self widthOfText:clock bold:NO];
     [self drawText:clock bold:NO atX:x];
-    for (NSImage *image in [_status reverseObjectEnumerator]) {
+    for (NSString *name in [_status reverseObjectEnumerator]) {
         x -= IconSize + 2 * ItemPad;
         // the speaker is highlighted while its menu is open and faint when the output is silent
-        if (image == [_status firstObject] && [[SoundMenu shared] isOpen])
+        if ([name isEqualToString:@"volume"] && [[SoundMenu shared] isOpen])
             [self drawHighlight:NSMakeRect(x, 0, IconSize + 2 * ItemPad, MenuBarHeight)];
-        if (image == [_status firstObject] && [[SoundMenu shared] silent])
-            [image drawInRect:NSMakeRect(x + ItemPad, (MenuBarHeight - IconSize) / 2, IconSize, IconSize) fromRect:NSZeroRect
-                    operation:NSCompositeSourceOver fraction:0.35];
-        else
-            drawIcon(image, NSMakeRect(x + ItemPad, (MenuBarHeight - IconSize) / 2, IconSize, IconSize));
+        [self drawStatus:name in:NSMakeRect(x + ItemPad, (MenuBarHeight - IconSize) / 2, IconSize, IconSize)];
     }
     // the signal of the joined network, faint with the radio off, nothing without the hardware
     PDWiFi *wifi = [PDWiFi shared];
@@ -761,7 +733,7 @@ static NSAppearance *backdropAppearance(void)
         if ([[WiFiMenu shared] isOpen])
             [self drawHighlight:NSMakeRect(x, 0, IconSize + 2 * ItemPad, MenuBarHeight)];
         PDDrawWiFiGlyph(NSMakeRect(x + ItemPad, (MenuBarHeight - IconSize) / 2, IconSize, IconSize), wifi.current ? [wifi.current bars] : 0,
-                        [ink() colorWithAlphaComponent:wifi.powered ? 1 : 0.35], NO);
+                        [barInk() colorWithAlphaComponent:wifi.powered ? 1 : 0.35], NO);
     }
 }
 
@@ -819,7 +791,6 @@ static NSAppearance *backdropAppearance(void)
         [view addSubview:_lookoutField];
         view->field = _lookoutField;
         view->owner = self;
-        view->glass = [[NSImage alloc] initWithContentsOfFile:[[NSBundle mainBundle] pathForResource:@"search-large" ofType:@"png"]];
         _lookoutResults = [[NSMutableArray alloc] init];
     }
     [_lookoutField setStringValue:@""];
@@ -888,7 +859,7 @@ static NSAppearance *backdropAppearance(void)
     if (answer != nil)
         [_lookoutResults addObject:@{ @"group": NSLocalizedString(@"Calculator", @""), @"name": [NSString stringWithFormat:@"%@ = %@", query, answer],
                                         @"kind": NSLocalizedString(@"Calculator", @""), @"answer": answer, @"action": @"copy",
-                                        @"icon": ckAppIcon(@"/Applications/Calculator.app") }];
+                                        @"icon": CLAppIcon(@"/Applications/Calculator.app") }];
 
     for (NSDictionary *app in [self lookoutApplications]) {
         // Finder.app is shown as Files, its bundle keeps the Finder name for compatibility
@@ -902,7 +873,7 @@ static NSAppearance *backdropAppearance(void)
             finder = app[@"path"];
         if (score > 0)
             [apps addObject:@{ @"name": shown, @"path": app[@"path"], @"kind": NSLocalizedString(@"Application", @""), @"action": @"open",
-                               @"score": @(score), @"icon": ckAppIcon(app[@"path"]) }];
+                               @"score": @(score), @"icon": CLAppIcon(app[@"path"]) }];
     }
     for (NSArray *verb in @[ @[ NSLocalizedString(@"About ClokeOS", @""), @"about", NSLocalizedString(@"System", @"") ], @[ NSLocalizedString(@"New Terminal Window", @""), @"open", NSLocalizedString(@"Action", @""), terminal ?: @"" ],
                              @[ NSLocalizedString(@"New Fundus Window", @""), @"open", NSLocalizedString(@"Action", @""), finder ?: @"" ] ]) {
@@ -911,9 +882,9 @@ static NSAppearance *backdropAppearance(void)
 
         if (score > 0 && (target == nil || [target length] > 0))
             [actions addObject:@{ @"name": verb[0], @"action": verb[1], @"kind": verb[2], @"score": @(score), @"target": target ?: @"",
-                                  @"icon": [target length] ? ckAppIcon(target)
+                                  @"icon": [target length] ? CLAppIcon(target)
                                                     : ([[NSImage alloc] initWithContentsOfFile:[[NSBundle mainBundle] pathForResource:@"beak-large" ofType:@"png"]]
-                                                       ?: ckAppIcon(@"/System/Library/CoreServices/Fundus.app")) }];
+                                                       ?: CLAppIcon(@"/System/Library/CoreServices/Fundus.app")) }];
     }
     // the folders a person keeps things in, one level under home
     for (NSString *name in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:NSHomeDirectory() error:NULL]) {
@@ -924,7 +895,7 @@ static NSAppearance *backdropAppearance(void)
         if ([name hasPrefix:@"."] || score == 0 || ![[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&dir] || !dir)
             continue;
         [folders addObject:@{ @"name": name, @"path": path, @"kind": NSLocalizedString(@"Folder", @""), @"action": @"open", @"score": @(score),
-                              @"icon": lookoutFolderIcon(path) }];
+                              @"icon": CLPathIcon(path) }];
     }
     [apps sortUsingComparator:byScore];
     [actions sortUsingComparator:byScore];
@@ -1071,7 +1042,7 @@ static NSAppearance *backdropAppearance(void)
 // the system menu from the demo: about, settings, a terminal, then power
 - (NSMenu *)beakMenu
 {
-    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"PureDarwin"];
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"ClokeOS"];
     NSMenuItem *item;
 
     [menu setAutoenablesItems:NO];

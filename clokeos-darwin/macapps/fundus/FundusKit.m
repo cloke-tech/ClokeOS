@@ -2,6 +2,9 @@
 // Nur AppKit-Grundbausteine, die Darlings AppKit kann: eigene NSViews mit drawRect:, NSScrollView, NSTextField,
 // NSMenu. Dateisystem nur über FundusCore (fcore.h). Siehe docs/fundus.md.
 #import "FundusKit.h"
+#import "CLGlass.h"
+#import "CLIcons.h"
+#import "CLSymbols.h"
 #import "../../pd26/include/clokemacapp.h"
 #include "fcore.h"
 #include <objc/message.h>
@@ -98,89 +101,12 @@ static void pill(NSRect r, NSColor *c) {
 	[[NSBezierPath bezierPathWithRoundedRect:r xRadius:rad yRadius:rad] fill];
 }
 
-static NSMutableDictionary *gImages;
-static NSImage *image(NSString *name) {
-	if (!gImages) gImages = [NSMutableDictionary dictionary];
-	NSImage *i = gImages[name];
-	if (!i) {
-		i = [[NSImage alloc] initWithContentsOfFile:[resources() stringByAppendingPathComponent:[name stringByAppendingString:@".png"]]];
-		if (i) gImages[name] = i;
-	}
-	return i;
-}
-
-static NSString *specialIconName(NSString *path) {
-	static NSDictionary *map;
-	if (!map) {
-		NSMutableDictionary *m = [NSMutableDictionary dictionary];
-		struct { fc_special s; NSString *icon; } t[] = {
-			{ FC_HOME, @"folder-home" }, { FC_DESKTOP, @"folder-desktop" }, { FC_DOCUMENTS, @"folder-documents" },
-			{ FC_DOWNLOADS, @"folder-downloads" }, { FC_MOVIES, @"folder-movies" }, { FC_MUSIC, @"folder-music" },
-			{ FC_PICTURES, @"folder-pictures" }, { FC_PUBLIC, @"folder-public" }, { FC_LIBRARY, @"folder-library" },
-			{ FC_APPLICATIONS, @"folder-applications" }, { FC_ROOT, @"disk" } };
-		for (size_t i = 0; i < sizeof t / sizeof t[0]; i++) m[[NSString stringWithUTF8String:fc_special_path(t[i].s)]] = t[i].icon;
-		m[@"/System/Applications"] = @"folder-applications";
-		m[@"/Library"] = @"folder-library";
-		m[@"/Users"] = @"folder-public";
-		map = m;
-	}
-	return map[path];
-}
-
-static NSString *kindIconName(fc_kind k) {
-	switch (k) {
-	case FC_FOLDER: return @"folder-folder";
-	case FC_APP: return @"app";
-	case FC_IMAGE: return @"file-image";
-	case FC_AUDIO: return @"file-audio";
-	case FC_VIDEO: return @"file-video";
-	case FC_TEXT: return @"file-text";
-	case FC_CODE: return @"file-code";
-	case FC_PDF: return @"file-pdf";
-	case FC_ARCHIVE: return @"file-archive";
-	case FC_DISKIMAGE: return @"file-diskimage";
-	case FC_EXE: return @"file-exe";
-	case FC_DOCUMENT: return @"file-document";
-	case FC_PACKAGE: return @"file-package";
-	case FC_EXECUTABLE: return @"file-executable";
-	default: return @"file-file";
-	}
-}
-
-// Programm-Icon aus dem Paket (PNG; ClokeOS-Pakete haben AppIcon.png neben AppIcon.svg), sonst das allgemeine
-static NSImage *appIcon(NSString *path, BOOL small) {
-	static NSMutableDictionary *cache;
-	if (!cache) cache = [NSMutableDictionary dictionary];
-	id c = cache[path];
-	if (c) return c == [NSNull null] ? nil : c;
-	NSString *res = [path stringByAppendingPathComponent:@"Contents/Resources"];
-	NSImage *img = nil;
-	for (NSString *n in @[ @"AppIcon.png", @"icon.png" ]) {
-		img = [[NSImage alloc] initWithContentsOfFile:[res stringByAppendingPathComponent:n]];
-		if (img) break;
-	}
-	if (!img) {
-		NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:[path stringByAppendingPathComponent:@"Contents/Info.plist"]];
-		NSString *f = info[@"CFBundleIconFile"];
-		if ([f length]) {
-			if (![[f pathExtension] length]) f = [f stringByAppendingPathExtension:@"icns"];
-			img = [[NSImage alloc] initWithContentsOfFile:[res stringByAppendingPathComponent:f]];
-			if (img && [img size].width < 1) img = nil;
-		}
-	}
-	cache[path] = img ? img : [NSNull null];
-	(void)small;
-	return img;
-}
-
-static NSImage *iconFor(NSString *path, fc_kind kind, BOOL small) {
-	NSString *n = specialIconName(path);
-	if (kind == FC_APP) { NSImage *a = appIcon(path, small); if (a) return a; }
+// Farbige Symbole aus dem gemeinsamen Satz (pd26/glass/CLIcons): eigene Ordner, Programme, Dateiarten, Papierkorb
+static NSImage *iconFor(NSString *path, fc_kind kind) {
 	if ([path isEqualToString:[NSString stringWithUTF8String:fc_special_path(FC_TRASH)]])
-		n = fc_trash_count() > 0 ? @"trash-full" : @"trash-empty";
-	if (!n) n = kindIconName(kind);
-	if (small) { NSImage *s = image([n stringByAppendingString:@"-32"]); if (s) return s; }
-	return image(n);
+		return CLNamedIcon(fc_trash_count() > 0 ? @"trash-full" : @"trash");
+	if (kind == FC_EXECUTABLE) return CLNamedIcon(@"document-executable");
+	return CLPathIcon(path);
 }
 
 static NSDictionary *textAttrs(CGFloat size, BOOL bold, NSColor *color, NSTextAlignment align) {
@@ -663,9 +589,9 @@ static NSArray *fkClipboardGet(BOOL *cut) {
 	[r addObject:@{ @"header": L("sidebar.favorites") }];
 	fc_special fav[] = { FC_APPLICATIONS, FC_DESKTOP, FC_DOCUMENTS, FC_DOWNLOADS, FC_HOME, FC_MOVIES, FC_MUSIC, FC_PICTURES };
 	static const char *glyph[FC_SPECIAL_COUNT];
-	glyph[FC_APPLICATIONS] = "side-applications"; glyph[FC_DESKTOP] = "side-desktop"; glyph[FC_DOCUMENTS] = "side-documents";
-	glyph[FC_DOWNLOADS] = "side-downloads"; glyph[FC_HOME] = "side-home"; glyph[FC_MOVIES] = "side-movies";
-	glyph[FC_MUSIC] = "side-music"; glyph[FC_PICTURES] = "side-pictures";
+	glyph[FC_APPLICATIONS] = "apps"; glyph[FC_DESKTOP] = "dock"; glyph[FC_DOCUMENTS] = "file-text";
+	glyph[FC_DOWNLOADS] = "download"; glyph[FC_HOME] = "house"; glyph[FC_MOVIES] = "film";
+	glyph[FC_MUSIC] = "music"; glyph[FC_PICTURES] = "image";
 	for (size_t i = 0; i < sizeof fav / sizeof fav[0]; i++) {
 		NSString *p = [NSString stringWithUTF8String:fc_special_path(fav[i])];
 		TR("s fav %zu %s", i, fc_special_path(fav[i]));
@@ -676,23 +602,23 @@ static NSArray *fkClipboardGet(BOOL *cut) {
 	}
 	TR("s locations");
 	[r addObject:@{ @"header": L("sidebar.locations") }];
-	[r addObject:@{ @"title": @"Cloke HD", @"path": @"/", @"icon": @"side-disk" }];
+	[r addObject:@{ @"title": @"Cloke HD", @"path": @"/", @"icon": @"hard-drive" }];
 	fc_list vl;
 	if (fc_read_dir("/Volumes", 0, &vl)) vl.n = 0, vl.v = NULL;
 	for (int k = 0; k < vl.n; k++) {
 		NSString *v = [NSString stringWithUTF8String:vl.v[k].name];
 		if (!v || !vl.v[k].is_dir) continue;
 		NSString *p = [@"/Volumes" stringByAppendingPathComponent:v];
-		[r addObject:@{ @"title": v, @"path": p, @"icon": @"side-volumes" }];
+		[r addObject:@{ @"title": v, @"path": p, @"icon": @"external-drive" }];
 	}
 	fc_list_free(&vl);
 	TR("s volumes done");
 	BOOL d = NO;
 	if (fkExists(@"/NT", &d) && d)
-		[r addObject:@{ @"title": L("sidebar.nt"), @"path": @"/NT", @"icon": @"side-nt" }];
+		[r addObject:@{ @"title": L("sidebar.nt"), @"path": @"/NT", @"icon": @"windows-app" }];
 	if (fkExists(@"/TUX", &d) && d)
-		[r addObject:@{ @"title": L("sidebar.tux"), @"path": @"/TUX", @"icon": @"side-tux" }];
-	[r addObject:@{ @"title": L("sidebar.trash"), @"path": [NSString stringWithUTF8String:fc_special_path(FC_TRASH)], @"icon": @"side-trash" }];
+		[r addObject:@{ @"title": L("sidebar.tux"), @"path": @"/TUX", @"icon": @"terminal" }];
+	[r addObject:@{ @"title": L("sidebar.trash"), @"path": [NSString stringWithUTF8String:fc_special_path(FC_TRASH)], @"icon": @"trash-2" }];
 	TR("s rows");
 	self.rows = r;
 	[self setNeedsDisplay:YES];
@@ -719,8 +645,7 @@ static NSArray *fkClipboardGet(BOOL *cut) {
 			[(drop ? accent() : fkSideSel()) setFill];
 			[[NSBezierPath bezierPathWithRoundedRect:r xRadius:8 yRadius:8] fill];
 		}
-		NSImage *g = image(row[@"icon"]);
-		if (g) [g drawInRect:NSMakeRect(19, y + 5, 18, 18) fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1 respectFlipped:YES hints:nil];
+		CLDrawSymbol(row[@"icon"], NSMakeRect(19, y + 5, 18, 18), CLAccent(), CLSymbolDuo, 0);
 		drawText(row[@"title"], NSMakeRect(45, y + 6, NSWidth(r) - 40, 18), 13, NO, drop ? [NSColor whiteColor] : fkText(), NSLeftTextAlignment);
 	}
 }
@@ -765,8 +690,7 @@ static NSArray *fkClipboardGet(BOOL *cut) {
 	NSArray *parts = [self parts];
 	for (NSUInteger i = 0; i < [parts count]; i++) {
 		NSString *n = nameOf(parts[i]);
-		NSImage *ic = iconFor(parts[i], FC_FOLDER, YES);
-		if (ic) [ic drawInRect:NSMakeRect(x, 5, 14, 14) fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1 respectFlipped:YES hints:nil];
+		CLDrawIcon(iconFor(parts[i], FC_FOLDER), NSMakeRect(x - 1, 4, 16, 16), 1);
 		x += 17;
 		NSDictionary *at = textAttrs(11, NO, fkSecondary(), NSLeftTextAlignment);
 		CGFloat w = MIN([n sizeWithAttributes:at].width + 2, 160);
@@ -893,8 +817,7 @@ static NSArray *fkClipboardGet(BOOL *cut) {
 				[[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(ir, -5, -5) xRadius:8 yRadius:8] fill];
 			}
 			if (!drawPreview(it, ir, alpha, NO)) {
-				NSImage *img = iconFor(it.path, it.kind, NO);
-				[img drawInRect:ir fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:alpha respectFlipped:YES hints:nil];
+				CLDrawIcon(iconFor(it.path, it.kind), ir, alpha);
 			}
 			if (i == self.editing) continue;
 			NSDictionary *at = textAttrs(13, NO, sel && key ? [NSColor whiteColor] : (it.dimmed ? fkTertiary() : fkText()), NSCenterTextAlignment);
@@ -913,8 +836,7 @@ static NSArray *fkClipboardGet(BOOL *cut) {
 			NSColor *sc = sel && key ? rgb(255, 255, 255, 0.85) : (it.dimmed ? fkTertiary() : fkSecondary());
 			NSRect ib = NSMakeRect([self col:0] + 2, r.origin.y + 2, 16, 16);
 			if (!drawPreview(it, ib, alpha, YES)) {
-				NSImage *img = iconFor(it.path, it.kind, YES);
-				[img drawInRect:ib fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:alpha respectFlipped:YES hints:nil];
+				CLDrawIcon(iconFor(it.path, it.kind), NSInsetRect(ib, -1, -1), alpha);
 			}
 			if (i != self.editing)
 				drawText(it.name, NSMakeRect([self col:0] + 24, r.origin.y + 1, [self col:1] - [self col:0] - 34, 18), 13, NO, tc, NSLeftTextAlignment);
@@ -1249,9 +1171,9 @@ static NSArray *fkClipboardGet(BOOL *cut) {
 		return;
 	}
 	// Infos: großes Icon, Name, Art, Größe, Änderungsdatum
-	NSImage *ic = iconFor(self.item.path, self.item.kind, NO);
+	NSImage *ic = iconFor(self.item.path, self.item.kind);
 	CGFloat cy = NSMidY(body) - 70;
-	[ic drawInRect:NSMakeRect(NSMidX(body) - 64, cy - 40, 128, 128) fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1 respectFlipped:YES hints:nil];
+	CLDrawIcon(ic, NSMakeRect(NSMidX(body) - 64, cy - 40, 128, 128), 1);
 	drawText(self.item.name, NSMakeRect(20, cy + 100, NSWidth(b) - 40, 24), 18, YES, rgb(29, 29, 31, 1), NSCenterTextAlignment);
 	NSString *kind = FKLocalized([NSString stringWithUTF8String:fc_kind_key(self.item.kind)]);
 	NSString *info = self.item.isDir && self.item.kind == FC_FOLDER ? kind : [NSString stringWithFormat:@"%@ – %@", kind, sizeString(self.item.size)];
@@ -1865,8 +1787,7 @@ static FKQuickLookView *gQLView;
 	NSRect ir = self.iconRect;
 	CGFloat alpha = self.solid ? 1 : 0.75;
 	if (!drawPreview(self.item, ir, alpha, self.list)) {
-		NSImage *img = iconFor(self.item.path, self.item.kind, self.list);
-		[img drawInRect:ir fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:alpha respectFlipped:YES hints:nil];
+		CLDrawIcon(iconFor(self.item.path, self.item.kind), ir, alpha);
 	}
 	if (self.iconOnly) return;
 	NSDictionary *at = textAttrs(13, NO, [NSColor whiteColor], self.list ? NSLeftTextAlignment : NSCenterTextAlignment);

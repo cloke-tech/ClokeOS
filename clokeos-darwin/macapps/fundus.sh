@@ -4,7 +4,7 @@
 #   macapps/fundus.sh <stage>
 #     <stage>/Library/ClokeOS/MacFrameworks/FundusKit.framework   Browser, Panel, Icons (PNG), Übersetzungen
 #     <stage>/System/Library/CoreServices/Fundus.app              ersetzt die Thunar-Hülle aus cloakserver/bundles.py
-# Icons: fundus/icons.py schreibt SVG, fundus/render.swift macht auf dem Mac PNG daraus (Darlings AppKit lädt kein SVG).
+#     <stage>/System/Library/ClokeOS/Icons                       der gemeinsame Symbolsatz (pd26/icons), gezeichnet von pd26/glass/CLIcons
 set -euo pipefail
 source "$(dirname "$0")/../config.sh"
 need clang swift python3
@@ -19,12 +19,15 @@ CC=(clang -arch x86_64 -arch arm64 -Xarch_x86_64 -mmacosx-version-min=10.15 -Xar
 # FundusKit.framework
 fk="$stage/Library/ClokeOS/MacFrameworks/FundusKit.framework"
 rm -rf "$fk"; mkdir -p "$fk/Versions/A/Resources"
-"${CC[@]}" -fobjc-arc -dynamiclib -framework Cocoa \
+# Symbole und Zeichen wie in allen Programmen (pd26/glass, ohne ARC); ihre Funktionen bleiben im Framework
+for g in CLGlass CLSymbols CLIcons; do
+  "${CC[@]}" -fno-objc-arc -fvisibility=hidden -Wno-unguarded-availability-new -c "$HERE/pd26/glass/$g.m" -o "$tmp/$g.o"
+done
+"${CC[@]}" -fobjc-arc -dynamiclib -framework Cocoa -I"$HERE/pd26/glass" \
   -install_name /Library/ClokeOS/MacFrameworks/FundusKit.framework/Versions/A/FundusKit \
   -compatibility_version 1 -current_version 2 -I"$F" \
-  -o "$fk/Versions/A/FundusKit" "$F/FundusKit.m" "$F/fcore.c"
-python3 -I "$F/icons.py" "$tmp/svg" >/dev/null
-swift "$F/render.swift" "$tmp/svg" "$fk/Versions/A/Resources" >/dev/null
+  -o "$fk/Versions/A/FundusKit" "$F/FundusKit.m" "$F/fcore.c" "$tmp"/CL{Glass,Symbols,Icons}.o
+"$HERE/pd26/icons/build.sh" "$stage/System/Library/ClokeOS/Icons" >/dev/null
 python3 -I "$F/strings.py" "$fk/Versions/A/Resources" >/dev/null
 cat > "$fk/Versions/A/Resources/Info.plist" <<'PL'
 <?xml version="1.0" encoding="UTF-8"?>

@@ -8,6 +8,7 @@
  */
 
 #import <AppKit/AppKit.h>
+#import "CLGlass.h"
 #import "PDWiFiUI.h"
 #include <spawn.h>
 #include <signal.h>
@@ -231,8 +232,15 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
 }
 @end
 
+// Knöpfe für Zeiger und Tastatur; CtlHome + i ist die Zeile i der Startseite
+enum { CtlNone, CtlGo, CtlBack, CtlAgree, CtlDisagree, CtlHome = 100 };
+
 @interface InstallerView : NSView {
     NSMutableArray *_hits;
+    int _hover, _down, _key;    // unter dem Zeiger, gedrückt, mit Tab erreicht
+    BOOL _inside, _goOn;        // _goOn: der Hauptknopf ist an
+    NSRect _homeRects[8];
+    int _homeCount, _homePercent;
     Step _step;
     BOOL _agreed;
     BOOL _sheet;
@@ -281,6 +289,8 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
     _selected = -1;
     _details = YES;
     _home = YES;
+    _homePercent = -1;
+    CLSetAccent(accent());
     [self loadMachine];
     [self loadNetworks];
     _logo = [[NSImage alloc] initWithContentsOfFile:[[NSBundle mainBundle] pathForResource:@"beak-white" ofType:@"png"]];
@@ -526,8 +536,8 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
 
 - (void)card:(NSRect)r
 {
-    [self fillRound:NSInsetRect(r, -1, -1) radius:10 colour:P.cardEdge];
-    [self fillRound:r radius:9 colour:P.card];
+    [self fillRound:NSInsetRect(r, -1, -1) radius:15 colour:P.cardEdge];
+    [self fillRound:r radius:14 colour:P.card];
 }
 
 // one card row: a title with a smaller line under it, and a value or status on the right
@@ -668,21 +678,18 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
     [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(NSMaxX(body) - 13, NSMaxY(body) - 12, 5, 5)] fill];
 }
 
-- (NSRect)button:(NSString *)title rightEdge:(CGFloat)right primary:(BOOL)primary enabled:(BOOL)enabled
+- (unsigned)stateOf:(int)ctl
 {
-    NSDictionary *a = text(@"Inter-Regular", 13, primary ? [NSColor whiteColor] : P.fg);
-    NSSize sz = [title sizeWithAttributes:a];
-    CGFloat w = MAX(92, sz.width + 32);
-    NSRect r = NSMakeRect(right - w, WIN_H - BAR_H + 13, w, 28);
-    NSColor *fill = primary ? accent() : P.button;
-    if (!enabled)
-        fill = [fill colorWithAlphaComponent:0.45];
-    if (!primary)
-        [self fillRound:NSInsetRect(r, -1, -1) radius:7 colour:rgba(0, 0, 0, 0.15)];
-    [self fillRound:r radius:6 colour:fill];
-    if (!enabled)
-        a = text(@"Inter-Regular", 13, [a[NSForegroundColorAttributeName] colorWithAlphaComponent:0.6]);
-    [title drawAtPoint:NSMakePoint(floor(NSMidX(r) - sz.width / 2), floor(NSMidY(r) - sz.height / 2)) withAttributes:a];
+    return CLDark | (_down == ctl && _inside ? CLPressed : _hover == ctl && (_down == CtlNone || _down == ctl) ? CLHover : 0) | (_key == ctl ? CLFocused : 0);
+}
+
+// Kapsel aus Glas; nur die Hauptaktion ist getönt
+- (NSRect)button:(NSString *)title rightEdge:(CGFloat)right ctl:(int)ctl enabled:(BOOL)enabled
+{
+    CGFloat w = MAX(104, CLButtonWidth(title, 32) + 4);
+    NSRect r = NSMakeRect(right - w, WIN_H - BAR_H + 11, w, 32);
+
+    CLDrawButton(r, title, ctl == CtlGo || ctl == CtlAgree ? CLGlassProminent : CLGlassRegular, enabled ? [self stateOf:ctl] : CLDark | CLDisabled, nil);
     return r;
 }
 
@@ -1057,23 +1064,20 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
 // the licence's agree sheet, dropped from the top of the pane
 - (void)drawSheet
 {
-    [rgba(0, 0, 0, 0.12) setFill];
+    [rgba(0, 0, 0, 0.34) setFill];
     NSRectFillUsingOperation([self bounds], NSCompositeSourceOver);
-    NSRect s = NSMakeRect(WIN_W / 2 - 210, 0, 420, 128);
-    [self fillRound:NSOffsetRect(s, 0, 4) radius:12 colour:rgba(0, 0, 0, 0.18)];
-    [self fillRound:s radius:12 colour:P.bg];
-    [NSLocalizedString(@"To continue, agree to the terms of the licence.", @"") drawAtPoint:NSMakePoint(NSMinX(s) + 20, 20)
-                                                    withAttributes:text(@"Inter-SemiBold", 13, P.fg)];
+    NSRect s = NSMakeRect(WIN_W / 2 - 220, WIN_H / 2 - 96, 440, 168);
+    CLDrawGlass(s, 26, CLGlassRegular, rgba(0x33, 0x2f, 0x39, .96), CLDark, nil);
+    [NSLocalizedString(@"To continue, agree to the terms of the licence.", @"") drawAtPoint:NSMakePoint(NSMinX(s) + 26, NSMinY(s) + 24)
+                                                    withAttributes:text(@"Inter-SemiBold", 14, P.fg)];
     [self wrap:NSLocalizedString(@"Choose Agree to carry on with the install, or Disagree to stop and keep using ClokeOS from the install drive.", @"")
-             x:NSMinX(s) + 20 y:42 width:380 attrs:text(@"Inter-Regular", 12, P.lead) lineHeight:18];
-    NSDictionary *pa = text(@"Inter-Regular", 13, [NSColor whiteColor]), *da = text(@"Inter-Regular", 13, P.fg);
-    _agreeRect = NSMakeRect(NSMaxX(s) - 20 - 92, 88, 92, 28);
-    _disagreeRect = NSMakeRect(NSMinX(_agreeRect) - 8 - 92, 88, 92, 28);
-    [self fillRound:NSInsetRect(_disagreeRect, -1, -1) radius:7 colour:rgba(0, 0, 0, 0.15)];
-    [self fillRound:_disagreeRect radius:6 colour:P.button];
-    [self fillRound:_agreeRect radius:6 colour:accent()];
-    [NSLocalizedString(@"Disagree", @"") drawAtPoint:NSMakePoint(NSMidX(_disagreeRect) - [NSLocalizedString(@"Disagree", @"") sizeWithAttributes:da].width / 2, 93) withAttributes:da];
-    [NSLocalizedString(@"Agree", @"") drawAtPoint:NSMakePoint(NSMidX(_agreeRect) - [NSLocalizedString(@"Agree", @"") sizeWithAttributes:pa].width / 2, 93) withAttributes:pa];
+             x:NSMinX(s) + 26 y:NSMinY(s) + 50 width:388 attrs:text(@"Inter-Regular", 12.5, P.lead) lineHeight:19];
+    NSString *yes = NSLocalizedString(@"Agree", @""), *no = NSLocalizedString(@"Disagree", @"");
+    CGFloat yw = MAX(104, CLButtonWidth(yes, 32) + 4), nw = MAX(104, CLButtonWidth(no, 32) + 4);
+    _agreeRect = NSMakeRect(NSMaxX(s) - 22 - yw, NSMaxY(s) - 22 - 32, yw, 32);
+    _disagreeRect = NSMakeRect(NSMinX(_agreeRect) - 10 - nw, NSMinY(_agreeRect), nw, 32);
+    CLDrawButton(_disagreeRect, no, CLGlassRegular, [self stateOf:CtlDisagree], nil);
+    CLDrawButton(_agreeRect, yes, CLGlassProminent, [self stateOf:CtlAgree], nil);
 }
 
 - (NSString *)goTitle
@@ -1238,12 +1242,14 @@ static NSImage *homeIcon(int action)
                    "rm -f /var/db/.ClokeOSRecovery; "
                    "(/usr/bin/python3 /usr/bin/clokeos-update boot; touch /var/tmp/.clokeos-update-ended) &");
             _homeBusy = @"Installing the update. The computer restarts when it is done.";
+            _homePercent = 0;
             [NSTimer scheduledTimerWithTimeInterval:1 target:self selector:@selector(updateTick:) userInfo:nil repeats:YES];
         }
         break;
     case HomeRestart:
         system("rm -f /var/db/.ClokeOSRecovery; /bin/shutdown -r &");
         _homeBusy = @"Restarting…";
+        _homePercent = -1;
         break;
     }
     [self setNeedsDisplay:YES];
@@ -1252,8 +1258,21 @@ static NSImage *homeIcon(int action)
 // clokeos-update räumt nach Erfolg sein Archiv weg und startet neu; liegt es danach noch da, ist es gescheitert
 - (void)updateTick:(NSTimer *)timer
 {
-    if (access("/var/tmp/.clokeos-update-ended", F_OK) != 0)
+    if (access("/var/tmp/.clokeos-update-ended", F_OK) != 0) {
+        FILE *f = fopen("/var/run/clokeos-update", "r");
+        int percent = _homePercent;
+
+        if (f != NULL) {
+            if (fscanf(f, "%d", &percent) != 1)
+                percent = _homePercent;
+            fclose(f);
+        }
+        if (percent != _homePercent) {
+            _homePercent = percent;
+            [self setNeedsDisplay:YES];
+        }
         return;
+    }
     [timer invalidate];
     if (updateReady()) {
         system("touch /var/db/.ClokeOSRecovery");
@@ -1288,7 +1307,13 @@ static NSImage *homeIcon(int action)
         NSDictionary *ta = text(@"Inter-SemiBold", 15, P.fg);
 
         [t drawAtPoint:NSMakePoint(floor((WIN_W - [t sizeWithAttributes:ta].width) / 2), y + 90) withAttributes:ta];
+        if (_homePercent >= 0) {   // Fortschritt aus /var/run/clokeos-update
+            NSRect track = NSMakeRect(floor(WIN_W / 2 - 150), y + 126, 300, 10);
+            CLDrawGlass(track, -1, CLGlassField, nil, CLDark, nil);
+            CLDrawGlass(NSMakeRect(NSMinX(track), NSMinY(track), MAX(10, 3 * MIN(100, _homePercent)), 10), -1, CLGlassProminent, nil, CLDark | CLFlat, nil);
+        }
         _goRect = _backRect = NSZeroRect;
+        _homeCount = 0;
         return;
     }
     if (_homeFailed) {
@@ -1302,25 +1327,29 @@ static NSImage *homeIcon(int action)
         BOOL on = (NSInteger)i == _homeSel;
         BOOL dim = [rows[i][0] intValue] == HomeUpdate && !updateReady();
 
+        unsigned state = [self stateOf:CtlHome + (int)i];
+
+        if (i < 8)
+            _homeRects[i] = r;
         if (on) {
-            [self fillRound:NSInsetRect(r, 4, 4) radius:7 colour:rgba(124, 92, 240, 0.24)];
-            [[NSColor colorWithCalibratedRed:.55 green:.42 blue:.97 alpha:.9] setStroke];
-            NSBezierPath *o = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r, 4.5, 4.5) xRadius:7 yRadius:7];
-            [o setLineWidth:1];
-            [o stroke];
-        } else if (i > 0) {
-            [P.cardLine setFill];
-            NSRectFill(NSMakeRect(NSMinX(r) + 14, NSMinY(r), NSWidth(r) - 28, 1));
+            CLDrawGlass(NSInsetRect(r, 4, 4), 13, CLGlassRegular, rgba(124, 92, 255, state & CLPressed ? .62 : .48), CLDark | CLFlat | (state & CLHover), nil);
+        } else {
+            if (i > 0 && (NSInteger)i != _homeSel + 1) {
+                [P.cardLine setFill];
+                NSRectFill(NSMakeRect(NSMinX(r) + 14, NSMinY(r), NSWidth(r) - 28, 1));
+            }
+            if (state & (CLHover | CLPressed))
+                [self fillRound:NSInsetRect(r, 4, 4) radius:13 colour:rgba(255, 255, 255, state & CLPressed ? .12 : .07)];
         }
         CGFloat ic = rowH - 12;
         [homeIcon([rows[i][0] intValue]) drawInRect:NSMakeRect(NSMinX(r) + 18, NSMinY(r) + 6, ic, ic) fromRect:NSZeroRect
                                           operation:NSCompositeSourceOver fraction:dim ? .5 : 1 respectFlipped:YES hints:nil];
         [rows[i][1] drawAtPoint:NSMakePoint(NSMinX(r) + 26 + ic, NSMinY(r) + (rowH > 54 ? 11 : 8)) withAttributes:text(@"Inter-SemiBold", 14, dim ? P.muted : P.fg)];
         [rows[i][2] drawAtPoint:NSMakePoint(NSMinX(r) + 26 + ic, NSMinY(r) + (rowH > 54 ? 32 : 28)) withAttributes:text(@"Inter-Regular", 11.5, P.muted)];
-        NSInteger idx = (NSInteger)i;
-        [self hit:r action:^{ if (self->_homeSel == idx) [self homeContinue]; else self->_homeSel = idx; }];
     }
-    _goRect = [self button:NSLocalizedString(@"Continue", @"") rightEdge:WIN_W - 24 primary:YES enabled:YES];
+    _homeCount = (int)MIN(n, 8);
+    _goOn = YES;
+    _goRect = [self button:NSLocalizedString(@"Continue", @"") rightEdge:WIN_W - 20 ctl:CtlGo enabled:YES];
     _backRect = NSZeroRect;
 }
 
@@ -1345,7 +1374,7 @@ static NSImage *homeIcon(int action)
         BOOL now = i == _step && !done;
         NSColor *c = now ? P.stepNow : done ? P.stepDone : P.stepTodo;
         if (now)
-            [self fillRound:NSMakeRect(12, y, SIDE_W - 24, 26) radius:6 colour:rgba(127, 127, 127, 0.14)];
+            [self fillRound:NSMakeRect(10, y, SIDE_W - 20, 26) radius:9 colour:rgba(255, 255, 255, 0.10)];
         NSRect dot = NSMakeRect(20, y + 5, 16, 16);
         if (done) {
             [accent() setFill];
@@ -1396,10 +1425,12 @@ static NSImage *homeIcon(int action)
     default: [self drawDone:y]; break;
     }
 
-    _goRect = [self button:[self goTitle] rightEdge:WIN_W - 18 primary:YES enabled:[self goEnabled]];
+    _homeCount = 0;
+    _goOn = [self goEnabled];
+    _goRect = [self button:[self goTitle] rightEdge:WIN_W - 18 ctl:CtlGo enabled:_goOn];
     _backRect = NSZeroRect;
     if ([self backEnabled])
-        _backRect = [self button:NSLocalizedString(@"Go Back", @"") rightEdge:NSMinX(_goRect) - 8 primary:NO enabled:YES];
+        _backRect = [self button:NSLocalizedString(@"Go Back", @"") rightEdge:NSMinX(_goRect) - 10 ctl:CtlBack enabled:YES];
     NSString *note = [self note];
     if ([note length])
         [note drawAtPoint:NSMakePoint(SIDE_W + 18, WIN_H - BAR_H + 19) withAttributes:text(@"Inter-Regular", 12, P.muted)];
@@ -1561,35 +1592,115 @@ static NSImage *homeIcon(int action)
     [self setNeedsDisplay:YES];
 }
 
+- (int)controlAt:(NSPoint)p
+{
+    if (_sheet)
+        return NSPointInRect(p, _agreeRect) ? CtlAgree : NSPointInRect(p, _disagreeRect) ? CtlDisagree : CtlNone;
+    if (NSPointInRect(p, _goRect) && _goOn)
+        return CtlGo;
+    if (NSPointInRect(p, _backRect))
+        return CtlBack;
+    for (int i = 0; _home && i < _homeCount; i++) {
+        if (NSPointInRect(p, _homeRects[i]))
+            return CtlHome + i;
+    }
+    return CtlNone;
+}
+
+- (NSRect)rectOf:(int)ctl
+{
+    if (ctl >= CtlHome)
+        return ctl - CtlHome < 8 ? _homeRects[ctl - CtlHome] : NSZeroRect;
+    return ctl == CtlGo ? _goRect : ctl == CtlBack ? _backRect : ctl == CtlAgree ? _agreeRect : ctl == CtlDisagree ? _disagreeRect : NSZeroRect;
+}
+
+- (void)refresh:(int)ctl
+{
+    if (ctl != CtlNone)
+        [self setNeedsDisplayInRect:NSInsetRect([self rectOf:ctl], -14, -14)];
+}
+
+- (void)act:(int)ctl
+{
+    _key = CtlNone;
+    if (ctl == CtlAgree || ctl == CtlDisagree)
+        [self agree:ctl == CtlAgree];
+    else if (ctl == CtlBack)
+        [self back];
+    else if (ctl == CtlGo && _home)
+        [self homeContinue];
+    else if (ctl == CtlGo && [self goEnabled])
+        [self advance];
+    [self setNeedsDisplay:YES];
+}
+
+- (void)viewDidMoveToWindow
+{
+    [[self window] setAcceptsMouseMovedEvents:YES];
+}
+
+- (void)mouseMoved:(NSEvent *)event
+{
+    int now = [self controlAt:[self convertPoint:[event locationInWindow] fromView:nil]];
+
+    if (now == _hover)
+        return;
+    [self refresh:_hover];
+    _hover = now;
+    [self refresh:_hover];
+}
+
+- (void)mouseDragged:(NSEvent *)event
+{
+    BOOL inside = [self controlAt:[self convertPoint:[event locationInWindow] fromView:nil]] == _down;
+
+    if (_down == CtlNone || inside == _inside)
+        return;
+    _inside = inside;
+    [self refresh:_down];
+}
+
+- (void)mouseUp:(NSEvent *)event
+{
+    int ctl = _down;
+
+    _down = CtlNone;
+    [self refresh:ctl];
+    if (ctl != CtlNone && [self controlAt:[self convertPoint:[event locationInWindow] fromView:nil]] == ctl)
+        [self act:ctl];
+}
+
 - (void)mouseDown:(NSEvent *)event
 {
     NSPoint p = [self convertPoint:[event locationInWindow] fromView:nil];
+    int ctl = [self controlAt:p];
 
-    if (_sheet) {
-        if (NSPointInRect(p, _agreeRect))
-            [self agree:YES];
-        else if (NSPointInRect(p, _disagreeRect))
-            [self agree:NO];
+    if (_key != CtlNone) {
+        [self refresh:_key];
+        _key = CtlNone;
+    }
+    // eine Zeile der Startseite wird gewählt, ein Doppelklick öffnet sie; Knöpfe lösen erst beim Loslassen aus
+    if (ctl >= CtlHome) {
+        _homeSel = ctl - CtlHome;
+        [self setNeedsDisplay:YES];
+        if ([event clickCount] == 2)
+            [self homeContinue];
         return;
     }
+    if (ctl != CtlNone) {
+        _down = ctl;
+        _inside = YES;
+        [self refresh:ctl];
+        return;
+    }
+    if (_sheet)
+        return;
     for (Hit *h in [[_hits copy] autorelease]) {
         if (NSPointInRect(p, h->rect)) {
             h->action();
             [self setNeedsDisplay:YES];
             return;
         }
-    }
-    if (_home && NSPointInRect(p, _goRect)) {
-        [self homeContinue];
-        return;
-    }
-    if (NSPointInRect(p, _goRect) && [self goEnabled]) {
-        [self advance];
-        return;
-    }
-    if (NSPointInRect(p, _backRect)) {
-        [self back];
-        return;
     }
     if (_step == StepInstall && NSPointInRect(p, _detailsRect)) {
         _details = !_details;
@@ -1618,11 +1729,32 @@ static NSImage *homeIcon(int action)
     NSString *k = [event charactersIgnoringModifiers];
     unichar c = [k length] ? [k characterAtIndex:0] : 0;
 
+    // Tab wechselt zwischen den Knöpfen, die Leertaste oder der Zeilenschalter löst aus
+    if (c == '\t' || c == 25) {
+        int a = _sheet ? CtlAgree : CtlGo, z = _sheet ? CtlDisagree : NSIsEmptyRect(_backRect) ? CtlNone : CtlBack;
+        _key = _key == a ? z : _key == CtlNone ? a : _sheet ? a : CtlNone;
+        [self setNeedsDisplay:YES];
+        return;
+    }
+    if (_key != CtlNone && (c == ' ' || c == '\r' || c == '\n')) {
+        [self act:_key];
+        return;
+    }
     if (_sheet) {
         if (c == '\r' || c == '\n')
             [self agree:YES];
         else if (c == 27)
             [self agree:NO];
+        return;
+    }
+    if (_home) {
+        if (c == '\r' || c == '\n')
+            [self homeContinue];
+        else if (c == 0xF700 || c == 0xF701)
+            _homeSel = MIN(MAX(_homeSel + (c == 0xF700 ? -1 : 1), 0), MAX(_homeCount - 1, 0));
+        else
+            [super keyDown:event];
+        [self setNeedsDisplay:YES];
         return;
     }
     if ((c == '\r' || c == '\n') && [self goEnabled])

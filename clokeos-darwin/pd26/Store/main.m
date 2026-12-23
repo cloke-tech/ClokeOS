@@ -1,6 +1,9 @@
 // ClokeOS App Store: Oberfläche für den Paketmanager cloke (macOS-, Linux- und Windows-Software)
 // Entdecken = ClokeOS-App-Index (cloke catalog), Suche = alle Quellen (cloke search), Installiert = cloke list
 #import <AppKit/AppKit.h>
+#import "CLGlass.h"
+#import "CLIcons.h"
+#import "CLSymbols.h"
 #import "clokerun.h"
 
 static NSString *const kCloke = @"/usr/bin/cloke";
@@ -299,70 +302,24 @@ typedef enum { PageDiscover, PageInstalled, PageUpdates, PageSearch } Page;
 
 - (void)drawIcon:(NSDictionary *)r in:(NSRect)ir
 {
-    // 1. Symbol des installierten Programms, 2. AppStream-Symbol von Flathub, 3. Farbfeld mit Anfangsbuchstaben
-    NSString *path = r[@"path"];
+    // 1. Symbol des installierten Programms, 2. AppStream-Symbol von Flathub, 3. Anfangsbuchstabe; alle in derselben Form (CLIcons)
+    NSString *path = r[@"path"], *meta = [self metaFor:r][@"icon"];
     NSImage *img = nil;
-    if ([path isKindOfClass:[NSString class]] && [path hasSuffix:@".app"]) {
-        NSBundle *b = [NSBundle bundleWithPath:path];
-        NSString *f = [b objectForInfoDictionaryKey:@"CFBundleIconFile"];
-        if (f) img = [self imageAt:[b pathForResource:[f stringByDeletingPathExtension] ofType:[[f pathExtension] length] ? [f pathExtension] : @"icns"]];
-        if (!img) img = [self imageAt:[b pathForResource:@"AppIcon" ofType:@"png"]];
-    }
-    if (!img) img = [self imageAt:[self metaFor:r][@"icon"]];
-    if (img) {
-        [img drawInRect:ir fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1 respectFlipped:YES hints:nil];
-        return;
-    }
-    // Farbe nach Betriebssystem (Mac violett, Linux orange, Windows blau), oben ein heller Glanz
-    // (kein NSGradient: der zeichnete auf PureDarwin ab dem zweiten Aufruf schwarz)
-    NSString *os = r[@"os"];
-    NSColor *c = [os isEqualToString:@"linux"] ? rgb(0xf0, 0x8a, 0x24, 1) : [os isEqualToString:@"windows"] ? rgb(0x1e, 0x88, 0xe5, 1) : rgb(0x8a, 0x5c, 0xf6, 1);
-    NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:ir xRadius:NSWidth(ir) * .225 yRadius:NSWidth(ir) * .225];
-    [c setFill];
-    [p fill];
-    [NSGraphicsContext saveGraphicsState];
-    [p addClip];
-    [[NSColor colorWithCalibratedWhite:1 alpha:.18] setFill];
-    NSRectFillUsingOperation(NSMakeRect(NSMinX(ir), NSMinY(ir), NSWidth(ir), NSHeight(ir) / 2), NSCompositeSourceOver);
-    [NSGraphicsContext restoreGraphicsState];
-    NSString *l = [[r[@"name"] ?: @"?" substringToIndex:1] uppercaseString];
-    NSDictionary *a = attrs(NSWidth(ir) * .46, YES, [NSColor whiteColor]);
-    NSSize s = [l sizeWithAttributes:a];
-    [l drawAtPoint:NSMakePoint(NSMidX(ir) - s.width / 2, NSMidY(ir) - s.height / 2) withAttributes:a];
+
+    if ([path isKindOfClass:[NSString class]] && [path hasSuffix:@".app"] && [[NSFileManager defaultManager] fileExistsAtPath:path])
+        img = CLAppIcon(path);
+    else if ([self imageAt:meta] != nil)
+        img = CLFramedIcon([self imageAt:meta], meta);
+    // die Grundform hat ringsum Platz für ihren Schatten, der Rahmen hier ist die sichtbare Kachel
+    CLDrawIcon(img ?: CLLetterIcon(r[@"name"] ?: @"?"), NSInsetRect(ir, -NSWidth(ir) * .10, -NSWidth(ir) * .10), 1);
 }
 
+// Seitenleiste: Entdecken, Installiert, Updates
 static void glyph(int i, NSPoint c, NSColor *col)
 {
-    // Seitenleisten-Symbole: Entdecken (Stern), Installiert (vier Kacheln), Updates (Pfeil nach unten im Kreis)
-    [col set];
-    if (i == 0) {
-        NSBezierPath *p = [NSBezierPath bezierPath];
-        for (int k = 0; k < 10; k++) {
-            CGFloat r = k % 2 ? 3.2 : 7.5, a = k * M_PI / 5 - M_PI / 2;
-            NSPoint q = NSMakePoint(c.x + cos(a) * r, c.y + sin(a) * r);
-            if (k == 0) [p moveToPoint:q]; else [p lineToPoint:q];
-        }
-        [p closePath];
-        [p setLineWidth:1.4];
-        [p setLineJoinStyle:NSRoundLineJoinStyle];
-        [p stroke];
-    } else if (i == 1) {
-        for (int k = 0; k < 4; k++) {
-            NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(c.x - 7 + (k % 2) * 8, c.y - 7 + (k / 2) * 8, 6, 6) xRadius:1.5 yRadius:1.5];
-            [p setLineWidth:1.3];
-            [p stroke];
-        }
-    } else {
-        NSBezierPath *p = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(c.x - 7.5, c.y - 7.5, 15, 15)];
-        [p moveToPoint:NSMakePoint(c.x, c.y - 4)];
-        [p lineToPoint:NSMakePoint(c.x, c.y + 3.5)];
-        [p moveToPoint:NSMakePoint(c.x - 3.2, c.y + .5)];
-        [p lineToPoint:NSMakePoint(c.x, c.y + 3.7)];
-        [p lineToPoint:NSMakePoint(c.x + 3.2, c.y + .5)];
-        [p setLineWidth:1.4];
-        [p setLineCapStyle:NSRoundLineCapStyle];
-        [p stroke];
-    }
+    static NSString *const names[] = { @"star", @"layout-grid", @"cloud-download", @"search" };
+
+    CLDrawSymbol(names[MIN(MAX(i, 0), 3)], NSMakeRect(c.x - 9, c.y - 9, 18, 18), col, CLSymbolDuo, 0);
 }
 
 - (void)drawSourcePicker:(NSInteger)i row:(NSDictionary *)r

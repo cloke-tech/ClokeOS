@@ -271,8 +271,8 @@ NSString *PDStartupDisk(void)
     struct statfs fs;
 
     if (statfs("/", &fs) != 0)
-        return @"PureDarwin";
-    return [NSString stringWithFormat:NSLocalizedString(@"PureDarwin · %1$s · %2$@", @""), fs.f_fstypename,
+        return @"ClokeOS";
+    return [NSString stringWithFormat:NSLocalizedString(@"ClokeOS · %1$s · %2$@", @""), fs.f_fstypename,
                                       [[NSString stringWithUTF8String:fs.f_mntfromname] lastPathComponent]];
 }
 

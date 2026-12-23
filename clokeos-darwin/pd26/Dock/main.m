@@ -10,7 +10,10 @@
 #import <AppKit/AppKit.h>
 #import "PDMenuServer.h"
 #import "clokemacapp.h"
+#import "CLGlass.h"
+#import "CLIcons.h"
 #include <sys/sysctl.h>
+#include <sys/stat.h>
 #include <libproc.h>
 #include <dlfcn.h>
 #include <execinfo.h>
@@ -151,8 +154,10 @@ static BOOL ntModeWanted(void)
     NSString *label;
     NSString *path;
     NSString *executable;
+    NSString *name;     // Symbol im eigenen Satz, nil bei fremden Programmen
     NSImage *icon;
     BOOL separator;
+    BOOL trash;
     BOOL running;
     BOOL start;     // NT-Modus: Startknopf
     BOOL active;    // NT-Modus: Programm im Vordergrund
@@ -335,7 +340,7 @@ static void ntStartGlyph(NSRect r)
         }
         NSRect r = NSInsetRect(cell, (NT_CELL - NT_ICON) / 2, (NT_CELL - NT_ICON) / 2);
         if (item->start) ntStartGlyph(r);
-        else [item->icon drawInRect:r fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1];
+        else CLDrawIcon(item->icon, r, 1);
         if (item->running && !item->start) {
             // laufend: kurzer Strich, im Vordergrund lang und im Akzent
             CGFloat w = item->active ? 16 : 6;
@@ -450,15 +455,8 @@ static void ntStartGlyph(NSRect r)
             if (item->running || t > 10) item->launching = 0;
             else r.origin.y += fabs(sin(t * 2.6 * M_PI)) * TILE * 0.34 * exp(-t * 0.12);
         }
-        // weicher Kontaktschatten unter dem Symbol, danach das Symbol mit einer feinen inneren Lichtkante (Liquid-Glass-Material)
-        [NSGraphicsContext saveGraphicsState];
-        NSShadow *sh = [[NSShadow alloc] init];
-        [sh setShadowOffset:NSMakeSize(0, -TILE * 0.05)];
-        [sh setShadowBlurRadius:TILE * 0.12];
-        [sh setShadowColor:[NSColor colorWithCalibratedWhite:0 alpha:dark ? .45 : .22]];
-        [sh set];
-        [item->icon drawInRect:r fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1];
-        [NSGraphicsContext restoreGraphicsState];
+        // Kanten, Licht und Schatten sind Teil der Symbole (pd26/icons)
+        CLDrawIcon(item->icon, r, 1);
         if (item->running) {
             [[ckFg(dark) colorWithAlphaComponent:dark ? .8 : .7] setFill];
             [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(NSMidX(item->frame) - 2, NSMinY(item->frame) - 5, 4, 4)] fill];
@@ -571,6 +569,9 @@ static void ntStartGlyph(NSRect r)
     NSString *_picture;
     BOOL _pictureDark;   // beim Bild "ClokeOS": für welches Erscheinungsbild es geladen ist
     NSArray *_extraPaths;    // laufende, nicht angeheftete Programme (Bundle-Pfade), wie bei macOS hinter den festen Kacheln
+    NSDictionary *_seen;     // Prozess -> Programm mit eigener Kachel (dockAppOfProcess)
+    NSString *_trash;        // Symbol des Papierkorbs: leer oder voll
+    struct timespec _trashTime;
 }
 - (void)reopenProcess:(pid_t)pid;
 @end
@@ -621,39 +622,20 @@ static void ntStartGlyph(NSRect r)
     [self placeDock];
 }
 
-// label, icon and bundle of each tile, nil marks the separator before the trash
-// Symbol eines Programms aus seinem Bundle wie in Launchpad (iconForFile hängt auf PureDarwin 26.5), sonst ein Ersatzsymbol
-static NSImage *dockAppIcon(NSString *app, NSString *name)
+static NSString *trashPath(void)
 {
-    NSBundle *b = [NSBundle bundleWithPath:app];
-    NSString *file = [b objectForInfoDictionaryKey:@"CFBundleIconFile"], *res = [b resourcePath];
-    NSMutableArray *candidates = [NSMutableArray array];
-    if ([file length]) {
-        [candidates addObject:[res stringByAppendingPathComponent:file]];
-        if (![[file pathExtension] length]) {
-            [candidates addObject:[[res stringByAppendingPathComponent:file] stringByAppendingPathExtension:@"icns"]];
-            [candidates addObject:[[res stringByAppendingPathComponent:file] stringByAppendingPathExtension:@"png"]];
-        }
-    }
-    [candidates addObject:[res stringByAppendingPathComponent:@"AppIcon.png"]];
-    [candidates addObject:[res stringByAppendingPathComponent:@"AppIcon.icns"]];
-    for (NSString *c in candidates) {
-        NSImage *img = [[NSFileManager defaultManager] fileExistsAtPath:c] ? [[NSImage alloc] initWithContentsOfFile:c] : nil;
-        if (img) return img;
-    }
-    return [NSImage imageWithSize:NSMakeSize(256, 256) flipped:NO drawingHandler:^BOOL(NSRect r) {
-        NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r, 26, 26) xRadius:46 yRadius:46];
-        NSGradient *g = [[NSGradient alloc] initWithStartingColor:[NSColor colorWithCalibratedRed:.62 green:.60 blue:.70 alpha:1]
-                                                      endingColor:[NSColor colorWithCalibratedRed:.33 green:.31 blue:.40 alpha:1]];
-        [g drawInBezierPath:p angle:-90];
-        NSString *c = [name length] ? [[name substringToIndex:1] uppercaseString] : @"?";
-        NSDictionary *at = @{ NSFontAttributeName: [NSFont boldSystemFontOfSize:110], NSForegroundColorAttributeName: [NSColor whiteColor] };
-        NSSize sz = [c sizeWithAttributes:at];
-        [c drawAtPoint:NSMakePoint(NSMidX(r) - sz.width / 2, NSMidY(r) - sz.height / 2) withAttributes:at];
-        return YES;
-    }];
+    return [NSHomeDirectory() stringByAppendingPathComponent:@".Trash"];
 }
 
+// der Papierkorb zeigt, ob etwas darin liegt
+static NSString *trashName(void)
+{
+    for (NSString *f in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:trashPath() error:NULL])
+        if (![f hasPrefix:@"."]) return @"trash-full";
+    return @"trash";
+}
+
+// label, icon and bundle of each tile, nil marks the separator before the trash
 - (NSArray *)makeItems
 {
     NSArray *spec = @[
@@ -695,11 +677,12 @@ static NSImage *dockAppIcon(NSString *app, NSString *name)
         } else {
             // ClokeOS: nicht installierte Programme (das Image hat z. B. kein Web und keine Karten) nicht zeigen
             if ([entry[2] length] && ![[NSFileManager defaultManager] fileExistsAtPath:entry[2]]) continue;
-            NSString *png = [[NSBundle mainBundle] pathForResource:entry[1] ofType:@"png"];
 
             item->label = entry[0];
             item->path = entry[2];
-            item->icon = [[NSImage alloc] initWithContentsOfFile:png];
+            item->trash = [entry[1] isEqual:@"trash"];
+            item->name = entry[1];
+            item->icon = item->trash ? CLNamedIcon(_trash ?: @"trash") : CLSystemAppIcon(entry[1]);
             if ([item->path length] > 0)
                 item->executable = [[[NSBundle bundleWithPath:item->path] executablePath] lastPathComponent];
         }
@@ -715,14 +698,14 @@ static NSImage *dockAppIcon(NSString *app, NSString *name)
                       ?: [[app lastPathComponent] stringByDeletingPathExtension];
         item->path = app;
         item->executable = [[b executablePath] lastPathComponent];
-        item->icon = dockAppIcon(app, item->label);
+        item->icon = CLAppIcon(app);
         [items insertObject:item atIndex:at++];
     }
     return items;
 }
 
 // ClokeOS: Bundle eines laufenden Programms, das eine eigene Kachel bekommt (nicht /System, kein Hintergrundprogramm)
-static NSString *dockAppOfProcess(pid_t pid)
+static NSString *appOfProcess(pid_t pid)
 {
     char buf[PROC_PIDPATHINFO_MAXSIZE];
     if (proc_pidpath(pid, buf, sizeof buf) <= 0) return nil;
@@ -733,6 +716,18 @@ static NSString *dockAppOfProcess(pid_t pid)
     NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:[app stringByAppendingPathComponent:@"Contents/Info.plist"]];
     if ([info[@"LSUIElement"] boolValue] || [info[@"LSBackgroundOnly"] boolValue]) return nil;
     return app;
+}
+
+// Die Leiste fragt jede Sekunde nach allen Prozessen: Pfad und Info.plist nur einmal je Prozess lesen. Ein Prozess kann nach
+// seinem Start noch ein anderes Programm werden (exec), der Name gehört darum mit zum Schlüssel
+static NSString *dockAppOfProcess(const struct kinfo_proc *p, NSDictionary *known, NSMutableDictionary *alive)
+{
+    NSString *key = [NSString stringWithFormat:@"%d.%ld.%d.%s", p->kp_proc.p_pid, (long)p->kp_proc.p_starttime.tv_sec, (int)p->kp_proc.p_starttime.tv_usec,
+                                               p->kp_proc.p_comm];
+    id app = known[key] ?: appOfProcess(p->kp_proc.p_pid) ?: (id)[NSNull null];
+
+    alive[key] = app;
+    return app == [NSNull null] ? nil : app;
 }
 
 // centred 6px above the bottom edge, the margin hangs below the screen
@@ -824,6 +819,37 @@ static NSString *dockAppOfProcess(pid_t pid)
 
     [self updateRunning:nil];
     [NSTimer scheduledTimerWithTimeInterval:1 target:self selector:@selector(updateRunning:) userInfo:nil repeats:YES];
+    __weak DockController *me = self;
+    CLLookObserve(^{ [me lookChanged]; });
+}
+
+// ClokeOS: der Papierkorb wird voll oder leer; gelesen wird er nur, wenn sich der Ordner geändert hat
+- (BOOL)checkTrash
+{
+    struct stat st = { 0 };
+    NSString *name;
+
+    stat([trashPath() fileSystemRepresentation], &st);
+    if (_trash != nil && st.st_mtimespec.tv_sec == _trashTime.tv_sec && st.st_mtimespec.tv_nsec == _trashTime.tv_nsec)
+        return NO;
+    _trashTime = st.st_mtimespec;
+    name = trashName();
+    if ([name isEqualToString:_trash])
+        return NO;
+    _trash = name;
+    for (DockItem *item in _items)
+        if (item->trash) item->icon = CLNamedIcon(name);
+    return YES;
+}
+
+// Akzentfarbe, Symbolstil oder Hell/Dunkel gewechselt: neue Symbole, neu zeichnen
+- (void)lookChanged
+{
+    for (DockItem *item in _items)
+        if (!item->separator && !item->start)
+            item->icon = item->trash ? CLNamedIcon(_trash) : item->name != nil ? CLSystemAppIcon(item->name) : CLAppIcon(item->path);
+    [_bar setNeedsDisplay:YES];
+    [self checkPrefs];
 }
 
 // a tile shows its dot while a process with the bundle's executable name is alive
@@ -837,7 +863,8 @@ static NSString *dockAppOfProcess(pid_t pid)
     size_t len = 0;
     NSMutableDictionary *names = [NSMutableDictionary dictionary];
     NSMutableArray *apps = [NSMutableArray array];
-    BOOL changed = NO;
+    NSMutableDictionary *seen = [NSMutableDictionary dictionary];
+    BOOL changed = [self checkTrash];
 
     if (sysctl(mib, 3, NULL, &len, NULL, 0) == 0 && (procs = malloc(len + 16 * sizeof(*procs))) != NULL) {
         len += 16 * sizeof(*procs);
@@ -847,12 +874,13 @@ static NSString *dockAppOfProcess(pid_t pid)
                 if (procs[i].kp_proc.p_stat == SZOMB)
                     continue;
                 [names setObject:[NSNumber numberWithInt:procs[i].kp_proc.p_pid] forKey:[NSString stringWithUTF8String:procs[i].kp_proc.p_comm]];
-                NSString *app = procs[i].kp_proc.p_pid > 0 ? dockAppOfProcess(procs[i].kp_proc.p_pid) : nil;
+                NSString *app = procs[i].kp_proc.p_pid > 0 ? dockAppOfProcess(&procs[i], _seen, seen) : nil;
                 if (app && ![apps containsObject:app]) [apps addObject:app];
             }
         }
         free(procs);
     }
+    _seen = seen;
     // angeheftete Programme haben schon ihre Kachel; die übrigen in der Reihenfolge, in der sie zuerst liefen
     NSMutableArray *extra = [NSMutableArray array];
     for (NSString *app in _extraPaths) if ([apps containsObject:app]) [extra addObject:app];
@@ -892,6 +920,13 @@ static NSString *dockAppOfProcess(pid_t pid)
         NSString *exe = @"/System/Applications/Launchpad.app/Contents/MacOS/Launchpad";
         @try { [NSTask launchedTaskWithLaunchPath:exe arguments:@[ @"--start" ]]; }
         @catch (NSException *e) { NSLog(@"Dock: Startmenü: %@", e); }
+        return;
+    }
+    if (item->trash) {
+        // Fundus zeigt den Papierkorb; jeder Aufruf ist ein eigenes Fenster
+        [[NSFileManager defaultManager] createDirectoryAtPath:trashPath() withIntermediateDirectories:YES attributes:nil error:NULL];
+        if (!ClokeOpenMacApp(@"/System/Library/CoreServices/Fundus.app", @[ trashPath() ]))
+            NSLog(@"Dock: Fundus zeigt den Papierkorb nicht");
         return;
     }
     if ([item->path length] == 0 || item->executable == nil) {

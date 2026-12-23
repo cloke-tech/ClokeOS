@@ -9,6 +9,9 @@
  */
 #import <AppKit/AppKit.h>
 #import "clokemacapp.h"
+#import "CLGlass.h"
+#import "CLIcons.h"
+#import "CLSymbols.h"
 #include <unistd.h>
 
 @interface NSWindow (PDBlur)
@@ -49,58 +52,6 @@ static void lpQuit(void)
 @end
 @implementation LPApp
 @end
-
-// Squircle mit Verlauf, Glanzkante und Anfangsbuchstaben, wie die übrigen Liquid-Glass-Symbole
-static NSImage *placeholderIcon(NSString *name)
-{
-    return [NSImage imageWithSize:NSMakeSize(256, 256) flipped:NO drawingHandler:^BOOL(NSRect r) {
-        NSRect sq = NSInsetRect(r, 26, 26);
-        NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:sq xRadius:46 yRadius:46];
-        NSGradient *g = [[NSGradient alloc] initWithStartingColor:[NSColor colorWithCalibratedRed:.62 green:.60 blue:.70 alpha:1]
-                                                      endingColor:[NSColor colorWithCalibratedRed:.33 green:.31 blue:.40 alpha:1]];
-        [g drawInBezierPath:p angle:-90];
-        [[NSColor colorWithCalibratedWhite:1 alpha:.45] setStroke];
-        [p setLineWidth:2];
-        [p stroke];
-        NSString *c = [name length] ? [[name substringToIndex:1] uppercaseString] : @"?";
-        NSDictionary *at = @{ NSFontAttributeName: [NSFont boldSystemFontOfSize:110], NSForegroundColorAttributeName: [NSColor whiteColor] };
-        NSSize sz = [c sizeWithAttributes:at];
-        [c drawAtPoint:NSMakePoint(NSMidX(r) - sz.width / 2, NSMidY(r) - sz.height / 2) withAttributes:at];
-        return YES;
-    }];
-}
-
-static NSImage *appIcon(NSString *path)
-{
-    // zuerst die Liquid-Glass-Symbole des Docks (Fundus = files, Text Editor = texteditor, ...)
-    NSString *key = [[[[path lastPathComponent] stringByDeletingPathExtension] lowercaseString] stringByReplacingOccurrencesOfString:@" " withString:@""];
-    if ([key isEqualToString:@"fundus"]) key = @"files";
-    NSString *dockPNG = [NSString stringWithFormat:@"/System/Library/CoreServices/Dock.app/Contents/Resources/%@.png", key];
-    NSImage *dock = [[NSImage alloc] initWithContentsOfFile:dockPNG];
-    if (dock) return dock;
-
-    NSBundle *b = [NSBundle bundleWithPath:path];
-    NSString *file = [b objectForInfoDictionaryKey:@"CFBundleIconFile"];
-    NSString *res = [b resourcePath];
-    NSMutableArray *candidates = [NSMutableArray array];
-
-    if ([file length]) {
-        [candidates addObject:[res stringByAppendingPathComponent:file]];
-        if (![file pathExtension].length) {
-            [candidates addObject:[[res stringByAppendingPathComponent:file] stringByAppendingPathExtension:@"icns"]];
-            [candidates addObject:[[res stringByAppendingPathComponent:file] stringByAppendingPathExtension:@"png"]];
-        }
-    }
-    // ClokeOS-Programme bringen AppIcon.png mit (render.swift --apps)
-    [candidates addObject:[res stringByAppendingPathComponent:@"AppIcon.png"]];
-    [candidates addObject:[res stringByAppendingPathComponent:@"AppIcon.icns"]];
-    for (NSString *c in candidates) {
-        NSImage *img = [[NSImage alloc] initWithContentsOfFile:c];
-        if (img) return img;
-    }
-    // ohne eigenes Symbol: Ersatzsymbol (iconForFile hängt auf PureDarwin 26.5)
-    return placeholderIcon([[path lastPathComponent] stringByDeletingPathExtension]);
-}
 
 static NSArray *allApps(void)
 {
@@ -225,9 +176,9 @@ static NSArray *allApps(void)
         a.frame = NSMakeRect(cx - cell / 2, y - 4, cell, ICON + 34);
         // ein kaputtes Symbol darf nicht das ganze Raster abbrechen
         @try {
-            if (!a.icon) a.icon = appIcon(a.path);
-            [a.icon drawInRect:NSMakeRect(cx - ICON / 2, y, ICON, ICON) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver
-                      fraction:1 respectFlipped:YES hints:nil];
+            if (!a.icon) a.icon = CLAppIcon(a.path);
+            // die Grundform hat ringsum Platz für ihren Schatten: ICON ist die sichtbare Kachel
+            CLDrawIcon(a.icon, NSInsetRect(NSMakeRect(cx - ICON / 2, y, ICON, ICON), -ICON * .10, -ICON * .10), 1);
         } @catch (NSException *ex) {
             NSLog(@"Launchpad: Symbol von %@: %@", a.path, ex);
         }
@@ -450,14 +401,12 @@ static NSArray *recentFiles(NSUInteger max)
             [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(a.frame, 4, 2) xRadius:5 yRadius:5] fill];
         }
         @try {
-            if (!a.icon) a.icon = appIcon(a.path);
+            if (!a.icon) a.icon = CLAppIcon(a.path);
             if (list) {
-                [a.icon drawInRect:NSMakeRect(NSMinX(a.frame) + 12, NSMidY(a.frame) - 16, 32, 32) fromRect:NSZeroRect
-                         operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+                CLDrawIcon(a.icon, NSMakeRect(NSMinX(a.frame) + 12, NSMidY(a.frame) - 16, 32, 32), 1);
                 [a.name drawInRect:NSMakeRect(NSMinX(a.frame) + 56, NSMidY(a.frame) - 8, NSWidth(a.frame) - 60, 18) withAttributes:row];
             } else {
-                [a.icon drawInRect:NSMakeRect(NSMidX(a.frame) - 24, NSMinY(a.frame) + 10, 48, 48) fromRect:NSZeroRect
-                         operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+                CLDrawIcon(a.icon, NSMakeRect(NSMidX(a.frame) - 24, NSMinY(a.frame) + 10, 48, 48), 1);
                 [a.name drawInRect:NSMakeRect(NSMinX(a.frame) + 4, NSMinY(a.frame) + 66, NSWidth(a.frame) - 8, 16) withAttributes:name];
             }
         } @catch (NSException *ex) {
@@ -484,9 +433,7 @@ static NSArray *recentFiles(NSUInteger max)
                 [(dark ? [NSColor colorWithCalibratedWhite:1 alpha:.08] : [NSColor colorWithCalibratedWhite:1 alpha:.6]) setFill];
                 [[NSBezierPath bezierPathWithRoundedRect:cell xRadius:5 yRadius:5] fill];
             }
-            NSImage *ic = [[NSImage alloc] initWithContentsOfFile:@"/System/Library/CoreServices/Dock.app/Contents/Resources/texteditor.png"];
-            [ic drawInRect:NSMakeRect(NSMinX(cell) + 10, NSMinY(cell) + 6, 34, 34) fromRect:NSZeroRect
-                 operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+            CLDrawIcon(CLPathIcon(r[@"path"]), NSMakeRect(NSMinX(cell) + 8, NSMinY(cell) + 4, 38, 38), 1);
             [[r[@"path"] lastPathComponent] drawInRect:NSMakeRect(NSMinX(cell) + 50, NSMinY(cell) + 7, NSWidth(cell) - 58, 17) withAttributes:row];
             NSDateFormatter *df = [[NSDateFormatter alloc] init];
             [df setDateStyle:NSDateFormatterMediumStyle];

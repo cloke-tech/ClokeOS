@@ -6,6 +6,7 @@
 // an (Administrator) und meldet es an.
 
 #import <AppKit/AppKit.h>
+#import "CLGlass.h"
 
 #define SETUP_MARK "/var/db/.RunClokeOSSetup"
 #define SETUP_DONE "/var/db/.ClokeOSSetupDone"
@@ -21,6 +22,6 @@
     id target;
     SEL action;              // -setupDone:(SetupView *)
 }
-- (instancetype)initWithFrame:(NSRect)frame wall:(NSImage *)wall;
+- (instancetype)initWithFrame:(NSRect)frame backdrop:(CLBackdrop *)backdrop;
 - (void)showAccountError:(NSString *)text;
 @end

@@ -13,5 +13,6 @@ extern NSString *const SoundChangedNotification;
 - (BOOL)isOpen;
 // the default output is muted or at no level, the bar draws the speaker faint then
 - (BOOL)silent;
+- (float)level;     // Lautstärke der Ausgabe, 0 bis 1
 - (BOOL)hasOutput;
 @end

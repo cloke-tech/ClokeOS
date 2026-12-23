@@ -209,7 +209,14 @@ static id personPref(Person *p, NSString *domain, NSString *key)
     return prefs[key];
 }
 
-typedef enum { HitNone, HitSubmit, HitSleep, HitRestart, HitShutDown, HitPrev, HitNext, HitField } Hit;
+// Bedienelemente des Anmeldefensters; HitFace + i ist die Person i
+typedef enum { HitNone, HitSubmit, HitRestart, HitShutDown, HitField, HitFace = 100 } Hit;
+
+// Fortschritt eines Updates, das beim Start eingespielt wird (clokeos-update boot), in Prozent
+#define UPDATE_STATUS "/var/run/clokeos-update"
+#define UPDATE_MARK "/var/tmp/clokeos-update/apply"
+#define UPDATE_NAMES "/var/tmp/clokeos-update/names"
+#define FACES 5   // so viele Personen stehen höchstens nebeneinander
 
 @interface LoginView : NSView {
 @public
@@ -220,13 +227,18 @@ typedef enum { HitNone, HitSubmit, HitSleep, HitRestart, HitShutDown, HitPrev, H
     BOOL _hintBad, _busy, _dark;
     NSInteger _tries;
     NSDate *_lockedUntil;
-    NSImage *_wall;
+    CLBackdrop *_backdrop;
     NSColor *_accent;
     BOOL _clock24;
     CGFloat _shake, _fade, _spin;
     NSTimer *_animation, *_tick;
     NSDate *_shakeStart, *_fadeStart;
-    NSRect _submitRect, _fieldRect, _prevRect, _nextRect, _powerRects[3];
+    NSRect _submitRect, _fieldRect, _powerRects[2], _faceRects[FACES], _personRect;
+    int _faces[FACES], _faceCount;
+    int _hover, _down, _key;    // Element unter dem Zeiger, gedrückt, mit Tab erreicht
+    BOOL _inside;
+    int _update;                // Prozent, solange ein Update eingespielt wird, sonst -1
+    NSDate *_shown;
     id _target;
     SEL _action;
     NSString *_placeholder;
@@ -234,6 +246,7 @@ typedef enum { HitNone, HitSubmit, HitSleep, HitRestart, HitShutDown, HitPrev, H
 - (void)loadLook;
 - (Person *)person;
 - (void)reset;
+- (BOOL)checkUpdate;
 @end
 
 @implementation LoginView
@@ -253,89 +266,6 @@ typedef enum { HitNone, HitSubmit, HitSleep, HitRestart, HitShutDown, HitPrev, H
     return [_people count] ? _people[_current] : nil;
 }
 
-// one horizontal box blur pass over premultiplied rgba rows, a running sum keeps it linear in the radius
-static void boxRows(unsigned char *px, int w, int h, int stride, int r, unsigned char *tmp)
-{
-    for (int y = 0; y < h; y++) {
-        unsigned char *row = px + (size_t)y * stride;
-        int sum[4] = { 0, 0, 0, 0 }, n = 2 * r + 1;
-
-        for (int i = -r; i <= r; i++) {
-            int x = i < 0 ? 0 : i >= w ? w - 1 : i;
-            for (int c = 0; c < 4; c++)
-                sum[c] += row[x * 4 + c];
-        }
-        for (int x = 0; x < w; x++) {
-            int out = x + r + 1 >= w ? w - 1 : x + r + 1, in = x - r < 0 ? 0 : x - r;
-
-            for (int c = 0; c < 4; c++) {
-                tmp[x * 4 + c] = (unsigned char)(sum[c] / n);
-                sum[c] += row[out * 4 + c] - row[in * 4 + c];
-            }
-        }
-        memcpy(row, tmp, (size_t)w * 4);
-    }
-}
-
-// the same pass down the columns, through a transposed copy so it reuses the row code
-static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
-{
-    unsigned char *t = malloc((size_t)w * h * 4), *line = malloc((size_t)h * 4);
-
-    if (t == NULL || line == NULL) {
-        free(t);
-        free(line);
-        return;
-    }
-    for (int y = 0; y < h; y++)
-        for (int x = 0; x < w; x++)
-            memcpy(t + ((size_t)x * h + y) * 4, px + (size_t)y * stride + x * 4, 4);
-    boxRows(t, h, w, h * 4, r, line);
-    for (int y = 0; y < h; y++)
-        for (int x = 0; x < w; x++)
-            memcpy(px + (size_t)y * stride + x * 4, t + ((size_t)x * h + y) * 4, 4);
-    free(t);
-    free(line);
-}
-
-// the desktop picture at half the screen's size, three box passes approach the demo's 28px gaussian
-- (NSImage *)frosted:(NSImage *)picture
-{
-    NSSize size = [picture size];
-    int w = MAX(64, (int)NSWidth([self bounds]) / 2), h = MAX(40, (int)NSHeight([self bounds]) / 2);
-    NSBitmapImageRep *rep;
-    NSImage *image;
-    unsigned char *tmp;
-    CGFloat scale;
-    NSRect from;
-
-    if (size.width <= 0 || size.height <= 0)
-        return nil;
-    rep = [[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:w pixelsHigh:h bitsPerSample:8 samplesPerPixel:4
-                                                     hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace
-                                                  bytesPerRow:w * 4 bitsPerPixel:32] autorelease];
-    scale = MAX(w / size.width, h / size.height);
-    from.size = NSMakeSize(w / scale, h / scale);
-    from.origin = NSMakePoint((size.width - from.size.width) / 2, (size.height - from.size.height) / 2);
-    [NSGraphicsContext saveGraphicsState];
-    [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithBitmapImageRep:rep]];
-    [picture drawInRect:NSMakeRect(0, 0, w, h) fromRect:from operation:NSCompositeCopy fraction:1];
-    [[NSGraphicsContext currentContext] flushGraphics];
-    [NSGraphicsContext restoreGraphicsState];
-
-    tmp = malloc((size_t)MAX(w, h) * 4);
-    if (tmp != NULL) {
-        for (int pass = 0; pass < 3; pass++) {
-            boxRows([rep bitmapData], w, h, (int)[rep bytesPerRow], 8, tmp);
-            boxColumns([rep bitmapData], w, h, (int)[rep bytesPerRow], 8);
-        }
-        free(tmp);
-    }
-    image = [[[NSImage alloc] initWithSize:NSMakeSize(w, h)] autorelease];
-    [image addRepresentation:rep];
-    return image;
-}
-
 - (void)loadLook
 {
     Person *p = [self person];
@@ -349,12 +279,18 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
     if ([name isEqualToString:@"ClokeOS"])
         path = [NSString stringWithFormat:@"/System/Library/Desktop Pictures/ClokeOS %@.jpg", _dark ? @"Dark" : @"Light"];
     picture = [[[NSImage alloc] initWithContentsOfFile:path] autorelease];
-    [_wall release];
-    _wall = [[self frosted:picture] retain];
+    // das Bild scharf wie bei macOS; matt ist nur das Glas darauf. Ein leichter Schleier hält Weiß darauf lesbar
+    [_backdrop release];
+    _backdrop = [[CLBackdrop backdropWithImage:picture size:[self bounds].size base:rgba(0x5b, 0x3f, 0xa8, 1)
+                                         shade:_dark ? rgba(10, 6, 16, .20) : rgba(30, 10, 40, .06) top:.24 bottom:.34] retain];
     [_accent release];
     _accent = [accentColor(personPref(p, @".GlobalPreferences", @"AppleAccentColor")) retain];
+    CLSetAccent(_accent);
     _dark = personPref(p, @".GlobalPreferences", @"AppleInterfaceStyle") != nil;
-    _clock24 = [personPref(p, @"org.puredarwin.MenuBar", @"Clock24") boolValue];
+    // wie in der Menüleiste: die eigene Wahl, sonst entscheidet das Gebietsschema (deutsch 16:22, englisch 4:22)
+    id h24 = personPref(p, @"org.puredarwin.MenuBar", @"Clock24");
+    _clock24 = h24 != nil ? [h24 boolValue]
+             : [[NSDateFormatter dateFormatFromTemplate:@"jmm" options:0 locale:CLLocale()] rangeOfString:@"H"].location != NSNotFound;
     [self setNeedsDisplay:YES];
 }
 
@@ -374,7 +310,16 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
     [_hint release];
     _hint = [hint copy];
     _hintBad = bad;
-    [self setNeedsDisplay:YES];
+    [self refreshPerson];
+}
+
+// nur der Block mit Personen, Feld und Hinweis; das Bild dahinter ist groß
+- (void)refreshPerson
+{
+    if (NSIsEmptyRect(_personRect) || _fade > 0)
+        [self setNeedsDisplay:YES];
+    else
+        [self setNeedsDisplayInRect:_personRect];
 }
 
 // the shake, the spinner and the fade all run off one timer
@@ -419,7 +364,7 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
             running = YES;
         }
     }
-    [self setNeedsDisplay:YES];
+    [self refreshPerson];
     if (!running) {
         [_animation invalidate];
         _animation = nil;
@@ -441,13 +386,14 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
 
 - (void)tick:(NSTimer *)timer
 {
-    [self setNeedsDisplay:YES];
+    [self setNeedsDisplayInRect:NSMakeRect(0, 0, NSWidth([self bounds]), floor(NSHeight([self bounds]) * .4))];
 }
 
 - (void)viewDidMoveToWindow
 {
     if ([self window] != nil && _tick == nil)
         _tick = [NSTimer scheduledTimerWithTimeInterval:10 target:self selector:@selector(tick:) userInfo:nil repeats:YES];
+    [[self window] setAcceptsMouseMovedEvents:YES];
 }
 
 - (void)drawCentered:(NSString *)text at:(CGFloat)y attributes:(NSDictionary *)attrs
@@ -457,29 +403,10 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
     [text drawAtPoint:NSMakePoint(floor(NSMidX([self bounds]) - size.width / 2), y) withAttributes:attrs];
 }
 
-// frosted round control, the demo's glass with its half-pixel edge
-- (void)glass:(NSBezierPath *)path
+- (unsigned)stateOf:(int)ctl
 {
-    [(_dark ? white(.13) : white(.2)) setFill];
-    [path fill];
-    [(_dark ? white(.2) : white(.32)) setStroke];
-    [path setLineWidth:.5];
-    [path stroke];
-}
-
-- (void)drawWall
-{
-    NSRect b = [self bounds];
-
-    [rgba(0x5b, 0x3f, 0xa8, 1) setFill];   // ClokeOS: Lila statt PDs Orange hinter dem Bild
-    NSRectFill(b);
-    if (_wall != nil) {
-        [[NSGraphicsContext currentContext] setImageInterpolation:NSImageInterpolationHigh];
-        // drawn past the edges like the demo's inset:-40px, so the soft edge never shows
-        [_wall drawInRect:NSInsetRect(b, -20, -20) fromRect:NSZeroRect operation:NSCompositeCopy fraction:1 respectFlipped:YES hints:nil];
-    }
-    [(_dark ? rgba(10, 6, 8, .42) : rgba(40, 18, 12, .12)) setFill];
-    NSRectFillUsingOperation(b, NSCompositeSourceOver);
+    return (_down == ctl && _inside ? CLPressed : _hover == ctl && (_down == HitNone || _down == ctl) ? CLHover : 0) |
+           (_key == ctl ? CLFocused : 0) | (_dark ? CLDark : 0);
 }
 
 // wi-fi and sound in the top corner, as the menu bar would have them
@@ -526,7 +453,7 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
     NSRect b = [self bounds];
     NSDate *now = [NSDate date];
     NSDateFormatter *df = [[[NSDateFormatter alloc] init] autorelease];
-    CGFloat size = MIN(104, MAX(64, NSWidth(b) * 0.11)), top = floor(NSHeight(b) * (NSHeight(b) <= 560 ? .04 : .09));
+    CGFloat size = MIN(124, MAX(64, NSWidth(b) * 0.115)), top = floor(NSHeight(b) * (NSHeight(b) <= 560 ? .04 : .09));
     CGFloat alpha = 1 - _fade;
     NSString *date, *time;
     NSDictionary *dateAttrs, *timeAttrs;
@@ -537,12 +464,13 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
     [df setDateFormat:_clock24 ? @"H:mm" : @"h:mm"];
     time = [df stringFromDate:now];
 
-    dateAttrs = @{ NSFontAttributeName: font(@"Inter-Medium", 19), NSForegroundColorAttributeName: white(.92 * alpha),
-                   NSShadowAttributeName: textShadow(12, .18) };
-    timeAttrs = @{ NSFontAttributeName: font(@"Inter-SemiBold", size), NSForegroundColorAttributeName: white(alpha),
-                   NSShadowAttributeName: textShadow(12, .18), NSKernAttributeName: @(-0.02 * size) };
+    dateAttrs = @{ NSFontAttributeName: font(@"Inter-SemiBold", 21), NSForegroundColorAttributeName: white(.95 * alpha),
+                   NSShadowAttributeName: textShadow(12, .30) };
+    timeAttrs = @{ NSFontAttributeName: font(@"Inter-SemiBold", size), NSForegroundColorAttributeName: white(1), NSKernAttributeName: @(-0.02 * size) };
     [self drawCentered:date at:top attributes:dateAttrs];
-    [self drawCentered:time at:top + 24 attributes:timeAttrs];
+    // die Ziffern sind aus Glas, das Bild scheint durch
+    NSSize ts = [time sizeWithAttributes:timeAttrs];
+    CLDrawGlassText(time, NSMakePoint(floor(NSMidX(b) - ts.width / 2), top + 26), timeAttrs, _backdrop, _dark ? CLDark : 0, alpha);
 }
 
 - (void)drawFace:(Person *)p in:(NSRect)r alpha:(CGFloat)alpha
@@ -560,6 +488,10 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
     [rgba(0x7c, 0x5c, 0xff, alpha) setFill];   // ClokeOS: Avatar ohne Bild in ClokeOS-Lila
     [circle fill];
     [NSGraphicsContext restoreGraphicsState];
+    if (photo == nil) {
+        NSGradient *g = [[[NSGradient alloc] initWithStartingColor:rgba(0xa7, 0x8d, 0xff, alpha) endingColor:rgba(0x5f, 0x3f, 0xe0, alpha)] autorelease];
+        [g drawInBezierPath:circle angle:90];
+    }
 
     [NSGraphicsContext saveGraphicsState];
     [circle addClip];
@@ -571,7 +503,7 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
         from.origin = NSMakePoint((size.width - from.size.width) / 2, (size.height - from.size.height) / 2);
         [photo drawInRect:r fromRect:from operation:NSCompositeSourceOver fraction:alpha respectFlipped:YES hints:nil];
     } else {
-        NSDictionary *a = @{ NSFontAttributeName: font(@"Inter-SemiBold", 34), NSForegroundColorAttributeName: white(alpha) };
+        NSDictionary *a = @{ NSFontAttributeName: font(@"Inter-SemiBold", floor(NSWidth(r) * .38)), NSForegroundColorAttributeName: white(alpha) };
         NSString *letters = initials(p->realName);
         NSSize ls = [letters sizeWithAttributes:a];
 
@@ -604,77 +536,77 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
     }
     if ([_password length] == 0)
         return;
-    [white(.28) setFill];
-    [circle fill];
-    NSBezierPath *arrow = [NSBezierPath bezierPath];
-    CGFloat cx = NSMidX(r), cy = NSMidY(r);
-
-    [arrow moveToPoint:NSMakePoint(cx - 5, cy)];
-    [arrow lineToPoint:NSMakePoint(cx + 5, cy)];
-    [arrow moveToPoint:NSMakePoint(cx + 1, cy - 4)];
-    [arrow lineToPoint:NSMakePoint(cx + 5, cy)];
-    [arrow lineToPoint:NSMakePoint(cx + 1, cy + 4)];
-    [arrow setLineWidth:1.8];
-    [arrow setLineCapStyle:NSRoundLineCapStyle];
-    [arrow setLineJoinStyle:NSRoundLineJoinStyle];
-    [white(1) setStroke];
-    [arrow stroke];
+    CLDrawGlass(r, -1, CLGlassProminent, nil, [self stateOf:HitSubmit] | CLFlat, _backdrop);
+    CLDrawArrow(NSMakePoint(NSMidX(r), NSMidY(r)), 5, YES, white(1), 1.9);
 }
 
 - (void)drawPerson
 {
     NSRect b = [self bounds];
     Person *p = [self person];
-    CGFloat alpha = 1 - _fade, bottom = NSHeight(b) * (NSHeight(b) <= 560 ? .18 : .21);
-    // the demo's grid: face, name, field, hint with 12px between
-    CGFloat block = 88 + 12 + 21 + 12 + 32 + 12 + 18, top = floor(NSHeight(b) - bottom - block);
+    CGFloat alpha = 1 - _fade, bottom = NSHeight(b) * (NSHeight(b) <= 560 ? .17 : .195);
+    // Bild, Name, Feld und Hinweis untereinander
+    CGFloat block = 96 + 12 + 22 + 14 + 38 + 12 + 18, top = floor(NSHeight(b) - bottom - block);
     CGFloat cx = floor(NSMidX(b) + _shake);
-    NSDictionary *nameAttrs = @{ NSFontAttributeName: font(@"Inter-SemiBold", 17), NSForegroundColorAttributeName: white(alpha),
-                                 NSShadowAttributeName: textShadow(3, .25) };
-    NSRect face = NSMakeRect(cx - 44, top, 88, 88), field;
+    NSDictionary *nameAttrs = @{ NSFontAttributeName: font(@"Inter-SemiBold", 18), NSForegroundColorAttributeName: white(alpha),
+                                 NSShadowAttributeName: textShadow(4, .35) };
+    NSRect face = NSMakeRect(cx - 48, top, 96, 96), field;
     NSString *name;
     NSSize ns;
 
+    _personRect = NSMakeRect(0, top - 40, NSWidth(b), block + 70);
+    _faceCount = 0;
     if (p == nil) {
         [self drawCentered:NSLocalizedString(@"No accounts yet", @"") at:top + 40 attributes:nameAttrs];
         return;
+    }
+
+    // die anderen stehen in ihrer Reihenfolge links und rechts daneben, ein Klick wählt sie
+    int count = (int)[_people count], first = MAX(0, MIN((int)_current - FACES / 2, count - FACES));
+    NSDictionary *small = @{ NSFontAttributeName: font(@"Inter-Medium", 12.5), NSForegroundColorAttributeName: white(.85 * alpha),
+                             NSShadowAttributeName: textShadow(3, .35) };
+    for (int i = first; i < MIN(count, first + FACES); i++) {
+        int step = i - (int)_current;
+        unsigned state = [self stateOf:HitFace + i];
+
+        if (step == 0)
+            continue;
+        Person *other = _people[i];
+        CGFloat size = state & (CLHover | CLPressed) ? 68 : 62, ox = floor(NSMidX(b)) + (step < 0 ? -1 : 1) * (128 + (abs(step) - 1) * 104);
+        NSRect r = NSMakeRect(ox - size / 2, top + 48 - size / 2, size, size);
+        NSString *on = other->realName;
+        NSSize os = [on sizeWithAttributes:small];
+
+        for (NSUInteger cut = [on length]; os.width > 98 && cut > 1; ) {   // zu lange Namen mit Auslassungspunkten
+            on = [[other->realName substringToIndex:--cut] stringByAppendingString:@"…"];
+            os = [on sizeWithAttributes:small];
+        }
+
+        [self drawFace:other in:r alpha:(state & (CLHover | CLPressed) ? 1 : .78) * alpha];
+        if (state & CLFocused)
+            CLDrawFocusRing(r, size / 2, _accent);
+        [on drawAtPoint:NSMakePoint(floor(ox - os.width / 2), top + 88) withAttributes:small];
+        _faces[_faceCount] = i;
+        _faceRects[_faceCount++] = NSMakeRect(ox - 48, top + 10, 96, 100);
     }
     [self drawFace:p in:face alpha:alpha];
 
     name = p->realName;
     ns = [name sizeWithAttributes:nameAttrs];
-    [name drawAtPoint:NSMakePoint(floor(cx - ns.width / 2), top + 88 + 12) withAttributes:nameAttrs];
+    [name drawAtPoint:NSMakePoint(floor(cx - ns.width / 2), top + 96 + 12) withAttributes:nameAttrs];
 
-    // other people are a step away on either side of the photo
-    _prevRect = _nextRect = NSZeroRect;
-    if ([_people count] > 1) {
-        NSDictionary *chev = @{ NSFontAttributeName: font(@"Inter-SemiBold", 22), NSForegroundColorAttributeName: white(.7 * alpha),
-                                NSShadowAttributeName: textShadow(3, .25) };
-
-        _prevRect = NSMakeRect(cx - 44 - 52, top + 28, 32, 32);
-        _nextRect = NSMakeRect(cx + 44 + 20, top + 28, 32, 32);
-        [@"‹" drawAtPoint:NSMakePoint(NSMinX(_prevRect) + 11, NSMinY(_prevRect) + 2) withAttributes:chev];
-        [@"›" drawAtPoint:NSMakePoint(NSMinX(_nextRect) + 11, NSMinY(_nextRect) + 2) withAttributes:chev];
-    }
-
-    field = NSMakeRect(cx - 110, top + 88 + 12 + 21 + 12, 220, 32);
+    field = NSMakeRect(cx - 124, top + 96 + 12 + 22 + 14, 248, 38);
     _fieldRect = field;
-    NSBezierPath *pill = [NSBezierPath bezierPathWithRoundedRect:field xRadius:16 yRadius:16];
-
-    [self glass:pill];
-    // the accent ring the field gets while it has focus, 3px at 55% just outside the pill
-    NSBezierPath *ring = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(field, -1.5, -1.5) xRadius:17.5 yRadius:17.5];
-    [[_accent colorWithAlphaComponent:.55 * alpha] setStroke];
-    [ring setLineWidth:3];
-    [ring stroke];
+    if (alpha > .5)
+        CLDrawGlass(field, -1, CLGlassField, nil, (_dark ? CLDark : 0) | (_key == HitNone ? CLFocused : 0), _backdrop);
 
     NSString *shown = [_password length] ? [@"" stringByPaddingToLength:[_password length] withString:@"•" startingAtIndex:0] :
                                            (_placeholder ?: NSLocalizedString(@"Enter Password", @""));
-    NSDictionary *fieldAttrs = @{ NSFontAttributeName: font(@"Inter-Regular", 14),
-                                  NSForegroundColorAttributeName: [_password length] ? white(alpha) : white(.78 * alpha),
-                                  NSKernAttributeName: @([_password length] ? 1.1 : 0) };
+    NSDictionary *fieldAttrs = @{ NSFontAttributeName: font(@"Inter-Medium", 14),
+                                  NSForegroundColorAttributeName: [_password length] ? white(alpha) : white(.88 * alpha),
+                                  NSShadowAttributeName: textShadow(3, .30), NSKernAttributeName: @([_password length] ? 1.1 : 0) };
     NSSize fs = [shown sizeWithAttributes:fieldAttrs];
-    NSRect clip = NSMakeRect(NSMinX(field) + 14, NSMinY(field), 220 - 14 - 32, 32);
+    NSRect clip = NSMakeRect(NSMinX(field) + 18, NSMinY(field), 248 - 18 - 38, 38);
 
     [NSGraphicsContext saveGraphicsState];
     NSRectClip(clip);
@@ -682,15 +614,15 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
     [shown drawAtPoint:NSMakePoint(MIN(NSMinX(clip), NSMaxX(clip) - fs.width), floor(NSMidY(field) - fs.height / 2)) withAttributes:fieldAttrs];
     [NSGraphicsContext restoreGraphicsState];
 
-    _submitRect = NSMakeRect(NSMaxX(field) - 4 - 24, NSMinY(field) + 4, 24, 24);
+    _submitRect = NSMakeRect(NSMaxX(field) - 5 - 28, NSMinY(field) + 5, 28, 28);
     [self drawSubmit:_submitRect];
 
     if (_hint != nil) {
-        NSDictionary *hintAttrs = @{ NSFontAttributeName: font(@"Inter-Regular", 12),
-                                     NSForegroundColorAttributeName: _hintBad ? rgba(0xff, 0xd0, 0xcc, alpha) : white(.78 * alpha),
-                                     NSShadowAttributeName: textShadow(2, .25) };
+        NSDictionary *hintAttrs = @{ NSFontAttributeName: font(@"Inter-Medium", 12.5),
+                                     NSForegroundColorAttributeName: _hintBad ? rgba(0xff, 0xdc, 0xd8, alpha) : white(.92 * alpha),
+                                     NSShadowAttributeName: textShadow(3, .45) };
 
-        [self drawCentered:_hint at:NSMaxY(field) + 12 attributes:hintAttrs];
+        [self drawCentered:_hint at:NSMaxY(field) + 13 attributes:hintAttrs];
     }
 }
 
@@ -702,17 +634,6 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
     [p setLineWidth:1.6];
     [p setLineCapStyle:NSRoundLineCapStyle];
     if (which == 0) {
-        // a crescent: the outer arc of one circle back along a smaller one
-        NSBezierPath *moon = [NSBezierPath bezierPath];
-
-        [moon appendBezierPathWithArcWithCenter:c radius:6.5 startAngle:-60 endAngle:240 clockwise:NO];
-        [moon appendBezierPathWithArcWithCenter:NSMakePoint(c.x + 3.2, c.y - 2.6) radius:4.6 startAngle:200 endAngle:-20 clockwise:YES];
-        [moon closePath];
-        [white(1) setFill];
-        [moon fill];
-        return;
-    }
-    if (which == 1) {
         // restart: most of a circle with an arrowhead
         [p appendBezierPathWithArcWithCenter:c radius:6.5 startAngle:-60 endAngle:240 clockwise:NO];
         [p moveToPoint:NSMakePoint(c.x + 6.5, c.y - 9)];
@@ -728,30 +649,23 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
     [p stroke];
 }
 
+// Neustart und Ausschalten unten in der Mitte; den Ruhezustand kann PureDarwin noch nicht, also gibt es keinen Knopf dafür
 - (void)drawPower
 {
     NSRect b = [self bounds];
-    NSArray *labels = @[ NSLocalizedString(@"Sleep", @""), NSLocalizedString(@"Restart", @""), NSLocalizedString(@"Shut Down", @"") ];
-    NSDictionary *attrs = @{ NSFontAttributeName: font(@"Inter-Regular", 12), NSForegroundColorAttributeName: white(1),
-                             NSShadowAttributeName: textShadow(2, .25) };
-    CGFloat widths[3], total = 2 * 34, x, y = floor(NSHeight(b) * .95 - 36 - 6 - 15);
+    NSArray *labels = @[ NSLocalizedString(@"Restart", @""), NSLocalizedString(@"Shut Down", @"") ];
+    NSDictionary *attrs = @{ NSFontAttributeName: font(@"Inter-Medium", 12.5), NSForegroundColorAttributeName: white(1),
+                             NSShadowAttributeName: textShadow(3, .40) };
+    CGFloat y = floor(NSHeight(b) * .955 - 46 - 8 - 16);
 
-    // the demo's flex row: each button as wide as its label, 34px between them
-    for (int i = 0; i < 3; i++) {
-        widths[i] = MAX(36, ceil([labels[i] sizeWithAttributes:attrs].width));
-        total += widths[i];
-    }
-    x = floor(NSMidX(b) - total / 2);
-    for (int i = 0; i < 3; i++) {
-        NSRect circle = NSMakeRect(floor(x + widths[i] / 2 - 18), y, 36, 36);
+    for (int i = 0; i < 2; i++) {
+        NSRect circle = NSMakeRect(floor(NSMidX(b) + (i ? 54 : -54) - 23), y, 46, 46);
         NSSize ls = [labels[i] sizeWithAttributes:attrs];
 
-        x += widths[i] + 34;
-
-        _powerRects[i] = NSUnionRect(circle, NSMakeRect(NSMidX(circle) - ls.width / 2, NSMaxY(circle) + 6, ls.width, ls.height));
-        [self glass:[NSBezierPath bezierPathWithOvalInRect:circle]];
+        _powerRects[i] = NSUnionRect(circle, NSMakeRect(NSMidX(circle) - ls.width / 2, NSMaxY(circle) + 7, ls.width, ls.height));
+        CLDrawGlass(circle, -1, CLGlassRegular, nil, [self stateOf:HitRestart + i], _backdrop);
         [self drawPowerSymbol:i in:circle];
-        [labels[i] drawAtPoint:NSMakePoint(floor(NSMidX(circle) - ls.width / 2), NSMaxY(circle) + 6) withAttributes:attrs];
+        [labels[i] drawAtPoint:NSMakePoint(floor(NSMidX(circle) - ls.width / 2), NSMaxY(circle) + 7) withAttributes:attrs];
     }
 }
 
@@ -768,31 +682,95 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
     [text drawAtPoint:NSMakePoint(14, NSHeight([self bounds]) - 12 - 13) withAttributes:attrs];
 }
 
+// läuft beim Start ein Update? Die Datei schreibt clokeos-update; ist sie lange still, ist es abgestürzt und die Anmeldung geht wieder
+- (BOOL)checkUpdate
+{
+    struct stat st;
+    int percent = -1;
+    FILE *f;
+
+    if (_shown == nil)
+        _shown = [[NSDate date] retain];
+    if (stat(UPDATE_STATUS, &st) == 0 && time(NULL) - st.st_mtime < 900 && (f = fopen(UPDATE_STATUS, "r")) != NULL) {
+        if (fscanf(f, "%d", &percent) != 1)
+            percent = 0;
+        fclose(f);
+    } else if (-[_shown timeIntervalSinceNow] < 45 && (access(UPDATE_MARK, F_OK) == 0 || access(UPDATE_NAMES, F_OK) == 0)) {
+        percent = 0;   // vorgemerkt, der Dienst fängt gleich an
+    }
+    if (percent != _update) {
+        _update = percent;
+        [self setNeedsDisplay:YES];
+    }
+    return _update >= 0;
+}
+
+- (void)drawUpdate
+{
+    NSRect b = [self bounds];
+    NSImage *logo = [[[NSImage alloc] initWithContentsOfFile:@"/System/Library/CoreServices/MenuBar.app/Contents/Resources/beak-large.png"] autorelease];
+    NSDictionary *title = @{ NSFontAttributeName: font(@"Inter-SemiBold", 21), NSForegroundColorAttributeName: white(1), NSShadowAttributeName: textShadow(8, .35) };
+    NSDictionary *sub = @{ NSFontAttributeName: font(@"Inter-Medium", 13.5), NSForegroundColorAttributeName: white(.92), NSShadowAttributeName: textShadow(4, .40) };
+    NSRect track = NSMakeRect(floor(NSMidX(b) - 150), floor(NSHeight(b) * .60), 300, 12);
+    CGFloat w = MAX(12, floor(300 * MIN(100, MAX(0, _update)) / 100.0));
+
+    [logo drawInRect:NSMakeRect(floor(NSMidX(b) - 56), floor(NSHeight(b) * .28), 112, 112) fromRect:NSZeroRect
+           operation:NSCompositeSourceOver fraction:1 respectFlipped:YES hints:nil];
+    CLDrawGlass(track, -1, CLGlassField, nil, _dark ? CLDark : 0, _backdrop);
+    CLDrawGlass(NSMakeRect(NSMinX(track), NSMinY(track), w, 12), -1, CLGlassProminent, nil, CLFlat, nil);
+    [self drawCentered:NSLocalizedString(@"Installing the Update", @"") at:NSMinY(track) - 62 attributes:title];
+    [self drawCentered:NSLocalizedString(@"The computer restarts by itself when it's done. Don't turn it off.", @"") at:NSMaxY(track) + 22 attributes:sub];
+}
+
 - (void)drawRect:(NSRect)dirty
 {
-    [self drawWall];
-    [self drawStatus];
-    [self drawClock];
-    [self drawPerson];
-    [self drawPower];
-    [self drawHost];
+    NSRect b = [self bounds];
+
+    if (_backdrop != nil) {
+        [_backdrop drawRect:dirty];
+    } else {
+        [rgba(0x5b, 0x3f, 0xa8, 1) setFill];
+        NSRectFill(dirty);
+    }
+    if (_update >= 0) {
+        [self drawUpdate];
+        return;
+    }
+    // Uhr und Zeichen stehen oben, der Rest unten; gezeichnet wird nur, was neu gezeichnet werden muss
+    if (NSMinY(dirty) < NSHeight(b) * .4) {
+        [self drawStatus];
+        [self drawClock];
+    }
+    if (NSMaxY(dirty) > NSHeight(b) * .4) {
+        [self drawPerson];
+        [self drawPower];
+        [self drawHost];
+    }
 }
 
 - (Hit)hitAt:(NSPoint)p
 {
-    if (NSPointInRect(p, NSInsetRect(_submitRect, -4, -4)) && [_password length] > 0)
+    if (NSPointInRect(p, NSInsetRect(_submitRect, -5, -5)) && [_password length] > 0 && !_busy)
         return HitSubmit;
-    if (NSPointInRect(p, _prevRect))
-        return HitPrev;
-    if (NSPointInRect(p, _nextRect))
-        return HitNext;
+    for (int i = 0; i < _faceCount; i++) {
+        if (NSPointInRect(p, _faceRects[i]))
+            return (Hit)(HitFace + _faces[i]);
+    }
     if (NSPointInRect(p, _fieldRect))
         return HitField;
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 2; i++) {
         if (NSPointInRect(p, _powerRects[i]))
-            return (Hit)(HitSleep + i);
+            return (Hit)(HitRestart + i);
     }
     return HitNone;
+}
+
+- (void)refresh:(int)ctl
+{
+    if (ctl == HitRestart || ctl == HitShutDown)
+        [self setNeedsDisplayInRect:NSInsetRect(_powerRects[ctl - HitRestart], -24, -24)];
+    else if (ctl != HitNone)
+        [self refreshPerson];
 }
 
 - (void)choose:(NSInteger)step
@@ -805,19 +783,62 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
     [self loadLook];
 }
 
+- (void)act:(int)ctl
+{
+    if (_update >= 0 || _busy)
+        return;
+    if (ctl >= HitFace)
+        [self choose:ctl - HitFace - (NSInteger)_current];
+    else if (ctl == HitSubmit)
+        [_target performSelector:_action withObject:self];
+    else if (ctl == HitRestart)
+        [_target performSelector:@selector(restart:) withObject:self];
+    else if (ctl == HitShutDown)
+        [_target performSelector:@selector(shutDown:) withObject:self];
+}
+
+- (void)mouseMoved:(NSEvent *)event
+{
+    int now = _update >= 0 ? HitNone : [self hitAt:[self convertPoint:[event locationInWindow] fromView:nil]];
+
+    if (now == _hover)
+        return;
+    [self refresh:_hover];
+    _hover = now;
+    [self refresh:_hover];
+}
+
+// Knöpfe lösen wie bei macOS erst beim Loslassen aus
 - (void)mouseDown:(NSEvent *)event
 {
-    NSPoint p = [self convertPoint:[event locationInWindow] fromView:nil];
-
-    switch ([self hitAt:p]) {
-    case HitSubmit: [_target performSelector:_action withObject:self]; break;
-    case HitPrev: [self choose:-1]; break;
-    case HitNext: [self choose:1]; break;
-    case HitSleep: [_target performSelector:@selector(sleep:) withObject:self]; break;
-    case HitRestart: [_target performSelector:@selector(restart:) withObject:self]; break;
-    case HitShutDown: [_target performSelector:@selector(shutDown:) withObject:self]; break;
-    default: break;
+    _down = _update >= 0 ? HitNone : [self hitAt:[self convertPoint:[event locationInWindow] fromView:nil]];
+    _inside = YES;
+    if (_key != HitNone) {
+        [self refresh:_key];
+        _key = HitNone;
+        [self refreshPerson];
     }
+    [self refresh:_down];
+}
+
+- (void)mouseDragged:(NSEvent *)event
+{
+    BOOL inside = [self hitAt:[self convertPoint:[event locationInWindow] fromView:nil]] == _down;
+
+    if (_down == HitNone || inside == _inside)
+        return;
+    _inside = inside;
+    [self refresh:_down];
+}
+
+- (void)mouseUp:(NSEvent *)event
+{
+    int ctl = _down;
+
+    _down = HitNone;
+    [self refresh:ctl];
+    if (ctl != HitNone && [self hitAt:[self convertPoint:[event locationInWindow] fromView:nil]] == ctl)
+        [self act:ctl];
 }
 
 - (void)keyDown:(NSEvent *)event
@@ -825,8 +846,29 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
     NSString *chars = [event characters];
     unichar c = [chars length] ? [chars characterAtIndex:0] : 0;
 
-    if (_busy || _lockedUntil != nil)
+    if (_busy || _lockedUntil != nil || _update >= 0)
         return;
+    // Tab geht vom Feld zu Neustart und Ausschalten, die Leertaste oder der Zeilenschalter löst aus
+    if (c == '\t' || c == 25) {
+        static const int order[] = { HitNone, HitRestart, HitShutDown };
+        int at = 0;
+
+        for (int i = 0; i < 3; i++) {
+            if (order[i] == _key)
+                at = i;
+        }
+        _key = order[(at + (c == 25 || ([event modifierFlags] & NSShiftKeyMask) ? 2 : 1)) % 3];
+        [self setNeedsDisplay:YES];
+        return;
+    }
+    if (_key != HitNone && (c == ' ' || c == '\r' || c == 3)) {
+        [self act:_key];
+        return;
+    }
+    if (_key != HitNone) {
+        _key = HitNone;
+        [self setNeedsDisplay:YES];
+    }
     if (c == '\r' || c == 3) {
         [_target performSelector:_action withObject:self];
     } else if (c == 127 || c == 8) {
@@ -847,7 +889,7 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
     }
     if (!_hintBad || _lockedUntil == nil)
         [self say:nil bad:NO];
-    [self setNeedsDisplay:YES];
+    [self refreshPerson];
 }
 
 @end
@@ -1276,6 +1318,8 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
     Person *p = [_view person];
     BOOL idle = p != nil && _session == 0 && _setup == 0 && !_view->_busy && [_window isVisible];
 
+    if (_session == 0 && [_view checkUpdate])
+        idle = NO;
     if (_fpRunning) {
         if (!idle || ![p->account isEqualToString:_fpArmed])
             [self cancelFingerprint];
@@ -1312,11 +1356,6 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
 
     if (posix_spawn(&pid, argv[0], NULL, NULL, argv, environ) != 0)
         [_view say:NSLocalizedString(@"That isn't available right now.", @"") bad:YES];
-}
-
-- (void)sleep:(id)sender
-{
-    [_view say:NSLocalizedString(@"Sleep isn't available on this computer yet.", @"") bad:NO];
 }
 
 - (void)restart:(id)sender
@@ -1422,6 +1461,7 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
         screen = NSMakeRect(0, 0, 1280, 800);
     _view = [[LoginView alloc] initWithFrame:NSMakeRect(0, 0, NSWidth(screen), NSHeight(screen))];
     _view->_people = [people retain];
+    _view->_update = -1;
     _view->_password = [[NSMutableString alloc] init];
     _view->_target = self;
     _view->_action = @selector(submit:);
@@ -1435,7 +1475,7 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
     [_window setLevel:NSScreenSaverWindowLevel];
     // ClokeOS: beim ersten Start (noch kein Konto, oder der Installer hat die Markierung gelegt) der Assistent
     if ([people count] == 0 || access(SETUP_MARK, F_OK) == 0) {
-        SetupView *setup = [[[SetupView alloc] initWithFrame:[_view frame] wall:_view->_wall] autorelease];
+        SetupView *setup = [[[SetupView alloc] initWithFrame:[_view frame] backdrop:_view->_backdrop] autorelease];
 
         setup->target = self;
         setup->action = @selector(setupDone:);
@@ -1578,7 +1618,8 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
     NSString *name = [NSDictionary dictionaryWithContentsOfFile:AUTOLOGIN_PREFS][@"autoLoginUser"];
     int fd;
 
-    if (name == nil)
+    // während eines Updates meldet sich niemand an, der Rechner startet danach ohnehin neu
+    if (name == nil || [_view checkUpdate])
         return;
     for (NSUInteger i = 0; i < [_view->_people count]; i++) {
         Person *p = _view->_people[i];

@@ -10,8 +10,10 @@
 #
 # Programme werden mit Apples SDK gebaut: PureDarwins AppKit führt Mac-Programme unverändert aus.
 # Was entsteht:
+#   Thema (pd26/theme, Liquid Glass für PDs AppKit)                -> /System/Library/Themes/Default.theme
+#   Programme (pd26/apps, PDs Dienstprogramme in ClokeOS-Fassung)   -> /Applications, /Applications/Utilities
 #   Dock (pd26/Dock, ClokeOS-Fassung von PureDarwins Dock, ARC)   -> /System/Library/CoreServices/Dock.app
-#   Dock-Symbole im Liquid-Glass-Stil (pd26/icons)                  -> Dock.app/Contents/Resources/<name>.png
+#   Symbole im Liquid-Glass-Stil für alle Programme (pd26/icons)     -> /System/Library/ClokeOS/Icons, Benutzerbilder -> /Library/User Pictures/ClokeOS
 #   ClokeOS-Hintergründe (overlay-desktop/Library/ClokeOS/Wallpapers) -> /System/Library/Desktop Pictures/ClokeOS *.jpg
 #   Fundus + FundusKit (macapps/fundus.sh) statt PureDarwins "Files" (Finder.app)
 #   MenuBar (pd26/MenuBar, ClokeOS-Systemleiste auf PureDarwins MenuBar.app, ARC) + ClokeOS-Logo, Lupe, Kontrollzentrum
@@ -35,14 +37,28 @@ mkdir -p "$stage/bin"
 cc_mac() {   # <ausgabe> <quellen...>: Objective-C mit ARC für die Architektur des Images
   local o="$1"; shift
   xcrun clang -arch $A -mmacosx-version-min=$MINV -fobjc-arc -Wno-deprecated-declarations \
-    -Wno-unguarded-availability-new -I"$here/include" -include "$here/include/pdprivate.h" "$@" -framework AppKit -framework Foundation -o "$o"
+    -Wno-unguarded-availability-new -I"$here/include" -I"$here/glass" -include "$here/include/pdprivate.h" "$@" -framework AppKit -framework Foundation -o "$o"
 }
 
 # PDs libSystem hat ___chkstk_darwin für arm64 nicht: große Stapelrahmen (WLAN-Listen, Einstellungen) würden ins Leere springen
 xcrun clang -arch $A -mmacosx-version-min=$MINV -c "$top/libcompat/chkstk.S" -o "$stage/chkstk.o"
+# Knöpfe, Felder und Flächen aus Liquid Glass, Zeichen und farbige Symbole (pd26/glass) für die selbst gezeichneten Programme, ohne ARC
+for g in CLGlass CLSymbols CLIcons; do
+  xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -fno-objc-arc -Wno-deprecated-declarations -Wno-unguarded-availability-new \
+    -I"$here/include" -include "$here/include/pdprivate.h" -c "$here/glass/$g.m" -o "$stage/glass-$g.o"
+done
+xcrun ld -r -arch $A "$stage"/glass-CL{Glass,Symbols,Icons}.o -o "$stage/CLGlass.o"
+
+echo "Thema"
+# Liquid Glass für alle Programme mit PDs AppKit (pd26/theme). Als Default.theme gilt es ohne Voreinstellung, auch nach einem Update.
+th="$stage/Default.theme"; rm -rf "$th"; mkdir -p "$th/Glass.bundle/Contents/MacOS"
+cp "$here/theme/Info.plist" "$th/"; cp "$here/theme/Glass-Info.plist" "$th/Glass.bundle/Contents/Info.plist"
+xcrun clang -arch $A -mmacosx-version-min=$MINV -bundle -O2 -fno-objc-arc -Wno-deprecated-declarations -Wno-unguarded-availability-new \
+  -I"$here/include" -I"$here/glass" -include "$here/include/pdprivate.h" "$here/theme/CLTheme.m" "$stage/CLGlass.o" "$stage/chkstk.o" \
+  -framework AppKit -framework Foundation -o "$th/Glass.bundle/Contents/MacOS/Glass"
 
 echo "Dock"
-cc_mac "$stage/bin/Dock" "$here/Dock/main.m"
+cc_mac "$stage/bin/Dock" "$here/Dock/main.m" "$stage/CLGlass.o" "$stage/chkstk.o"
 
 echo "MenuBar"
 # PureDarwins WLAN-Teile (wifiutil, PDWiFiUI.m, pdwifi.c) aus demselben Stand wie der Kernel (nix.sh), wie dort in die Leiste gebaut; ohne ARC
@@ -52,7 +68,7 @@ xcrun clang -arch $A -mmacosx-version-min=$MINV -fno-objc-arc -Wno-deprecated-de
 xcrun clang -arch $A -mmacosx-version-min=$MINV -I"$w" -c "$w/pdwifi.c" -o "$stage/pdwifi.o"
 # wifiutil verbindet auch beim Start (LaunchDaemon wifi-autojoin) und teilt sich mit der Leiste die gemerkten Netze: beide aus einer Quelle
 xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -fno-stack-protector -Wl,-bind_at_load -I"$w" "$w/wifiutil.c" "$w/pdwifi.c" "$stage/chkstk.o" -o "$stage/bin/wifiutil"
-cc_mac "$stage/bin/MenuBar" "$here"/MenuBar/*.m "$stage/PDWiFiUI.o" "$stage/pdwifi.o" "$stage/chkstk.o" -I"$w" -framework IOKit -framework CoreAudio
+cc_mac "$stage/bin/MenuBar" "$here"/MenuBar/*.m "$stage/CLGlass.o" "$stage/PDWiFiUI.o" "$stage/pdwifi.o" "$stage/chkstk.o" -I"$w" -framework IOKit -framework CoreAudio
 mb="$stage/menubar"; rm -rf "$mb"; mkdir -p "$mb"
 r() { swift "$here/MenuBar/art/render.swift" "$here/MenuBar/art/$1.svg" "$mb/$2" "$3"; }
 r logo beak.png 16; r logo beak@2x.png 32; r spot search.png 16; r spot search@2x.png 32; r cc cc.png 16; r cc cc@2x.png 32
@@ -60,12 +76,12 @@ r logo-gradient beak-large.png 192; r spot search-large.png 44
 
 echo "Launchpad"
 lp="$stage/Launchpad.app/Contents"; rm -rf "$stage/Launchpad.app"; mkdir -p "$lp/MacOS" "$lp/Resources"
-cc_mac "$lp/MacOS/Launchpad" "$here/Launchpad/main.m"
+cc_mac "$lp/MacOS/Launchpad" "$here/Launchpad/main.m" "$stage/CLGlass.o" "$stage/chkstk.o"
 cp "$here/Launchpad/Info.plist" "$lp/"
 
 echo "App Store"
 st="$stage/App Store.app/Contents"; rm -rf "$stage/App Store.app"; mkdir -p "$st/MacOS" "$st/Resources"
-cc_mac "$st/MacOS/App Store" "$here/Store/main.m"
+cc_mac "$st/MacOS/App Store" "$here/Store/main.m" "$stage/CLGlass.o" "$stage/chkstk.o"
 cp "$here/Store/Info.plist" "$st/"
 
 echo "Anmeldung"
@@ -74,7 +90,7 @@ lw="$stage/loginwindow.app/Contents"; rm -rf "$stage/loginwindow.app"; mkdir -p 
 xcrun clang -arch $A -mmacosx-version-min=$MINV -c "$here/loginwindow/pdaccounts.c" -o "$stage/pdaccounts.o"
 for c in pdaccounts_client fp_client; do xcrun clang -arch $A -mmacosx-version-min=$MINV -c "$here/loginwindow/$c.c" -o "$stage/$c.o"; done
 xcrun clang -arch $A -mmacosx-version-min=$MINV -fno-objc-arc -fblocks -Wno-deprecated-declarations -Wno-unguarded-availability-new \
-  -Wno-objc-method-access -I"$here/include" -include "$here/include/pdprivate.h" "$here"/loginwindow/{main,setup,l10n}.m "$stage/pdaccounts.o" "$stage/pdaccounts_client.o" "$stage/fp_client.o" \
+  -Wno-objc-method-access -I"$here/include" -I"$here/glass" -include "$here/include/pdprivate.h" "$here"/loginwindow/{main,setup,l10n}.m "$stage/CLGlass.o" "$stage/chkstk.o" "$stage/pdaccounts.o" "$stage/pdaccounts_client.o" "$stage/fp_client.o" \
   -framework AppKit -framework Foundation -framework SystemConfiguration -framework IOKit -o "$lw/MacOS/loginwindow"
 cp "$here/loginwindow/Info.plist" "$lw/"
 
@@ -82,8 +98,8 @@ echo "Einstellungen"
 # ClokeOS-Fassung von PureDarwins Settings (pd26/Settings, ohne ARC wie das Original): ersetzt /Applications/Settings.app
 se="$stage/Settings.app/Contents"; rm -rf "$stage/Settings.app"; mkdir -p "$se/MacOS" "$se/Resources"
 xcrun clang -arch $A -mmacosx-version-min=$MINV -fno-objc-arc -fblocks -Wno-deprecated-declarations -Wno-unguarded-availability-new \
-  -Wno-objc-method-access -I"$here/Settings" -I"$here/include" -I"$here/loginwindow" -I"$here/MenuBar/wifi" -include "$here/include/pdprivate.h" \
-  "$here"/Settings/{main,SettingsView,SettingsData,AccountSheet,SoundPane,GraphicsPane,RunTool}.m "$stage/chkstk.o" "$stage/PDWiFiUI.o" "$stage/pdwifi.o" "$stage/pdaccounts_client.o" \
+  -Wno-objc-method-access -I"$here/Settings" -I"$here/include" -I"$here/glass" -I"$here/loginwindow" -I"$here/MenuBar/wifi" -include "$here/include/pdprivate.h" \
+  "$here"/Settings/{main,SettingsView,SettingsData,AccountSheet,SoundPane,GraphicsPane,RunTool}.m "$stage/CLGlass.o" "$stage/chkstk.o" "$stage/PDWiFiUI.o" "$stage/pdwifi.o" "$stage/pdaccounts_client.o" \
   -framework AppKit -framework Foundation -framework IOKit -framework CoreAudio -framework SystemConfiguration -framework Carbon -Wl,-bind_at_load -o "$se/MacOS/Settings"
 cp "$here/Settings/Info.plist" "$se/"
 for l in "$here"/Settings/*.lproj; do mkdir -p "$se/Resources/$(basename "$l")"; cp "$l"/*.strings "$se/Resources/$(basename "$l")/"; done
@@ -103,7 +119,27 @@ done
 # die Lupe der Suche zusätzlich in Weiß, für das dunkle Erscheinungsbild
 sed -e 's/#231F20/#ffffff/g' "$here/Settings/Resources/symbolic/search.svg" > "$wt/search-white.svg"
 swift "$here/MenuBar/art/render.swift" "$wt/search-white.svg" "$se/Resources/search-white.png" 48
-swift "$here/MenuBar/art/render.swift" "$here/Settings/Resources/colour/settings.svg" "$se/Resources/AppIcon.png" 256
+
+echo "Programme"
+# PDs Dienstprogramme in ClokeOS-Fassung (pd26/apps, ohne ARC wie das Original): Bündel, Symbole und Texte bleiben die aus dem
+# Basis-Image, ersetzt wird nur das Programm darin. Das Terminal braucht libvterm (MIT, apps/Terminal/vterm, Fassung 0.3.3 wie PD)
+rm -rf "$stage/apps"; mkdir -p "$stage/apps"
+vt="$here/apps/Terminal/vterm"
+xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -fno-objc-arc -fblocks -Wno-deprecated-declarations -Wno-unguarded-availability-new \
+  -I"$here/include" -I"$here/glass" -include "$here/include/pdprivate.h" -c "$here/apps/UtilityKit/PDUtility.m" -o "$stage/PDUtility.o"
+app_mac() {   # <ordner> <name des Programms> [weitere Quellen und Schalter...]
+  local d="$1" n="$2"; shift 2
+  xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -fno-objc-arc -fblocks -Wno-deprecated-declarations -Wno-unguarded-availability-new \
+    -Wno-objc-method-access -I"$here/include" -I"$here/glass" -I"$here/apps/UtilityKit" -include "$here/include/pdprivate.h" "$here/apps/$d"/*.m "$@" \
+    "$stage/PDUtility.o" "$stage/CLGlass.o" "$stage/chkstk.o" -framework AppKit -framework Foundation -framework CoreText -framework IOKit -o "$stage/apps/$n"
+}
+pids=()
+for a in Activity Calculator Disks ImageViewer Logs Screenshot TextEditor; do app_mac $a $a & pids+=($!); done
+app_mac SystemInformation "System Information" & pids+=($!)
+mkdir -p "$stage/vterm"
+for f in "$vt"/src/*.c; do xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -std=c99 -w -I"$vt/include" -c "$f" -o "$stage/vterm/$(basename "$f" .c).o"; done
+app_mac Terminal Terminal -I"$vt/include" "$stage/vterm"/*.o & pids+=($!)
+for p in "${pids[@]}"; do wait "$p"; done
 
 # Installer (pdinstall, e2fsprogs, Release-Image) gibt es bisher nur für x86_64
 if [ "$A" != arm64 ]; then
@@ -111,7 +147,7 @@ echo "Installer"
 # „ClokeOS installieren“ (pd26/Installer, PDs Installer umbenannt) über pdinstall; startet auf dem Installationsmedium
 ins="$stage/Install ClokeOS.app/Contents"; rm -rf "$stage/Install ClokeOS.app"; mkdir -p "$ins/MacOS" "$ins/Resources"
 xcrun clang -arch x86_64 -mmacosx-version-min=10.15 -fno-objc-arc -fblocks -Wno-deprecated-declarations -Wno-unguarded-availability-new \
-  -Wno-objc-method-access -I"$here/include" -I"$here/MenuBar/wifi" -include "$here/include/pdprivate.h" "$here/Installer/main.m" \
+  -Wno-objc-method-access -I"$here/include" -I"$here/glass" -I"$here/MenuBar/wifi" -include "$here/include/pdprivate.h" "$here/Installer/main.m" "$stage/CLGlass.o" \
   "$stage/PDWiFiUI.o" "$stage/pdwifi.o" -framework AppKit -framework Foundation -framework IOKit -o "$ins/MacOS/Installer"
 cp "$here/Installer/Info.plist" "$ins/"; cp -R "$here/Installer/en.lproj" "$here/Installer/de.lproj" "$ins/Resources/"
 for n in beak-white beak-mark beak-grey; do cp "$stage/menubar/beak-large.png" "$ins/Resources/$n.png"; done
@@ -124,9 +160,8 @@ echo "Compositor"
 "$here/compositor/build.sh" "$stage/compositor" | tail -1
 
 echo "Symbole"
-rm -rf "$stage/icons"
-python3 "$here/icons/make_icons.py" "$stage/icons/svg" >/dev/null
-swift "$here/icons/render.swift" "$stage/icons/svg" "$stage/icons/png" 256
+# ein Satz farbiger Glas-Symbole für Dock, Launchpad, Leiste, Fundus, Einstellungen, Dienstprogramme und das Thema (pd26/icons, glass/CLIcons)
+"$here/icons/build.sh" "$stage/icons" | tail -1
 
 echo "Hintergründe"
 pics="$stage/pictures"
@@ -169,11 +204,38 @@ echo "Treiber"
 echo "Image"
 cp -c "$base" "$out" 2>/dev/null || cp "$base" "$out"
 args=("$stage/bin/Dock=/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock")
-for f in "$stage/icons/png"/*.png; do args+=("$f=/System/Library/CoreServices/Dock.app/Contents/Resources/$(basename "$f")"); done
-cp "$stage/icons/png/launchpad.png" "$lp/Resources/AppIcon.png"
+ic="$stage/icons" sl=/System/Library/ClokeOS/Icons
+for d in apps apps-dark apps-clear apps-mono items; do args+=("$ic/$d=$sl/$d"); done
+args+=("$ic/pictures=/Library/User Pictures/ClokeOS" "-=/Library/User Pictures/PureDarwin" "$here/glass/LUCIDE-LICENSE=/System/Library/ClokeOS/LUCIDE-LICENSE")
+# auch die Bilder in den Bündeln aus PureDarwin ersetzen, falls ein Programm sie dort sucht
+old="$stage/pdicons"; rm -rf "$old"; mkdir -p "$old"
+icon() { local px="$1" from="$2" to="$3"; shift 3   # <seite> <bild> <ziel im image>: verkleinert ablegen
+  mkdir -p "$old$(dirname "$to")"; sips -Z "$px" "$from" --out "$old$to" >/dev/null; args+=("$old$to=$to"); }
+for n in activity calculator disks files imageviewer logs maps screenshot settings terminal texteditor web; do
+  icon 128 "$ic/apps/$n.png" "/System/Library/CoreServices/Dock.app/Contents/Resources/$n.png"; done
+icon 128 "$ic/items/trash.png" /System/Library/CoreServices/Dock.app/Contents/Resources/trash.png
+fr=/System/Library/CoreServices/Finder.app/Contents/Resources
+for n in folder folder-documents folder-download folder-music folder-pictures folder-videos user-desktop user-home volume; do
+  icon 96 "$ic/items/$n.png" "$fr/$n.png"; icon 32 "$ic/items/$n.png" "$fr/$n-small.png"; done
+for n in files settings terminal; do icon 96 "$ic/apps/$n.png" "$fr/$n.png"; icon 32 "$ic/apps/$n.png" "$fr/$n-small.png"; done
+while read -r n b; do icon 256 "$ic/apps/$n.png" "$b/Contents/Resources/AppIcon.png"; done <<'APPS'
+files /System/Library/CoreServices/Finder.app
+calculator /Applications/Calculator.app
+imageviewer /Applications/Image Viewer.app
+texteditor /Applications/Text Editor.app
+web /Applications/Web.app
+activity /Applications/Utilities/Activity.app
+disks /Applications/Utilities/Disks.app
+logs /Applications/Utilities/Logs.app
+screenshot /Applications/Utilities/Screenshot.app
+sysinfo /Applications/Utilities/System Information.app
+terminal /Applications/Utilities/Terminal.app
+APPS
+cp "$ic/apps/settings.png" "$se/Resources/AppIcon.png"; cp "$ic/apps/launchpad.png" "$lp/Resources/AppIcon.png"
+[ "$A" = arm64 ] || cp "$ic/apps/installer.png" "$ins/Resources/AppIcon.png"
 args+=("$stage/Launchpad.app=/System/Applications/Launchpad.app" "$stage/Settings.app=/Applications/Settings.app")
 args+=("$stage/compositor/neuswc=/bin/neuswc")
-cp "$stage/icons/png/appstore.png" "$st/Resources/AppIcon.png"
+cp "$ic/apps/appstore.png" "$st/Resources/AppIcon.png"
 args+=("$stage/App Store.app=/System/Applications/App Store.app")
 # Paketmanager cloke (Python 3 aus dem Image), der App Store ruft ihn auf
 args+=("$top/overlay-desktop/usr/bin/cloke=/usr/bin/cloke")
@@ -223,7 +285,10 @@ cat > "$stage/GlobalPreferences.plist" <<'PLIST'
 	<key>AppleAccentColor</key><integer>5</integer>
 </dict></plist>
 PLIST
-args+=("$stage/GlobalPreferences.plist=/Library/Preferences/.GlobalPreferences.plist")
+args+=("$stage/GlobalPreferences.plist=/Library/Preferences/.GlobalPreferences.plist" "$stage/Default.theme=/System/Library/Themes/Default.theme")
+args+=("$stage/apps/Calculator=/Applications/Calculator.app/Contents/MacOS/Calculator" "$stage/apps/ImageViewer=/Applications/Image Viewer.app/Contents/MacOS/ImageViewer"
+       "$stage/apps/TextEditor=/Applications/Text Editor.app/Contents/MacOS/TextEditor")
+for a in Activity Disks Logs Screenshot "System Information" Terminal; do args+=("$stage/apps/$a=/Applications/Utilities/$a.app/Contents/MacOS/$a"); done
 # Anmeldung, Einrichtung und Branding: loginwindow mit Assistent, Sitzungsskripte, Rechnername, clokefetch,
 # Zeitzonen vom Mac (PD hat keine; der Assistent verlinkt /etc/localtime)
 # Zonen wie bei macOS unter /var/db/timezone/zoneinfo (dort sucht PDs CFTimeZone), /usr/share/zoneinfo als Link dorthin
@@ -288,6 +353,7 @@ if [ -n "${CLOKEOS_UPDATE_TAR:-}" ]; then
   echo "Update-Archiv"
   ur="$stage/updroot"; rm -rf "$ur"; mkdir -p "$ur"
   while IFS= read -r pair; do
+    case "$pair" in -=*) continue ;; esac   # Entferntes betrifft nur neue Images
     src="${pair%%=*}" dst="${pair#*=}" links=L
     case "$src" in @*) src="${src#@}" links="" ;; esac   # wie inject.sh: nur "@"-Bäume behalten ihre Links
     case "$dst" in /.pd-install-media|/etc/hosts|/Library/Preferences/*) continue ;; "$auxkc") dst=/usr/standalone/ClokeOS/aux.kc ;; esac

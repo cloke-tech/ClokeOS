@@ -9,10 +9,14 @@
 
 enum { PageHello, PageLanguage, PageRegion, PageAccount, PageLook, PageCount };
 enum { FieldFull, FieldName, FieldPassword, FieldVerify, FieldCount };
+// Bedienelemente für Zeiger und Tastatur; Zeilen, Bilder und Felder zählen ab ihrem Anfang weiter
+enum { CtlNone, CtlGo, CtlBack, CtlNext, CtlRow = 100, CtlLook = 200, CtlField = 300 };
 
-#define CARD_W 760
-#define CARD_H 540
-#define ROW_H 28
+#define CARD_W 780
+#define CARD_H 560
+#define CARD_R 30
+#define ROW_H 30
+#define HELLO_SIZE 118
 
 // Länder und Regionen mit ihrer Zeitzone in /usr/share/zoneinfo (build.sh bringt die Zonen vom Mac mit)
 static const struct { NSString *name, *zone; } regions[] = {
@@ -24,17 +28,35 @@ static const struct { NSString *name, *zone; } regions[] = {
 };
 #define REGION_COUNT (int)(sizeof(regions) / sizeof(regions[0]))
 
-static NSString *const hello[] = { @"hello", @"hallo", @"bonjour", @"hola", @"ciao", @"olá", @"hej", @"привет", @"こんにちは", @"你好" };
-#define HELLO_COUNT (int)(sizeof(hello) / sizeof(hello[0]))
+// die Begrüßung und der Knopf darunter wechseln gemeinsam die Sprache
+static const struct { NSString *hello, *go; } greetings[] = {
+    { @"hello", @"Get Started" }, { @"hallo", @"Los geht's" }, { @"bonjour", @"Commencer" },
+    { @"hola", @"Empezar" }, { @"ciao", @"Inizia" }, { @"olá", @"Começar" },
+    { @"hej", @"Kom igång" }, { @"привет", @"Начать" }, { @"こんにちは", @"はじめる" },
+    { @"你好", @"开始使用" },
+};
+#define HELLO_COUNT (int)(sizeof(greetings) / sizeof(greetings[0]))
+
+static NSFont *sfont(int weight, CGFloat size);
+
+// Breite des Knopfs für die Beschriftung i: Platz für den Pfeil und die runden Enden
+static CGFloat goWidth(int i)
+{
+    static CGFloat w[HELLO_COUNT];
+
+    if (w[i] == 0)
+        w[i] = ceil([greetings[i].go sizeWithAttributes:@{ NSFontAttributeName: sfont(600, 16) }].width) + 96;
+    return w[i];
+}
 
 static NSColor *rgb(int r, int g, int b, CGFloat a)
 {
     return [NSColor colorWithCalibratedRed:r / 255.0 green:g / 255.0 blue:b / 255.0 alpha:a];
 }
 
-static NSFont *sfont(NSString *name, CGFloat size)
+static NSFont *sfont(int weight, CGFloat size)
 {
-    return [NSFont fontWithName:name size:size] ?: [NSFont systemFontOfSize:size];
+    return CLFont(size, weight);
 }
 
 // die Akzentfarbe von ClokeOS
@@ -42,7 +64,6 @@ static NSColor *accent(CGFloat a)
 {
     return rgb(0x7c, 0x5c, 0xff, a);
 }
-
 
 // PDs Textsystem bricht mitten im Wort um und schneidet ab: Zeilen selbst an Wortgrenzen bilden
 static CGFloat drawWrapped(NSString *text, NSRect r, NSDictionary *attrs, BOOL center)
@@ -73,30 +94,42 @@ static CGFloat drawWrapped(NSString *text, NSRect r, NSDictionary *attrs, BOOL c
 }
 
 @implementation SetupView {
-    NSImage *_wall, *_logo, *_shots[2];
-    int _page, _region, _focus;
-    BOOL _nameEdited;
+    CLBackdrop *_backdrop;
+    NSImage *_logo, *_shots[2];
+    int _page, _region, _focus;      // _focus: Feld der Account-Seite
+    int _hover, _down, _key;         // Element unter dem Zeiger, gedrückt, mit Tab erreicht
+    BOOL _inside, _nameEdited;
     NSDate *_start;
     NSTimer *_timer;
-    NSRect _go, _back, _next, _rows[16], _fieldRects[FieldCount], _looks[3];
+    int _word;
+    CGFloat _alpha, _wide;
+    NSRect _go, _back, _next, _rows[16], _fieldRects[FieldCount], _looks[3], _helloRect;
     int _rowCount, _drawnPage;
 }
 
-- (instancetype)initWithFrame:(NSRect)frame wall:(NSImage *)wall
+- (instancetype)initWithFrame:(NSRect)frame backdrop:(CLBackdrop *)backdrop
 {
     if ((self = [super initWithFrame:frame]) == nil)
         return nil;
-    _wall = [wall retain];
+    _backdrop = [backdrop retain];
     _logo = [[NSImage alloc] initWithContentsOfFile:@"/System/Library/CoreServices/MenuBar.app/Contents/Resources/beak-large.png"];
     _shots[0] = [[NSImage alloc] initWithContentsOfFile:@"/System/Library/Desktop Pictures/ClokeOS Light.jpg"];
     _shots[1] = [[NSImage alloc] initWithContentsOfFile:@"/System/Library/Desktop Pictures/ClokeOS Dark.jpg"];
-    language = [CLLanguage() copy];
+    // vorgewählt ist immer Englisch, die eigene Sprache kommt auf der nächsten Seite
+    language = [@"en" copy];
+    CLSetLanguage(language);
     _region = -1;
     for (int i = 0; i < FieldCount; i++)
         fields[i] = [[NSMutableString alloc] init];
     _start = [[NSDate date] retain];
+    CLSetAccent(accent(1));
     _timer = [NSTimer scheduledTimerWithTimeInterval:1.0 / 30 target:self selector:@selector(tick:) userInfo:nil repeats:YES];
     return self;
+}
+
+- (void)viewDidMoveToWindow
+{
+    [[self window] setAcceptsMouseMovedEvents:YES];
 }
 
 - (BOOL)isFlipped
@@ -109,10 +142,26 @@ static CGFloat drawWrapped(NSString *text, NSRect r, NSDictionary *attrs, BOOL c
     return YES;
 }
 
+// die Begrüßung blendet von Sprache zu Sprache; neu gezeichnet wird nur, solange sich etwas ändert, und nur ihr Streifen
 - (void)tick:(NSTimer *)t
 {
-    if (_page == PageHello)
-        [self setNeedsDisplay:YES];
+    NSTimeInterval now = -[_start timeIntervalSinceNow], per = 2.6;
+    int word = (int)(now / per) % HELLO_COUNT;
+    CGFloat f = fmod(now, per) / per, a = f < .16 ? f / .16 : f > .86 ? (1 - f) / .14 : 1;
+
+    if (_page != PageHello || (word == _word && a == _alpha))
+        return;
+    _word = word;
+    _alpha = a;
+    // der Knopf ist so breit wie sein Wort; die Breite läuft weich mit, während die Beschriftung aus- und wieder einblendet
+    int from = f < .16 ? (word + HELLO_COUNT - 1) % HELLO_COUNT : word, to = f > .86 ? (word + 1) % HELLO_COUNT : word;
+    CGFloat u = f > .86 ? (f - .86) / .30 : f < .16 ? (f + .14) / .30 : 1;
+    if (now < per * .16)
+        from = to;      // vor dem ersten Wort war keins
+    u = u * u * (3 - 2 * u);
+    _wide = 2 * round((goWidth(from) + (goWidth(to) - goWidth(from)) * u) / 2);
+    [self setNeedsDisplayInRect:_helloRect];
+    [self setNeedsDisplayInRect:NSInsetRect(_go, -60, -20)];
 }
 
 // nur die Karte neu zeichnen, solange die Seite eine Karte ist; der Hintergrund bleibt (spart unter Emulation viel)
@@ -139,61 +188,77 @@ static CGFloat drawWrapped(NSString *text, NSRect r, NSDictionary *attrs, BOOL c
     [s drawAtPoint:NSMakePoint(floor(x - size.width / 2), y) withAttributes:a];
 }
 
-- (void)drawBackground
-{
-    NSRect b = [self bounds];
+#pragma mark Elemente
 
-    [rgb(0x5b, 0x3f, 0xa8, 1) setFill];
-    NSRectFill(b);
-    if (_wall != nil)
-        [_wall drawInRect:NSInsetRect(b, -20, -20) fromRect:NSZeroRect operation:NSCompositeCopy fraction:1 respectFlipped:YES hints:nil];
-    [rgb(20, 10, 30, .18) setFill];
-    NSRectFillUsingOperation(b, NSCompositeSourceOver);
+- (int)controlAt:(NSPoint)p
+{
+    if (_page == PageHello)
+        return NSPointInRect(p, _go) ? CtlGo : CtlNone;
+    if (NSPointInRect(p, _next))
+        return CtlNext;
+    if (NSPointInRect(p, _back))
+        return CtlBack;
+    for (int i = 0; i < _rowCount; i++) {
+        if (NSPointInRect(p, _rows[i]))
+            return CtlRow + i;
+    }
+    for (int i = 0; _page == PageLook && i < 3; i++) {
+        if (NSPointInRect(p, _looks[i]))
+            return CtlLook + i;
+    }
+    for (int f = 0; _page == PageAccount && f < FieldCount; f++) {
+        if (NSPointInRect(p, _fieldRects[f]))
+            return CtlField + f;
+    }
+    return CtlNone;
 }
+
+- (NSRect)rectOf:(int)ctl
+{
+    if (ctl >= CtlField)
+        return ctl - CtlField < FieldCount ? _fieldRects[ctl - CtlField] : NSZeroRect;
+    if (ctl >= CtlLook)
+        return ctl - CtlLook < 3 ? NSInsetRect(_looks[ctl - CtlLook], -8, -8) : NSZeroRect;
+    if (ctl >= CtlRow)
+        return ctl - CtlRow < 16 ? _rows[ctl - CtlRow] : NSZeroRect;
+    return ctl == CtlGo ? _go : ctl == CtlBack ? _back : ctl == CtlNext ? _next : NSZeroRect;
+}
+
+- (void)refresh:(int)ctl
+{
+    if (ctl != CtlNone)
+        [self setNeedsDisplayInRect:NSInsetRect([self rectOf:ctl], -18, -18)];
+}
+
+- (unsigned)stateOf:(int)ctl
+{
+    return (_down == ctl && _inside ? CLPressed : _hover == ctl && (_down == CtlNone || _down == ctl) ? CLHover : 0) | (_key == ctl ? CLFocused : 0);
+}
+
+#pragma mark Zeichnen
 
 - (void)drawHello
 {
     NSRect b = [self bounds];
-    NSTimeInterval t = -[_start timeIntervalSinceNow], per = 2.4;
-    int k = (int)(t / per) % HELLO_COUNT;
-    CGFloat f = fmod(t, per) / per, a = f < .2 ? f / .2 : f > .8 ? (1 - f) / .2 : 1;
-    NSShadow *s = [[[NSShadow alloc] init] autorelease];
-    NSString *go = NSLocalizedString(@"Get Started", @"");
-    NSDictionary *goAttrs = @{ NSFontAttributeName: sfont(@"Inter-Medium", 15), NSForegroundColorAttributeName: [NSColor whiteColor] };
-    CGFloat bw = ceil([go sizeWithAttributes:goAttrs].width) + 70, by = floor(NSHeight(b) * .72);
+    NSDictionary *big = @{ NSFontAttributeName: sfont(600, HELLO_SIZE), NSForegroundColorAttributeName: [NSColor whiteColor],
+                           NSKernAttributeName: @(-.025 * HELLO_SIZE) };
+    NSDictionary *label = @{ NSFontAttributeName: sfont(600, 16), NSForegroundColorAttributeName: [NSColor colorWithCalibratedWhite:1 alpha:_alpha] };
+    CGFloat bw = _wide > 0 ? _wide : goWidth(_word), top = floor(NSHeight(b) * .40);
+    NSString *hi = greetings[_word].hello, *go = greetings[_word].go;
+    NSSize hs = [hi sizeWithAttributes:big], gs = [go sizeWithAttributes:label];
 
     if (_logo != nil)
-        [_logo drawInRect:NSMakeRect(floor(NSMidX(b) - 48), floor(NSHeight(b) * .22), 96, 96) fromRect:NSZeroRect
+        [_logo drawInRect:NSMakeRect(floor(NSMidX(b) - 48), floor(NSHeight(b) * .20), 96, 96) fromRect:NSZeroRect
                 operation:NSCompositeSourceOver fraction:1 respectFlipped:YES hints:nil];
-    [s setShadowOffset:NSMakeSize(0, -3)];
-    [s setShadowBlurRadius:12];
-    [s setShadowColor:[NSColor colorWithCalibratedWhite:0 alpha:.18 * a]];
-    [self centered:hello[k] x:NSMidX(b) y:floor(NSHeight(b) * .42)
-             attrs:@{ NSFontAttributeName: sfont(@"Inter-SemiBold", 84), NSForegroundColorAttributeName: [NSColor colorWithCalibratedWhite:1 alpha:a],
-                      NSShadowAttributeName: s }];
+    _helloRect = NSMakeRect(0, top - 30, NSWidth(b), HELLO_SIZE * 1.3 + 60);
+    if (_alpha > .01)
+        CLDrawGlassText(hi, NSMakePoint(floor(NSMidX(b) - hs.width / 2), top), big, _backdrop, 0, _alpha);
 
-    // Knopf „Get Started“ mit Pfeil, Glas wie die Knöpfe der Anmeldung
-    _go = NSMakeRect(floor(NSMidX(b) - bw / 2), by, bw, 40);
-    NSBezierPath *pill = [NSBezierPath bezierPathWithRoundedRect:_go xRadius:20 yRadius:20];
-    [[NSColor colorWithCalibratedWhite:1 alpha:.22] setFill];
-    [pill fill];
-    [[NSColor colorWithCalibratedWhite:1 alpha:.45] setStroke];
-    [pill setLineWidth:1];
-    [pill stroke];
-    NSSize gs = [go sizeWithAttributes:goAttrs];
-    [go drawAtPoint:NSMakePoint(NSMinX(_go) + 24, floor(NSMidY(_go) - gs.height / 2)) withAttributes:goAttrs];
-    NSBezierPath *arrow = [NSBezierPath bezierPath];
-    CGFloat ax = NSMaxX(_go) - 30, ay = NSMidY(_go);
-    [arrow moveToPoint:NSMakePoint(ax - 6, ay)];
-    [arrow lineToPoint:NSMakePoint(ax + 6, ay)];
-    [arrow moveToPoint:NSMakePoint(ax + 1, ay - 5)];
-    [arrow lineToPoint:NSMakePoint(ax + 6, ay)];
-    [arrow lineToPoint:NSMakePoint(ax + 1, ay + 5)];
-    [arrow setLineWidth:2];
-    [arrow setLineCapStyle:NSRoundLineCapStyle];
-    [arrow setLineJoinStyle:NSRoundLineJoinStyle];
-    [[NSColor whiteColor] setStroke];
-    [arrow stroke];
+    // die eine Hauptaktion, groß und getönt, mit Pfeil; ihre Beschriftung blendet mit der Begrüßung um
+    _go = NSMakeRect(floor(NSMidX(b) - bw / 2), floor(NSHeight(b) * .74), bw, 52);
+    CLDrawGlass(_go, -1, CLGlassProminent, nil, [self stateOf:CtlGo], _backdrop);
+    [go drawAtPoint:NSMakePoint(floor(NSMidX(_go) - 14 - gs.width / 2), floor(NSMidY(_go) - gs.height / 2)) withAttributes:label];
+    CLDrawArrow(NSMakePoint(NSMaxX(_go) - 34 + (_hover == CtlGo ? 3 : 0), NSMidY(_go)), 7, YES, [NSColor whiteColor], 2.2);
 }
 
 // die Symbole der Seiten in der Akzentfarbe
@@ -249,32 +314,44 @@ static CGFloat drawWrapped(NSString *text, NSRect r, NSDictionary *attrs, BOOL c
 
 - (void)drawList:(NSArray *)names selected:(int)sel in:(NSRect)r
 {
-    NSBezierPath *box = [NSBezierPath bezierPathWithRoundedRect:r xRadius:10 yRadius:10];
+    NSBezierPath *box = [NSBezierPath bezierPathWithRoundedRect:r xRadius:16 yRadius:16];
 
-    [rgb(0, 0, 0, .04) setFill];
+    [rgb(30, 10, 60, .045) setFill];
     [box fill];
-    [rgb(0, 0, 0, .1) setStroke];
-    [box setLineWidth:.5];
-    [box stroke];
     _rowCount = (int)MIN([names count], 16);
     // passt die Liste nicht in die Höhe, kommt sie in zwei Spalten
-    int perColumn = (int)((NSHeight(r) - 8) / ROW_H), columns = _rowCount > perColumn ? 2 : 1;
+    int perColumn = (int)((NSHeight(r) - 10) / ROW_H), columns = _rowCount > perColumn ? 2 : 1;
     if (columns == 2)
         perColumn = (_rowCount + 1) / 2;
-    CGFloat colW = (NSWidth(r) - 8) / columns;
+    CGFloat colW = (NSWidth(r) - 10) / columns;
     for (int i = 0; i < _rowCount; i++) {
-        NSRect row = NSMakeRect(NSMinX(r) + 4 + (i / perColumn) * colW, NSMinY(r) + 4 + (i % perColumn) * ROW_H, colW, ROW_H);
+        NSRect row = NSMakeRect(NSMinX(r) + 5 + (i / perColumn) * colW, NSMinY(r) + 5 + (i % perColumn) * ROW_H, colW, ROW_H);
         BOOL on = i == sel;
-        NSDictionary *a = @{ NSFontAttributeName: sfont(on ? @"Inter-Medium" : @"Inter-Regular", 13),
+        unsigned state = [self stateOf:CtlRow + i];
+        NSDictionary *a = @{ NSFontAttributeName: sfont(on ? 600 : 400, 13.5),
                              NSForegroundColorAttributeName: on ? [NSColor whiteColor] : rgb(0x1d, 0x1a, 0x24, 1) };
 
         _rows[i] = row;
         if (on) {
-            [accent(1) setFill];
-            [[NSBezierPath bezierPathWithRoundedRect:row xRadius:7 yRadius:7] fill];
+            CLDrawGlass(NSInsetRect(row, 1, 1), 11, CLGlassProminent, nil, (state & ~CLFocused) | CLFlat, nil);
+        } else if (state & (CLHover | CLPressed)) {
+            [accent(state & CLPressed ? .20 : .10) setFill];
+            [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(row, 1, 1) xRadius:11 yRadius:11] fill];
         }
         NSSize s = [names[i] sizeWithAttributes:a];
-        [names[i] drawAtPoint:NSMakePoint(NSMinX(row) + 12, floor(NSMidY(row) - s.height / 2)) withAttributes:a];
+        [names[i] drawAtPoint:NSMakePoint(NSMinX(row) + 14, floor(NSMidY(row) - s.height / 2)) withAttributes:a];
+        if (on) {   // Haken wie in den Listen von macOS
+            NSBezierPath *tick = [NSBezierPath bezierPath];
+            CGFloat tx = NSMaxX(row) - 22, ty = NSMidY(row);
+            [tick moveToPoint:NSMakePoint(tx - 5, ty)];
+            [tick lineToPoint:NSMakePoint(tx - 1.5, ty + 4)];
+            [tick lineToPoint:NSMakePoint(tx + 5, ty - 4)];
+            [tick setLineWidth:2];
+            [tick setLineCapStyle:NSRoundLineCapStyle];
+            [tick setLineJoinStyle:NSRoundLineJoinStyle];
+            [[NSColor whiteColor] setStroke];
+            [tick stroke];
+        }
     }
 }
 
@@ -286,58 +363,57 @@ static CGFloat drawWrapped(NSString *text, NSRect r, NSDictionary *attrs, BOOL c
 
 - (void)drawFields:(NSRect)card
 {
-    CGFloat fx = NSMinX(card) + 300, fw = MIN(300, NSMaxX(card) - fx - 40), y = NSMinY(card) + 200;
-    NSDictionary *label = @{ NSFontAttributeName: sfont(@"Inter-Medium", 13), NSForegroundColorAttributeName: rgb(0x1d, 0x1a, 0x24, 1) };
+    CGFloat fx = NSMinX(card) + 296, fw = MIN(320, NSMaxX(card) - fx - 40), y = NSMinY(card) + 204;
+    NSDictionary *label = @{ NSFontAttributeName: sfont(500, 13), NSForegroundColorAttributeName: rgb(0x1d, 0x1a, 0x24, 1) };
 
-    for (int f = 0; f < FieldCount; f++, y += 46) {
-        NSRect r = NSMakeRect(fx, y, fw, 30);
+    for (int f = 0; f < FieldCount; f++, y += 48) {
+        NSRect r = NSMakeRect(fx, y, fw, 34);
         NSString *text = f >= FieldPassword ? [@"" stringByPaddingToLength:[fields[f] length] withString:@"•" startingAtIndex:0] : fields[f];
-        NSDictionary *ta = @{ NSFontAttributeName: sfont(@"Inter-Regular", 13), NSForegroundColorAttributeName: rgb(0x1d, 0x1a, 0x24, 1) };
+        NSDictionary *ta = @{ NSFontAttributeName: sfont(400, 13.5), NSForegroundColorAttributeName: rgb(0x1d, 0x1a, 0x24, 1) };
         NSSize ls = [[self fieldLabel:f] sizeWithAttributes:label], ts = [text sizeWithAttributes:ta];
-        NSBezierPath *box = [NSBezierPath bezierPathWithRoundedRect:r xRadius:7 yRadius:7];
+        BOOL active = f == _focus && _key != CtlBack && _key != CtlNext;
 
         _fieldRects[f] = r;
         [[self fieldLabel:f] drawAtPoint:NSMakePoint(fx - 16 - ls.width, floor(NSMidY(r) - ls.height / 2)) withAttributes:label];
-        [[NSColor whiteColor] setFill];
-        [box fill];
-        if (f == _focus) {
-            NSBezierPath *ring = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r, -1.5, -1.5) xRadius:8.5 yRadius:8.5];
-            [accent(.6) setStroke];
-            [ring setLineWidth:3];
-            [ring stroke];
-        } else {
-            [rgb(0, 0, 0, .18) setStroke];
-            [box setLineWidth:1];
-            [box stroke];
-        }
+        CLDrawGlass(r, 11, CLGlassField, nil, active ? CLFocused : 0, nil);
         [NSGraphicsContext saveGraphicsState];
         NSRectClip(NSInsetRect(r, 8, 0));
-        CGFloat tx = MIN(NSMinX(r) + 10, NSMaxX(r) - 12 - ts.width);
+        CGFloat tx = MIN(NSMinX(r) + 13, NSMaxX(r) - 14 - ts.width);
         [text drawAtPoint:NSMakePoint(tx, floor(NSMidY(r) - ts.height / 2)) withAttributes:ta];
-        if (f == _focus) {   // Schreibmarke
+        if (active) {   // Schreibmarke
             [accent(1) setFill];
-            NSRectFill(NSMakeRect(tx + ts.width + 1, NSMinY(r) + 7, 1.5, 16));
+            NSRectFill(NSMakeRect(tx + ts.width + 1, NSMinY(r) + 8, 1.5, 18));
         }
         [NSGraphicsContext restoreGraphicsState];
     }
     NSString *note = error ?: NSLocalizedString(@"The account name is the name of your home folder and cannot be changed later.", @"");
-    NSDictionary *na = @{ NSFontAttributeName: sfont(@"Inter-Regular", 11.5),
-                          NSForegroundColorAttributeName: error ? rgb(0xdb, 0x3d, 0x42, 1) : rgb(0x6b, 0x66, 0x75, 1) };
-    drawWrapped(note, NSMakeRect(fx, y + 2, fw, 40), na, NO);
+    NSDictionary *na = @{ NSFontAttributeName: sfont(error ? 500 : 400, 11.5),
+                          NSForegroundColorAttributeName: error ? rgb(0xd0, 0x2f, 0x3a, 1) : rgb(0x6b, 0x66, 0x75, 1) };
+    drawWrapped(note, NSMakeRect(fx, y, fw, 40), na, NO);
 }
 
 - (void)drawLooks:(NSRect)card
 {
     NSArray *names = @[ NSLocalizedString(@"Light", @""), NSLocalizedString(@"Dark", @""), NSLocalizedString(@"Auto", @"") ];
-    CGFloat w = 160, h = 106, gap = 30, x0 = floor(NSMidX(card) - (3 * w + 2 * gap) / 2), y = NSMinY(card) + 205;
+    CGFloat w = 176, h = 116, gap = 32, x0 = floor(NSMidX(card) - (3 * w + 2 * gap) / 2), y = NSMinY(card) + 214;
 
     for (int i = 0; i < 3; i++) {
         NSRect r = NSMakeRect(x0 + i * (w + gap), y, w, h);
-        NSBezierPath *shape = [NSBezierPath bezierPathWithRoundedRect:r xRadius:10 yRadius:10];
-        NSDictionary *a = @{ NSFontAttributeName: sfont(i == look ? @"Inter-SemiBold" : @"Inter-Regular", 13),
+        NSBezierPath *shape = [NSBezierPath bezierPathWithRoundedRect:r xRadius:16 yRadius:16];
+        NSDictionary *a = @{ NSFontAttributeName: sfont(i == look ? 600 : 400, 13.5),
                              NSForegroundColorAttributeName: rgb(0x1d, 0x1a, 0x24, 1) };
+        unsigned state = [self stateOf:CtlLook + i];
 
-        _looks[i] = NSUnionRect(r, NSOffsetRect(r, 0, 30));
+        _looks[i] = NSUnionRect(r, NSOffsetRect(r, 0, 32));
+        [NSGraphicsContext saveGraphicsState];
+        NSShadow *shadow = [[[NSShadow alloc] init] autorelease];
+        [shadow setShadowOffset:NSMakeSize(0, -4)];
+        [shadow setShadowBlurRadius:state & CLHover ? 18 : 10];
+        [shadow setShadowColor:[NSColor colorWithCalibratedWhite:0 alpha:state & CLHover ? .28 : .18]];
+        [shadow set];
+        [[NSColor whiteColor] setFill];
+        [shape fill];
+        [NSGraphicsContext restoreGraphicsState];
         [NSGraphicsContext saveGraphicsState];
         [shape addClip];
         if (i < 2)
@@ -351,18 +427,45 @@ static CGFloat drawWrapped(NSString *text, NSRect r, NSDictionary *attrs, BOOL c
             s = [_shots[1] size];
             [_shots[1] drawInRect:right fromRect:NSMakeRect(s.width / 2, 0, s.width / 2, s.height) operation:NSCompositeCopy fraction:1 respectFlipped:YES hints:nil];
         }
-        // Menüleiste und Dock als Andeutung
-        [[NSColor colorWithCalibratedWhite:i == 1 ? 0 : 1 alpha:.5] setFill];
-        NSRectFillUsingOperation(NSMakeRect(NSMinX(r), NSMinY(r), w, 8), NSCompositeSourceOver);
-        [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(NSMidX(r) - 40, NSMaxY(r) - 16, 80, 10) xRadius:4 yRadius:4] fill];
+        // ein Fenster mit Ampel und Seitenleiste und das Dock als Andeutung
+        for (int part = 0; part < 2; part++) {
+            BOOL dark = i == 1 || (i == 2 && part == 1);
+            NSRect win = NSMakeRect(NSMinX(r) + 26, NSMinY(r) + 18, w - 52, 66), dock = NSMakeRect(NSMidX(r) - 44, NSMaxY(r) - 20, 88, 13);
+
+            if (i == 2 ? NO : part == 1)
+                break;
+            [NSGraphicsContext saveGraphicsState];
+            if (i == 2)
+                NSRectClip(NSMakeRect(part ? NSMidX(r) : NSMinX(r), NSMinY(r), w / 2, h));
+            [(dark ? rgb(0x24, 0x20, 0x2b, .92) : rgb(0xff, 0xff, 0xff, .92)) setFill];
+            [[NSBezierPath bezierPathWithRoundedRect:win xRadius:7 yRadius:7] fill];
+            [(dark ? rgb(0xff, 0xff, 0xff, .07) : rgb(0, 0, 0, .05)) setFill];
+            [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(NSMinX(win), NSMinY(win), 34, 66) xRadius:7 yRadius:7] fill];
+            int dots[3][3] = { { 0xff, 0x5f, 0x57 }, { 0xfe, 0xbc, 0x2e }, { 0x28, 0xc8, 0x40 } };
+            for (int k = 0; k < 3; k++) {
+                [rgb(dots[k][0], dots[k][1], dots[k][2], 1) setFill];
+                [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(NSMinX(win) + 5 + k * 7, NSMinY(win) + 5, 4.5, 4.5)] fill];
+            }
+            [accent(1) setFill];
+            [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(NSMinX(win) + 4, NSMinY(win) + 16, 26, 7) xRadius:3 yRadius:3] fill];
+            [(dark ? rgb(0xff, 0xff, 0xff, .22) : rgb(0, 0, 0, .14)) setFill];
+            for (int k = 0; k < 3; k++)
+                [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(NSMinX(win) + 42, NSMinY(win) + 16 + k * 14, k == 2 ? 44 : 70, 6) xRadius:3 yRadius:3] fill];
+            [(dark ? rgb(0x18, 0x14, 0x20, .55) : rgb(0xff, 0xff, 0xff, .55)) setFill];
+            [[NSBezierPath bezierPathWithRoundedRect:dock xRadius:5 yRadius:5] fill];
+            [NSGraphicsContext restoreGraphicsState];
+        }
         [NSGraphicsContext restoreGraphicsState];
+        [rgb(0, 0, 0, .10) setStroke];
+        [shape setLineWidth:.5];
+        [shape stroke];
         if (i == look) {
-            NSBezierPath *ring = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r, -5, -5) xRadius:14 yRadius:14];
+            NSBezierPath *ring = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r, -5, -5) xRadius:21 yRadius:21];
             [accent(1) setStroke];
             [ring setLineWidth:3];
             [ring stroke];
         }
-        [self centered:names[i] x:NSMidX(r) y:NSMaxY(r) + 14 attrs:a];
+        [self centered:names[i] x:NSMidX(r) y:NSMaxY(r) + 15 attrs:a];
     }
 }
 
@@ -375,36 +478,15 @@ static CGFloat drawWrapped(NSString *text, NSRect r, NSDictionary *attrs, BOOL c
     return YES;
 }
 
-- (void)drawButton:(NSRect)r title:(NSString *)title primary:(BOOL)primary enabled:(BOOL)enabled
-{
-    NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:r xRadius:8 yRadius:8];
-    NSDictionary *a = @{ NSFontAttributeName: sfont(@"Inter-Medium", 13),
-                         NSForegroundColorAttributeName: primary ? [NSColor colorWithCalibratedWhite:1 alpha:enabled ? 1 : .7]
-                                                                 : rgb(0x1d, 0x1a, 0x24, 1) };
-
-    [(primary ? accent(enabled ? 1 : .45) : rgb(0, 0, 0, .07)) setFill];
-    [p fill];
-    NSSize s = [title sizeWithAttributes:a];
-    [title drawAtPoint:NSMakePoint(floor(NSMidX(r) - s.width / 2), floor(NSMidY(r) - s.height / 2)) withAttributes:a];
-}
-
 - (void)drawCard
 {
     NSRect c = [self card];
-    NSShadow *s = [[[NSShadow alloc] init] autorelease];
     NSPoint icon = NSMakePoint(NSMidX(c), NSMinY(c) + 62);
     NSString *title = @"", *sub = @"";
-    NSDictionary *ta = @{ NSFontAttributeName: sfont(@"Inter-SemiBold", 22), NSForegroundColorAttributeName: rgb(0x1d, 0x1a, 0x24, 1) };
-    NSMutableParagraphStyle *ps = [[[NSMutableParagraphStyle alloc] init] autorelease];
+    NSDictionary *ta = @{ NSFontAttributeName: sfont(700, 25), NSForegroundColorAttributeName: rgb(0x1d, 0x1a, 0x24, 1), NSKernAttributeName: @-.35 };
 
-    [NSGraphicsContext saveGraphicsState];
-    [s setShadowOffset:NSMakeSize(0, -10)];
-    [s setShadowBlurRadius:40];
-    [s setShadowColor:[NSColor colorWithCalibratedWhite:0 alpha:.28]];
-    [s set];
-    [rgb(0xfb, 0xfa, 0xfd, .97) setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:c xRadius:18 yRadius:18] fill];
-    [NSGraphicsContext restoreGraphicsState];
+    // die Karte: stark getöntes Glas, am Rand bricht es das Bild dahinter
+    CLDrawGlass(c, CARD_R, CLGlassRegular, rgb(0xfb, 0xfa, 0xfd, .86), 0, _backdrop);
 
     switch (_page) {
     case PageLanguage:
@@ -425,16 +507,15 @@ static CGFloat drawWrapped(NSString *text, NSRect r, NSDictionary *attrs, BOOL c
         break;
     }
     [self drawIcon:_page at:icon];
-    [self centered:NSLocalizedString(title, @"") x:NSMidX(c) y:NSMinY(c) + 108 attrs:ta];
-    (void)ps;
-    drawWrapped(NSLocalizedString(sub, @""), NSMakeRect(NSMinX(c) + 90, NSMinY(c) + 142, NSWidth(c) - 180, 44),
-                @{ NSFontAttributeName: sfont(@"Inter-Regular", 12.5), NSForegroundColorAttributeName: rgb(0x5d, 0x58, 0x66, 1) }, YES);
+    [self centered:NSLocalizedString(title, @"") x:NSMidX(c) y:NSMinY(c) + 106 attrs:ta];
+    drawWrapped(NSLocalizedString(sub, @""), NSMakeRect(NSMinX(c) + 100, NSMinY(c) + 145, NSWidth(c) - 200, 44),
+                @{ NSFontAttributeName: sfont(400, 13), NSForegroundColorAttributeName: rgb(0x4d, 0x48, 0x57, 1) }, YES);
 
-    NSRect list = NSMakeRect(NSMidX(c) - 180, NSMinY(c) + 196, 360, 0);
+    NSRect list = NSMakeRect(NSMidX(c) - 180, NSMinY(c) + 204, 360, 0);
     _rowCount = 0;
     switch (_page) {
     case PageLanguage: {
-        list.size.height = 2 * ROW_H + 8;
+        list.size.height = 2 * ROW_H + 10;
         [self drawList:@[ @"English", @"Deutsch" ] selected:[language isEqualToString:@"de"] ? 1 : 0 in:list];
         break;
     }
@@ -442,10 +523,10 @@ static CGFloat drawWrapped(NSString *text, NSRect r, NSDictionary *attrs, BOOL c
         NSMutableArray *names = [NSMutableArray array];
         for (int i = 0; i < REGION_COUNT; i++)
             [names addObject:NSLocalizedString(regions[i].name, @"")];
-        list = NSMakeRect(NSMidX(c) - 240, NSMinY(c) + 190, 480, 0);
-        list.size.height = MIN(REGION_COUNT * ROW_H + 8, NSMaxY(c) - 76 - NSMinY(list));
-        if (REGION_COUNT * ROW_H + 8 > NSHeight(list))
-            list.size.height = ((REGION_COUNT + 1) / 2) * ROW_H + 8;
+        list = NSMakeRect(NSMidX(c) - 260, NSMinY(c) + 204, 520, 0);
+        list.size.height = MIN(REGION_COUNT * ROW_H + 10, NSMaxY(c) - 90 - NSMinY(list));
+        if (REGION_COUNT * ROW_H + 10 > NSHeight(list))
+            list.size.height = ((REGION_COUNT + 1) / 2) * ROW_H + 10;
         [self drawList:names selected:_region in:list];
         break;
     }
@@ -457,23 +538,31 @@ static CGFloat drawWrapped(NSString *text, NSRect r, NSDictionary *attrs, BOOL c
         break;
     }
 
-    // Zurück und Weiter unten rechts wie bei macOS, Seitenpunkte in der Mitte
-    _next = NSMakeRect(NSMaxX(c) - 30 - 150, NSMaxY(c) - 30 - 32, 150, 32);
-    _back = NSMakeRect(NSMinX(_next) - 12 - 100, NSMinY(_next), 100, 32);
-    [self drawButton:_back title:NSLocalizedString(@"Back", @"") primary:NO enabled:YES];
-    [self drawButton:_next title:NSLocalizedString(_page == PageLook ? @"Start Using ClokeOS" : @"Continue", @"")
-             primary:YES enabled:[self canContinue]];
+    // Zurück und Weiter unten rechts wie bei macOS: Kapseln, nur Weiter ist getönt; Seitenpunkte links
+    NSString *forward = NSLocalizedString(_page == PageLook ? @"Start Using ClokeOS" : @"Continue", @""), *backward = NSLocalizedString(@"Back", @"");
+    CGFloat fw = MAX(132, CLButtonWidth(forward, 40) + 8), bw = MAX(112, CLButtonWidth(backward, 40) + 8);
+    _next = NSMakeRect(NSMaxX(c) - 26 - fw, NSMaxY(c) - 26 - 40, fw, 40);
+    _back = NSMakeRect(NSMinX(_next) - 12 - bw, NSMinY(_next), bw, 40);
+    CLDrawButton(_back, backward, CLGlassRegular, [self stateOf:CtlBack], nil);
+    CLDrawButton(_next, forward, CLGlassProminent, [self canContinue] ? [self stateOf:CtlNext] : CLDisabled, nil);
+    CGFloat px = NSMinX(c) + 34;
     for (int i = PageLanguage; i < PageCount; i++) {
-        CGFloat x = NSMinX(c) + 40 + (i - PageLanguage) * 14;
-        [(i == _page ? accent(1) : rgb(0, 0, 0, .18)) setFill];
-        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(x, NSMidY(_next) - 3.5, 7, 7)] fill];
+        BOOL on = i == _page;
+        [(on ? accent(1) : rgb(0, 0, 0, .16)) setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(px, NSMidY(_next) - 3.5, on ? 20 : 7, 7) xRadius:3.5 yRadius:3.5] fill];
+        px += on ? 28 : 15;
     }
 }
 
 - (void)drawRect:(NSRect)dirty
 {
     _drawnPage = _page;
-    [self drawBackground];
+    if (_backdrop != nil) {
+        [_backdrop drawRect:dirty];
+    } else {
+        [rgb(0x5b, 0x3f, 0xa8, 1) setFill];
+        NSRectFill(dirty);
+    }
     if (_page == PageHello)
         [self drawHello];
     else
@@ -485,6 +574,7 @@ static CGFloat drawWrapped(NSString *text, NSRect r, NSDictionary *attrs, BOOL c
     [error release];
     error = [text copy];
     _page = PageAccount;
+    _key = CtlNone;
     [self redraw];
 }
 
@@ -535,6 +625,7 @@ static CGFloat drawWrapped(NSString *text, NSRect r, NSDictionary *attrs, BOOL c
 {
     if (![self canContinue])
         return;
+    _hover = _key = CtlNone;
     switch (_page) {
     case PageHello:
         _page = PageLanguage;
@@ -569,6 +660,7 @@ static CGFloat drawWrapped(NSString *text, NSRect r, NSDictionary *attrs, BOOL c
 {
     if (_page > PageHello)
         _page--;
+    _hover = _key = CtlNone;
     [self redraw];
 }
 
@@ -584,40 +676,72 @@ static CGFloat drawWrapped(NSString *text, NSRect r, NSDictionary *attrs, BOOL c
     [self redraw];
 }
 
+- (NSPoint)pointOf:(NSEvent *)event
+{
+    return [self convertPoint:[event locationInWindow] fromView:nil];
+}
+
+- (void)mouseMoved:(NSEvent *)event
+{
+    int now = [self controlAt:[self pointOf:event]];
+
+    if (now == _hover)
+        return;
+    [self refresh:_hover];
+    _hover = now;
+    [self refresh:_hover];
+}
+
+// Knöpfe lösen wie bei macOS erst beim Loslassen aus, Zeilen, Bilder und Felder sofort
 - (void)mouseDown:(NSEvent *)event
 {
-    NSPoint p = [self convertPoint:[event locationInWindow] fromView:nil];
+    int ctl = [self controlAt:[self pointOf:event]];
 
-    if (_page == PageHello) {
-        if (NSPointInRect(p, _go))
-            [self next];
+    if (ctl == CtlNone)
+        return;
+    _key = CtlNone;
+    if (ctl == CtlGo || ctl == CtlBack || ctl == CtlNext) {
+        _down = ctl;
+        _inside = YES;
+        [self refresh:ctl];
         return;
     }
-    if (NSPointInRect(p, _next)) {
+    if (ctl >= CtlField)
+        _focus = ctl - CtlField;
+    else if (ctl >= CtlLook)
+        look = ctl - CtlLook;
+    else
+        [self pickRow:ctl - CtlRow];
+    if ([event clickCount] == 2 && ctl < CtlField)
         [self next];
-        return;
-    }
-    if (NSPointInRect(p, _back)) {
-        [self back];
-        return;
-    }
-    for (int i = 0; i < _rowCount; i++) {
-        if (NSPointInRect(p, _rows[i]))
-            [self pickRow:i];
-    }
-    if (_page == PageAccount) {
-        for (int f = 0; f < FieldCount; f++) {
-            if (NSPointInRect(p, _fieldRects[f]))
-                _focus = f;
-        }
-    }
-    if (_page == PageLook) {
-        for (int i = 0; i < 3; i++) {
-            if (NSPointInRect(p, _looks[i]))
-                look = i;
-        }
-    }
     [self redraw];
+}
+
+- (void)mouseDragged:(NSEvent *)event
+{
+    BOOL inside = [self controlAt:[self pointOf:event]] == _down;
+
+    if (_down == CtlNone || inside == _inside)
+        return;
+    _inside = inside;
+    [self refresh:_down];
+}
+
+- (void)mouseUp:(NSEvent *)event
+{
+    int ctl = _down;
+
+    if (ctl == CtlNone)
+        return;
+    _down = CtlNone;
+    _hover = [self controlAt:[self pointOf:event]];
+    [self refresh:ctl];
+    if (!_inside || _hover != ctl)
+        return;
+    if (ctl == CtlBack)
+        [self back];
+    else
+        [self next];
 }
 
 - (void)keyDown:(NSEvent *)event
@@ -625,13 +749,30 @@ static CGFloat drawWrapped(NSString *text, NSRect r, NSDictionary *attrs, BOOL c
     NSString *chars = [event characters];
     unichar c = [chars length] ? [chars characterAtIndex:0] : 0;
     int sel = _page == PageLanguage ? ([language isEqualToString:@"de"] ? 1 : 0) : _region;
+    BOOL button = _key == CtlBack || _key == CtlNext || _key == CtlGo;
 
-    if (c == '\r' || c == 3) {
-        [self next];
+    if (c == '\r' || c == 3 || (c == ' ' && button)) {
+        if (_key == CtlBack)
+            [self back];
+        else
+            [self next];
         return;
     }
     if (c == 27) {
         [self back];
+        return;
+    }
+    // Tab geht über Felder und Knöpfe der Seite, Umschalt-Tab zurück
+    if (c == '\t' || c == 25) {
+        BOOL backward = c == 25 || ([event modifierFlags] & NSShiftKeyMask);
+        int first = _page == PageAccount ? FieldCount : 1, n = _page == PageHello ? 1 : first + 2, at;
+
+        at = _key == CtlBack ? first : _key == CtlNext ? first + 1 : _page == PageAccount ? _focus : _key == CtlGo ? 0 : _page == PageHello ? -1 : 0;
+        at = (at + (backward ? n - 1 : 1)) % n;
+        _key = _page == PageHello ? CtlGo : at == first ? CtlBack : at == first + 1 ? CtlNext : CtlNone;
+        if (_page == PageAccount && at < first)
+            _focus = at;
+        [self redraw];
         return;
     }
     if ((_page == PageLanguage || _page == PageRegion) && (c == NSUpArrowFunctionKey || c == NSDownArrowFunctionKey)) {
@@ -647,9 +788,8 @@ static CGFloat drawWrapped(NSString *text, NSRect r, NSDictionary *attrs, BOOL c
     }
     if (_page != PageAccount)
         return;
-    if (c == '\t' || c == 25 || c == NSDownArrowFunctionKey || c == NSUpArrowFunctionKey) {
-        BOOL backward = c == 25 || c == NSUpArrowFunctionKey || ([event modifierFlags] & NSShiftKeyMask);
-        _focus = (_focus + (backward ? FieldCount - 1 : 1)) % FieldCount;
+    if (c == NSDownArrowFunctionKey || c == NSUpArrowFunctionKey) {
+        _focus = (_focus + (c == NSUpArrowFunctionKey ? FieldCount - 1 : 1)) % FieldCount;
     } else if (c == 127 || c == 8) {
         if ([fields[_focus] length])
             [fields[_focus] deleteCharactersInRange:NSMakeRange([fields[_focus] length] - 1, 1)];
@@ -662,6 +802,7 @@ static CGFloat drawWrapped(NSString *text, NSRect r, NSDictionary *attrs, BOOL c
     } else {
         return;
     }
+    _key = CtlNone;
     if (_focus == FieldFull && !_nameEdited)
         [self deriveName];
     [error release];

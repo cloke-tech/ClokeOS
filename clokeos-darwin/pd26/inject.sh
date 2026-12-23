@@ -4,6 +4,7 @@
 # Ist die Quelle ein Ordner, kommt er ganz hinein (Dateien und Unterordner, symbolische Links als Kopie ihres Ziels).
 # Mit "@" vor dem Ordner (@<ordner>=<ziel>) kommt er als echter Baum hinein: symbolische Links bleiben Links, Rechte
 # (auch setuid) bleiben, Besitzer root. So kommt z. B. das Alpine-Wurzelverzeichnis für tux (/TUX) ins Image.
+# "-=<ordner im image>" entfernt einen Ordner mit Dateien (ohne Unterordner), z. B. Bilder aus dem Basis-Image, die ClokeOS ersetzt.
 # CLOKEOS_INJECT_LIST=<datei> hängt die Paare dort an; pd26/build.sh macht daraus das Update-Archiv.
 set -euo pipefail
 source "$(dirname "$0")/../config.sh" >/dev/null
@@ -31,6 +32,11 @@ tree() { # <ordner> <ziel>: Baum mit Links, Rechten, Besitzer 0
   done < <(cd "$src" && find . ! -name '._*' ! -name .DS_Store)
 }
 for pair in "$@"; do
+  case "$pair" in -=*) dst="${pair#-=}"
+    while IFS=/ read -r _ _ _ _ _ f _; do
+      case "$f" in ""|.|..) ;; *) echo "rm \"$dst/$f\"" >> "$cmds" ;; esac
+    done < <("$DEBUGFS" -R "ls -p \"$dst\"" "$img?offset=$((s * 512))" 2>/dev/null)
+    echo "rmdir \"$dst\"" >> "$cmds"; continue ;; esac
   case "$pair" in @*) src="${pair%%=*}"; src="${src#@}"; dst="${pair#*=}"
     p=""; IFS=/ read -ra parts <<< "$(dirname "${dst#/}")"
     for part in "${parts[@]}"; do [ -n "$part" ] && p="$p/$part" && echo "mkdir \"$p\"" >> "$cmds"; done

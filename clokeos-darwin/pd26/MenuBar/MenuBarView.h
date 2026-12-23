@@ -7,6 +7,7 @@
  */
 
 #import <AppKit/AppKit.h>
+#import "Battery.h"
 
 #define MenuBarHeight 26
 
@@ -21,7 +22,8 @@
     NSDictionary *_menuData;
     NSMutableArray *_titleRects;
     NSImage *_beak;
-    NSArray *_status;
+    NSArray *_status;       // Namen der Zeichen rechts, von links nach rechts
+    CKBattery _battery;
     NSInteger _open;
     NSPanel *_lookoutWindow;
     NSTextField *_lookoutField;

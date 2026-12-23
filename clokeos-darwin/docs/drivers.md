@@ -126,10 +126,17 @@ technical limits, and it would only concern few cards.
 
 ## Updates
 
-Kernel and auxiliary collection are part of the update archive (`/usr/standalone/ClokeOS/{kernel,aux.kc}`). At the next start
-`clokeos-update boot` unpacks the archive, writes the kernel beside `boot-args.txt` on this system's EFI partition
-(`cloke-bootargs kernel`, only where `ext4-uuid` names this system), then puts the auxiliary collection in place and restarts. If the
-kernel cannot be written, the old pair stays.
+The archive holds every file the image build writes into PureDarwin's system (`inject.sh` keeps the list in
+`CLOKEOS_INJECT_LIST`), except settings the installed system may have changed. It adds and replaces files, it never deletes one, and
+it does not carry PureDarwin's own files: a newer base image means a new installation or an image update through Recovery.
+
+At the next start `clokeos-update boot` unpacks everything beside the old files as `<name>.clokeos-new` and renames it afterwards.
+Power loss while unpacking leaves the old system as it was; power loss while renaming is finished by the next start. The archive is
+only taken from a folder that root or an administrator owns, since `/var/tmp` is open to everyone.
+
+Kernel and auxiliary collection travel in it as `/usr/standalone/ClokeOS/{kernel,aux.kc}`. After the files, `cloke-bootargs kernel`
+writes the kernel beside `boot-args.txt` on this system's EFI partition (only where `ext4-uuid` names this system), then the
+auxiliary collection goes in place and the computer restarts. If the kernel cannot be written, the old pair stays.
 
 `/etc/clokeos-release` has a `BUILD` (4A2, 4A10, 4B1, …), and so has the manifest. `clokeos-update` compares it when the versions are
 equal. `CLOKEOS_BUILD` sets it for `release.sh` and has to go up with every published build.
