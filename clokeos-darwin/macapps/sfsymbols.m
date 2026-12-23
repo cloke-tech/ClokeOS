@@ -6,13 +6,13 @@
  *
  *   clang -fobjc-arc -framework AppKit macapps/sfsymbols.m -o sfsymbols && ./sfsymbols <Namensliste> <Ziel>
  * Namensliste: ein Name je Zeile (z. B. aus "Symbol fehlt: <Name>" in CLOKE_TRACE-Ausgaben, macapps/sfsymbols.sh sammelt sie).
- * Unbekannte Namen werden übersprungen. */
+ * Unbekannte Namen werden übersprungen. <Name>@4x.png ist die Quelle für andere Größen (NSImageSymbolConfiguration). */
 #import <AppKit/AppKit.h>
 
-static BOOL writePNG(NSImage *img, NSString *path) {
+static BOOL writePNG(NSImage *img, NSString *path, NSInteger scale) {
     NSSize s = img.size;
     if (s.width <= 0 || s.height <= 0 || s.width > 512 || s.height > 512) return NO;
-    NSInteger w = (NSInteger) ceil(s.width), h = (NSInteger) ceil(s.height);
+    NSInteger w = (NSInteger) ceil(s.width) * scale, h = (NSInteger) ceil(s.height) * scale;
     NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes: NULL pixelsWide: w pixelsHigh: h bitsPerSample: 8
                                                                 samplesPerPixel: 4 hasAlpha: YES isPlanar: NO
                                                                  colorSpaceName: NSDeviceRGBColorSpace bytesPerRow: 0 bitsPerPixel: 32];
@@ -37,7 +37,10 @@ int main(int argc, char **argv) {
             NSString *name = [line stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceCharacterSet]];
             if (name.length == 0 || [name rangeOfString: @"/"].location != NSNotFound) continue;
             NSImage *img = [NSImage imageWithSystemSymbolName: name accessibilityDescription: nil];
-            if (img && writePNG(img, [dst stringByAppendingPathComponent: [name stringByAppendingString: @".png"]])) ok++;
+            if (img && writePNG(img, [dst stringByAppendingPathComponent: [name stringByAppendingString: @".png"]], 1)) {
+                writePNG(img, [dst stringByAppendingPathComponent: [name stringByAppendingString: @"@4x.png"]], 4);
+                ok++;
+            }
             else missing++;
         }
         printf("%lu Symbole nach %s, %lu unbekannt\n", (unsigned long) ok, argv[2], (unsigned long) missing);

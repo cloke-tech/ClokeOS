@@ -38,3 +38,7 @@ s/^    \[self initWithData: \(NSData \*\) CGContextCaptureBitmap\(graphicsPort, 
     return a > 0 ? [NSColor colorWithDeviceRed: p[0] / 255.0 / a green: p[1] / 255.0 / a blue: p[2] / 255.0 / a alpha: a]\
                  : [NSColor colorWithDeviceRed: 0 green: 0 blue: 0 alpha: 0];\
 }
+# ClokeOS: @2x-Dateien in Punkten (siehe NSImageRep.m.sed)
+/^\+ \(NSArray \*\) imageRepsWithContentsOfFile: \(NSString \*\) path \{$/i\
+extern NSArray *_clkScaledReps(NSArray *reps, NSString *path);
+/^\+ \(NSArray \*\) imageRepsWithContentsOfFile: \(NSString \*\) path \{$/,/^\}$/s/^        return \[self imageRepsWithData: data\];$/        return _clkScaledReps([self imageRepsWithData: data], path);/

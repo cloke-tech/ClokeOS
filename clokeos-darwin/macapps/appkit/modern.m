@@ -41,7 +41,9 @@
  *   NSArray (Darling): setValue:forKey: setzt den Wert wie bei Apple bei jedem Element (Cocotrons NSObjectController-Auswahl schreibt
  *            so in die gewählten Objekte; Logic Pro: Bindung selection.keySignature)
  *   NSImage: imageWithSystemSymbolName:accessibilityDescription:, imageWithSymbolName:…: Vorlagenbilder aus /Library/ClokeOS/Symbols
- *            (auf dem Mac mit macapps/sfsymbols.m gerendert) bzw. aus dem Bundle; sonst ein leeres Bild 16 × 16 statt nil */
+ *            (auf dem Mac mit macapps/sfsymbols.m gerendert) bzw. aus dem Bundle; sonst ein leeres Bild 16 × 16 statt nil
+ *   NSImageSymbolConfiguration: Punktgröße, Skalierung und Farben (compat-Test symt); mit Farbe entsteht ein eingefärbtes Bild ohne
+ *            Vorlagenmarke. Mehrfarbige Paletten nehmen die erste Farbe. */
 #import <AppKit/NSImage.h>
 #import <AppKit/NSAttributedString.h>
 #import <AppKit/NSParagraphStyle.h>
@@ -58,6 +60,7 @@
 #define CLK_VISIBLE __attribute__((visibility("default")))
 #import <objc/message.h>
 #include <string.h>
+#include <math.h>
 #include <ctype.h>
 #include <stdio.h>
 
@@ -139,11 +142,15 @@ static id symbol_missing(NSString *name) {
     }
     return [[[NSImage alloc] initWithSize: NSMakeSize(16, 16)] autorelease];
 }
+static void clk_name_symbol(id img, id name);
 static id img_symbol(Class c, SEL s, id name, id other) {
     /* Namen mit "/" kennt auch Apple nicht: nil, damit der Ersatzweg des Programms greift (Logic Pro fragt "/waveform", dann "waveform") */
     if ([name isKindOfClass: [NSString class]] && [name hasPrefix: @"/"]) return nil;
     id img = symbol_file(name);
-    return img ? [[img copy] autorelease] : symbol_missing(name);
+    if (img == nil) return symbol_missing(name);
+    img = [[img copy] autorelease];
+    clk_name_symbol(img, name);
+    return img;
 }
 static id img_symbol3(Class c, SEL s, id name, id bundle, double value) {
     NSImage *img = [bundle isKindOfClass: [NSBundle class]] ? [bundle imageForResource: name] : [[NSBundle mainBundle] imageForResource: name];
@@ -265,7 +272,74 @@ static void *gc_cgcontext(id self, SEL s) { return ((void *(*)(id, SEL)) objc_ms
 static CGFloat one_scale(id self, SEL s) { return 1.0; }
 static void ignore_scale(id self, SEL s, CGFloat v) {}
 static id date_now(Class c, SEL s) { return [NSDate date]; }
-static id img_self(id self, SEL s, id cfg) { return self; }
+/* Symbolkonfiguration: 0/nil heißt "nicht angegeben" */
+CLK_VISIBLE @interface NSImageSymbolConfiguration : NSObject <NSCopying> {
+@public
+    CGFloat _size, _weight;
+    NSInteger _scale;
+    NSArray *_colors;
+}
+@end
+@implementation NSImageSymbolConfiguration
++ (id)clk:(CGFloat)size weight:(CGFloat)w scale:(NSInteger)sc colors:(NSArray *)co {
+    NSImageSymbolConfiguration *c = [[self new] autorelease];
+    c->_size = size; c->_weight = w; c->_scale = sc; c->_colors = [co copy];
+    return c;
+}
++ (id)configurationWithPointSize:(CGFloat)p weight:(CGFloat)w { return [self clk: p weight: w scale: 0 colors: nil]; }
++ (id)configurationWithPointSize:(CGFloat)p weight:(CGFloat)w scale:(NSInteger)sc { return [self clk: p weight: w scale: sc colors: nil]; }
++ (id)configurationWithScale:(NSInteger)sc { return [self clk: 0 weight: 0 scale: sc colors: nil]; }
++ (id)configurationWithTextStyle:(id)st { return [self configurationWithTextStyle: st scale: 0]; }
++ (id)configurationWithTextStyle:(id)st scale:(NSInteger)sc { return [self clk: [f_text_style(nil, NULL, st, nil) pointSize] weight: 0 scale: sc colors: nil]; }
++ (id)configurationWithHierarchicalColor:(NSColor *)c { return [self clk: 0 weight: 0 scale: 0 colors: c ? @[c] : nil]; }
++ (id)configurationWithPaletteColors:(NSArray *)c { return [self clk: 0 weight: 0 scale: 0 colors: c]; }
++ (id)configurationPreferringMonochrome { return [self clk: 0 weight: 0 scale: 0 colors: nil]; }
++ (id)configurationPreferringMulticolor { return [self configurationPreferringMonochrome]; }
++ (id)configurationPreferringHierarchical { return [self configurationPreferringMonochrome]; }
+- (id)configurationByApplyingConfiguration:(NSImageSymbolConfiguration *)o {
+    if (o == nil) return self;
+    return [[self class] clk: o->_size > 0 ? o->_size : _size weight: o->_size > 0 ? o->_weight : _weight scale: o->_scale ? o->_scale : _scale
+                      colors: [o->_colors count] ? o->_colors : _colors];
+}
+- (id)copyWithZone:(NSZone *)z { return [self retain]; }
+- (void)dealloc { [_colors release]; [super dealloc]; }
+- (NSUInteger)hash { return (NSUInteger) (_size * 16) + _scale * 4099 + [_colors hash]; }
+- (BOOL)isEqual:(id)x {
+    NSImageSymbolConfiguration *o = x;
+    return self == x || ([x isKindOfClass: [NSImageSymbolConfiguration class]] && _size == o->_size && _weight == o->_weight && _scale == o->_scale &&
+                         (_colors == o->_colors || [_colors isEqual: o->_colors]));
+}
+@end
+static char k_symname, k_symcfg;
+static void clk_name_symbol(id img, id name) { objc_setAssociatedObject(img, &k_symname, name, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+static id img_tinted(NSImage *self, SEL s, NSColor *color);
+static id img_symcfg(id self, SEL s) { return objc_getAssociatedObject(self, &k_symcfg); }
+/* Größen gegenüber der gerenderten Standardgröße: Punktgröße / 13; Skalierung klein 0.79, groß 1.29 (auf dem Mac gemessen) */
+static id img_with_config(NSImage *self, SEL s, NSImageSymbolConfiguration *cfg) {
+    if (cfg == nil || ![cfg isKindOfClass: [NSImageSymbolConfiguration class]]) return self;
+    NSImageSymbolConfiguration *old = img_symcfg(self, NULL), *all = old ? [old configurationByApplyingConfiguration: cfg] : cfg;
+    NSString *name = objc_getAssociatedObject(self, &k_symname);
+    CGFloat (^factor)(NSImageSymbolConfiguration *) = ^CGFloat(NSImageSymbolConfiguration *c) {
+        return c == nil ? 1 : (c->_size > 0 ? c->_size / 13 : 1) * (c->_scale == 1 ? 0.79 : c->_scale == 3 ? 1.29 : 1); };
+    CGFloat f = factor(all) / factor(old);
+    NSImage *img = self;
+    if (name && fabs(f - 1) > 0.02) {
+        NSSize z = [self size];
+        NSImage *big = [[[NSImage alloc] initWithContentsOfFile: [NSString stringWithFormat: @"/Library/ClokeOS/Symbols/%@@4x.png", name]] autorelease];
+        img = big ? big : [[self copy] autorelease];
+        [img setScalesWhenResized: YES];
+        [img setSize: NSMakeSize(round(z.width * f), round(z.height * f))];
+        [img setTemplate: YES];
+    } else
+        img = [[self copy] autorelease];
+    if ([all->_colors count]) {
+        img = img_tinted(img, NULL, all->_colors[0]);
+        [img setTemplate: NO];
+    }
+    objc_setAssociatedObject(img, &k_symname, name, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(img, &k_symcfg, all, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return img;
+}
 static id img_with_handler(Class c, SEL s, NSSize size, BOOL flipped, BOOL (^handler)(NSRect)) {
     NSImage *img = [[[NSImage alloc] initWithSize: size] autorelease];
     if (handler && size.width > 0 && size.height > 0 && size.width <= 4096 && size.height <= 4096) {
@@ -746,7 +820,8 @@ __attribute__((constructor)) static void clk_modern_appkit(void) {
     class_addMethod(objc_getClass("CALayer"), sel_registerName("contentsScale"), (IMP)one_scale, "d@:");
     class_addMethod(objc_getClass("CALayer"), sel_registerName("setContentsScale:"), (IMP)ignore_scale, "v@:d");
     class_addMethod(object_getClass([NSDate class]), sel_registerName("now"), (IMP)date_now, "@@:");
-    class_addMethod([NSImage class], sel_registerName("imageWithSymbolConfiguration:"), (IMP)img_self, "@@:@");
+    class_addMethod([NSImage class], sel_registerName("imageWithSymbolConfiguration:"), (IMP)img_with_config, "@@:@");
+    class_addMethod([NSImage class], sel_registerName("symbolConfiguration"), (IMP)img_symcfg, "@@:");
     class_addMethod(objc_getClass("NSPopUpButton"), sel_registerName("altersStateOfSelectedItem"), (IMP)pub_alters, "c@:");
     class_addMethod(objc_getClass("NSPopUpButton"), sel_registerName("setAltersStateOfSelectedItem:"), (IMP)pub_set_alters, "v@:c");
     class_addMethod(objc_getClass("NSLayoutManager"), sel_registerName("typesetterBehavior"), (IMP)lm_tsb, "q@:");

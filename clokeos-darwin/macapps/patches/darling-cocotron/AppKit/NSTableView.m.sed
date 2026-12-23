@@ -270,3 +270,14 @@ s/^#import <AppKit\/NSTableCornerView\.h>$/&\
 - (CGFloat) _clkColumnStart;\
 - (CGFloat) _clkColumnPad;\
 @end/
+# ClokeOS: Zeilenfarben wie Apple über -_alternatingRowBackgroundColors der Tabelle (Logic Pros MAKitTableView überschreibt sie: hellere Zeilen im
+# Inspektor) und durchscheinend gefüllt (Test altt)
+/^- \(void\) drawBackgroundInClipRect: \(NSRect\) clipRect \{$/,/^\}$/{
+s/^    NSArray \*rowColors = \[NSColor controlAlternatingRowBackgroundColors\];$/    NSArray *rowColors = [self performSelector: @selector(_alternatingRowBackgroundColors)];/
+s/NSRectFill\(rectToFill\);/NSRectFillUsingOperation(rectToFill, NSCompositeSourceOver);/
+}
+s/^- \(void\) drawBackgroundInClipRect: \(NSRect\) clipRect \{$/- (NSArray *) _alternatingRowBackgroundColors {\
+    return [NSColor controlAlternatingRowBackgroundColors];\
+}\
+\
+&/

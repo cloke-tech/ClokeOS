@@ -33,3 +33,12 @@ s/^    \[\[context focusStack\] addObject: self\];$/    [[context focusStack] ad
         [pool release];\
         return;\
     }
+# ClokeOS: initWithContentsOfURL: beachtet bei Dateien ebenfalls "@2x" (Test repx)
+/^- initWithContentsOfURL: \(NSURL \*\) url \{$/a\
+    if ([url isFileURL])\
+        return [self initWithContentsOfFile: [url path]];
+# … und die Darstellung wird nach Pixeln statt Punkten gewählt: 1x- und 2x-Fassung sind gleich groß, auf einem 1x-Bildschirm passt die kleinere
+/^        _bestUncachedFallbackCachedRepresentationForDevice:$/,/^\}$/{
+s/^                NSSize checkSize = \[check size\];$/                NSSize checkSize = [check pixelsWide] > 0 ? NSMakeSize([check pixelsWide], [check pixelsHigh]) : [check size];/
+s/^                NSSize bestSize = \[best size\];$/                NSSize bestSize = [best pixelsWide] > 0 ? NSMakeSize([best pixelsWide], [best pixelsHigh]) : [best size];/
+}

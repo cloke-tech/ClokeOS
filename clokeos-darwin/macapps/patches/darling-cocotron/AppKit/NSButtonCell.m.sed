@@ -53,3 +53,45 @@ static BOOL clkIsDefault(NSButtonCell *c) {\
 }
 /^- \(void\) drawBezelWithFrame: \(NSRect\) frame inView: \(NSView \*\) controlView \{$/,/^\}$/s/^    BOOL defaulted = \(\[\[controlView window\] defaultButtonCell\] == self\);$/    BOOL defaulted = clkIsDefault(self);/
 /^- \(NSAttributedString \*\) attributedTitle \{$/,/^\}$/s/^            \[attributes setObject: \[NSColor controlTextColor\]$/            [attributes setObject: clkIsDefault(self) ? [NSColor whiteColor] : [NSColor controlTextColor]/
+# ClokeOS: Aufklappknopf als Winkel wie seit macOS 11 (Test dist: 13 x 13, Strich 1.7, hell 0.75, dunkel 0.5) statt Cocotrons gefülltem Dreieck
+s/^@implementation NSButtonCell$/static NSImage *clkDisclosure(BOOL open, BOOL pressed) {\
+    static NSImage *cache[8];\
+    BOOL dark = clkButtonDark();\
+    int n = (open ? 1 : 0) + (pressed ? 2 : 0) + (dark ? 4 : 0);\
+    if (cache[n] == nil) {\
+        NSImage *img = [[NSImage alloc] initWithSize: NSMakeSize(13, 13)];\
+        NSBezierPath *p = [NSBezierPath bezierPath];\
+        [img lockFocus];\
+        if (open) {\
+            [p moveToPoint: NSMakePoint(2.5, 8.7)];\
+            [p lineToPoint: NSMakePoint(6.5, 4.3)];\
+            [p lineToPoint: NSMakePoint(10.5, 8.7)];\
+        } else {\
+            [p moveToPoint: NSMakePoint(4.3, 10.5)];\
+            [p lineToPoint: NSMakePoint(8.7, 6.5)];\
+            [p lineToPoint: NSMakePoint(4.3, 2.5)];\
+        }\
+        [p setLineWidth: 1.7];\
+        [p setLineCapStyle: NSRoundLineCapStyle];\
+        [p setLineJoinStyle: NSRoundLineJoinStyle];\
+        [[NSColor colorWithDeviceWhite: (dark ? 0.5 : 0.75) + (pressed ? (dark ? 0.25 : -0.25) : 0) alpha: 1] setStroke];\
+        [p stroke];\
+        [img unlockFocus];\
+        cache[n] = img;\
+    }\
+    return cache[n];\
+}\
+\
+&/
+s/^            return \[NSImage imageNamed: @"NSButtonCell_disclosure_highlighted"\];$/            return clkDisclosure([self state] != 0, YES);/
+s/^            return \[NSImage imageNamed: @"NSButtonCell_disclosure_selected"\];$/            return clkDisclosure(YES, NO);/
+s/^            return \[NSImage imageNamed: @"NSButtonCell_disclosure_normal"\];$/            return clkDisclosure(NO, NO);/
+s/^#import <AppKit\/NSButtonImageSource\.h>$/#import <AppKit\/NSBezierPath.h>\
+&/
+# … er misst immer 13 x 13 und sitzt mittig im Rahmen
+/^- \(NSSize\) cellSize \{$/,/^\}$/s/^    NSSize result = NSMakeSize\(0, 0\);$/&\
+    if (_bezelStyle == NSDisclosureBezelStyle)\
+        return NSMakeSize(13, 13);/
+/^    case NSImageOnly:$/,/^        break;$/s/^        drawTitle = NO;$/&\
+        if (_bezelStyle == NSDisclosureBezelStyle)\
+            imageOrigin = NSMakePoint(floor(NSMidX(frame) - imageSize.width \/ 2), floor(NSMidY(frame) - imageSize.height \/ 2));/
