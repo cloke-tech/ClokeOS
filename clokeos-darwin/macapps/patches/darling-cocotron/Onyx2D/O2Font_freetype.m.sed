@@ -10,3 +10,39 @@ s/^    _capHeight = face->height;$/    {\
 s/^#import <Onyx2D\/O2Font_freetype.h>$/#import <Onyx2D\/O2Font_freetype.h>\
 #include <ft2build.h>\
 #include FT_TRUETYPE_TABLES_H/
+# ClokeOS: Apples Systemschrift heißt hier "San Francisco", ".SFNS…", ".AppleSystemUIFont", "SF Pro…"; fontconfig kennt keinen der Namen und nahm
+# DejaVu Sans (rund 15 % breiter: Beschriftungen in Mac-Programmen waren abgeschnitten). Jetzt Inter, die Oberflächenschrift von ClokeOS
+# (/System/Library/Fonts/Inter), mit fast denselben Maßen wie SF; Strichstärke und Kursiv aus dem Namen. Ohne Inter wie bisher.
+/^\+ \(NSString \*\) filenameForPattern: \(NSString \*\) pattern \{$/i\
+static NSString *clkSystemFontPattern(NSString *name) {\
+    NSString *n = [[[name lowercaseString] stringByReplacingOccurrencesOfString: @" " withString: @""]\
+            stringByReplacingOccurrencesOfString: @"-" withString: @""];\
+    if ([n hasPrefix: @"."])\
+        n = [n substringFromIndex: 1];\
+    if (!([n hasPrefix: @"sanfrancisco"] || [n hasPrefix: @"sfns"] || [n hasPrefix: @"sfpro"] || [n hasPrefix: @"sfcompact"] ||\
+          [n hasPrefix: @"sfui"] || [n hasPrefix: @"applesystemui"] || [n hasPrefix: @"lucidagrande"]))\
+        return name;\
+    if ([n hasPrefix: @"sfnsmono"])\
+        return @"Source Code Pro";\
+    NSString *w = @"";\
+    static NSString *const map[][2] = { { @"semibold", @":semibold" }, { @"demibold", @":semibold" }, { @"extrabold", @":extrabold" },\
+        { @"heavy", @":extrabold" }, { @"black", @":black" }, { @"bold", @":bold" }, { @"emphasized", @":bold" }, { @"medium", @":medium" },\
+        { @"ultralight", @":extralight" }, { @"thin", @":thin" }, { @"light", @":light" } };\
+    for (int i = 0; i < (int) (sizeof map / sizeof *map); i++)\
+        if ([n rangeOfString: map[i][0]].location != NSNotFound) {\
+            w = map[i][1];\
+            break;\
+        }\
+    BOOL italic = [n rangeOfString: @"italic"].location != NSNotFound || [n rangeOfString: @"oblique"].location != NSNotFound;\
+    return [NSString stringWithFormat: @"Inter%@%@", w, italic ? @":italic" : @""];\
+}\
+
+s/^    FcPattern \*pat = FcNameParse\(\(unsigned char \*\) \[pattern UTF8String\]\);$/    pattern = clkSystemFontPattern(pattern);\
+&/
+# ClokeOS: Inter mit den Zeilenmaßen von Apples SF (hhea 1950/-494 bei 2048 Einheiten): Beschriftungen aus Nibs sind genau so hoch, mit Inters
+# eigenen Maßen (0,969/-0,241 em) war z. B. das "g" in Logic Pros Startfenster unten abgeschnitten.
+/^    _leading = 0;$/a\
+    if (face->family_name \&\& strncmp(face->family_name, "Inter", 5) == 0) {\
+        _ascent = face->units_per_EM * 0.9521;\
+        _descent = -face->units_per_EM * 0.2412;\
+    }
