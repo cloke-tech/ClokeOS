@@ -448,6 +448,7 @@ void UIGraphicsBeginImageContextWithOptions(CGSize z, BOOL opaque, CGFloat s) {
     CGContextTranslateCTM(n->c, 0, h); CGContextScaleCTM(n->c, s, -s);
 }
 void UIGraphicsBeginImageContext(CGSize z) { UIGraphicsBeginImageContextWithOptions(z, NO, 1); }
+CLKPixels *uk_ctx_pixels(void) { return t_ctx ? t_ctx->px : nil; }
 UIImage *UIGraphicsGetImageFromCurrentImageContext(void) { if (!t_ctx) return nil; CGContextFlush(t_ctx->c); CGImageRef i = CGBitmapContextCreateImage(t_ctx->c); if (!i) return nil; UIImage *u = [UIImage imageWithCGImage:i scale:t_ctx->scale orientation:UIImageOrientationUp]; CGImageRelease(i); return u; }
 void UIGraphicsEndImageContext(void) { UIGraphicsPopContext(); }
 void UIRectFill(CGRect r) { CGContextRef c = UIGraphicsGetCurrentContext(); if (c) CGContextFillRect(c, r); }

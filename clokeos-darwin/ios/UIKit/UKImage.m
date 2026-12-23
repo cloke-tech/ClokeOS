@@ -40,6 +40,7 @@ static int orientation_of(NSData *d) {   /* EXIF-Ausrichtung aus JPEG */
 
 #pragma mark - Asset-Kataloge
 
+extern CLKPixels *uk_ctx_pixels(void);
 int cloke_car_idiom;   /* ios/build.sh: Fassung des Lesers für iOS */
 typedef struct { void *car; int dark; } UKCar;
 static UKCar car_for(NSBundle *b) {
@@ -199,7 +200,7 @@ UIImage *uk_symbol(NSString *n, CGFloat size, UIFontWeight w) {
         if (!g) { static NSMutableSet *said; if (!said) said = [NSMutableSet set]; if (![said containsObject:n]) { [said addObject:n]; fprintf(stderr, "[clokeos-uikit] Symbol ohne Zeichnung: %s\n", n.UTF8String); } g = @"O12 12 7"; }
         UIGraphicsBeginImageContextWithOptions(CGSizeMake(side, side), NO, 0); CGContextRef c = UIGraphicsGetCurrentContext(); CGContextScaleCTM(c, side / 24, side / 24); [[UIColor blackColor] set];
         if (box) { UIBezierPath *o = box == 1 ? [UIBezierPath bezierPathWithOvalInRect:CGRectMake(2, 2, 20, 20)] : [UIBezierPath bezierPathWithRoundedRect:CGRectMake(2.5, 2.5, 19, 19) cornerRadius:4]; o.lineWidth = lw * .9; if (fill) { [o fill]; CGContextSetBlendMode(c, kCGBlendModeClear); } else [o stroke]; CGContextTranslateCTM(c, 12, 12); CGContextScaleCTM(c, .56, .56); CGContextTranslateCTM(c, -12, -12); if (fill) { NSScanner *sc = nil; (void)sc; }
-            if (!fill) paint(g, lw / .6, NO, c); else { UIGraphicsBeginImageContextWithOptions(CGSizeMake(side, side), NO, 0); CGContextRef c2 = UIGraphicsGetCurrentContext(); CGContextScaleCTM(c2, side / 24, side / 24); CGContextTranslateCTM(c2, 12, 12); CGContextScaleCTM(c2, .56, .56); CGContextTranslateCTM(c2, -12, -12); [[UIColor blackColor] set]; paint(g, lw / .6, NO, c2); CLKPixels *m = clk_image_pixels((__bridge id)UIGraphicsGetImageFromCurrentImageContext().CGImage); UIGraphicsEndImageContext(); UIImage *disc = UIGraphicsGetImageFromCurrentImageContext(); CLKPixels *dp = clk_image_pixels((__bridge id)disc.CGImage); size_t cnt = (size_t)dp->w * dp->h; uint8_t *o2 = calloc(cnt, 4); for (size_t i = 0; i < cnt && m && i < (size_t)m->w * m->h; i++) o2[i * 4 + 3] = (uint8_t)((dp->px[i] >> 24) * (255 - (m->px[i] >> 24)) / 255); CGImageRef gi = wrap(o2, dp->w, dp->h, kCGImageAlphaPremultipliedLast); r = [UIImage imageWithCGImage:gi scale:clkhost_scale() orientation:0]; CGImageRelease(gi); } }
+            if (!fill) paint(g, lw / .6, NO, c); else { UIGraphicsBeginImageContextWithOptions(CGSizeMake(side, side), NO, 0); CGContextRef c2 = UIGraphicsGetCurrentContext(); CGContextScaleCTM(c2, side / 24, side / 24); CGContextTranslateCTM(c2, 12, 12); CGContextScaleCTM(c2, .56, .56); CGContextTranslateCTM(c2, -12, -12); [[UIColor blackColor] set]; paint(g, lw / .6, NO, c2); CGContextFlush(c2); CLKPixels *m = uk_ctx_pixels(); UIGraphicsEndImageContext(); CGContextFlush(c); CLKPixels *dp = uk_ctx_pixels(); for (size_t i = 0, cnt = (size_t)dp->w * dp->h; m && i < cnt; i++) dp->px[i] = (dp->px[i] >> 24) * (255 - (m->px[i] >> 24)) / 255 << 24; } }
         else paint(g, lw, fill, c);
         if (!r) r = UIGraphicsGetImageFromCurrentImageContext(); UIGraphicsEndImageContext();
     }

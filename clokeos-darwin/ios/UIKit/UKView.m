@@ -155,7 +155,7 @@ BOOL uk_layout_has(UIView *v) { for (UIView *s in v->_subs) if (s->_no) return Y
 + (Class)layerClass { return [CALayer class]; }
 - (void)ukInit {
     _layer = [[[self class] layerClass] layer] ?: [CALayer layer]; _layer.delegate = (id)self; _layer.contentsScale = clkhost_scale();
-    _user = YES; _autosub = YES; _marginsSafe = YES; _hug[0] = _hug[1] = 250; _comp[0] = _comp[1] = 750; _margins = UIEdgeInsetsMake(8, 8, 8, 8);
+    _user = YES; _autosub = YES; _marginsSafe = YES; _hug[0] = _hug[1] = [self isKindOfClass:[UISwitch class]] || [self isKindOfClass:[UIStepper class]] || [self isKindOfClass:[UIActivityIndicatorView class]] ? 750 : 250; _comp[0] = _comp[1] = 750; _margins = UIEdgeInsetsMake(8, 8, 8, 8);
     if ([self clkWantsDrawing]) [_layer setNeedsDisplay];
 }
 - (instancetype)init { return [self initWithFrame:CGRectZero]; }

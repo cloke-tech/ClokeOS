@@ -99,13 +99,13 @@ static bool rr_row(const clk_rrect *q, int y, int *px0, int *px1, float *cov, bo
         if (*full) { for (int x = x0; x < x1; x++) cov[x - *px0] = 1; *full = false; }
         /* Mitte der Zeile ist gleichmäßig: nur die Enden einzeln rechnen */
         float rl = fmaxf(q->r[0], q->r[2]) + 1.5f, rr = fmaxf(q->r[1], q->r[3]) + 1.5f;
-        int l = imin(x1, toint(ceilf(q->x0 + rl))), r = imax(l, toint(floorf(q->x1 - rr)));
+        int l = imax(x0, imin(x1, toint(ceilf(q->x0 + rl)))), r = imax(l, imin(x1, toint(floorf(q->x1 - rr))));
         for (int x = x0; x < l; x++) cov[x - *px0] *= rr_cov(q, x + .5f, cy);
         if (r > l) {
             float c = rr_cov(q, (l + r) / 2 + .5f, cy);
-            if (c < 1) for (int x = l; x < imin(r, x1); x++) cov[x - *px0] *= c;
+            if (c < 1) for (int x = l; x < r; x++) cov[x - *px0] *= c;
         }
-        for (int x = imax(r, l); x < x1; x++) cov[x - *px0] *= rr_cov(q, x + .5f, cy);
+        for (int x = r; x < x1; x++) cov[x - *px0] *= rr_cov(q, x + .5f, cy);
     }
     if (!*full && x0 > *px0) memmove(cov, cov + (x0 - *px0), (size_t)(x1 - x0) * sizeof(float));
     *px0 = x0; *px1 = x1;

@@ -5,5 +5,5 @@
 - (void)ukAccessory; - (void)ukEditControls; - (CGFloat)ukHeight:(CGFloat)w;
 @end
 @interface UITableViewHeaderFooterView () { @public int _kind; } - (void)ukKind:(int)k; - (CGFloat)ukHeight:(CGFloat)w; @end
-@interface UITableView () { @public BOOL _sepSet; } - (void)ukCommit:(UITableViewCellEditingStyle)s cell:(UITableViewCell *)c; - (void)ukReorder:(UIPanGestureRecognizer *)g; @end
+@interface UITableView () { @public BOOL _sepSet; } - (void)ukCommit:(UITableViewCellEditingStyle)s cell:(UITableViewCell *)c; - (void)ukReorder:(UIPanGestureRecognizer *)g; - (void)ukReveal:(UITableViewCell *)c; @end
 #pragma GCC visibility pop
