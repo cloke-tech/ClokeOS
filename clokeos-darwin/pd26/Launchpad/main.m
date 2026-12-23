@@ -62,6 +62,7 @@ static NSArray *allApps(void)
 
     for (NSString *root in roots) {
         for (NSString *entry in [fm contentsOfDirectoryAtPath:root error:NULL]) {
+            if ([entry hasPrefix:@"."]) continue;   // Helfer, keine Programme zum Anklicken
             if (![[entry pathExtension] isEqualToString:@"app"]) continue;
             NSString *path = [root stringByAppendingPathComponent:entry];
             NSBundle *b = [NSBundle bundleWithPath:path];

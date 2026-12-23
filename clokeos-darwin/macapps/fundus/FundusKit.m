@@ -456,7 +456,7 @@ static void fkTitlebarMouseDown(NSView *v, NSEvent *e) {
 	if ([self.pills count]) {   // Trennstrich in der Zurück/Vor-Kapsel
 		NSRect r = [self.pills[0] rectValue];
 		[fkLine() setFill];
-		NSRectFill(NSMakeRect(NSMidX(r), NSMinY(r) + 9, 1, NSHeight(r) - 18));
+		NSRectFillUsingOperation(NSMakeRect(NSMidX(r), NSMinY(r) + 9, 1, NSHeight(r) - 18), NSCompositeSourceOver);
 	}
 }
 @end
@@ -681,7 +681,7 @@ static NSArray *fkClipboardGet(BOOL *cut) {
 	[fkContent() setFill];
 	NSRectFill([self bounds]);
 	[fkLine() setFill];
-	NSRectFill(NSMakeRect(0, 0, NSWidth([self bounds]), 1));
+	NSRectFillUsingOperation(NSMakeRect(0, 0, NSWidth([self bounds]), 1), NSCompositeSourceOver);
 	if (self.statusOnly) {
 		drawText(self.status ? self.status : @"", NSMakeRect(10, 4, NSWidth([self bounds]) - 20, 15), 11, NO, fkSecondary(), NSCenterTextAlignment);
 		return;
@@ -796,10 +796,10 @@ static NSArray *fkClipboardGet(BOOL *cut) {
 				[p moveToPoint:NSMakePoint(ax - 4, ay - 2 * d)]; [p lineToPoint:NSMakePoint(ax, ay + 2 * d)]; [p lineToPoint:NSMakePoint(ax + 4, ay - 2 * d)];
 				[p setLineWidth:1.4]; [fkSecondary() setStroke]; [p stroke];
 			}
-			if (c) { [fkLine() setFill]; NSRectFill(NSMakeRect([self col:c] - 6, 7, 1, 16)); }
+			if (c) { [fkLine() setFill]; NSRectFillUsingOperation(NSMakeRect([self col:c] - 6, 7, 1, 16), NSCompositeSourceOver); }
 		}
 		[fkLine() setFill];
-		NSRectFill(NSMakeRect(0, LIST_HEAD - 1, W, 1));
+		NSRectFillUsingOperation(NSMakeRect(0, LIST_HEAD - 1, W, 1), NSCompositeSourceOver);
 	}
 	for (NSInteger i = 0; i < (NSInteger)[self.items count]; i++) {
 		NSRect r = [self rectOfItem:i];
@@ -1157,7 +1157,7 @@ static NSArray *fkClipboardGet(BOOL *cut) {
 	[rgb(250, 250, 252, 1) setFill];
 	NSRectFill(b);
 	[rgb(0, 0, 0, 0.08) setFill];
-	NSRectFill(NSMakeRect(0, 43, NSWidth(b), 1));
+	NSRectFillUsingOperation(NSMakeRect(0, 43, NSWidth(b), 1), NSCompositeSourceOver);
 	if (!self.item) return;
 	drawText(self.item.name, NSMakeRect(90, 13, NSWidth(b) - 180, 18), 13, YES, rgb(29, 29, 31, 1), NSCenterTextAlignment);
 	if (self.textScroll) return;

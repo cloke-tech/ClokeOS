@@ -21,9 +21,9 @@ fk="$stage/Library/ClokeOS/MacFrameworks/FundusKit.framework"
 rm -rf "$fk"; mkdir -p "$fk/Versions/A/Resources"
 # Symbole und Zeichen wie in allen Programmen (pd26/glass, ohne ARC); ihre Funktionen bleiben im Framework
 for g in CLGlass CLSymbols CLIcons; do
-  "${CC[@]}" -fno-objc-arc -fvisibility=hidden -Wno-unguarded-availability-new -c "$HERE/pd26/glass/$g.m" -o "$tmp/$g.o"
+  "${CC[@]}" -fno-objc-arc -fvisibility=hidden -Wno-unguarded-availability-new -DCLBackdrop=FKBackdrop -DCLLookObserver=FKLookObserver -c "$HERE/pd26/glass/$g.m" -o "$tmp/$g.o"
 done
-"${CC[@]}" -fobjc-arc -dynamiclib -framework Cocoa -I"$HERE/pd26/glass" \
+"${CC[@]}" -fobjc-arc -dynamiclib -framework Cocoa -I"$HERE/pd26/glass" -DCLBackdrop=FKBackdrop -DCLLookObserver=FKLookObserver \
   -install_name /Library/ClokeOS/MacFrameworks/FundusKit.framework/Versions/A/FundusKit \
   -compatibility_version 1 -current_version 2 -I"$F" \
   -o "$fk/Versions/A/FundusKit" "$F/FundusKit.m" "$F/fcore.c" "$tmp"/CL{Glass,Symbols,Icons}.o

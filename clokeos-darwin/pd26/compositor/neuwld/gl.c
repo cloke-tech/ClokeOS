@@ -1028,7 +1028,9 @@ static void blur_region(struct wld_renderer *base, pixman_region32_t *region, ui
 		if (rad > ew / 2) rad = ew / 2;
 		if (rad > eh / 2) rad = eh / 2;
 		glUseProgram(r->glass_program);
-		glUniform4f(r->g_rect, (float)e->x1, (float)e->y1, (float)e->x2, (float)e->y2);
+		// füllt das Glas den ganzen Bildschirm, liegt seine Kante außerhalb
+		float out = e->x1 <= 0 && e->y1 <= 0 && e->x2 >= (int)r->base.target->width && e->y2 >= (int)r->base.target->height ? 4096 : 0;
+		glUniform4f(r->g_rect, (float)e->x1 - out, (float)e->y1 - out, (float)e->x2 + out, (float)e->y2 + out);
 		glUniform4f(r->g_map, (float)x0, (float)y0, ((float)sw / r->blur_w) / w, ((float)sh / r->blur_h) / h);
 		glUniform2f(r->g_target, (float)tw, (float)th);
 		glUniform1f(r->g_radius, rad);

@@ -459,6 +459,11 @@ repaint_view(struct target *target, struct compositor_view *view,
 	buf_x = geom->x - view->buffer_offset_x;
 	buf_y = geom->y - view->buffer_offset_y;
 
+	// ClokeOS: was den ganzen Bildschirm füllt (Launchpad, Vollbild), hat weder runde Ecken noch Schatten und Kontur
+	const bool fills = geom->x <= target_geom->x && geom->y <= target_geom->y &&
+	                   geom->x + (int64_t)geom->width >= target_geom->x + (int64_t)target_geom->width &&
+	                   geom->y + (int64_t)geom->height >= target_geom->y + (int64_t)target_geom->height;
+
 	total_border =
 	    (int64_t)view->border.outwidth + (int64_t)view->border.inwidth;
 	pixman_region32_init_rect(&geom_region, geom->x, geom->y, geom->width,
@@ -487,7 +492,7 @@ repaint_view(struct target *target, struct compositor_view *view,
 
 	// the shadow goes down first, the window and its rounded corners are drawn over it
 	// a tiny or off-screen helper window gets none, its shadow would only smudge the edge of the screen
-	if (view->shadow && geom->width >= 32 && geom->height >= 32 && geom->y + (int32_t)geom->height > target_geom->y) {
+	if (view->shadow && !fills && geom->width >= 32 && geom->height >= 32 && geom->y + (int32_t)geom->height > target_geom->y) {
 		pixman_region32_t shadow, interior;
 		int32_t win_y = geom->y - (int32_t)view->decor.top;
 		uint32_t win_h = geom->height + view->decor.top;
@@ -542,7 +547,7 @@ repaint_view(struct target *target, struct compositor_view *view,
 	}
 
 	// a rounded window's corners blend through its shape, the rest takes the usual path
-	if (view->corner_radius && pixman_region32_not_empty(&buffer_damage)) {
+	if (view->corner_radius && !fills && pixman_region32_not_empty(&buffer_damage)) {
 		pixman_region32_t corners;
 
 		corner_region(view, &corners);

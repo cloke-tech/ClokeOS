@@ -216,18 +216,14 @@ static NSArray *shapes(NSString *name)
     return list;
 }
 
-void CLDrawSymbol(NSString *name, NSRect r, NSColor *color, CLSymbolStyle style, CGFloat weight)
+// die Pfade selbst zeichnen
+static void strokeSymbol(NSString *name, NSRect r, NSColor *color, CLSymbolStyle style, CGFloat weight, BOOL flipped)
 {
     CGFloat side = NSWidth(r) < NSHeight(r) ? NSWidth(r) : NSHeight(r), k = side / 24;
-    BOOL flipped = [[NSGraphicsContext currentContext] isFlipped];
     NSAffineTransform *t = [NSAffineTransform transform];
 
-    if (name == nil || color == nil || side <= 0)
-        return;
     [t translateXBy:NSMidX(r) - side / 2 yBy:flipped ? NSMidY(r) - side / 2 : NSMidY(r) + side / 2];
     [t scaleXBy:k yBy:flipped ? k : -k];
-    if (weight <= 0)
-        weight = 1.9;
 
     NSArray *list = shapes(name);
     for (NSUInteger i = 0; i + 1 < [list count]; i += 2) {
@@ -249,6 +245,56 @@ void CLDrawSymbol(NSString *name, NSRect r, NSColor *color, CLSymbolStyle style,
         [color setStroke];
         [path stroke];
     }
+}
+
+#define KEPT 400   // so viele fertige Zeichen bleiben im Speicher
+
+// Striche in Flächen umzurechnen ist teuer, dieselben Zeichen stehen aber bei jedem Neuzeichnen an derselben Stelle. Kleine Zeichen werden
+// darum einmal je Größe und Farbe gerechnet und danach nur noch kopiert, immer auf ganze Gerätepixel gesetzt (das macht sie auch schärfer)
+void CLDrawSymbol(NSString *name, NSRect r, NSColor *color, CLSymbolStyle style, CGFloat weight)
+{
+    static NSMutableDictionary *kept;
+    NSGraphicsContext *context = [NSGraphicsContext currentContext];
+    CGAffineTransform m = CGContextGetCTM([context graphicsPort]);
+    CGFloat side = NSWidth(r) < NSHeight(r) ? NSWidth(r) : NSHeight(r), scale = sqrt(fabs(m.a * m.d - m.b * m.c));
+    NSColor *rgb;
+    int px;
+
+    if (name == nil || color == nil || side <= 0)
+        return;
+    if (weight <= 0)
+        weight = 1.9;
+    px = (int)ceil(side * scale) + 2;
+    rgb = [color colorUsingColorSpaceName:NSDeviceRGBColorSpace];
+    if (rgb == nil || px > 100 || px < 4 || fabs(m.b) > .001 || fabs(m.c) > .001) {
+        strokeSymbol(name, r, color, style, weight, [context isFlipped]);
+        return;
+    }
+
+    NSString *key = [NSString stringWithFormat:@"%@|%d|%d|%d|%d|%02x%02x%02x%02x", name, px, (int)(side * scale * 16), (int)style, (int)(weight * 100),
+                     (int)([rgb redComponent] * 255 + .5), (int)([rgb greenComponent] * 255 + .5), (int)([rgb blueComponent] * 255 + .5),
+                     (int)([rgb alphaComponent] * 255 + .5)];
+    NSImage *image = [kept objectForKey:key];
+    if (image == nil) {
+        NSBitmapImageRep *rep = [[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:px pixelsHigh:px bitsPerSample:8 samplesPerPixel:4
+                                                                           hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace
+                                                                        bytesPerRow:px * 4 bitsPerPixel:32] autorelease];
+
+        [NSGraphicsContext saveGraphicsState];
+        [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithBitmapImageRep:rep]];
+        strokeSymbol(name, NSMakeRect((px - side * scale) / 2, (px - side * scale) / 2, side * scale, side * scale), color, style, weight, NO);
+        [NSGraphicsContext restoreGraphicsState];
+        image = [[[NSImage alloc] initWithSize:NSMakeSize(px, px)] autorelease];
+        [image addRepresentation:rep];
+        if (kept == nil || [kept count] >= KEPT) {
+            [kept release];
+            kept = [[NSMutableDictionary alloc] init];
+        }
+        [kept setObject:image forKey:key];
+    }
+    CGFloat w = px / scale;
+    NSRect to = NSMakeRect(floor((NSMidX(r) - w / 2) * scale + .5) / scale, floor((NSMidY(r) - w / 2) * scale + .5) / scale, w, w);
+    [image drawInRect:to fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1 respectFlipped:YES hints:nil];
 }
 
 NSImage *CLSymbolImage(NSString *name, CGFloat size, NSColor *color, CLSymbolStyle style)

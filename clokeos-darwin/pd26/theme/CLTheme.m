@@ -9,6 +9,8 @@
 #import "CLGlass.h"
 #import "CLIcons.h"
 #import "CLSymbols.h"
+#include <dlfcn.h>
+#import <objc/message.h>
 #import <objc/runtime.h>
 
 @interface NSAppearance (PD)
@@ -495,6 +497,56 @@ static NSImage *iconForType(id ws, SEL cmd, NSString *type)
     return [[img copy] autorelease];
 }
 
+#pragma mark Zeichenvorrat der Schriften
+
+// PureDarwins Onyx2D sagt bei keiner Schrift, welche Zeichen sie enthält (coveredCharacterSet ist nil). Das AppKit hält dann jedes Zeichen
+// eines NSAttributedString für unbekannt und öffnet auf der Suche nach Ersatz alle Schriften des Systems: das war fast die Hälfte der
+// Startzeit der Einstellungen, und fehlende Zeichen bekamen trotzdem keinen Ersatz. FreeType kennt die Antwort.
+static NSCharacterSet *coveredSet(id font, SEL cmd)
+{
+    static char key;
+    static unsigned long (*firstChar)(void *, unsigned *), (*nextChar)(void *, unsigned long, unsigned *);
+    static BOOL looked;
+    NSCharacterSet *set = objc_getAssociatedObject(font, &key);
+    void *face;
+
+    if (set != nil)
+        return set;
+    if (!looked) {
+        looked = YES;
+        firstChar = dlsym(RTLD_DEFAULT, "FT_Get_First_Char");
+        nextChar = dlsym(RTLD_DEFAULT, "FT_Get_Next_Char");
+        if (firstChar == NULL || nextChar == NULL) {
+            void *lib = dlopen("/lib/libfreetype.6.dylib", RTLD_LAZY) ?: dlopen("/usr/lib/libfreetype.6.dylib", RTLD_LAZY);
+
+            firstChar = lib ? dlsym(lib, "FT_Get_First_Char") : NULL;
+            nextChar = lib ? dlsym(lib, "FT_Get_Next_Char") : NULL;
+        }
+    }
+    if (firstChar == NULL || nextChar == NULL || ![font respondsToSelector:@selector(face)])
+        return nil;
+    if ((face = ((void *(*)(id, SEL))objc_msgSend)(font, @selector(face))) == NULL)
+        return nil;
+    // zusammenhängende Bereiche der Grundebene, mehr fragt das AppKit nicht ab (unichar)
+    NSMutableCharacterSet *found = [[[NSMutableCharacterSet alloc] init] autorelease];
+    unsigned glyph = 0;
+    unsigned long c = firstChar(face, &glyph), from = c, last = c;
+
+    while (glyph != 0 && c < 0x10000) {
+        if (c > last + 1) {
+            [found addCharactersInRange:NSMakeRange(from, last - from + 1)];
+            from = c;
+        }
+        last = c;
+        c = nextChar(face, c, &glyph);
+    }
+    if (last >= from && last != 0)
+        [found addCharactersInRange:NSMakeRange(from, last - from + 1)];
+    set = found;
+    objc_setAssociatedObject(font, &key, set, OBJC_ASSOCIATION_RETAIN);
+    return set;
+}
+
 @implementation CLThemeRenderer
 
 + (void)load
@@ -512,6 +564,7 @@ static NSImage *iconForType(id ws, SEL cmd, NSString *type)
     barDraw = (void *)swap(@"NSToolbarView", @"drawRect:", (IMP)drawToolbar);
     swap(@"NSToolbarItemView", @"drawRect:", (IMP)drawToolbarItem);
     labelDraw = (void *)swap(@"NSString", @"_clipAndDrawInRect:withAttributes:", (IMP)drawLabel);
+    swap(@"O2Font_freetype", @"coveredCharacterSet", (IMP)coveredSet);
     themeIcon = (void *)swap(@"NSInterfaceTheme", @"iconNamed:", (IMP)iconNamed);
     swap(@"NSWorkspace", @"iconForFile:", (IMP)iconForFile);
     swap(@"NSWorkspace", @"iconForFileType:", (IMP)iconForType);

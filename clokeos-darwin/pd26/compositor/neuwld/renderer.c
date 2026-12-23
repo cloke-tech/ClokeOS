@@ -291,7 +291,7 @@ lg_edge(float px, float py, float x0, float y0, float x1, float y1, float rad, f
 
 /* block: w x h Pixel ab (x0, y0) im Ziel, schon unscharf; die Fläche (region) liegt darin */
 static void
-lg_apply(uint32_t *block, int w, int h, int x0, int y0, pixman_region32_t *region)
+lg_apply(uint32_t *block, int w, int h, int x0, int y0, pixman_region32_t *region, int tw, int th)
 {
 	if (lg_enabled < 0) {
 		const char *e = getenv("CLOKE_GLASS");
@@ -306,6 +306,9 @@ lg_apply(uint32_t *block, int w, int h, int x0, int y0, pixman_region32_t *regio
 		return;
 	pixman_box32_t *e = pixman_region32_extents(region);
 	float ex0 = e->x1, ey0 = e->y1, ex1 = e->x2, ey1 = e->y2;
+	/* füllt das Glas den ganzen Bildschirm, liegt seine Kante außerhalb */
+	if (e->x1 <= 0 && e->y1 <= 0 && e->x2 >= tw && e->y2 >= th)
+		ex0 -= 4096, ey0 -= 4096, ex1 += 4096, ey1 += 4096;
 	/* Eckradius: so hoch wie das Stück über der ersten Zeile, die bis an den linken Rand der Hülle reicht */
 	int n;
 	pixman_box32_t *b = pixman_region32_rectangles(region, &n);
@@ -406,7 +409,7 @@ wld_blur_region(struct wld_renderer *renderer, pixman_region32_t *region, uint32
 			box_pass_h(block, tmp, w, h, w, r);
 			box_pass_v(block, tmp, col, w, h, w, r);
 		}
-		lg_apply(block, w, h, x0, y0, region);
+		lg_apply(block, w, h, x0, y0, region, (int)t->width, (int)t->height);
 		int n;
 		pixman_box32_t *b = pixman_region32_rectangles(region, &n);
 

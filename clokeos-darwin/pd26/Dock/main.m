@@ -18,6 +18,7 @@
 #include <dlfcn.h>
 #include <execinfo.h>
 #include <signal.h>
+#include <sys/wait.h>
 #include <sys/ucontext.h>
 #include <unistd.h>
 #if __has_include(<notify.h>)
@@ -987,6 +988,16 @@ static NSString *dockAppOfProcess(const struct kinfo_proc *p, NSDictionary *know
     [_tipView setFrame:NSMakeRect(0, 0, frame.size.width, frame.size.height)];
     [_tip orderFront:nil];
     [_tip display];
+    // ein gerade erst wieder eingeblendetes Fenster zeigt sonst manchmal noch das vorige Schild: der Compositor nimmt neue Bilder erst
+    // an, wenn er das Fenster bestätigt hat
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(redrawTip) object:nil];
+    [self performSelector:@selector(redrawTip) withObject:nil afterDelay:.1];
+}
+
+- (void)redrawTip
+{
+    [_tipView setNeedsDisplay:YES];
+    [_tip display];
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)note
@@ -1089,8 +1100,16 @@ int main(int argc, const char *argv[])
     sigaction(SIGILL, &action, NULL);
     sigaction(SIGTRAP, &action, NULL);
     sigaction(SIGFPE, &action, NULL);
-    // the apps the Dock launches are its children, ignoring SIGCHLD lets the kernel reap them as they quit
-    signal(SIGCHLD, SIG_IGN);
+    // the apps the Dock launches are its children, reaped as they quit
+    // ClokeOS: nicht SIG_IGN. Das erbten die gestarteten Programme (ihr waitpid ginge ins Leere), und waitpid im Dock selbst wartete dann,
+    // bis alle Kinder beendet sind: nach dem ersten offenen Programm hing das Dock beim nächsten Klick
+    static dispatch_source_t ended;
+    ended = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGCHLD, 0, dispatch_get_main_queue());
+    dispatch_source_set_event_handler(ended, ^{
+        while (waitpid(-1, NULL, WNOHANG) > 0)
+            ;
+    });
+    dispatch_resume(ended);
 
     @autoreleasepool {
         [NSApplication sharedApplication];

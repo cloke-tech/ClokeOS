@@ -53,8 +53,10 @@ echo "Thema"
 # Liquid Glass für alle Programme mit PDs AppKit (pd26/theme). Als Default.theme gilt es ohne Voreinstellung, auch nach einem Update.
 th="$stage/Default.theme"; rm -rf "$th"; mkdir -p "$th/Glass.bundle/Contents/MacOS"
 cp "$here/theme/Info.plist" "$th/"; cp "$here/theme/Glass-Info.plist" "$th/Glass.bundle/Contents/Info.plist"
-xcrun clang -arch $A -mmacosx-version-min=$MINV -bundle -O2 -fno-objc-arc -Wno-deprecated-declarations -Wno-unguarded-availability-new \
-  -I"$here/include" -I"$here/glass" -include "$here/include/pdprivate.h" "$here/theme/CLTheme.m" "$stage/CLGlass.o" "$stage/chkstk.o" \
+# das Thema wird in jedes Programm geladen, auch in die mit eigenem Baukasten: seine Klassen heißen darum anders
+own=(-DCLBackdrop=CLThemeBackdrop -DCLLookObserver=CLThemeLookObserver)
+xcrun clang -arch $A -mmacosx-version-min=$MINV -bundle -O2 -fno-objc-arc -Wno-deprecated-declarations -Wno-unguarded-availability-new "${own[@]}" \
+  -I"$here/include" -I"$here/glass" -include "$here/include/pdprivate.h" "$here/theme/CLTheme.m" "$here/glass/CLGlass.m" "$stage/glass-CLSymbols.o" "$stage/glass-CLIcons.o" "$stage/chkstk.o" \
   -framework AppKit -framework Foundation -o "$th/Glass.bundle/Contents/MacOS/Glass"
 
 echo "Dock"

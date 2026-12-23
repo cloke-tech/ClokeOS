@@ -15,6 +15,7 @@
 #import <AppKit/AppKit.h>
 #include <crt_externs.h>
 #include <errno.h>
+#include <signal.h>
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -88,12 +89,16 @@ static inline BOOL ClokeOpenMacApp(NSString *app, NSArray<NSString *> *files)
     posix_spawn_file_actions_addclose(&fa, fds[0]);
     posix_spawn_file_actions_addclose(&fa, fds[1]);
     pid_t pid = 0;
+    // ignoriert das Programm SIGCHLD, wartet waitpid auf alle Kinder statt auf dieses eine, und das gestartete Programm erbte es
+    struct sigaction old, normal = { .sa_handler = SIG_DFL };
+    sigaction(SIGCHLD, &normal, &old);
     int err = posix_spawn(&pid, argv[0], &fa, NULL, argv, *_NSGetEnviron());
     posix_spawn_file_actions_destroy(&fa);
     free(argv);
     close(fds[1]);
     if (err != 0) {
         close(fds[0]);
+        sigaction(SIGCHLD, &old, NULL);
         return NO;
     }
     NSMutableData *d = [NSMutableData data];
@@ -107,6 +112,7 @@ static inline BOOL ClokeOpenMacApp(NSString *app, NSArray<NSString *> *files)
     pid_t w;
     while ((w = waitpid(pid, &st, 0)) < 0 && errno == EINTR)
         ;
+    sigaction(SIGCHLD, &old, NULL);
     int rc = w == pid && WIFEXITED(st) ? WEXITSTATUS(st) : -1;
     if (rc == 0)
         return YES;   // gestartet
