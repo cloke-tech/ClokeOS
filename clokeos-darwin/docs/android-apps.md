@@ -46,7 +46,8 @@ Currency.app/Contents/MacOS/androidapp      a copy of tux-low (tux on x86_64), r
   apps start in seconds, but heavy Java code is slow. Native code (games) runs at full speed.
 * **Window.** `android/atl-window.c` removes GTK's title bar and draws a strip in the app's colour with ClokeOS's traffic
   lights, title and back arrow, with rounded corners. Esc and the arrow are Android's Back.
-* **Sound** goes through ALSA's PulseAudio plug-in to the desktop's sound service. Short game sounds (SoundPool) are opened when they are
+* **Sound** goes through ALSA's PulseAudio plug-in to the PulseAudio server that `tux-session` starts (from `/TUX`, else from
+  `/TUX-android`). Its output has the same limit as for all Linux programs: today it only reaches a Mac that hosts the VM. Short game sounds (SoundPool) are opened when they are
   first played. GStreamer's code generator (orc) crashes under tux, so it uses its C functions (`ORC_CODE=backup`).
 
 Fixes in tux that came out of this and help all Linux programs: real file locks (SQLite's WAL mode), `sigaltstack`
@@ -71,17 +72,22 @@ reporting the previous stack, CPU clocks of a single thread, and `/Applications`
 work as for other software. The newest stable version whose native libraries fit the processor (or that has none) is
 chosen. `cloke doctor` runs a small program in ART and reports the result. Before the runtime is installed, it checks that
 the kernel can carry it and says that the first app loads it. The App Store and general searches offer F-Droid only
-when that probe passes. The catalog (20 MB) is only loaded when F-Droid was asked for or the runtime is there.
+when that probe passes. General searches never wait for the catalog (20 MB): they use the copy that is there, and it is
+renewed in the background (`cloke cache refresh`, also started by the App Store; daily with the runtime, weekly without).
+`cloke update` also renews the runtime's packages and checks that ART still runs.
 
 Removing an app keeps its data in `~/.local/share/android_translation_layer/<package>.apk_`; `cloke` prints the path.
 
 A system that came by file update (`clokeos-update`) has neither the patched arm64 kernel nor the folder `/TUX-android`:
 `cloke doctor` says what is missing. It needs an image built with `pd26/build.sh`.
 
-## Tested (arm64 VM with HVF, PD 26.5, normal user uid 501, 2026-12-23)
+## Tested (2026-12-23)
 
-Image built with `pd26/build.sh`, new user made in the setup assistant. `cloke doctor`, install from F-Droid and by double click, Launchpad,
-Dock icon, traffic lights, update check and remove work. First installation with runtime: about 5 minutes on a normal connection.
+**arm64** (VM with HVF, normal user uid 501). On a fresh image from `pd26/build.sh` (made from the finished 2026-12-17 image, so without
+rebuilding the Mac frameworks) with a user from the setup assistant: `cloke doctor` before and after, double click on an APK with the
+first loading of the runtime (2.5 to 5 minutes), a second installation at the same time, an installation killed and repeated, search,
+`list`, `update`, `remove`, Launchpad, Dock icon, NewPipe and Apple Flinger with sound. The details of the apps (typing, clipboard, dark look,
+a whole game) were tested on the working image before it.
 
 | App | Kind | Result |
 |---|---|---|
@@ -104,3 +110,6 @@ The same classes are missing in ATL's current source, so these need work in ATL 
 Known gaps on ClokeOS's side: no JIT (slow Java code), no sandbox, the menu bar keeps the name of the last Mac app, a
 light/dark switch reaches an app when it starts (switching while it runs is not proven), camera, location, Bluetooth and
 notifications are untested, one window per app.
+
+**x86_64** (VM without hardware acceleration): `tux` with the shared changes, apk, file locks, a Linux window and the new compositor work.
+ART and Android apps: see the note at the end of this section once tested; apps with arm64-only native code are refused with a clear message.
