@@ -290,6 +290,9 @@ of a console program take about 2 s.
       `GetExtendedTcpTable` with owners, `EnumProcesses`, Toolhelp process and thread lists now ask the kernel through libproc
       (`native/platform/host_processes.h`) instead of `/proc`, and `SO_SNDBUF` 0 is accepted. Tests: `acc64`, `tcpt64`.
       Check after each build that no symbol is missing in the guest: compare `nm -m` of the runtime with the guest's libSystem.
+    * 2026-12-23: Steam's sign-in window is drawn completely (Chromium's GPU process draws into the browser's window through shared
+      pixels, `native/desktop/foreign_surface.cpp`). It stayed black on the screen because the owner looked for new frames only when
+      the directory's time changed, and ClokeOS' ext4 keeps that in whole seconds. The directory is now watched with kqueue.
     * Open: after the cancel a webhelper thread jumped to an unmapped address (0x1390b2d6c).
 * Ruled out on 013f61b with 32-bit test programs (`cx32.exe`, `px32.exe`, `gp32.exe`): `WSASocketW` overlapped + completion port +
   `SetFileCompletionNotificationModes` + `ConnectEx` + `GetQueuedCompletionStatusEx` + `SO_UPDATE_CONNECT_CONTEXT` + `WSASend`/

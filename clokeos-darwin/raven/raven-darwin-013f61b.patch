@@ -775,10 +775,157 @@ index 0d9b3991..9609d022 100644
  		const uint32_t box_width = uint32_t(width + 2), box_height = uint32_t(metrics.height);
  		const auto coverage = renderer.render(font, units, box_width, box_height, 0, 0);
 diff --git a/native/desktop/foreign_surface.cpp b/native/desktop/foreign_surface.cpp
-index 9660713b..975f4a89 100644
+index 9660713b..6f352512 100644
 --- a/native/desktop/foreign_surface.cpp
 +++ b/native/desktop/foreign_surface.cpp
-@@ -621,7 +621,7 @@ bool take_foreign_frame(uint64_t window, uint32_t &seen, const std::function<voi
+@@ -13,6 +13,7 @@
+ #include <cstdlib>
+ #include <filesystem>
+ #include <fstream>
++#include <initializer_list>
+ #include <iterator>
+ #include <sstream>
+ #include <vector>
+@@ -31,8 +32,45 @@
+ #include <sys/stat.h>
+ #include <unistd.h>
+ 
++#ifdef __APPLE__
++#include <sys/event.h>
++#endif
++
+ namespace raven {
+ 
++#ifdef __APPLE__
++// Darwin meldet Änderungen eines Verzeichnisses über kqueue statt inotify. Die Änderungszeit allein genügt nicht: ClokeOS' ext4 führt sie
++// in ganzen Sekunden, und ein Bild, das in derselben Sekunde fertig wird, in der seine Datei entstand, sähe der Besitzer nie.
++static int watch_directories(std::initializer_list<const char *> paths)
++{
++	const int queue = ::kqueue();
++	if (queue < 0)
++		return -1;
++	::fcntl(queue, F_SETFD, FD_CLOEXEC);
++	for (const char *path : paths) {
++		// Der Deskriptor bleibt für die Lebenszeit des Prozesses offen, sonst endet die Beobachtung.
++		const int directory = ::open(path, O_EVTONLY | O_CLOEXEC);
++		struct kevent change{};
++		EV_SET(&change, uintptr_t(directory), EVFILT_VNODE, EV_ADD | EV_CLEAR, NOTE_WRITE, 0, nullptr);
++		if (directory < 0 || ::kevent(queue, &change, 1, nullptr, 0, nullptr) < 0) {
++			if (directory >= 0)
++				::close(directory);
++			::close(queue);
++			return -1;
++		}
++	}
++	return queue;
++}
++
++// Nimmt die Meldungen, die bereitliegen; die Zahl der Meldungen oder -1.
++static int take_directory_changes(int queue)
++{
++	struct kevent events[4];
++	const timespec none{};
++	return ::kevent(queue, nullptr, 0, events, 4, &none);
++}
++#endif
++
+ namespace {
+ 
+ constexpr size_t header_size = 4096;
+@@ -476,7 +514,7 @@ static std::atomic<uint64_t> foreign_changes{2};
+ // appears, goes, or changes its traits is news to no reader of the stamp: its records are written in a directory of their own, which
+ // the watch does not see, or a program's own windows would bring events each time one opens or closes, and every thread of it would
+ // take the desktop whole at its next look at its queue while the watch had not read them yet.
+-static bool foreign_news(const char *events, size_t size)
++[[maybe_unused]] static bool foreign_news(const char *events, size_t size)
+ {
+ 	for (size_t at = 0; at + sizeof(inotify_event) <= size;) {
+ 		const auto *event = reinterpret_cast<const inotify_event *>(events + at);
+@@ -519,6 +557,13 @@ static bool watching_foreign_changes()
+ 	}();
+ 	// The directory of the window records is there before the watch, so the program's first window is no event for it.
+ 	window_records();
++#ifdef __APPLE__
++	const int watch = forks_handled ? watch_directories({window_directory().c_str()}) : -1;
++	if (watch < 0) {
++		foreign_watch.store(ForeignWatch::unavailable, std::memory_order_release);
++		return false;
++	}
++#else
+ 	const int watch = forks_handled ? ::inotify_init1(IN_CLOEXEC) : -1;
+ 	if (watch < 0 || ::inotify_add_watch(watch, window_directory().c_str(), IN_CREATE | IN_MOVED_TO | IN_MOVED_FROM | IN_DELETE) < 0) {
+ 		if (watch >= 0)
+@@ -526,11 +571,12 @@ static bool watching_foreign_changes()
+ 		foreign_watch.store(ForeignWatch::unavailable, std::memory_order_release);
+ 		return false;
+ 	}
++#endif
+ 	foreign_watch_descriptor.store(watch, std::memory_order_release);
+ 	foreign_watch.store(ForeignWatch::running, std::memory_order_release);
+ 	try {
+ 		std::thread([watch] {
+-			alignas(inotify_event) char events[4096];
++			alignas(inotify_event) [[maybe_unused]] char events[4096];
+ 			for (;;) {
+ 				pollfd ready{watch, POLLIN, 0};
+ 				if (::poll(&ready, 1, -1) < 0) {
+@@ -539,9 +585,19 @@ static bool watching_foreign_changes()
+ 					break;
+ 				}
+ 				foreign_changes.fetch_add(1, std::memory_order_release);
++#ifdef __APPLE__
++				// kqueue nennt die Datei nicht; das Verzeichnis enthält nur Nachrichten und Bilder.
++				const auto taken = take_directory_changes(watch);
++				const bool news = true;
++				if (taken == 0) {
++					foreign_changes.fetch_add(1, std::memory_order_release);
++					continue;
++				}
++#else
+ 				const auto taken = ::read(watch, events, sizeof events);
+ 				// Events that are no news leave the count as it was, so the stamp is the same once the thread read them.
+ 				const bool news = taken <= 0 || foreign_news(events, size_t(taken));
++#endif
+ 				if (news)
+ 					foreign_changes.fetch_add(1, std::memory_order_release);
+ 				else
+@@ -575,7 +631,12 @@ uint64_t foreign_frames_stamp()
+ 	// call: a message another process posted is seen as soon as its post returned.
+ 	if (watching_foreign_changes()) {
+ 		int pending = 0;
++#ifdef __APPLE__
++		pollfd waiting{foreign_watch_descriptor.load(std::memory_order_acquire), POLLIN, 0};
++		pending = ::poll(&waiting, 1, 0);
++#else
+ 		::ioctl(foreign_watch_descriptor.load(std::memory_order_acquire), FIONREAD, &pending);
++#endif
+ 		const auto count = foreign_changes.load(std::memory_order_acquire);
+ 		static std::atomic<uint64_t> unsettled{0};
+ 		return pending > 0 || count & 1 ? 1ULL << 63 | unsettled.fetch_add(1, std::memory_order_relaxed) : count;
+@@ -590,6 +651,9 @@ int foreign_frames_descriptor()
+ {
+ 	static const int descriptor = [] {
+ 		// A window of another process that appears or goes wakes the thread as its pixels do.
++#ifdef __APPLE__
++		return watch_directories({window_directory().c_str(), window_records().c_str()});
++#endif
+ 		const int watch = ::inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+ 		if (watch >= 0 && (::inotify_add_watch(watch, window_directory().c_str(), IN_CREATE | IN_MOVED_TO | IN_DELETE) < 0 ||
+ 			::inotify_add_watch(watch, window_records().c_str(), IN_CREATE | IN_MOVED_TO | IN_DELETE) < 0)) {
+@@ -606,7 +670,12 @@ void drain_foreign_frames_descriptor()
+ 	alignas(inotify_event) char events[4096];
+ 	const int descriptor = foreign_frames_descriptor();
+ 	// A thread woken by the change sees it in the stamp at once: the watch still holds the change or counts it (foreign_frames_stamp).
++#ifdef __APPLE__
++	while (descriptor >= 0 && take_directory_changes(descriptor) > 0) {}
++	(void)events;
++#else
+ 	while (descriptor >= 0 && ::read(descriptor, events, sizeof events) > 0) {}
++#endif
+ }
+ 
+ bool take_foreign_frame(uint64_t window, uint32_t &seen, const std::function<void(const uint8_t *, uint32_t, uint32_t)> &use)
+@@ -621,7 +690,7 @@ bool take_foreign_frame(uint64_t window, uint32_t &seen, const std::function<voi
  		void *mapped = ::mmap(nullptr, size_t(status.st_size), PROT_READ, MAP_SHARED, file, 0);
  		if (mapped != MAP_FAILED) {
  			const auto *header = static_cast<const uint32_t *>(mapped);
