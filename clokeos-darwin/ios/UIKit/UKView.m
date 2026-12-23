@@ -149,7 +149,7 @@ void uk_spring(NSTimeInterval d, void (^b)(void), void (^done)(BOOL)) { run((UKA
     NSString *_axl, *_axh, *_axi, *_axv; NSMutableArray *_updaters;
 }
 @end
-BOOL uk_layout_has(UIView *v) { for (UIView *s in v->_subs) if (s->_no) return YES; for (UILayoutGuide *g in v->_guides) if (!g.ukKind) return YES; return NO; }
+BOOL uk_layout_has(UIView *v) { if (!v) return NO; for (UIView *s in v->_subs) if (s->_no) return YES; for (UILayoutGuide *g in v->_guides) if (!g.ukKind) return YES; return NO; }
 
 @implementation UIView
 + (Class)layerClass { return [CALayer class]; }

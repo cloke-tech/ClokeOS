@@ -115,6 +115,7 @@ SETTER(CGFloat, setMinimumLineSpacing, _ls) SETTER(CGFloat, setMinimumInteritemS
 @end
 
 @implementation UICollectionViewCell { @public UIView *_content, *_bg, *_sbg, *_conf; BOOL _sel, _hl; id<UIContentConfiguration> _cc; UIView<UIContentView> *_cfv; UIBackgroundConfiguration *_bc; UICollectionViewCellConfigurationUpdateHandler _upd; } @synthesize automaticallyUpdatesContentConfiguration = _auc, automaticallyUpdatesBackgroundConfiguration = _aub;
+- (void)setSelectionSegueTemplate:(id)t { _segue = t; }
 - (void)ukBuild { if (!_content) _content = [[UIView alloc] initWithFrame:self.bounds]; _content.autoresizingMask = 18; _auc = _aub = YES; if (_content.superview != self) [self addSubview:_content]; }
 - (instancetype)initWithFrame:(CGRect)f { if ((self = [super initWithFrame:f])) [self ukBuild]; return self; }
 - (instancetype)initWithCoder:(NSCoder *)c { if ((self = [super initWithCoder:c])) { if ([c containsValueForKey:@"UIContentView"]) _content = [c decodeObjectForKey:@"UIContentView"]; if (!_content) for (UIView *v in self.subviews) { _content = v; break; } if ([c containsValueForKey:@"UISelectionSegueTemplate"]) _segue = [c decodeObjectForKey:@"UISelectionSegueTemplate"]; [self ukBuild]; } return self; }
