@@ -257,6 +257,7 @@ long tux_setsockopt(int fd, long level, long name, const void *val, socklen_t le
 	if (level == 1 && (name == 16 || name == 12 || name == 38 || name == 35)) return 0;   // PASSCRED & Co. gibt es nicht
 	if (level == 6 && (name == 3 || name == 12 || name == 13 || name == 18)) return 0;     // CORK, QUICKACK, ...
 	if (level == 1 && name == 13 && tux_fdx_kind(fd) == K_SEQPKT) return 0;   // SO_LINGER: trägt das Kennzeichen
+	if (level == 1 && (name == 26 || name == 27 || name == 33) && tux_uevent_is(fd)) return 0;   // Filter: libudev prüft selbst noch einmal
 	int dl, dn;
 	if (opt_l2d((int)level, (int)name, &dl, &dn) < 0) return -tux_errno(ENOPROTOOPT);
 	if (level == 1 && (name == 20 || name == 21)) {   // timeval: bei Linux 2 x 64 Bit
@@ -747,6 +748,7 @@ long tux_socket(long domain, long type, long proto)
 {
 	if (domain == 17) return -tux_errno(EPERM);   // AF_PACKET: Linux verlangt dafür Rechte, hier gibt es keine
 	if (domain == 16) {   // AF_NETLINK
+		if (proto == 15) return tux_uevent_socket(type);   // NETLINK_KOBJECT_UEVENT: Meldungen von udev
 		if (proto != 0) return -tux_errno(EPROTONOSUPPORT);
 		int sp[2];
 		if (socketpair(AF_UNIX, SOCK_DGRAM, 0, sp)) return err();
@@ -801,6 +803,7 @@ long tux_socketpair(long domain, long type, long proto, int *sv)
 long tux_bind(int fd, const void *a, socklen_t al)
 {
 	if (fd >= 0 && fd < 4096 && isnl[fd]) return 0;
+	if (tux_uevent_is(fd)) return tux_uevent_bind(fd);
 	struct sockaddr_storage d;
 	socklen_t dl;
 	int r = addr_l2d(a, al, &d, &dl, 0);
@@ -848,7 +851,7 @@ long tux_accept(int fd, void *a, uint32_t *alp, long flags)
 
 long tux_getsockname(int fd, void *a, uint32_t *alp)
 {
-	if (fd >= 0 && fd < 4096 && isnl[fd]) {
+	if ((fd >= 0 && fd < 4096 && isnl[fd]) || tux_uevent_is(fd)) {
 		uint8_t sa[12] = {16, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 		uint32_t pid = (uint32_t)getpid();
 		memcpy(sa + 4, &pid, 4);
@@ -1003,6 +1006,17 @@ long tux_recvmsg(int fd, void *lm, long flags)
 		ret = r;
 		dcl = m.msg_controllen;
 		fl = mflags_d2l(m.msg_flags);
+		if (m.msg_namelen && tux_uevent_from(&d, m.msg_namelen)) {   // udev prüft Gruppe 2 und Absender root
+			static const uint32_t nl[3] = {16, 0, 2};
+			if (l->name && l->namelen) { memcpy(l->name, nl, l->namelen < 12 ? l->namelen : 12); l->namelen = 12; }
+			if (lcap >= 32) {
+				struct { struct l_cmsghdr h; int32_t cred[3], pad; } cr = {{28, 1, 2}, {1, 0, 0}, 0};   // SCM_CREDENTIALS
+				memcpy(l->control, &cr, 32);
+				l->controllen = 32;
+			} else l->controllen = 0;
+			l->flags = fl;
+			return ret;
+		}
 		if (l->name && l->namelen) {
 			if (m.msg_namelen) l->namelen = addr_d2l((struct sockaddr *)&d, m.msg_namelen, l->name, l->namelen);
 			else l->namelen = 0;

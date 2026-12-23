@@ -449,6 +449,7 @@ CAPS = {
     "linux-audio": "Linux audio (PulseAudio under tux, streamed to the Mac by tux-session)",
     "linux-dbus": "Linux D-Bus session bus (notifications, portals, GTK/Qt apps)",
     "linux-x11": "Linux X11 programs (Xwayland, windows via xwayland-satellite)",
+    "linux-gamepad": "Gamepads in Linux programs (tux-input)",
     "windows": "Windows programs (Raven)",
 }
 
@@ -566,6 +567,8 @@ def probe_caps():
                     st = ""
                 res["linux-dbus"] = ("bus: up" in st, "session bus is up" if "bus: up" in st else "tux-session ensure starts it (apk add dbus)")
                 res["linux-audio"] = ("pulse/native: up" in st, "PulseAudio runs (PCM goes to the Mac: run.sh with CLOKEOS_VM_AUDIO=1)" if "pulse/native: up" in st else "tux-session ensure starts it (apk add pulseaudio)")
+                g = re.search(r"input: up \((\d+)\)", st)
+                res["linux-gamepad"] = (bool(g), f"tux-input runs, {g.group(1)} connected" if g else "tux-session ensure starts it")
                 x = re.search(r"x11: up \((:\d+)\)", st)
                 if x:
                     res["linux-x11"] = (True, "Xwayland answers on " + x.group(1))
@@ -574,7 +577,7 @@ def probe_caps():
                 else:
                     res["linux-x11"] = (False, "no Xwayland in the Linux root (apk add xwayland xwayland-satellite)")
             else:
-                for k in ("linux-dbus", "linux-audio", "linux-x11"):
+                for k in ("linux-dbus", "linux-audio", "linux-x11", "linux-gamepad"):
                     res[k] = (False, "tux-session is not installed")
             if os.path.exists(root + "/usr/bin/bwrap"):
                 res["linux-userns"] = _probe(lc + ["bwrap", "--ro-bind", "/", "/", "/bin/true"])

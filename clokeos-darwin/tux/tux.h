@@ -111,6 +111,22 @@ int tux_fdx_write(int fd, const void *buf, size_t n, long *ret);
 void tux_fdx_dup(int oldfd, int newfd);
 int tux_fdx_kind(int fd);
 void tux_fdx_mark_seqpkt(int fd);
+void tux_fdx_mark_input(int fd);
+
+// Eingabegeräte über den Dienst tux-input (input.c)
+struct stat;
+int tux_input_dir(const char *guest, char *host);
+int tux_input_guest(const char *host, char *guest);
+int tux_input_open(const char *host, int flags, long *ret);
+int tux_input_fdpath(int dirfd);
+long tux_input_read(int fd, void *buf, size_t n);
+void tux_input_stat(const char *host, int fd, struct stat *s);
+long tux_input_ioctl(int fd, uint32_t req, void *arg);
+int tux_uevent_is(int fd);
+void tux_uevent_close(int fd);
+long tux_uevent_socket(long type);
+long tux_uevent_bind(int fd);
+int tux_uevent_from(const void *sa, unsigned l);
 int tux_seq_read(int fd, void *buf, size_t n, long *ret);
 int tux_seq_write(int fd, const void *buf, size_t n, long *ret);
 void tux_seq_scan(void);
@@ -175,5 +191,6 @@ int tux_errno(int e);
 // ELF laden und starten
 int tux_exec(const char *guest_path, char **argv, char **envp, int depth);
 void tux_patch_range(void *addr, size_t len);
+void tux_patch_file(int fd, uint64_t off, void *addr, size_t len);
 
 #endif

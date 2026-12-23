@@ -496,6 +496,41 @@ static void install_trap(void)
 // ELF laden
 static size_t align_up(size_t v, size_t a) { return (v + a - 1) & ~(a - 1); }
 
+// Code aus einer ELF-Datei umschreiben. Alpines arm64-Bibliotheken haben Code und Konstanten im selben Segment: nur die Abschnitte
+// mit Code anfassen. Sonst trifft es auch Daten, die zufällig wie ein svc aussehen (Pythons eingefrorenes Modul site).
+void tux_patch_file(int fd, uint64_t off, void *addr, size_t len)
+{
+#ifdef TUX_ARM64
+	uint8_t eh[64];
+	uint64_t shoff;
+	uint16_t es, n;
+	if (pread(fd, eh, 64, 0) == 64 && !memcmp(eh, "\177ELF\2", 5)) {
+		memcpy(&shoff, eh + 40, 8);
+		memcpy(&es, eh + 58, 2);
+		memcpy(&n, eh + 60, 2);
+		size_t sz = (size_t)n * 64;
+		uint8_t *sh = shoff && es == 64 && n ? malloc(sz) : NULL;
+		bool ok = sh && pread(fd, sh, sz, (off_t)shoff) == (ssize_t)sz;
+		int hit = 0;
+		for (int i = 0; ok && i < n; i++) {
+			uint64_t fl, so, ss;
+			uint32_t type;
+			memcpy(&type, sh + i * 64 + 4, 4);
+			memcpy(&fl, sh + i * 64 + 8, 8);
+			memcpy(&so, sh + i * 64 + 24, 8);
+			memcpy(&ss, sh + i * 64 + 32, 8);
+			if (!(fl & 4) || type == 8) continue;   // SHF_EXECINSTR, SHT_NOBITS
+			hit = 1;
+			uint64_t a = so > off ? so : off, b = so + ss < off + len ? so + ss : off + len;
+			if (a < b) tux_patch_range((uint8_t *)addr + (a - off), b - a);
+		}
+		free(sh);
+		if (hit) return;
+	}
+#endif
+	tux_patch_range(addr, len);
+}
+
 static int map_elf(const char *hostpath, elfinfo *ei)
 {
 	int fd = open(hostpath, O_RDONLY);
@@ -553,7 +588,7 @@ static int map_elf(const char *hostpath, elfinfo *ei)
 			die("%s: Segment unlesbar", hostpath);
 		if (!ei->phdr && ph[i].offset <= eh.phoff && eh.phoff < ph[i].offset + ph[i].filesz)
 			ei->phdr = (uint64_t)base + ph[i].vaddr + (eh.phoff - ph[i].offset);
-		if (ph[i].flags & 1) tux_patch_range(base + ph[i].vaddr, ph[i].filesz);
+		if (ph[i].flags & 1) tux_patch_file(fd, ph[i].offset, base + ph[i].vaddr, ph[i].filesz);
 	}
 	// musl gibt Threads 128 KiB Stapel, außer PT_GNU_STACK des Hauptprogramms verlangt mehr (memsz, höchstens 8 MiB). Für
 	// Bibliotheken per dlopen gilt deren Wunsch nicht: lavapipe braucht in seinem LLVM-Thread > 200 KiB und lief über.

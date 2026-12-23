@@ -158,7 +158,7 @@ static void host_to_guest(const char *h, char *g)
 	size_t n = strlen(tux_root);
 	if (!strncmp(h, "/dev/ttys", 9) && h[9] >= '0' && h[9] <= '9') snprintf(g, PATH_MAX, "/dev/pts/%d", atoi(h + 9));
 	else if (!strncmp(h, tux_root, n) && (h[n] == '/' || h[n] == 0)) strlcpy(g, h[n] ? h + n : "/", PATH_MAX);
-	else strlcpy(g, h, PATH_MAX);
+	else if (!tux_input_guest(h, g)) strlcpy(g, h, PATH_MAX);
 }
 
 static void pop_comp(char *cur)
@@ -292,6 +292,7 @@ int tux_resolve(int dirfd, const char *path, int follow, char *host, char *guest
 			strlcpy(cur, "/var/run/user", sizeof cur);
 			proc_hit = 1;
 		}
+		if (tux_input_dir(cur, cur)) proc_hit = 1;   // /sys, /run/udev
 		if (proc_hit || is_through(cur)) {
 			// ab hier gilt der Mac: den Rest nur noch bereinigen, Verknüpfungen löst Darwin auf
 			char rest[PATH_MAX];
@@ -307,6 +308,11 @@ int tux_resolve(int dirfd, const char *path, int follow, char *host, char *guest
 				if (!strcmp(c, "..")) pop_comp(cur);
 				else if (strcmp(c, ".")) { strlcat(cur, "/", sizeof cur); strlcat(cur, c, sizeof cur); }
 				*q = sv;
+			}
+			if (!strncmp(cur, "/dev/input", 10) && (cur[10] == 0 || cur[10] == '/')) {   // Gamepads (input.c)
+				char t[PATH_MAX], tail[PATH_MAX];
+				strlcpy(tail, cur + 10, sizeof tail);
+				if (tux_input_dir("/dev/input", t)) { strlcat(t, tail, sizeof t); strlcpy(cur, t, sizeof cur); }
 			}
 			if (!strncmp(cur, "/dev/shm", 8) && (cur[8] == 0 || cur[8] == '/')) {
 				// POSIX-Shared-Memory (shm_open, Firefox ohne memfd): Darwin hat kein /dev/shm, ein Ordner in /private/tmp tut es
@@ -404,7 +410,8 @@ static void conv_stat(const struct stat *s, struct lstat_t *l)
 	l->st_nlink = s->st_nlink;
 	l->st_uid = s->st_uid;
 	l->st_gid = s->st_gid;
-	l->st_rdev = s->st_rdev;
+	unsigned ma = major(s->st_rdev), mi = minor(s->st_rdev);
+	l->st_rdev = (ma & 0xfff) << 8 | (mi & 0xff) | (uint64_t)(mi & ~0xffu) << 12;   // Linux: 12 Bit Haupt-, 20 Bit Nebennummer
 	l->st_size = s->st_size;
 	l->st_blksize = s->st_blksize;
 	l->st_blocks = s->st_blocks;
@@ -534,6 +541,7 @@ static void termios_l2d(const struct ltermios *l, struct termios *t)
 static long do_ioctl(int fd, unsigned long req, void *arg)
 {
 	req = (uint32_t)req;   // Linux nimmt unsigned int; musl reicht int vorzeichenerweitert durch (TIOCGPTN, xterm ohne Pseudo-Terminal)
+	if ((req >> 8 & 0xff) == 'E') return tux_input_ioctl(fd, (uint32_t)req, arg);   // EVIOC*
 	switch (req) {
 	case 0x5401: case 0x5402: case 0x5403: case 0x5404: {   // TCGETS, TCSETS, TCSETSW, TCSETSF
 		struct termios t;
@@ -688,7 +696,7 @@ static long do_getdents64(int fd, void *buf, size_t cnt)
 		l->ino = d->d_ino;
 		l->off = d->d_seekoff;
 		l->reclen = rl;
-		l->type = d->d_type;
+		l->type = d->d_type == DT_SOCK && tux_input_fdpath(fd) ? DT_CHR : d->d_type;
 		memcpy(l->name, d->d_name, nl);
 		memset(l->name + nl, 0, rl - sizeof(struct ldirent) - nl);
 		used += rl;
@@ -741,6 +749,8 @@ static long with_own_id(int fd, int flags, int group)
 // Linux nicht (foot setzt die Fenstergröße vor unlockpt).
 static long open_host(const char *host, int flags, mode_t mode)
 {
+	long in;
+	if (tux_input_open(host, flags, &in)) return in;
 	int fd = open(host, flags, mode);
 	if (fd < 0) return ERR();
 	if (!strcmp(host, "/dev/ptmx")) { ioctl(fd, TIOCPTYGRANT); ioctl(fd, TIOCPTYUNLK); }
@@ -812,7 +822,7 @@ static long sys_mmap(uint64_t addr, uint64_t len, int prot, int flags, int fd, i
 		if (n == 0) break;
 		got += n;
 	}
-	if (prot & PROT_EXEC) tux_patch_range(p, got);
+	if (prot & PROT_EXEC) tux_patch_file(fd, (uint64_t)off, p, got);
 	if (mprotect(p, len, prot) != 0) { int e = errno; munmap(p, len); errno = e; return ERR(); }
 	tux_touch(p, len, prot);
 	return (long)p;
@@ -1099,8 +1109,8 @@ static long syscall_inner(tux_regs *r)
 	case N_open: { PATH_(AT_FDCWD_L, a0, !(a1 & L_O_NOFOLLOW)); return open_host(host, open_flags(a1), (mode_t)a2); }
 	case N_creat: { PATH_(AT_FDCWD_L, a0, 1); return E(open(host, O_WRONLY | O_CREAT | O_TRUNC, (mode_t)a1)); }
 	case N_access: { PATH_(AT_FDCWD_L, a0, 1); return E(access(host, (int)a1)); }
-	case N_stat: { PATH_(AT_FDCWD_L, a0, 1); struct stat s; if (stat(host, &s)) return ERR(); conv_stat(&s, (void *)a1); return 0; }
-	case N_lstat: { PATH_(AT_FDCWD_L, a0, 0); struct stat s; if (lstat(host, &s)) return ERR(); conv_stat(&s, (void *)a1); return 0; }
+	case N_stat: { PATH_(AT_FDCWD_L, a0, 1); struct stat s; if (stat(host, &s)) return ERR(); tux_input_stat(host, -1, &s); conv_stat(&s, (void *)a1); return 0; }
+	case N_lstat: { PATH_(AT_FDCWD_L, a0, 0); struct stat s; if (lstat(host, &s)) return ERR(); tux_input_stat(host, -1, &s); conv_stat(&s, (void *)a1); return 0; }
 	case N_mkdir: { PATH_(AT_FDCWD_L, a0, 0); return E(mkdir(host, (mode_t)a1)); }
 	case N_rmdir: { PATH_(AT_FDCWD_L, a0, 0); return E(rmdir(host)); }
 	case N_unlink: { PATH_(AT_FDCWD_L, a0, 0); return E(unlink(host)); }
@@ -1180,20 +1190,20 @@ static long syscall_inner(tux_regs *r)
 	case N_newfstatat: {
 		struct stat s;
 		int rc;
-		if ((a3 & 0x1000) && !*(const char *)a1) rc = fstat((int)a0, &s);
-		else { PATH_(a0, a1, !(a3 & 0x100)); rc = (a3 & 0x100) ? lstat(host, &s) : stat(host, &s); }
+		if ((a3 & 0x1000) && !*(const char *)a1) { rc = fstat((int)a0, &s); if (!rc) tux_input_stat(NULL, (int)a0, &s); }
+		else { PATH_(a0, a1, !(a3 & 0x100)); rc = (a3 & 0x100) ? lstat(host, &s) : stat(host, &s); if (!rc) tux_input_stat(host, -1, &s); }
 		if (rc) return ERR();
 		conv_stat(&s, (void *)a2);
 		return 0;
 	}
 	case N_statx: {
 		struct stat s;
-		if ((a2 & 0x1000) && !*(const char *)a1) { if (fstat((int)a0, &s)) return ERR(); }
-		else { PATH_(a0, a1, !(a2 & 0x100)); if ((a2 & 0x100) ? lstat(host, &s) : stat(host, &s)) return ERR(); }
+		if ((a2 & 0x1000) && !*(const char *)a1) { if (fstat((int)a0, &s)) return ERR(); tux_input_stat(NULL, (int)a0, &s); }
+		else { PATH_(a0, a1, !(a2 & 0x100)); if ((a2 & 0x100) ? lstat(host, &s) : stat(host, &s)) return ERR(); tux_input_stat(host, -1, &s); }
 		conv_statx(&s, (void *)a4);
 		return 0;
 	}
-	case N_fstat: { struct stat s; if (fstat((int)a0, &s)) return ERR(); conv_stat(&s, (void *)a1); return 0; }
+	case N_fstat: { struct stat s; if (fstat((int)a0, &s)) return ERR(); tux_input_stat(NULL, (int)a0, &s); conv_stat(&s, (void *)a1); return 0; }
 	case N_readlinkat:
 	readlink_common: {
 		long dirfd = nr == N_readlinkat ? (long)a0 : AT_FDCWD_L;

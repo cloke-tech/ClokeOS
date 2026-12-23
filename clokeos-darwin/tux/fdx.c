@@ -20,7 +20,7 @@
 #include <sys/time.h>
 #include <unistd.h>
 
-enum { K_EVENTFD = 1, K_EPOLL, K_TIMERFD, K_SIGNALFD, K_SEQPKT };
+enum { K_EVENTFD = 1, K_EPOLL, K_TIMERFD, K_SIGNALFD, K_SEQPKT, K_INPUT };
 #define FDX_MAX 4096
 #define L_O_NONBLOCK 04000
 #define L_CLOEXEC 02000000
@@ -90,6 +90,7 @@ void tux_fdx_close(int fd)
 {
 	tux_ino_close(fd);
 	tux_seq_close(fd);
+	tux_uevent_close(fd);
 	if (fd < 0 || fd >= FDX_MAX) return;
 	pthread_mutex_lock(&lock);
 	obj *o = tab[fd];
@@ -474,6 +475,7 @@ int tux_fdx_read(int fd, void *buf, size_t n, long *ret)
 	case K_SIGNALFD: *ret = signalfd_read(fd, o, buf, n); return 1;
 	case K_EPOLL: *ret = -tux_errno(EINVAL); return 1;
 	case K_SEQPKT: return tux_seq_read(fd, buf, n, ret);
+	case K_INPUT: *ret = tux_input_read(fd, buf, n); return 1;
 	}
 	return 0;
 }
@@ -485,6 +487,7 @@ int tux_fdx_write(int fd, const void *buf, size_t n, long *ret)
 	switch (o->kind) {
 	case K_EVENTFD: *ret = eventfd_write(o, buf, n); return 1;
 	case K_SEQPKT: return tux_seq_write(fd, buf, n, ret);
+	case K_INPUT: return 0;
 	default: *ret = -tux_errno(EINVAL); return 1;
 	}
 }
@@ -496,6 +499,12 @@ int tux_fdx_kind(int fd)
 	return o ? o->kind : 0;
 }
 void tux_seq_tag(int fd);
+void tux_fdx_mark_input(int fd)
+{
+	obj *o = calloc(1, sizeof *o);
+	o->kind = K_INPUT;
+	attach(fd, o);
+}
 void tux_fdx_mark_seqpkt(int fd)
 {
 	tux_seq_tag(fd);   // Kennzeichen am Kernel-Socket (sock.c), gilt dann auch in anderen Prozessen

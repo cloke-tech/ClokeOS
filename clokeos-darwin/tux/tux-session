@@ -4,6 +4,7 @@
 #   PulseAudio          $XDG_RUNTIME_DIR/pulse/native        (Ausgang "tux-mac" ist ein Null-Sink mit Zeittakt; parec liest dessen Monitor und schiebt rohes PCM s16le/48000/2 per TCP an den Ton-Empfänger des Macs, tools/audio_sink.py)
 #   X11                 /tmp/.X11-unix/X<n>, Nummer in $XDG_RUNTIME_DIR/x11-display   (xwayland-satellite startet Xwayland und reicht jedes
 #                       X11-Fenster als eigenes Wayland-Fenster weiter: Titelleiste, Dock und Tasten wie bei allen Fenstern)
+#   Gamepads            $XDG_RUNTIME_DIR/tux-input           (tux-input: /dev/input/event*, /sys/class/input und udev-Meldungen)
 # Gestartet wird nur, was im Linux-Baum installiert ist; ein zweiter Aufruf tut nichts, wenn die Sockets schon da sind.
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH   # aus Launchpad/Dock gestartet ist PATH oft leer
 root="${TUX_ROOT:-/TUX}"
@@ -41,6 +42,11 @@ start_audio_pump() {
     pgrep -f "parec -d tux-mac" >/dev/null 2>&1 && return 0
     ( /bin/sh -c "while :; do PULSE_SERVER=unix:$rt/pulse/native /usr/bin/tux -r '$root' /bin/sh -c \"parec -d tux-mac.monitor --format=s16le --rate=48000 --channels=2 --latency-msec=40 | busybox nc $audio_host $audio_port\" >/dev/null 2>&1; sleep 2; done" </dev/null >>"$log" 2>&1 & )
 }
+start_input() {   # läuft es schon, beendet sich tux-input gleich wieder (Sperrdatei)
+    [ -x /usr/bin/tux-input ] || return 0
+    ( /usr/bin/tux-input </dev/null >>"$log" 2>&1 & )
+}
+input_up() { p=$(cat "/var/run/user/$uid/tux-input/lock" 2>/dev/null); [ -n "$p" ] && kill -0 "$p" 2>/dev/null; }
 # Anzeige :<n> der eigenen, laufenden Brücke; sonst nichts
 x11_display() {
     d=$(cat "$rt/x11-display" 2>/dev/null); p=$(cat "$rt/x11-display.pid" 2>/dev/null)
@@ -78,17 +84,20 @@ wait_for() {   # höchstens 10 s auf einen Socket warten
 
 case "${1:-ensure}" in
 ensure)
-    start_bus; start_pulse; start_x11
+    start_bus; start_pulse; start_x11; start_input
     [ -x "$root/usr/bin/dbus-daemon" ] && wait_for "$rt/bus"
     [ -x "$root/usr/bin/pulseaudio" ] && wait_for "$rt/pulse/native"
     [ -s "$rt/x11-display" ] && d=$(cat "$rt/x11-display") && wait_for "/tmp/.X11-unix/X${d#:}"
+    [ -x /usr/bin/tux-input ] && wait_for "/var/run/user/$uid/tux-input/udevd"
     exit 0 ;;
 stop)
     pkill -f 'dbus-daemon --session' 2>/dev/null; pkill -f 'usr/bin/pulseaudio' 2>/dev/null; pkill -f 'busybox nc' 2>/dev/null; pkill -f 'parec -d' 2>/dev/null
+    input_up && kill "$p"
     p=$(cat "$rt/x11-display.pid" 2>/dev/null); [ -n "$p" ] && kill "$p" 2>/dev/null
     rm -f "$rt/bus" "$rt/pulse/native" "$rt/x11-display" "$rt/x11-display.pid"; exit 0 ;;
 status)
     for s in bus pulse/native; do if alive "$rt/$s"; then echo "$s: up"; else echo "$s: down"; fi; done
-    d=$(x11_display); if [ -n "$d" ]; then echo "x11: up ($d)"; else echo "x11: down"; fi ;;
+    d=$(x11_display); if [ -n "$d" ]; then echo "x11: up ($d)"; else echo "x11: down"; fi
+    if input_up; then echo "input: up ($(ls "/var/run/user/$uid/tux-input/caps" | wc -l | tr -d ' '))"; else echo "input: down"; fi ;;
 *) echo "usage: tux-session [ensure|stop|status]" >&2; exit 2 ;;
 esac

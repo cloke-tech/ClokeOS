@@ -12,7 +12,10 @@ source "$top/config.sh" >/dev/null
 [ -f "$ALPINE_TGZ" ] || { echo "Fehlt: $ALPINE_TGZ (fetch.sh)" >&2; exit 1; }
 bin=$(TUX_PD_IMG="$img" "$top/tux/build.sh" "$CLOKE_ARCH" | tail -1)
 rm -rf "$st"; mkdir -p "$st/bin" "$st/root"
-cp "$bin" "$top/tux/tux-run" "$top/tux/tux-open" "$top/tux/tux-app" "$st/bin/"
+cp "$bin" "$top/tux/tux-run" "$top/tux/tux-open" "$top/tux/tux-app" "$top/tux/tux-session" "$st/bin/"
+# Gamepads: Dienst für Linux-Programme und das HID-Plugin, das PureDarwins IOKit zum Öffnen der Geräte braucht (auch für Mac-Programme)
+"$top/tux/input/build.sh" "$st/bin" >/dev/null 2>&1
+"$here/iohidlib/build.sh" "$st" >/dev/null
 chmod 755 "$st/bin/"*
 # Alpine-Wurzel; die Rechte von /tmp und /root setzt tar auf dem Mac nicht immer
 tar -xzf "$ALPINE_TGZ" -C "$st/root"
@@ -40,6 +43,9 @@ $st/bin/tux=/usr/bin/tux
 $st/bin/tux-run=/usr/bin/tux-run
 $st/bin/tux-open=/usr/bin/tux-open
 $st/bin/tux-app=/usr/bin/tux-app
+$st/bin/tux-session=/usr/bin/tux-session
+$st/bin/tux-input=/usr/bin/tux-input
+@$st/IOHIDLib.plugin=/System/Library/Extensions/IOHIDFamily.kext/Contents/PlugIns/IOHIDLib.plugin
 $top/tux/tux.desktop=/share/applications/tux.desktop
 @$st/root=/TUX
 A
