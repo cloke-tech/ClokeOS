@@ -4978,7 +4978,7 @@ index 28388790..8df5c4d4 100644
  		return false;
  	if (std::getenv("RAVEN_TRACE_FILE") || std::getenv("RAVEN_BACKTRACE"))
 diff --git a/native/nt/winsock_api.cpp b/native/nt/winsock_api.cpp
-index fbef49da..8471c7e3 100644
+index fbef49da..bdbafa30 100644
 --- a/native/nt/winsock_api.cpp
 +++ b/native/nt/winsock_api.cpp
 @@ -151,6 +151,22 @@ constexpr uint16_t windows_inet6 = 23;
@@ -5072,7 +5072,18 @@ index fbef49da..8471c7e3 100644
  			}
  			start(call, std::move(transfer), call[3]);
  			return;
-@@ -1439,10 +1459,7 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
+@@ -1434,15 +1454,18 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
+ 			const int accepted = ::accept4(listener->descriptor, reinterpret_cast<sockaddr *>(&peer), &peer_length, SOCK_NONBLOCK | SOCK_CLOEXEC);
+ 			if (accepted < 0)
+ 				return errno == EAGAIN || errno == EWOULDBLOCK ? -1 : int(wsa_error(errno));
++#ifdef __APPLE__
++			// dup3 gibt es erst im neuesten SDK, nicht in PureDarwins libSystem.
++			::dup2(accepted, target->descriptor);
++			::fcntl(target->descriptor, F_SETFD, FD_CLOEXEC);
++#else
+ 			::dup3(accepted, target->descriptor, SOCK_CLOEXEC);
++#endif
+ 			::close(accepted);
  			const auto write_address = [&](uint64_t at, uint32_t capacity, const sockaddr_storage &storage, socklen_t length) {
  				std::vector<uint8_t> raw(capacity);
  				std::memcpy(raw.data(), &storage, std::min<size_t>(length, capacity));
@@ -5084,7 +5095,7 @@ index fbef49da..8471c7e3 100644
  				process.write_memory(at, raw);
  			};
  			sockaddr_storage local{};
-@@ -2528,14 +2545,34 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
+@@ -2528,14 +2551,34 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
  		if (call[4]) {
  			const auto seconds = call.load<int32_t>(call[4]), micros = call.load<int32_t>(call[4] + 4);
  			wake = std::chrono::steady_clock::now() + std::chrono::seconds(std::max(seconds, 0)) + std::chrono::microseconds(std::max(micros, 0));
@@ -5122,7 +5133,7 @@ index fbef49da..8471c7e3 100644
  		};
  		std::vector<pollfd> entries;
  		int ready = poll_once(entries);
-@@ -2758,12 +2795,7 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
+@@ -2758,12 +2801,7 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
  			else
  				call.store<uint64_t>(self + length_at, entry->ai_addrlen);
  			std::vector<uint8_t> bytes(reinterpret_cast<const uint8_t *>(entry->ai_addr), reinterpret_cast<const uint8_t *>(entry->ai_addr) + entry->ai_addrlen);
@@ -5136,7 +5147,7 @@ index fbef49da..8471c7e3 100644
  			call.write(address, bytes);
  			call.store_pointer(self + address_at, address);
  			if (entry->ai_canonname) {
-@@ -2787,15 +2819,21 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
+@@ -2787,15 +2825,21 @@ void register_winsock_api(ApiRegistry &registry, KernelContext &context)
  	registry.add("GetAddrInfoW", 4, [resolve_names](ApiCall &call) { resolve_names(call, true); });
  	// GetAddrInfoEx resolves at once even when the caller passes an OVERLAPPED: the answer is the result, which the caller handles as a
  	// call that completed without waiting, and OVERLAPPED.Internal holds it for GetAddrInfoExOverlappedResult. No lookup stays pending,
