@@ -146,6 +146,11 @@ static void pushWindowStyle(void)
         [self followWindow:nil];
     });
     [NSTimer scheduledTimerWithTimeInterval:0.5 target:self selector:@selector(followWindow:) userInfo:nil repeats:YES];
+    // Cmd+Leertaste (am PC Windows+Leertaste): der Compositor nimmt die Taste an und meldet sie hierher
+    int lookoutNotify;
+    notify_register_dispatch("org.puredarwin.lookout.toggle", &lookoutNotify, dispatch_get_main_queue(), ^(int t) {
+        [_view toggleLookout];
+    });
     if (ntModeWanted())
         [self modeChanged:nil];
     if (getenv("CLOKEOS_CC_OPEN"))

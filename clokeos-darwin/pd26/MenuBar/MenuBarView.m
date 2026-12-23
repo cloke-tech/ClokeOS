@@ -1006,6 +1006,14 @@ static NSAppearance *backdropAppearance(void)
     [_lookoutWindow orderOut:nil];
 }
 
+- (void)toggleLookout
+{
+    if ([_lookoutWindow isVisible])
+        [self closeLookout];
+    else
+        [self openLookout:nil];
+}
+
 - (void)launchLookoutResult:(id)sender
 {
     NSInteger index = ((LookoutView *)[_lookoutWindow contentView])->selection;

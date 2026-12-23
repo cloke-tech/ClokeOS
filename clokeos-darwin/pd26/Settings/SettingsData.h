@@ -59,6 +59,10 @@ NSArray *PDRenderChoices(void);
 NSString *PDRenderChoice(void);
 // writes GPU= to /Library/Preferences/org.puredarwin.argon.conf, "auto" removes it
 BOOL PDSetRenderChoice(NSString *value);
+// the pointer speed neuswc reads from POINTER_SPEED= in the same file, 1 by default; it applies
+// within a second, without a new session
+double PDPointerSpeed(void);
+BOOL PDSetPointerSpeed(double speed);
 // ends the desktop session and has launchd start it again, from a process outside it
 BOOL PDRestartSession(void);
 

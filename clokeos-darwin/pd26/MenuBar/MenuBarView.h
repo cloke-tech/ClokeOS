@@ -34,5 +34,7 @@
 - (void)setMenuData:(NSDictionary *)menuData;
 - (void)tick:(NSTimer *)timer;
 - (void)setNTStrip:(BOOL)on;
+// Cmd+Leertaste: öffnet die Suche oder schließt sie wieder
+- (void)toggleLookout;
 
 @end

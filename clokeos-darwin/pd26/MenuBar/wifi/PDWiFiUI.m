@@ -54,11 +54,11 @@ static BOOL uiDark(void)
 NSColor *PDSystemAccent(void)
 {
     static const struct { int value, r, g, b; } accents[] = {
-        { 4, 0x2f, 0x6f, 0xdb }, { 5, 0x9b, 0x4f, 0xd1 }, { 6, 0xe0, 0x45, 0x7b }, { 0, 0xe5, 0x48, 0x3f },
+        { 4, 0x2f, 0x6f, 0xdb }, { 5, 0x7c, 0x5c, 0xff }, { 6, 0xe0, 0x45, 0x7b }, { 0, 0xe5, 0x48, 0x3f },
         { 1, 0xf0, 0x8a, 0x24 }, { 2, 0xf2, 0xc2, 0x30 }, { 3, 0x4c, 0xae, 0x4f }, { -1, 0x8c, 0x8c, 0x8c },
     };
     CFPropertyListRef v = CFPreferencesCopyAppValue(CFSTR("AppleAccentColor"), kCFPreferencesAnyApplication);
-    int value = 4;
+    int value = 5;   // ClokeOS: lila, wenn keine Farbe gewählt ist
 
     if (v != NULL) {
         if (CFGetTypeID(v) == CFNumberGetTypeID())

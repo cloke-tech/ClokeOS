@@ -530,6 +530,13 @@ static int run(NSArray *argv)
     return status;
 }
 
+// ClokeOS: die Sitzung läuft als die angemeldete Person. Was dem ganzen System gehört, ändert root über sudo; Verwalter brauchen
+// dafür kein Kennwort, bei allen anderen scheitert der Befehl
+static NSArray *asRoot(NSArray *argv)
+{
+    return getuid() == 0 ? argv : [@[ @"/usr/bin/sudo", @"-n" ] arrayByAddingObjectsFromArray:argv];
+}
+
 static NSString * const PDArgonConf = @"/Library/Preferences/org.puredarwin.argon.conf";
 
 // a pci gpu's name from its registry model, or the vendor's
@@ -608,23 +615,45 @@ NSString *PDRenderChoice(void)
     return value;
 }
 
-BOOL PDSetRenderChoice(NSString *value)
+// key=value in the file neuswc and argon-session read, the default leaves it out and an empty file goes away
+static BOOL setArgonKey(NSString *key, NSString *value, NSString *fallback)
 {
+    static NSString * const script = @"umask 022; mkdir -p \"${1%/*}\"; "
+        "if [ -n \"$2\" ]; then printf '%s\\n' \"$2\" > \"$1.neu\" && mv \"$1.neu\" \"$1\"; else rm -f \"$1\"; fi";
+    NSString *prefix = [key stringByAppendingString:@"="];
     NSMutableArray *keep = [NSMutableArray array];
 
     for (NSString *line in argonLines()) {
-        if ([line length] > 0 && ![line hasPrefix:@"GPU="])
+        if ([line length] > 0 && ![line hasPrefix:prefix])
             [keep addObject:line];
     }
-    if (![value isEqualToString:@"auto"])
-        [keep addObject:[@"GPU=" stringByAppendingString:value]];
-    [[NSFileManager defaultManager] createDirectoryAtPath:[PDArgonConf stringByDeletingLastPathComponent]
-                              withIntermediateDirectories:YES attributes:nil error:NULL];
-    if ([keep count] == 0)
-        return [[NSFileManager defaultManager] removeItemAtPath:PDArgonConf error:NULL] ||
-               ![[NSFileManager defaultManager] fileExistsAtPath:PDArgonConf];
-    return [[[keep componentsJoinedByString:@"\n"] stringByAppendingString:@"\n"] writeToFile:PDArgonConf atomically:YES
-                                                                                     encoding:NSUTF8StringEncoding error:NULL];
+    if (![value isEqualToString:fallback])
+        [keep addObject:[prefix stringByAppendingString:value]];
+    return run(asRoot(@[ @"/bin/sh", @"-c", script, @"sh", PDArgonConf, [keep componentsJoinedByString:@"\n"] ])) == 0;
+}
+
+BOOL PDSetRenderChoice(NSString *value)
+{
+    return setArgonKey(@"GPU", value, @"auto");
+}
+
+double PDPointerSpeed(void)
+{
+    double value = 1.0;
+
+    // the last line wins, as in neuswc
+    for (NSString *line in argonLines()) {
+        if ([line hasPrefix:@"POINTER_SPEED="] && [[line substringFromIndex:14] doubleValue] > 0)
+            value = [[line substringFromIndex:14] doubleValue];
+    }
+    return MIN(MAX(value, 0.1), 10.0);
+}
+
+BOOL PDSetPointerSpeed(double speed)
+{
+    speed = MIN(MAX(speed, 0.1), 10.0);
+    // two decimals, the default written as "1" so it removes the line
+    return setArgonKey(@"POINTER_SPEED", fabs(speed - 1.0) < 0.005 ? @"1" : [NSString stringWithFormat:@"%.2f", speed], @"1");
 }
 
 static pid_t processID(const char *comm)
@@ -653,7 +682,8 @@ BOOL PDRestartSession(void)
 {
     pid_t compositor = processID("neuswc"), pid;
     NSString *script;
-    char *args[4];
+    NSArray *argv;
+    char *args[8] = { NULL };
     posix_spawnattr_t attr;
     int err;
 
@@ -661,7 +691,12 @@ BOOL PDRestartSession(void)
         return NO;
     // the session ends when neuswc does, the helper's own session id keeps it alive past that
     script = [NSString stringWithFormat:@"sleep 1; kill %d; sleep 3; exec launchctl start org.puredarwin.argon", compositor];
-    args[0] = "/bin/sh", args[1] = "-c", args[2] = (char *)[script UTF8String], args[3] = NULL;
+    // ClokeOS: neuswc gehört root
+    if (getuid() != 0 && run(asRoot(@[ @"/usr/bin/true" ])) != 0)
+        return NO;
+    argv = asRoot(@[ @"/bin/sh", @"-c", script ]);
+    for (NSUInteger i = 0; i < [argv count]; i++)
+        args[i] = (char *)[argv[i] UTF8String];
     posix_spawnattr_init(&attr);
     posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSID);
     err = posix_spawn(&pid, args[0], NULL, &attr, args, environ);
@@ -673,9 +708,7 @@ BOOL PDRestartSession(void)
 // EFI-Partition im Rechner die Zeile, und als angemeldeter Benutzer ließ sie sich gar nicht einhängen
 static NSArray *bootArgsTool(NSArray *arguments)
 {
-    NSArray *tool = getuid() == 0 ? @[ @"/usr/libexec/cloke-bootargs" ] : @[ @"/usr/bin/sudo", @"-n", @"/usr/libexec/cloke-bootargs" ];
-
-    return [tool arrayByAddingObjectsFromArray:arguments];
+    return asRoot([@[ @"/usr/libexec/cloke-bootargs" ] arrayByAddingObjectsFromArray:arguments]);
 }
 
 NSString *PDNextBootArgs(void)

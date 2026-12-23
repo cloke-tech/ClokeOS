@@ -2015,8 +2015,33 @@ static NSString *shortName(NSString *real)
 
     for (NSArray *d in PDInputDevices())
         [rows addObject:[self valueRow:d[0] value:d[1]]];
+    [rows addObject:[self pointerSpeedRow]];
     [rows addObject:[self keyboardLayoutRow]];
     return [self card:rows at:y];
+}
+
+// the speed while the knob is held, written to the file when it is let go
+static double pointerSpeedHeld = 0;
+
+// mice and trackpads that move by steps, a quarter to four times the default, the middle is 1
+- (NSDictionary *)pointerSpeedRow
+{
+    double speed = pointerSpeedHeld > 0 ? pointerSpeedHeld : PDPointerSpeed();
+
+    return [self sliderRow:NSLocalizedString(@"Pointer speed", @"") value:MIN(MAX((log2(speed) + 2) / 4, 0), 1)
+                    change:^(CGFloat v, BOOL dragging) {
+        double s = pow(2, 4 * v - 2);
+
+        // the default is easy to find again
+        if (fabs(s - 1) < 0.08)
+            s = 1;
+        pointerSpeedHeld = s;
+        if (!dragging) {
+            PDSetPointerSpeed(s);
+            pointerSpeedHeld = 0;
+        }
+        [self setNeedsDisplay:YES];
+    }];
 }
 
 // Carbon's keyboard layouts, choosing one selects it for every app and the compositor
