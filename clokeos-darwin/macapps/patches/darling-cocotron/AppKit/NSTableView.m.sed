@@ -28,3 +28,245 @@ s/^- \(void\) noteColumnDidResizeWithOldWidth: \(CGFloat\) oldWidth \{$/&\n    C
 s/^        _intercellSpacing = NSMakeSize\(3\.0, 2\.0\);$/        _intercellSpacing = NSMakeSize([keyed containsValueForKey: @"NSIntercellSpacingWidth"] ? [keyed decodeFloatForKey: @"NSIntercellSpacingWidth"] : 3.0,\n                                       [keyed containsValueForKey: @"NSIntercellSpacingHeight"] ? [keyed decodeFloatForKey: @"NSIntercellSpacingHeight"] : 2.0);/
 # ClokeOS: wie bei Apple wählt eine Tabelle ohne leere Auswahl (allowsEmptySelection = NO) die erste Zeile, sobald es Zeilen gibt.
 /^- \(void\) noteNumberOfRowsChanged \{$/,/^\}$/s/^    if \(!\[selection isEqualToIndexSet: _selectedRowIndexes\]\)$/    if (!_allowsEmptySelection \&\& [selection count] == 0 \&\& numberOfRows > 0)\n        [selection addIndex: 0];\n&/
+# ClokeOS: Spalten- und Zellenlage wie bei Apple (auf dem Mac nachgemessen, compat-Tests tabt/outt/inspt). Der Stil (setStyle:, sonst nach dem
+# Rand des Rollbereichs) bestimmt die Einzüge; die Zelle ist genau so breit wie ihre Spalte, der Zwischenraum liegt je zur Hälfte daneben.
+# Cocotron begann immer bei 0 und schlug den Zwischenraum der Zelle zu. Spalten werden nur bei Größenänderung und sizeToFit angepasst
+# (columnAutoresizingStyle), nicht bei jedem tile. Eine Zelle, die der Delegat für die Spalte nil liefert, füllt die ganze Zeile
+# (Logic Pros Inspektor: "More").
+/^- \(NSRect\) rectOfRow: \(NSInteger\) row \{$/,/^\}$/c\
+static char clk_style_key, clk_colauto_key, clk_hl_key;\
+- (NSInteger) style {\
+    return [objc_getAssociatedObject(self, &clk_style_key) integerValue];\
+}\
+- (void) setStyle: (NSInteger) style {\
+    objc_setAssociatedObject(self, &clk_style_key, [NSNumber numberWithInteger: style], OBJC_ASSOCIATION_RETAIN_NONATOMIC);\
+    [self setNeedsDisplay: YES];\
+}\
+/* 1 volle Breite, 2 eingerückt, 3 Quellenliste, 4 schlicht */\
+- (NSInteger) effectiveStyle {\
+    NSInteger s = [self style];\
+    if (s > 0)\
+        return s;\
+    if ([self respondsToSelector: @selector(selectionHighlightStyle)] &&\
+        ((NSInteger (*)(id, SEL)) objc_msgSend)(self, @selector(selectionHighlightStyle)) == 1)\
+        return 3;\
+    NSScrollView *sv = [self enclosingScrollView];\
+    return sv == nil ? 4 : [sv borderType] != NSNoBorder ? 1 : 2;\
+}\
+- (NSInteger) columnAutoresizingStyle {\
+    NSNumber *n = objc_getAssociatedObject(self, &clk_colauto_key);\
+    return n ? [n integerValue] : _autoresizesAllColumnsToFit ? 1 : 4;\
+}\
+- (void) setColumnAutoresizingStyle: (NSInteger) style {\
+    objc_setAssociatedObject(self, &clk_colauto_key, [NSNumber numberWithInteger: style], OBJC_ASSOCIATION_RETAIN_NONATOMIC);\
+    _autoresizesAllColumnsToFit = style == 1;\
+}\
+- (CGFloat) _clkColumnStart {\
+    NSInteger s = [self effectiveStyle];\
+    return s == 2 || s == 3 ? 10 : 0;\
+}\
+- (CGFloat) _clkColumnPad {\
+    return [self effectiveStyle] == 4 ? floor(_intercellSpacing.width / 2) : 6;\
+}\
+- (CGFloat) _clkRowTop {\
+    return [self effectiveStyle] == 2 ? 5 : 0;\
+}\
+/* Zelle über die ganze Zeile, wenn der Delegat für die Spalte nil eine liefert */\
+- (NSCell *) _clkFullWidthCellForRow: (NSInteger) row {\
+    if (ClkTableIsViewBased(self) || ![_delegate respondsToSelector: @selector(tableView:dataCellForTableColumn:row:)])\
+        return nil;\
+    NSCell *cell = [_delegate tableView: self dataCellForTableColumn: nil row: row];\
+    if (cell == nil)\
+        return nil;\
+    [cell setControlView: self];\
+    if ([_dataSource respondsToSelector: @selector(tableView:objectValueForTableColumn:row:)])\
+        [cell setObjectValue: [_dataSource tableView: self objectValueForTableColumn: nil row: row]];\
+    if ([_delegate respondsToSelector: @selector(tableView:willDisplayCell:forTableColumn:row:)])\
+        [_delegate tableView: self willDisplayCell: cell forTableColumn: nil row: row];\
+    return cell;\
+}\
+- (NSRect) _clkFullWidthFrameForRow: (NSInteger) row {\
+    NSRect r = [self frameOfCellAtColumn: 0 row: row];\
+    r.size.width = MAX(0, _bounds.size.width - [self _clkColumnStart] - [self _clkColumnPad] - r.origin.x);\
+    return r;\
+}\
+\
+- (NSRect) rectOfRow: (NSInteger) row {\
+    NSRect rect = _bounds;\
+    NSInteger i;\
+\
+    if (row < 0 || row >= [self numberOfRows])\
+        return NSZeroRect;\
+    rect.origin.x = 0.;\
+    rect.origin.y = [self _clkRowTop];\
+    for (i = 0; i < row; i++)\
+        rect.origin.y += rowHeightAtIndex(self, i) + _intercellSpacing.height;\
+    rect.size.width = MAX(_bounds.size.width, [self _displayWidthOfColumns]);\
+    rect.size.height = rowHeightAtIndex(self, row) + _intercellSpacing.height;\
+    return rect;\
+}
+/^- \(NSRect\) rectOfColumn: \(NSInteger\) column \{$/,/^\}$/c\
+- (NSRect) rectOfColumn: (NSInteger) column {\
+    NSInteger numberOfRows = [self numberOfRows];\
+    NSInteger i, count = [_tableColumns count];\
+    CGFloat pad = [self _clkColumnPad], half = _intercellSpacing.width / 2;\
+    NSRect rect;\
+\
+    if (column < 0 || column >= count) {\
+        [NSException raise: NSInternalInconsistencyException\
+                    format: @"rectOfColumn: invalid index %ld (valid {%d, %lu})",\
+                            (long) column, 0, (unsigned long) count];\
+    }\
+    rect.origin.x = [self _clkColumnStart];\
+    rect.origin.y = 0.;\
+    for (i = 0; i < column; i++)\
+        rect.origin.x += [[_tableColumns objectAtIndex: i] width] + (i == 0 ? pad : half) + half;\
+    rect.size.width = [[_tableColumns objectAtIndex: column] width] + (column == 0 ? pad : half) + (column == count - 1 ? pad : half);\
+    rect.size.height = 2 * [self _clkRowTop];\
+    for (i = 0; i < numberOfRows; i++)\
+        rect.size.height += rowHeightAtIndex(self, i) + _intercellSpacing.height;\
+    rect.size.height = MAX(rect.size.height, [[self superview] bounds].size.height);\
+    return rect;\
+}
+/^- \(NSRange\) rowsInRect: /,/^\}$/s/^    CGFloat height = 0\.;$/    CGFloat height = [self _clkRowTop];/
+/^- \(NSRange\) columnsInRect: \(NSRect\) rect \{$/,/^\}$/c\
+- (NSRange) columnsInRect: (NSRect) rect {\
+    NSInteger i, count = [_tableColumns count], first = -1, last = -1;\
+\
+    for (i = 0; i < count; i++) {\
+        NSRect c = [self rectOfColumn: i];\
+        if (NSMaxX(c) > rect.origin.x && c.origin.x <= NSMaxX(rect)) {\
+            if (first < 0)\
+                first = i;\
+            last = i;\
+        }\
+    }\
+    return first < 0 ? NSMakeRange(0, 0) : NSMakeRange(first, last - first + 1);\
+}
+/^- \(NSRect\) frameOfCellAtColumn: \(NSInteger\) column row: \(NSInteger\) row \{$/,/^\}$/c\
+- (NSRect) frameOfCellAtColumn: (NSInteger) column row: (NSInteger) row {\
+    if (column < 0 || column >= [self numberOfColumns] || row < 0 || row >= [self numberOfRows])\
+        return NSZeroRect;\
+    NSRect c = [self rectOfColumn: column], r = [self rectOfRow: row];\
+    return NSMakeRect(c.origin.x + (column == 0 ? [self _clkColumnPad] : _intercellSpacing.width / 2),\
+                      r.origin.y + floor(_intercellSpacing.height / 2),\
+                      [[_tableColumns objectAtIndex: column] width], MAX(0, r.size.height - _intercellSpacing.height));\
+}
+/^- \(NSRect\) _adjustedFrame: \(NSRect\) frame forCell: \(NSCell \*\) dataCell \{$/,/^\}$/c\
+- (NSRect) _adjustedFrame: (NSRect) frame forCell: (NSCell *) dataCell {\
+    return frame;\
+}
+/^- \(CGFloat\) _displayWidthOfColumns \{$/,/^\}$/c\
+- (CGFloat) _displayWidthOfColumns {\
+    NSInteger i, count = [_tableColumns count];\
+    CGFloat result = 2 * ([self _clkColumnStart] + [self _clkColumnPad]) + MAX(0, count - 1) * _intercellSpacing.width;\
+\
+    for (i = 0; i < count; ++i)\
+        result += [[_tableColumns objectAtIndex: i] width];\
+    return result;\
+}\
+/* verteilt eine Breitenänderung gleichmäßig auf Spalten, die noch Spielraum bis zu ihrer kleinsten/größten Breite haben */\
+- (void) _clkDistribute: (CGFloat) delta from: (NSInteger) first count: (NSInteger) n {\
+    for (int pass = 0; pass < 8 && fabs(delta) > 0.01; pass++) {\
+        NSInteger free = 0, i;\
+        for (i = first; i < first + n; i++) {\
+            NSTableColumn *c = [_tableColumns objectAtIndex: i];\
+            if (delta > 0 ? [c width] < [c maxWidth] : [c width] > [c minWidth])\
+                free++;\
+        }\
+        if (free == 0)\
+            return;\
+        CGFloat part = delta / free, rest = 0;\
+        for (i = first; i < first + n; i++) {\
+            NSTableColumn *c = [_tableColumns objectAtIndex: i];\
+            CGFloat w = [c width], want;\
+            if (!(delta > 0 ? w < [c maxWidth] : w > [c minWidth]))\
+                continue;\
+            want = MIN([c maxWidth], MAX([c minWidth], w + part));\
+            rest += w + part - want;\
+            [c setWidth: want];\
+        }\
+        delta = rest;\
+    }\
+}\
+- (void) _clkFitColumns {\
+    NSClipView *clip = (NSClipView *) [self superview];\
+    NSInteger count = [_tableColumns count], style = [self columnAutoresizingStyle];\
+    CGFloat width = [clip isKindOfClass: [NSClipView class]] ? [clip bounds].size.width : _bounds.size.width;\
+    CGFloat delta = width - [self _displayWidthOfColumns];\
+\
+    if (count == 0 || style == 0 || width <= 0)\
+        return;\
+    if (style == 1)\
+        [self _clkDistribute: delta from: 0 count: count];\
+    else if (style == 5 || style == 2)\
+        [self _clkDistribute: delta from: 0 count: 1];\
+    else\
+        [self _clkDistribute: delta from: count - 1 count: 1];\
+    [self setNeedsDisplay: YES];\
+}
+/^- \(void\) sizeLastColumnToFit \{$/,/^\}$/c\
+- (void) sizeLastColumnToFit {\
+    NSClipView *clip = (NSClipView *) [self superview];\
+    NSInteger count = [_tableColumns count];\
+\
+    if (count > 0 && [clip isKindOfClass: [NSClipView class]]) {\
+        [self _clkDistribute: [clip bounds].size.width - [self _displayWidthOfColumns] from: count - 1 count: 1];\
+        [self setNeedsDisplay: YES];\
+    }\
+}
+/^- \(void\) resizeWithOldSuperviewSize: \(NSSize\) oldSize \{$/,/^\}$/c\
+- (void) resizeWithOldSuperviewSize: (NSSize) oldSize {\
+    [self _clkFitColumns];\
+    [self tile];\
+}
+/^- \(void\) sizeToFit \{$/,/^\}$/c\
+- (void) sizeToFit {\
+    [self _clkFitColumns];\
+    [self tile];\
+}
+/^- \(void\) highlightSelectionInClipRect: \(NSRect\) rect \{$/,/^\}$/c\
+- (void) highlightSelectionInClipRect: (NSRect) rect {\
+    if (ClkTableIsViewBased(self))\
+        return;\
+    NSInteger row, column, count = [_tableColumns count];\
+    NSInteger numberOfRows = [self numberOfRows];\
+\
+    for (column = 0; column < count; ++column)\
+        for (row = 0; row < numberOfRows; ++row)\
+            if (([self isColumnSelected: column] || [self isRowSelected: row]) && !(row == _editedRow && column == _editedColumn)) {\
+                /* aneinanderstoßend über die ganze Zeile (Cocotron: nur die Zellen) */\
+                NSRect r = [self rectOfRow: row], c = [self rectOfColumn: column];\
+                CGFloat x0 = column == 0 ? 0 : c.origin.x, x1 = column == count - 1 ? NSMaxX(r) : NSMaxX(c);\
+                [self drawHighlightedSelectionForColumn: column row: row inRect: NSMakeRect(x0, r.origin.y, x1 - x0, r.size.height)];\
+            }\
+}
+/^- \(void\) tile \{$/,/^\}$/{
+/^    \[self sizeLastColumnToFit\];$/d
+}
+/^- \(void\) noteNumberOfRowsChanged \{$/,/^\}$/{
+s/^    if \(numberOfRows > 0\) \{$/    if ([[self superview] isKindOfClass: [NSClipView class]])\
+        size.width = MAX([self _displayWidthOfColumns], [[self superview] bounds].size.width);\
+    else if (numberOfRows > 0) {/
+}
+/^- \(void\) drawRow: \(NSInteger\) row clipRect: \(NSRect\) clipRect \{$/,/^\}$/s/^    for \(; drawThisColumn < NSMaxRange\(visibleColumns\); drawThisColumn\+\+\) \{$/    NSCell *full = [self _clkFullWidthCellForRow: row];\
+    if (full != nil) {\
+        [full drawWithFrame: [self _clkFullWidthFrameForRow: row] inView: self];\
+        return;\
+    }\
+&/
+s/^        _gridColor = \[\[keyed decodeObjectForKey: @"NSGridColor"\] retain\];$/&\
+        if ([keyed containsValueForKey: @"NSTableViewStyle"])\
+            [self setStyle: [keyed decodeIntegerForKey: @"NSTableViewStyle"]];/
+s/^            _gridStyleMask = NSTableViewGridNone;$/&\
+        if ([keyed containsValueForKey: @"NSColumnAutoresizingStyle"])\
+            [self setColumnAutoresizingStyle: [keyed decodeIntegerForKey: @"NSColumnAutoresizingStyle"]];/
+s/^#import <AppKit\/NSTableCornerView\.h>$/&\
+#import <objc\/runtime.h>\
+#import <objc\/message.h>\
+#include <math.h>\
+@interface NSTableView (ClkGeometry)\
+- (CGFloat) _displayWidthOfColumns;\
+- (CGFloat) _clkColumnStart;\
+- (CGFloat) _clkColumnPad;\
+@end/

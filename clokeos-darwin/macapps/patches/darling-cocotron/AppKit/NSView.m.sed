@@ -24,3 +24,28 @@ s|^#import <QuartzCore/CATransaction.h>$|#import <QuartzCore/CATransaction.h>\n#
 s/^        \} else if \(_layer != nil\) \{$/        } else if (_layer != nil \&\& NSViewLayersEnabled) {/
 s/^    if \(viewBeingPrinted == nil \&\& _layer != nil\) \{$/    if (viewBeingPrinted == nil \&\& _layer != nil \&\& NSViewLayersEnabled) {/
 s/^            \[self drawRect: rect\];$/            if (!NSViewLayersEnabled \&\& (_layer != nil || _wantsLayer) \&\& [self respondsToSelector: @selector(_clkDrawLayerBackedRect:)])\n                ((void (*)(id, SEL, NSRect)) objc_msgSend)(self, @selector(_clkDrawLayerBackedRect:), rect);\n            else\n                [self drawRect: rect];/
+# ClokeOS: setFrame: geht wie bei Apple immer über die überschreibbaren setFrameOrigin: und setFrameSize: (auf dem Mac nachgemessen,
+# compat-Test frmt); Cocotron rief umgekehrt setFrame:. Logic Pros Kachelansichten (MAKitTileBackgroundView) legen ihren Inhalt in
+# setFrameSize: aus und blieben deshalb schmal. Unteransichten nur bei geänderter Größe anpassen; bei Lage und Größe zugleich eine Nachricht.
+s/^- \(void\) setFrame: \(NSRect\) frame \{$/static NSView *clk_frame_quiet;\
+- (void) setFrame: (NSRect) frame {\
+    NSView *old = clk_frame_quiet;\
+    if (!NSEqualSizes(_frame.size, frame.size))\
+        clk_frame_quiet = self;\
+    [self setFrameOrigin: frame.origin];\
+    clk_frame_quiet = old;\
+    [self setFrameSize: frame.size];\
+}\
+\
+- (void) _clkSetFrame: (NSRect) frame {/
+/- \(void\) _clkSetFrame: \(NSRect\) frame \{$/,/^\}$/{
+s/^    _frame = frame;$/    BOOL clk_resized = !NSEqualSizes(_frame.size, frame.size);\
+    _frame = frame;/
+s/^    if \(_autoresizesSubviews\) \{$/    if (_autoresizesSubviews \&\& clk_resized) {/
+s/^    if \(_postsNotificationOnFrameChange\)$/    if (_postsNotificationOnFrameChange \&\& clk_frame_quiet != self)/
+}
+/^- \(void\) setFrameSize: /,/^\}$/s/\[self setFrame: frame\]/[self _clkSetFrame: frame]/
+/^- \(void\) setFrameOrigin: /,/^\}$/{
+s/\[self setFrame: frame\]/[self _clkSetFrame: frame]/
+s/NSRect frame = \[self frame\];/NSRect frame = _frame;/
+}

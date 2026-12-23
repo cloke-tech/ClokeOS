@@ -14,3 +14,22 @@ s/^            fraction: fraction\];$/            fraction: fraction];\n    if (
 # ClokeOS: lockFocus legte das Bild selbst auf den Fokusstapel statt der dafür gebauten Ersatzansicht: +[NSView focusView] lieferte ein NSImage, und
 # jede Nachricht an die vermeintliche Ansicht (window, bounds, ...) war eine Ausnahme.
 s/^    \[\[context focusStack\] addObject: self\];$/    [[context focusStack] addObject: view];/
+# ClokeOS: Ausschnitt eines Bitmap-Bilds (fromRect:) direkt zeichnen: ganzes Bild so skaliert, dass der Ausschnitt auf das Ziel fällt, und
+# auf das Ziel beschnitten. Der Umweg über ein Zwischenbild in Ausschnittgröße war ungenau und langsam (Logic Pros Pegelanzeige aus drei Teilen).
+/^    BOOL canCache = drawFullImage && !_isFlipped;$/a\
+\
+    if (!drawFullImage && !_isFlipped && source.size.width > 0 && source.size.height > 0 &&\
+        ([any isKindOfClass: [NSBitmapImageRep class]] || [any isKindOfClass: [NSCachedImageRep class]])) {\
+        CGFloat sx = rect.size.width / source.size.width, sy = rect.size.height / source.size.height;\
+        context = NSCurrentGraphicsPort();\
+        CGContextSaveGState(context);\
+        CGContextClipToRect(context, rect);\
+        CGContextSetAlpha(context, fraction);\
+        [[NSGraphicsContext currentContext] setCompositingOperation: operation];\
+        [self drawRepresentation: any\
+                          inRect: NSMakeRect(rect.origin.x - source.origin.x * sx, rect.origin.y - source.origin.y * sy,\
+                                             fullRect.size.width * sx, fullRect.size.height * sy)];\
+        CGContextRestoreGState(context);\
+        [pool release];\
+        return;\
+    }

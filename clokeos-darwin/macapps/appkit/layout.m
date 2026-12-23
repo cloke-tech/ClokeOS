@@ -107,7 +107,7 @@ __attribute__((constructor)) static void clk_layout_init(void) {
     Class vc = [NSViewController class];
     class_addMethod(vc, @selector(viewWillLayout), (IMP) v_noop, "v@:");
     class_addMethod(vc, @selector(viewDidLayout), (IMP) v_noop, "v@:");
-    Method m = class_getInstanceMethod(v, @selector(setFrame:));
+    Method m = class_getInstanceMethod(v, sel_registerName("_clkSetFrame:")); /* gemeinsamer Kern von setFrame:/-Size:/-Origin: */
     o_setframe = method_setImplementation(m, (IMP) v_setframe);
     Method sw = class_getInstanceMethod(v, sel_registerName("_setWindow:"));
     if (sw) o_setwindow = method_setImplementation(sw, (IMP) v_setwindow);

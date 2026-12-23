@@ -1156,7 +1156,7 @@ __attribute__((constructor)) static void clk_autolayout_init(void) {
     o_getcomp = swap(v, @selector(contentCompressionResistancePriorityForOrientation:), (IMP) v_getcomp);
     o_sethug = swap(v, @selector(setContentHuggingPriority:forOrientation:), (IMP) v_sethug);
     o_setcomp = swap(v, @selector(setContentCompressionResistancePriority:forOrientation:), (IMP) v_setcomp);
-    o_setframe = swap(v, @selector(setFrame:), (IMP) h_setframe);
+    o_setframe = swap(v, sel_registerName("_clkSetFrame:"), (IMP) h_setframe); /* gemeinsamer Kern von setFrame:/-Size:/-Origin: */
     o_insert = swap(v, @selector(_insertSubview:atIndex:), (IMP) h_insert);
     o_remove = swap(v, @selector(removeFromSuperviewWithoutNeedingDisplay), (IMP) h_remove);
     o_settamic = swap(v, @selector(setTranslatesAutoresizingMaskIntoConstraints:), (IMP) h_settamic);

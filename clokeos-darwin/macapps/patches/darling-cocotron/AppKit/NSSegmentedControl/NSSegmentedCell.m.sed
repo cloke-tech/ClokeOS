@@ -7,9 +7,72 @@ s/^- \(NSSize\) cellSize \{$/- (NSRect) _labelRectForSegment: (NSInteger) segmen
 # ClokeOS: _rectForSegment:inFrame: (privat bei Apple): Rechteck eines Segments im Zellrahmen, mit denselben Breiten wie drawWithFrame:.
 # MAToolKit fragt respondsToSelector: und setzt damit die Menüpfeile; ohne die Methode lagen sie falsch und die Beschriftungen von
 # Logic Pros „Bearbeiten / Funktionen / Darstellung“ bekamen negative Breiten.
-s/^- \(void\) _wasDrawnWithFrame: \(NSRect\) cellFrame inView: \(NSView \*\) controlView \{$/- (NSRect) _rectForSegment: (NSInteger) segment inFrame: (NSRect) frame {\n    NSInteger count = [self segmentCount];\n    if ([_segmentComputedWidths count] != count)\n        [self _recomputeSegmentWidths];\n    NSRect r = frame;\n    for (NSInteger i = 0; i < count; i++) {\n        r.size.width = [[_segmentComputedWidths objectAtIndex: i] doubleValue];\n        if (i == segment)\n            return r;\n        r.origin.x += r.size.width;\n    }\n    return NSZeroRect;\n}\n\n&/
+s/^- \(void\) _wasDrawnWithFrame: \(NSRect\) cellFrame inView: \(NSView \*\) controlView \{$/- (NSRect) _rectForSegment: (NSInteger) segment inFrame: (NSRect) frame {\n    NSInteger count = [self segmentCount];\n    if ([_segmentComputedWidths count] != count)\n        [self _recomputeSegmentWidths];\n    NSRect r = frame;\n    CGFloat sum = 0, extra = 0;\n    NSInteger automatic = 0;\n    for (NSInteger i = 0; i < count; i++) {\n        sum += [[_segmentComputedWidths objectAtIndex: i] doubleValue];\n        if ([[_segments objectAtIndex: i] width] <= 0)\n            automatic++;\n    }\n    if (frame.size.width > sum) {\n        if (automatic > 0)\n            extra = (frame.size.width - sum) \/ automatic;\n        else\n            r.origin.x += (frame.size.width - sum) \/ 2;\n    }\n    for (NSInteger i = 0; i < count; i++) {\n        r.size.width = [[_segmentComputedWidths objectAtIndex: i] doubleValue] + ([[_segments objectAtIndex: i] width] <= 0 ? extra : 0);\n        if (i == segment)\n            return r;\n        r.origin.x += r.size.width;\n    }\n    return NSZeroRect;\n}\n\n&/
 # ClokeOS: Menüpfeile je Segment (setShowsMenuIndicator:forSegment: ab macOS 10.13, an der Zelle setMenuIndicatorShown:forSegment:).
 # Automatisch breite Segmente bekommen wie bei Apple Platz für den Pfeil; sonst waren Logic Pros Menü-Segmente zu schmal für ihre Titel.
 s/^(#import <AppKit\/NSSegmentedCell.h>)$/\1\n#import <objc\/runtime.h>\nstatic char clk_menu_shown;\n#define CLK_MENU_INDICATOR_WIDTH 16/
 s/^@implementation NSSegmentedCell$/&\n\n- (void) setMenuIndicatorShown: (BOOL) shown forSegment: (NSInteger) segment {\n    NSMutableIndexSet *s = objc_getAssociatedObject(self, \&clk_menu_shown);\n    if (s == nil) {\n        s = [NSMutableIndexSet indexSet];\n        objc_setAssociatedObject(self, \&clk_menu_shown, s, OBJC_ASSOCIATION_RETAIN_NONATOMIC);\n    }\n    if (segment < 0)\n        return;\n    if (shown)\n        [s addIndex: segment];\n    else\n        [s removeIndex: segment];\n    [_segmentComputedWidths removeAllObjects];\n}\n\n- (BOOL) isMenuIndicatorShownForSegment: (NSInteger) segment {\n    return segment >= 0 \&\& [objc_getAssociatedObject(self, \&clk_menu_shown) containsIndex: segment];\n}\n/
 s/^            w = \[cell cellSize\]\.width;$/&\n            if ([self isMenuIndicatorShownForSegment: i])\n                w += CLK_MENU_INDICATOR_WIDTH;/
+# ClokeOS: Zeichenablauf wie bei Apple (compat-Test segt): drawWithFrame: -> _drawBackgroundWithFrame:inView: (Rahmen, Trenner, Menüpfeile)
+# -> drawInteriorWithFrame:inView: -> drawSegment: je Segment (nur Bild und Titel). Logic Pros MASegmentedCell bereitet im überschriebenen
+# Hintergrund auch die eingefärbten Symbole vor; ohne den Aufruf fehlten Rahmen, blaue Markierung und Pfeile, Werkzeugsymbole waren schwarz.
+# Lage: feste Breiten mittig im Rahmen, automatische Breiten teilen sich den freien Platz.
+/^- \(void\) drawSegment: \(NSInteger\) idx$/,/^\}$/c\
+- (void) drawSegment: (NSInteger) idx\
+             inFrame: (NSRect) frame\
+            withView: (NSView *) view\
+{\
+    NSButtonCell *cell = [self _cellForSegment: idx];\
+\
+    if ([self isMenuIndicatorShownForSegment: idx])\
+        frame.size.width = MAX(0, frame.size.width - CLK_MENU_INDICATOR_WIDTH);\
+    [cell setControlView: view];\
+    [cell drawInteriorWithFrame: frame inView: view];\
+}\
+\
+- (void) _drawMenuIndicatorForSegment: (NSInteger) idx withRect: (NSRect) r inView: (NSView *) view {\
+    CGFloat x = NSMaxX(r) - CLK_MENU_INDICATOR_WIDTH + 3, y = NSMidY(r), d = [view isFlipped] ? 2 : -2;\
+    NSBezierPath *p = [NSBezierPath bezierPath];\
+\
+    [p moveToPoint: NSMakePoint(x, y - d)];\
+    [p lineToPoint: NSMakePoint(x + 4, y + d)];\
+    [p lineToPoint: NSMakePoint(x + 8, y - d)];\
+    [p setLineWidth: 1.5];\
+    [([self isEnabled] ? [NSColor controlTextColor] : [NSColor disabledControlTextColor]) setStroke];\
+    [p stroke];\
+}\
+\
+- (void) _drawBackgroundWithFrame: (NSRect) frame inView: (NSView *) view {\
+    for (NSInteger i = 0; i < [self segmentCount]; i++) {\
+        NSRect r = [self _rectForSegment: i inFrame: frame];\
+        NSButtonCell *cell = [self _cellForSegment: i];\
+\
+        [cell setControlView: view];\
+        [cell drawBezelWithFrame: r inView: view];\
+        if ([self isMenuIndicatorShownForSegment: i])\
+            [self _drawMenuIndicatorForSegment: i withRect: r inView: view];\
+    }\
+}\
+\
+- (void) drawInteriorWithFrame: (NSRect) frame inView: (NSView *) view {\
+    for (NSInteger i = 0; i < [self segmentCount]; i++) {\
+        NSRect r = [self _rectForSegment: i inFrame: frame];\
+\
+        [NSGraphicsContext saveGraphicsState];\
+        // Make sure that segment drawing is not allowed to spill out into other\
+        // segments\
+        [[NSBezierPath bezierPathWithRect: r] addClip];\
+        [self drawSegment: i inFrame: r withView: view];\
+        [NSGraphicsContext restoreGraphicsState];\
+    }\
+}
+/^- \(void\) drawWithFrame: \(NSRect\) cellFrame inView: \(NSView \*\) controlView \{$/,/^\}$/c\
+- (void) drawWithFrame: (NSRect) cellFrame inView: (NSView *) controlView {\
+    _lastDrawRect = cellFrame;\
+    [self _drawBackgroundWithFrame: cellFrame inView: controlView];\
+    [self drawInteriorWithFrame: cellFrame inView: controlView];\
+}
+/^- \(NSInteger\) _segmentForPoint: \(NSPoint\) point \{$/,/^\}$/s/^        if \(NSPointInRect\(point, segmentFrame\)\) \{$/        segmentFrame = [self _rectForSegment: i inFrame: NSMakeRect(_lastDrawRect.origin.x, _lastDrawRect.origin.y, _lastDrawRect.size.width, MAX(_lastDrawRect.size.height, 1))];\
+&/
+s/^- \(void\) _recomputeSegmentWidths;$/&\
+- (NSRect) _rectForSegment: (NSInteger) segment inFrame: (NSRect) frame;/

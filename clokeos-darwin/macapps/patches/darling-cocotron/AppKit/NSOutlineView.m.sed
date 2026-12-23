@@ -1,3 +1,68 @@
 # ClokeOS: ansichtsbasierte Gliederungen (macapps/appkit/tableviews.m): keine Datenzellen zeichnen, das Dreieck schon
 s/^@implementation NSOutlineView$/BOOL ClkTableIsViewBased(NSTableView *t);\n\n&/
 /^- \(void\) drawRow: \(NSInteger\) row clipRect: \(NSRect\) rect \{$/,/^\}$/s/^        \} else \{$/        } else if (!ClkTableIsViewBased(self)) {/
+# ClokeOS: Dreieck und Einzug wie bei Apple (compat-Test outt): Dreieck 13 (schlicht 12) breit, 2 neben dem Spaltenrand; Zelle 9 (schlicht 18)
+# hinter dem Spaltenanfang, je Ebene um indentationPerLevel weiter. _indentationForRow:withLevel:isSourceListGroupRow: ist überschreibbar
+# (Logic Pros InspectorOutlineView rückt Zeilen mit Unterpunkten um 3 weiter ein). Zellen über die ganze Zeile wie in NSTableView.m.sed.
+/^- \(NSRect\) frameOfOutlineCellAtRow: \(NSInteger\) row \{$/,/^\}$/c\
+- (CGFloat) _indentationForRow: (NSInteger) row withLevel: (NSInteger) level isSourceListGroupRow: (BOOL) group {\
+    return level * _indentationPerLevel;\
+}\
+- (CGFloat) _clkIndentForRow: (NSInteger) row {\
+    return [self _indentationForRow: row withLevel: [self levelForRow: row] isSourceListGroupRow: NO];\
+}\
+- (NSRect) frameOfOutlineCellAtRow: (NSInteger) row {\
+    NSInteger column = [_tableColumns indexOfObjectIdenticalTo: _outlineTableColumn];\
+    if (column == NSNotFound || row < 0 || row >= [self numberOfRows] || ![self isExpandable: [self itemAtRow: row]])\
+        return NSZeroRect;\
+    NSRect cell = [super frameOfCellAtColumn: column row: row];\
+    cell.origin.x = [self rectOfColumn: column].origin.x + 2 + (_indentationMarkerFollowsCell ? [self _clkIndentForRow: row] : 0);\
+    cell.size.width = [self effectiveStyle] == 4 ? 12 : 13;\
+    return cell;\
+}\
+- (NSCell *) _clkFullWidthCellForRow: (NSInteger) row {\
+    if (ClkTableIsViewBased(self) || ![_delegate respondsToSelector: @selector(outlineView:dataCellForTableColumn:item:)])\
+        return nil;\
+    id item = [self itemAtRow: row];\
+    NSCell *cell = [_delegate outlineView: self dataCellForTableColumn: nil item: item];\
+    if (cell == nil)\
+        return nil;\
+    [cell setControlView: self];\
+    if ([_dataSource respondsToSelector: @selector(outlineView:objectValueForTableColumn:byItem:)])\
+        [cell setObjectValue: [_dataSource outlineView: self objectValueForTableColumn: nil byItem: item]];\
+    if ([_delegate respondsToSelector: @selector(outlineView:willDisplayCell:forTableColumn:item:)])\
+        [_delegate outlineView: self willDisplayCell: cell forTableColumn: nil item: item];\
+    return cell;\
+}
+/^- \(NSRect\) frameOfCellAtColumn: \(NSInteger\) column row: \(NSInteger\) row \{$/,/^\}$/c\
+- (NSRect) frameOfCellAtColumn: (NSInteger) column row: (NSInteger) row {\
+    NSRect r = [super frameOfCellAtColumn: column row: row];\
+    if (column >= 0 && column < (NSInteger) [_tableColumns count] && row >= 0 && row < [self numberOfRows] &&\
+        [_tableColumns objectAtIndex: column] == _outlineTableColumn) {\
+        CGFloat off = ([self effectiveStyle] == 4 ? 18 : 9) + [self _clkIndentForRow: row];\
+        r.origin.x += off;\
+        r.size.width = MAX(0, r.size.width - off);\
+    }\
+    return r;\
+}
+/^- \(void\) drawRow: \(NSInteger\) row clipRect: \(NSRect\) rect \{$/,/^\}$/{
+s/^    for \(; drawThisColumn < NSMaxRange\(visibleColumns\); drawThisColumn\+\+\) \{$/    NSCell *full = [self _clkFullWidthCellForRow: row];\
+    if (full != nil) {\
+        [full drawWithFrame: [self _clkFullWidthFrameForRow: row] inView: self];\
+        visibleColumns = NSMakeRange(0, [_tableColumns count]);\
+        drawThisColumn = 0;\
+    }\
+&/
+s/^        if \(row == _editedRow \&\& drawThisColumn == _editedColumn \&\&$/        if (full != nil)\
+            ;\
+        else if (row == _editedRow \&\& drawThisColumn == _editedColumn \&\&/
+}
+s/^( *)\[self setIndentationPerLevel: _standardRowHeight\];.*$/\1[self setIndentationPerLevel: 13];/
+s/^        _outlineTableColumn = \[\[\[self tableColumns\] objectAtIndex: 0\] retain\];$/&\
+        if ([keyed containsValueForKey: @"NSOutlineViewIndentationPerLevelKey"])\
+            [self setIndentationPerLevel: [keyed decodeDoubleForKey: @"NSOutlineViewIndentationPerLevelKey"]];/
+s/^#import <AppKit\/NSRaise\.h>$/&\
+@interface NSTableView (ClkGeometry)\
+- (NSInteger) effectiveStyle;\
+- (NSRect) _clkFullWidthFrameForRow: (NSInteger) row;\
+@end/

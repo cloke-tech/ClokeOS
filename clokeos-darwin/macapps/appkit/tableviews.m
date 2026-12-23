@@ -329,20 +329,7 @@ static NSRect row_frame(NSTableView *t, NSInteger row) {
 }
 /* Zelle in Koordinaten der Tabelle (wie AppKit ohne Zwischenraum) */
 static NSRect cell_frame(NSTableView *t, NSInteger col, NSInteger row, NSRect rowRect) {
-    NSArray *cols = [t tableColumns];
-    NSSize sp = [t intercellSpacing];
-    CGFloat x = 0;
-    for (NSInteger i = 0; i < col; i++) x += [[cols objectAtIndex: i] width] + sp.width;
-    NSRect f = NSMakeRect(x + floor(sp.width / 2), rowRect.origin.y + floor(sp.height / 2), [[cols objectAtIndex: col] width],
-                          rowRect.size.height - sp.height);
-    if (is_outline(t) && [cols objectAtIndex: col] == [(NSOutlineView *) t outlineTableColumn]) {
-        /* Einzug wie Cocotrons Gliederungsdreieck: Ebene × Einzug, dann das Dreieck (Zeilenhöhe breit) */
-        CGFloat off = [(NSOutlineView *) t levelForRow: row] * [(NSOutlineView *) t indentationPerLevel] + [t rowHeight];
-        f.origin.x += off;
-        f.size.width = MAX(0, f.size.width - off);
-    }
-    if (f.size.height < 0) f.size.height = 0;
-    return f;
+    return [t frameOfCellAtColumn: col row: row]; /* Einzüge und Gliederungsebenen: NSTableView.m.sed, NSOutlineView.m.sed */
 }
 
 /* ---- Wiederverwendung ---- */
