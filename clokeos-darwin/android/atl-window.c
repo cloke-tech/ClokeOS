@@ -48,6 +48,66 @@ extern P cairo_image_surface_create(int, int, int), cairo_create(P);
 extern unsigned char *cairo_image_surface_get_data(P);
 extern void cairo_destroy(P), cairo_surface_destroy(P), cairo_surface_flush(P), cairo_rectangle(P, double, double, double, double), cairo_clip(P);
 
+// ATL startet ART immer mit -Xcheck:jni. Das prüft jeden JNI-Aufruf (Spiele werden zäh, das Log läuft voll) und bricht Apps bei
+// Kleinigkeiten ab, die ein echtes Gerät hinnimmt. Die Option wird durch eine wirkungslose ersetzt; CLOKE_ANDROID_CHECKJNI=1 lässt sie.
+struct vm_option { const char *str; void *extra; };
+struct vm_args { int version, n; struct vm_option *opt; unsigned char ignore; };
+int JNI_CreateJavaVM(P vm, P env, struct vm_args *a)
+{
+	int (*next)(P, P, P) = dlsym(RTLD_NEXT, "JNI_CreateJavaVM");
+	for (int i = 0; i < a->n && !getenv("CLOKE_ANDROID_CHECKJNI"); i++)
+		if (a->opt[i].str && !strcmp(a->opt[i].str, "-Xcheck:jni")) a->opt[i].str = "-Dclokeos=1";
+	return next(vm, env, a);
+}
+// ATL sucht seine Klassen neben der Bibliothek, aus der JNI_CreateJavaVM stammt: das muss libart bleiben, nicht diese hier
+int dladdr(const void *addr, void *info)
+{
+	int (*next)(const void *, P) = dlsym(RTLD_NEXT, "dladdr");
+	return next(addr == (void *)JNI_CreateJavaVM ? dlsym(RTLD_NEXT, "JNI_CreateJavaVM") : addr, info);
+}
+
+// Klänge von Spielen (SoundPool): ATL öffnet beim Laden für jede Datei sofort eine eigene Wiedergabe, und das aus dem Ladethread der
+// App. GTK verträgt das nicht (Abstürze), und Dutzende offene Tonausgänge bremsen. Hier merkt sich das Laden nur den Pfad; geöffnet
+// und abgespielt wird im Hauptthread. Der MediaPlayer von ATL nutzt dieselben GTK-Funktionen und bleibt, wie er ist.
+extern P g_object_new(gulong, const char *, ...), g_object_get_data(P, const char *);
+extern void g_object_set_data(P, const char *, P);
+extern guint g_idle_add(gboolean (*)(P), P);
+extern char *g_strdup(const char *), *strstr(const char *, const char *);
+extern gboolean gtk_media_stream_get_playing(P);
+extern void gtk_media_stream_seek(P, long);
+#define G_TYPE_OBJECT (20UL << 2)
+#define SOUND "clokeos-sound"          // Pfad am Platzhalter
+P gtk_media_file_new_for_filename(const char *path)
+{
+	P (*next)(const char *) = dlsym(RTLD_NEXT, "gtk_media_file_new_for_filename");
+	struct { const char *file; P base; const char *sym; P at; } from = {0};
+	if (!path || !dladdr(__builtin_return_address(0), &from) || !from.sym || !strstr(from.sym, "SoundPool")) return next(path);
+	P s = g_object_new(G_TYPE_OBJECT, NULL);
+	g_object_set_data(s, SOUND, g_strdup(path));
+	return s;
+}
+static gboolean sound_play(P s)
+{
+	void (*play)(P) = dlsym(RTLD_NEXT, "gtk_media_stream_play");
+	P (*open_file)(const char *) = dlsym(RTLD_NEXT, "gtk_media_file_new_for_filename");
+	P stream = g_object_get_data(s, "stream");
+	if (!stream) g_object_set_data(s, "stream", stream = open_file(g_object_get_data(s, SOUND)));
+	else if (gtk_media_stream_get_playing(stream)) gtk_media_stream_seek(stream, 0);
+	play(stream);
+	return 0;
+}
+void gtk_media_stream_play(P stream)
+{
+	void (*next)(P) = dlsym(RTLD_NEXT, "gtk_media_stream_play");
+	if (stream && g_object_get_data(stream, SOUND)) g_idle_add(sound_play, stream);
+	else next(stream);
+}
+void gtk_media_stream_set_muted(P stream, gboolean muted)
+{
+	void (*next)(P, gboolean) = dlsym(RTLD_NEXT, "gtk_media_stream_set_muted");
+	if (!stream || !g_object_get_data(stream, SOUND)) next(stream, muted);
+}
+
 // Nur ATL selbst: Kindprozesse (GTKs Bildlader, sh) kennen kein GTK und würden an den offenen Symbolen scheitern
 __attribute__((constructor)) static void alone(void) { unsetenv("LD_PRELOAD"); }
 
