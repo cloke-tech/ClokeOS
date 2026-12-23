@@ -467,7 +467,14 @@ keyboard_reset(struct keyboard *keyboard)
 void
 keyboard_set_focus(struct keyboard *keyboard, struct compositor_view *view)
 {
+	struct compositor_view *old = keyboard->focus.view;
+
 	input_focus_set(&keyboard->focus, view);
+	// ClokeOS: der Schatten zeigt, welches Fenster vorn ist
+	if (old != view) {
+		compositor_restyle_window(old);
+		compositor_restyle_window(view);
+	}
 }
 
 static const struct wl_keyboard_interface keyboard_impl = {

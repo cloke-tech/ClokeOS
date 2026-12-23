@@ -66,6 +66,8 @@ CGFloat CLGlassTint(void);                // Regler "Liquid Glass": 0 ganz klar 
 BOOL CLReduceTransparency(void);          // Bedienungshilfe: undurchsichtige Flächen statt Glas
 // Deckkraft eines Schleiers über unscharfem Hintergrund, die der Regler verschiebt; base gilt in der Mittelstellung
 CGFloat CLVeilAlpha(CGFloat base);
+// meldet dem Compositor Rundung, Schatten und Unschärfe der Fenster (globale Vorgaben PDWindowRoundedCorners, PDWindowShadows, ClokeGlassTint)
+void CLPushWindowStyle(void);
 // Hell/Dunkel, Akzentfarbe, Symbolstil oder Glas haben gewechselt: erst sind die Zwischenspeicher leer, dann läuft changed
 void CLLookObserve(void (^changed)(void));
 void CLLookPost(void);                    // Einstellungen: allen Programmen Bescheid sagen

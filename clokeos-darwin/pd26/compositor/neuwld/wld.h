@@ -272,6 +272,9 @@ void wld_blend_region_rounded(struct wld_renderer *renderer,
 void wld_draw_shadow(struct wld_renderer *renderer, pixman_region32_t *region,
                      int32_t x, int32_t y, uint32_t w, uint32_t h,
                      uint32_t radius, uint32_t blur, int32_t offset_y, uint8_t alpha);
+/* ClokeOS: ein Pixel breite dunkle Kontur um ein Rechteck mit runden Ecken */
+void wld_draw_outline(struct wld_renderer *renderer, pixman_region32_t *region,
+                      int32_t x, int32_t y, uint32_t w, uint32_t h, uint32_t radius, uint8_t alpha);
 
 void wld_draw_circle(struct wld_renderer *renderer, uint32_t color,
 				int32_t x, int32_t y, uint32_t r, bool fill);

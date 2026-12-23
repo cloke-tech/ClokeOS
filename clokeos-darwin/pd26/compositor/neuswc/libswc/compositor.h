@@ -66,13 +66,22 @@ void
 compositor_schedule_present(void);
 
 // how app windows are drawn, matching macOS's window shape and shadow
-#define WINDOW_CORNER_RADIUS 8
-#define WINDOW_SHADOW_BLUR 28
-#define WINDOW_SHADOW_OFFSET 10
-#define WINDOW_SHADOW_ALPHA 90
+// ClokeOS: 16 wie windowCornerRadius im Thema (pd26/theme/Info.plist), beide Werte gehören zusammen
+#define WINDOW_CORNER_RADIUS 16
+// das Fenster mit dem Tastaturfokus schwebt höher, alle anderen liegen flacher auf dem Schreibtisch
+#define WINDOW_SHADOW_BLUR 38
+#define WINDOW_SHADOW_OFFSET 14
+#define WINDOW_SHADOW_ALPHA 112
+#define WINDOW_SHADOW_BLUR_BACK 22
+#define WINDOW_SHADOW_OFFSET_BACK 7
+#define WINDOW_SHADOW_ALPHA_BACK 72
+// dünne dunkle Kontur um jedes Fenster, damit helle Fenster auf hellem Grund eine Kante haben
+#define WINDOW_OUTLINE_ALPHA 58
 
 struct compositor_view;
 void compositor_apply_window_style(struct compositor_view *view);
+// Fokus gewechselt: der Schatten des Fensters wird neu bemessen und beide Umrisse neu gezeichnet
+void compositor_restyle_window(struct compositor_view *view);
 
 struct compositor_view {
 	struct view base;
@@ -97,6 +106,9 @@ struct compositor_view {
 	// app windows get rounded corners and a drop shadow drawn around them, like macOS
 	uint32_t corner_radius;
 	uint32_t shadow;
+	// ClokeOS: Maße des Schattens, abhängig vom Fokus
+	uint32_t shadow_blur, shadow_offset;
+	uint8_t shadow_alpha;
 
 	/* Global stacking layer for this view */
 	uint32_t stack_layer;

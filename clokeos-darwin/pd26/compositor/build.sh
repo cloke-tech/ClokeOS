@@ -40,3 +40,14 @@ ninja -C "$B/swc" pdwm/pdwm
 mkdir -p "$out"
 cp "$B/swc/pdwm/pdwm" "$out/neuswc"
 echo "gebaut: $out/neuswc"
+
+# Titelleisten für fremde Fenster (pd26/pddecor): ein AppKit-Programm, das zugleich mit dem Compositor spricht
+P="$here/neuswc/protocol/pd-decoration-v1.xml"; g="$B/pddecor"; mkdir -p "$g"
+"$B/host/wayland-scanner" client-header "$P" "$g/pd-decoration-v1-client-protocol.h"
+"$B/host/wayland-scanner" private-code "$P" "$g/pd-decoration-v1.c"
+arch="${CLOKEOS_ARCH:-x86_64}"; minv=10.15; [ "$arch" = x86_64 ] || minv=11.0
+xcrun clang -arch "$arch" -mmacosx-version-min=$minv -O2 -I"$R/inc" -c "$g/pd-decoration-v1.c" -o "$g/protocol.o"
+xcrun clang -arch "$arch" -mmacosx-version-min=$minv -O2 -fno-objc-arc -fblocks -Wno-deprecated-declarations -Wno-unguarded-availability-new \
+  -Wno-objc-method-access -I"$here/../include" -I"$R/inc" -I"$g" "$here/../pddecor/main.m" "$g/protocol.o" \
+  "$R/lib/libwayland-client.0.dylib" -Wl,-rpath,/usr/lib -Wl,-rpath,/lib -framework AppKit -framework Foundation -o "$out/pddecor"
+echo "gebaut: $out/pddecor"

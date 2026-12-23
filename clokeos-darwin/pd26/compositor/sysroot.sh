@@ -32,7 +32,7 @@ for f in wayland-client-core.h wayland-client-protocol.h wayland-client.h waylan
   D "dump /include/$f $I/$f"
 done
 # Symlinks im Image zeigen relativ auf /lib: dort direkt holen
-for f in libxkbcommon.a libwayland-server.0.dylib libdrm.2.dylib libfontconfig.1.dylib libfreetype.6.20.6.dylib; do D "dump /lib/$f $L/$f"; done
+for f in libxkbcommon.a libwayland-server.0.dylib libwayland-client.0.dylib libdrm.2.dylib libfontconfig.1.dylib libfreetype.6.20.6.dylib; do D "dump /lib/$f $L/$f"; done
 for f in libEGL.1.dylib libGLESv2.2.dylib libGL.1.dylib libpd_virgl_shim.dylib; do D "dump /usr/lib/$f $L/$f"; done
 
 pc() { cat > "$P/$1.pc"; }

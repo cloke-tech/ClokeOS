@@ -8,6 +8,7 @@
 
 #include <dispatch/dispatch.h>
 #include <pthread.h>
+#import "CLGlass.h"
 #import <AppKit/AppKit.h>
 #import "PDMenuServer.h"
 #import "MenuBarView.h"
@@ -79,26 +80,12 @@ uint32_t notify_cancel(int token);
     // ClokeOS: keine Unschärfe unter der Leiste, nur der Schleier (wie CloakServer)
 }
 
-// the compositor starts with rounded, shadowed windows, a login applies the saved choice
-static void pushWindowStyle(void)
-{
-    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-    id round = [defaults objectForKey:@"PDWindowRoundedCorners"], shadow = [defaults objectForKey:@"PDWindowShadows"];
-    uint64_t style = (round && ![round boolValue] ? 1 : 0) | (shadow && ![shadow boolValue] ? 2 : 0);
-    int token;
-
-    if (style == 0 || notify_register_check("org.puredarwin.WindowServer.windowstyle", &token) != NOTIFY_STATUS_OK)
-        return;
-    notify_set_state(token, style);
-    notify_post("org.puredarwin.WindowServer.windowstyle");
-    notify_cancel(token);
-}
-
 - (void)applicationDidFinishLaunching:(NSNotification *)note
 {
     NSRect frame = NSMakeRect(0, 0, 1024, MenuBarHeight);
 
-    pushWindowStyle();
+    // the compositor starts with rounded, shadowed windows, a login applies the saved choice
+    CLPushWindowStyle();
 
     // a display mode change moves the screen edges
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(placeBar:)

@@ -1,6 +1,7 @@
 // CLGlass.m - siehe CLGlass.h. Ohne ARC, damit es in alle Programme passt.
 
 #import "CLGlass.h"
+#include <notify.h>
 #include "cloke_glass.h"
 
 #if __has_feature(objc_arc)
@@ -127,6 +128,22 @@ CGFloat CLVeilAlpha(CGFloat base)
     if (CLReduceTransparency())
         return 1;
     return t < mid ? base * (.25 + .75 * t / mid) : base + (.95 - base) * (t - mid) / (1 - mid);
+}
+
+void CLPushWindowStyle(void)
+{
+    id round = CLGlobalPref(@"PDWindowRoundedCorners"), shadow = CLGlobalPref(@"PDWindowShadows");
+    CGFloat t = CLGlassTint();
+    // klar: nur 2 Pixel Unschärfe, Mitte (.4): 6 wie voreingestellt, ganz getönt: 12
+    uint64_t blur = (uint64_t)(t < .4 ? 2 + t / .4 * 4 + .5 : 6 + (t - .4) / .6 * 6 + .5);
+    uint64_t style = (round != nil && ![round boolValue] ? 1 : 0) | (shadow != nil && ![shadow boolValue] ? 2 : 0) | (blur == 6 ? 0 : blur << 32);
+    int token;
+
+    if (notify_register_check("org.puredarwin.WindowServer.windowstyle", &token) != NOTIFY_STATUS_OK)
+        return;
+    notify_set_state(token, style);
+    notify_post("org.puredarwin.WindowServer.windowstyle");
+    notify_cancel(token);
 }
 
 static void (*flushers[8])(void);

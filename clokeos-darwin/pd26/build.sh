@@ -234,7 +234,7 @@ APPS
 cp "$ic/apps/settings.png" "$se/Resources/AppIcon.png"; cp "$ic/apps/launchpad.png" "$lp/Resources/AppIcon.png"
 [ "$A" = arm64 ] || cp "$ic/apps/installer.png" "$ins/Resources/AppIcon.png"
 args+=("$stage/Launchpad.app=/System/Applications/Launchpad.app" "$stage/Settings.app=/Applications/Settings.app")
-args+=("$stage/compositor/neuswc=/bin/neuswc")
+args+=("$stage/compositor/neuswc=/bin/neuswc" "$stage/compositor/pddecor=/System/Library/CoreServices/pddecor.app/Contents/MacOS/pddecor")
 cp "$ic/apps/appstore.png" "$st/Resources/AppIcon.png"
 args+=("$stage/App Store.app=/System/Applications/App Store.app")
 # Paketmanager cloke (Python 3 aus dem Image), der App Store ruft ihn auf
@@ -289,6 +289,8 @@ args+=("$stage/GlobalPreferences.plist=/Library/Preferences/.GlobalPreferences.p
 args+=("$stage/apps/Calculator=/Applications/Calculator.app/Contents/MacOS/Calculator" "$stage/apps/ImageViewer=/Applications/Image Viewer.app/Contents/MacOS/ImageViewer"
        "$stage/apps/TextEditor=/Applications/Text Editor.app/Contents/MacOS/TextEditor")
 for a in Activity Disks Logs Screenshot "System Information" Terminal; do args+=("$stage/apps/$a=/Applications/Utilities/$a.app/Contents/MacOS/$a"); done
+# ihre Texte kommen aus dem Fork (ClokeOS statt PureDarwin im Wortlaut)
+for l in "$here"/apps/Activity/*.lproj; do args+=("$l=/Applications/Utilities/Activity.app/Contents/Resources/$(basename "$l")"); done
 # Anmeldung, Einrichtung und Branding: loginwindow mit Assistent, Sitzungsskripte, Rechnername, clokefetch,
 # Zeitzonen vom Mac (PD hat keine; der Assistent verlinkt /etc/localtime)
 # Zonen wie bei macOS unter /var/db/timezone/zoneinfo (dort sucht PDs CFTimeZone), /usr/share/zoneinfo als Link dorthin

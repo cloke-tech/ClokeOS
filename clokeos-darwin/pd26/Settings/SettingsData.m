@@ -21,6 +21,7 @@ uint32_t notify_get_state(int token, uint64_t *state64);
 uint32_t notify_cancel(int token);
 #endif
 #import "SettingsData.h"
+#import "CLGlass.h"
 #include <sys/sysctl.h>
 #include <sys/utsname.h>
 #include <sys/mount.h>
@@ -72,14 +73,8 @@ BOOL PDWindowStyleEnabled(NSString *key)
 
 void PDPushWindowStyle(void)
 {
-    uint64_t style = (PDWindowStyleEnabled(@"PDWindowRoundedCorners") ? 0 : 1) | (PDWindowStyleEnabled(@"PDWindowShadows") ? 0 : 2);
-    int token;
-
-    if (notify_register_check("org.puredarwin.WindowServer.windowstyle", &token) != NOTIFY_STATUS_OK)
-        return;
-    notify_set_state(token, style);
-    notify_post("org.puredarwin.WindowServer.windowstyle");
-    notify_cancel(token);
+    CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CLPushWindowStyle();
 }
 
 static NSString *sysctlString(const char *name)

@@ -518,9 +518,12 @@ repaint_view(struct target *target, struct compositor_view *view,
 			wld_draw_shadow(swc.backend->renderer, &shadow, geom->x - target_geom->x,
 			                win_y - target_geom->y,
 			                geom->width, win_h, view->corner_radius,
-			                window_style_byte(8, WINDOW_SHADOW_BLUR),
-			                window_style_byte(16, WINDOW_SHADOW_OFFSET),
-			                window_style_byte(24, WINDOW_SHADOW_ALPHA));
+			                view->shadow_blur, (int32_t)view->shadow_offset, view->shadow_alpha);
+			// Glas zieht seine Kante selbst, nur gewöhnliche Fenster bekommen die Kontur
+			if (!pixman_region32_not_empty(&view->surface->state.blur))
+				wld_draw_outline(swc.backend->renderer, &shadow, geom->x - target_geom->x,
+				                 win_y - target_geom->y,
+				                 geom->width, win_h, view->corner_radius, WINDOW_OUTLINE_ALPHA);
 		}
 		pixman_region32_fini(&shadow);
 	}
@@ -534,7 +537,7 @@ repaint_view(struct target *target, struct compositor_view *view,
 		pixman_region32_translate(&blur, geom->x - view->buffer_offset_x, geom->y - view->buffer_offset_y);
 		pixman_region32_intersect(&blur, &blur, &view_damage);
 		pixman_region32_translate(&blur, -target_geom->x, -target_geom->y);
-		wld_blur_region(swc.backend->renderer, &blur, BLUR_RADIUS);
+		wld_blur_region(swc.backend->renderer, &blur, window_style_byte(32, BLUR_RADIUS));
 		pixman_region32_fini(&blur);
 	}
 
@@ -878,6 +881,7 @@ static int window_style_token = -1;
 static uint64_t window_style;
 
 // the shadow's blur, offset and alpha ride in bytes 1, 2 and 3 of the state, 0 keeps the default
+// ClokeOS: Byte 4 ist die Unschärfe unter Glas, gesteuert vom Regler "Liquid Glass" in den Einstellungen
 static uint32_t
 window_style_byte(int shift, uint32_t fallback)
 {
@@ -890,8 +894,31 @@ void
 compositor_apply_window_style(struct compositor_view *view)
 {
 	view->corner_radius = (window_style & WINDOW_STYLE_SQUARE) ? 0 : WINDOW_CORNER_RADIUS;
-	view->shadow = (window_style & WINDOW_STYLE_FLAT) ? 0 :
-	    window_style_byte(8, WINDOW_SHADOW_BLUR) + window_style_byte(16, WINDOW_SHADOW_OFFSET);
+	bool front = swc.seat && swc.seat->keyboard && swc.seat->keyboard->focus.view == view;
+	uint32_t blur = window_style_byte(8, WINDOW_SHADOW_BLUR), offset = window_style_byte(16, WINDOW_SHADOW_OFFSET),
+	         alpha = window_style_byte(24, WINDOW_SHADOW_ALPHA);
+
+	if (!front) {
+		blur = blur * WINDOW_SHADOW_BLUR_BACK / WINDOW_SHADOW_BLUR;
+		offset = offset * WINDOW_SHADOW_OFFSET_BACK / WINDOW_SHADOW_OFFSET;
+		alpha = alpha * WINDOW_SHADOW_ALPHA_BACK / WINDOW_SHADOW_ALPHA;
+	}
+	view->shadow_blur = MAX(blur, 1), view->shadow_offset = offset, view->shadow_alpha = (uint8_t)alpha;
+	view->shadow = (window_style & WINDOW_STYLE_FLAT) ? 0 : view->shadow_blur + offset;
+}
+
+void
+compositor_restyle_window(struct compositor_view *view)
+{
+	if (!view || !view->window)
+		return;
+	// erst den alten Schatten auffrischen lassen, dann den neuen Umriss
+	damage_view(view);
+	compositor_apply_window_style(view);
+	update_extents(view);
+	damage_view(view);
+	if (swc.active && view->visible)
+		schedule_updates(view->base.screens);
 }
 
 static int
@@ -908,10 +935,7 @@ handle_window_style(int fd, uint32_t mask, void *data)
 		if (!view->window)
 			continue;
 		// damage the old shadow, restyle, then damage the new extents
-		damage_view(view);
-		compositor_apply_window_style(view);
-		update_extents(view);
-		damage_view(view);
+		compositor_restyle_window(view);
 	}
 	schedule_updates(-1);
 	return 0;
@@ -1828,6 +1852,7 @@ compositor_create_view(struct surface *surface)
 	view->focus_on_click = false;
 	view->corner_radius = 0;
 	view->shadow = 0;
+	view->shadow_blur = 1, view->shadow_offset = 0, view->shadow_alpha = 0;
 	view->stack_layer = STACK_LAYER_NORMAL;
 	view->extents.x1 = 0;
 	view->extents.y1 = 0;
