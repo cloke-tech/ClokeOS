@@ -463,8 +463,12 @@ static int clock_l2d(long c)
 	case 2: return CLOCK_PROCESS_CPUTIME_ID;
 	case 3: return CLOCK_THREAD_CPUTIME_ID;
 	case 5: return CLOCK_REALTIME;
-	default: return -1;
 	}
+	// pthread_getcpuclockid/clock_getcpuclockid: ~Nummer << 3 | 4 (Thread) | Art; nur der eigene Thread und der eigene Prozess
+	if ((int)c >= 0) return -1;
+	int id = ~((int)c >> 3);
+	if ((int)c & 4) return !id || id == tux_cur()->tid ? CLOCK_THREAD_CPUTIME_ID : -1;
+	return !id || id == getpid() ? CLOCK_PROCESS_CPUTIME_ID : -1;
 }
 
 // ---------------------------------------------------------------------------------------------
