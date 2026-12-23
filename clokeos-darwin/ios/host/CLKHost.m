@@ -3,6 +3,26 @@
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
 #include "clkhost.h"
+#include <execinfo.h>
+#include <signal.h>
+#include <unistd.h>
+
+/* Abstürze ins Protokoll des Programms (~/Library/Logs/ClokeOS): Signal und Aufrufkette, dann der normale Tod */
+static void crashed(int s, siginfo_t *i, void *u) {
+    char b[96]; int n = snprintf(b, sizeof b, "[clokeos-uikit] Signal %d, Adresse %p\n", s, i ? i->si_addr : NULL); write(2, b, (size_t)n);
+    void *f[64]; ucontext_t *c = u; (void)c; int k = 0;
+#ifdef __arm64__
+    f[k++] = (void *)c->uc_mcontext->__ss.__pc; f[k++] = (void *)c->uc_mcontext->__ss.__lr; void **fp = (void **)c->uc_mcontext->__ss.__fp;
+#else
+    f[k++] = (void *)c->uc_mcontext->__ss.__rip; void **fp = (void **)c->uc_mcontext->__ss.__rbp;
+#endif
+    for (void **o = NULL; fp && fp > o && !((uintptr_t)fp & 7) && k < 64; o = fp, fp = (void **)fp[0]) f[k++] = fp[1];
+    backtrace_symbols_fd(f, k, 2); signal(s, SIG_DFL); raise(s);
+}
+static void catch_crashes(void) {
+    static char st[64 * 1024]; stack_t a = {.ss_sp = st, .ss_size = sizeof st}; sigaltstack(&a, NULL); struct sigaction x = {.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESETHAND}; x.sa_sigaction = crashed;
+    for (int i = 0; i < 5; i++) { int s = (int[]){SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGFPE}[i]; struct sigaction o; if (!sigaction(s, NULL, &o) && o.sa_handler == SIG_DFL) sigaction(s, &x, NULL); }
+}
 
 static clkhost_callbacks cb;
 static NSWindow *g_win;
@@ -112,7 +132,7 @@ static void report(id self, SEL s, NSException *e) {
     fprintf(stderr, "*** Terminating app due to uncaught exception '%s', reason: '%s'\n", e.name.UTF8String, e.reason.UTF8String);
     for (NSString *l in e.callStackSymbols) fprintf(stderr, "    %s\n", l.UTF8String); abort();
 }
-int clkhost_run(const clkhost_callbacks *c, CFStringRef name) {
+int clkhost_run(const clkhost_callbacks *c, CFStringRef name) { catch_crashes();
     class_replaceMethod([NSApplication class], @selector(reportException:), (IMP)report, "v@:@");
     cb = *c;
     static CLKHostDelegate *d;
