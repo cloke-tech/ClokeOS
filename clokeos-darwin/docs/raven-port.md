@@ -293,6 +293,12 @@ of a console program take about 2 s.
     * 2026-12-23: Steam's sign-in window is drawn completely (Chromium's GPU process draws into the browser's window through shared
       pixels, `native/desktop/foreign_surface.cpp`). It stayed black on the screen because the owner looked for new frames only when
       the directory's time changed, and ClokeOS' ext4 keeps that in whole seconds. The directory is now watched with kqueue.
+    * 2026-12-23, idle load: each of the seven Raven processes used about 40 % of a core while doing nothing, and most of it was spent in
+      the kernel's scheduler. Two causes: a clock thread per process woke every millisecond (it now follows `RAVEN_CLOCK_SLOWDOWN`), and
+      the reactor (`native/nt/completion_port.h`) made one system call per waiting operation (it now asks for all descriptors with one
+      `poll` and looks at the rest every 5 ms). `tcpt64`, `op64`, `np64` and `acc64` still pass.
+    * "Failed to create Service pipe (GLE 2)" in `service_log.txt` is a deadline, not a missing function: steamclient64 counts its three
+      seconds from before `StartService`, and in the emulated VM SteamService.exe needs longer to come up. Not checked on real hardware.
     * Open: after the cancel a webhelper thread jumped to an unmapped address (0x1390b2d6c).
 * Ruled out on 013f61b with 32-bit test programs (`cx32.exe`, `px32.exe`, `gp32.exe`): `WSASocketW` overlapped + completion port +
   `SetFileCompletionNotificationModes` + `ConnectEx` + `GetQueuedCompletionStatusEx` + `SO_UPDATE_CONNECT_CONTEXT` + `WSASend`/

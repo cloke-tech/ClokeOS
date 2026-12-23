@@ -3340,6 +3340,57 @@ index 2960d043..2eeb16b0 100644
  		if (gate_pair[1] >= 0)
  			::close(gate_pair[1]);
  		if (channel_pair[0] >= 0)
+diff --git a/native/nt/completion_port.h b/native/nt/completion_port.h
+index 206968b8..a477719d 100644
+--- a/native/nt/completion_port.h
++++ b/native/nt/completion_port.h
+@@ -114,7 +114,36 @@ public:
+ 	{
+ 		bool finished = false;
+ 		polling = true;
++#ifdef __APPLE__
++		// Ein poll über alle Deskriptoren statt eines Systemaufrufs je Vorgang: nur bereite Vorgänge laufen. Was kein Deskriptor meldet (ein
++		// Abbruch, das Ende eines Partners am Datagramm-Socket, siehe unix_seqpacket.h), findet die volle Runde alle fünf Millisekunden.
++		if (operations.size() > 1) {
++			const auto now = std::chrono::steady_clock::now();
++			if (now - full_round >= std::chrono::milliseconds(5)) {
++				full_round = now;
++				for (auto &[operation, wait] : operations)
++					operation.idle = false;
++			} else {
++				std::vector<pollfd> descriptors;
++				descriptors.reserve(operations.size());
++				for (const auto &[operation, wait] : operations)
++					descriptors.push_back({operation.events ? operation.descriptor : -1, operation.events, 0});
++				const bool asked = ::poll(descriptors.data(), nfds_t(descriptors.size()), 0) >= 0;
++				for (size_t index = 0; index < operations.size(); ++index) {
++					auto &operation = operations[index].first;
++					operation.idle = asked && operation.tried && descriptors[index].fd >= 0 && !descriptors[index].revents;
++				}
++			}
++		}
++#endif
+ 		for (size_t index = 0; index < operations.size();) {
++#ifdef __APPLE__
++			if (std::exchange(operations[index].first.idle, false)) {
++				++index;
++				continue;
++			}
++			operations[index].first.tried = true;
++#endif
+ 			if (operations[index].first.run()) {
+ 				operations.erase(operations.begin() + ptrdiff_t(index));
+ 				finished = true;
+@@ -152,7 +181,9 @@ private:
+ 		Operation run;
+ 		int descriptor;
+ 		short events;
++		bool tried = false, idle = false;
+ 	};
++	std::chrono::steady_clock::time_point full_round;
+ 	std::vector<std::pair<Pending, std::unique_ptr<HostWait>>> operations, added;
+ 	bool polling = false;
+ 	std::chrono::steady_clock::time_point looked;
 diff --git a/native/nt/confine.cpp b/native/nt/confine.cpp
 index a7c2aa56..89ee5f40 100644
 --- a/native/nt/confine.cpp
@@ -3469,6 +3520,24 @@ index 296ac85e..e87719d7 100644
  		pthread_rwlock_init(&lock, &attributes);
  		pthread_rwlockattr_destroy(&attributes);
  	}
+diff --git a/native/nt/environment.cpp b/native/nt/environment.cpp
+index c1811b45..ba017599 100644
+--- a/native/nt/environment.cpp
++++ b/native/nt/environment.cpp
+@@ -84,7 +84,13 @@ void keep_clocks(uint8_t *page)
+ 		return;
+ 	std::thread([] {
+ 		for (;;) {
++#ifdef __APPLE__
++			// Unter RAVEN_CLOCK_SLOWDOWN rückt die Uhr des Gastes nur alle N echten Millisekunden um eine vor; öfter aufzuwachen kostete in
++			// der emulierten VM ein Fünftel ihrer Zeit (ein Wechsel je Prozess und Millisekunde).
++			std::this_thread::sleep_for(std::chrono::milliseconds(raven_clock_slowdown()));
++#else
+ 			std::this_thread::sleep_for(std::chrono::milliseconds(1));
++#endif
+ 			std::lock_guard guard(kept->lock);
+ 			for (auto *page : kept->pages)
+ 				store_clocks(page);
 diff --git a/native/nt/event.cpp b/native/nt/event.cpp
 index 784c6efe..e656e91a 100644
 --- a/native/nt/event.cpp
@@ -5907,10 +5976,10 @@ index 00000000..4a299ef6
 +open(target, 'w').write('\n'.join(out) + '\n')
 diff --git a/native/platform/darwin_compat.h b/native/platform/darwin_compat.h
 new file mode 100644
-index 00000000..3327356b
+index 00000000..5d9d5d05
 --- /dev/null
 +++ b/native/platform/darwin_compat.h
-@@ -0,0 +1,357 @@
+@@ -0,0 +1,358 @@
 +// ClokeOS: the Linux interfaces Raven uses that XNU does not have. Included into every source file on Darwin
 +// (CMake adds -include). Keep this file free of logic that belongs in the Mach backend (cpu/native_cpu_mach.cpp).
 +#pragma once
@@ -5980,6 +6049,7 @@ index 00000000..3327356b
 +#define CLOCK_REALTIME_COARSE CLOCK_REALTIME
 +// RAVEN_CLOCK_SLOWDOWN=N (Prüfmittel für die emulierte VM): die monotone Uhr der Laufzeit geht N-mal langsamer, siehe mach_guest.cpp.
 +int raven_clock_gettime(clockid_t clock, struct timespec *time);
++int raven_clock_slowdown();
 +#define clock_gettime(clock, time) raven_clock_gettime(clock, time)
 +#define TCP_KEEPIDLE TCP_KEEPALIVE
 +#define st_mtim st_mtimespec
@@ -6727,10 +6797,10 @@ index 00000000..dc34388b
 +}
 diff --git a/native/platform/mach_guest.cpp b/native/platform/mach_guest.cpp
 new file mode 100644
-index 00000000..72345d30
+index 00000000..b8acf37d
 --- /dev/null
 +++ b/native/platform/mach_guest.cpp
-@@ -0,0 +1,1062 @@
+@@ -0,0 +1,1067 @@
 +// ClokeOS: guest-process control on XNU, see mach_guest.h
 +#ifdef __APPLE__
 +#include "platform/mach_guest.h"
@@ -6760,15 +6830,20 @@ index 00000000..72345d30
 +// Alles, was ein Programm an Fristen misst (Leistungszähler, Tickzahl, Wartezeiten, Timer), sieht damit einen Rechner üblicher
 +// Geschwindigkeit, auch wenn die emulierte VM viel langsamer ist. Die Uhrzeit bleibt richtig. Wartet der Host kürzer als die
 +// gestreckte Frist, sieht der Wartende erneut auf die Uhr und wartet weiter.
++int raven_clock_slowdown()
++{
++	static const int divisor = [] {
++		const char *text = std::getenv("RAVEN_CLOCK_SLOWDOWN");
++		return std::clamp(text ? std::atoi(text) : 1, 1, 100);
++	}();
++	return divisor;
++}
++
 +namespace {
 +
 +uint64_t slow_monotonic()
 +{
-+	static const uint64_t divisor = [] {
-+		const char *text = std::getenv("RAVEN_CLOCK_SLOWDOWN");
-+		return uint64_t(std::clamp(text ? std::atoi(text) : 1, 1, 100));
-+	}();
-+	return ::clock_gettime_nsec_np(CLOCK_MONOTONIC) / divisor;
++	return ::clock_gettime_nsec_np(CLOCK_MONOTONIC) / uint64_t(raven_clock_slowdown());
 +}
 +
 +}
