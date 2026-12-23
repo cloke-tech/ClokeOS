@@ -17,28 +17,27 @@ index a6bea63..86f95a7 100644
      COMPILE_DEFINITIONS "NVRM;NV_KERNEL_INTERFACE_LAYER;NV_VERSION_STRING=\"580.196.07\"")
  
 diff --git a/src/Kernel/Extensions/Graphics/PDNVLoader/PDNVLoader.cpp b/src/Kernel/Extensions/Graphics/PDNVLoader/PDNVLoader.cpp
-index 8632282..a273b65 100644
+index 8632282..1bad155 100644
 --- a/src/Kernel/Extensions/Graphics/PDNVLoader/PDNVLoader.cpp
 +++ b/src/Kernel/Extensions/Graphics/PDNVLoader/PDNVLoader.cpp
-@@ -9,6 +9,7 @@
- #include <mach/vm_prot.h>
- #include <pexpert/pexpert.h>
- #include <sys/fcntl.h>
-+#include <sys/sysctl.h>
- #include <sys/vnode.h>
- #include <string.h>
+@@ -2,6 +2,7 @@
+ // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+ #include <IOKit/IOService.h>
+ #include <IOKit/IOLib.h>
++#include <IOKit/IOUserClient.h>
+ #include <kern/clock.h>
+ #include <kern/thread.h>
+ #include <mach/mach_time.h>
+@@ -47,6 +48,8 @@ class PDNVLoader : public IOService {
  
-@@ -33,6 +34,9 @@ ppnum_t pmap_find_phys(pmap_t pmap, addr64_t va);
- #define PDNV_DEFAULT_KMS    "/usr/share/nvidia/580.196.07/nv-modeset-kernel.o_binary"
- #define PDNV_WAIT_SECONDS   120
- #define PDNV_READ_CHUNK     (1024 * 1024)
-+// ClokeOS: die Freigabe des Treiberwächters (cloke-drivers) für genau diesen Start: "<kern.bootsessionuuid> on" oder "… off".
-+// Nach einem Absturz fehlt sie, und der Rechner startet ohne NVIDIAs Kernelteil
-+#define PDNV_RELEASE_FILE   "/var/run/cloke-nvidia"
+ public:
+ 	bool start(IOService *provider) override;
++	// ClokeOS: der Treiberwächter (cloke-drivers) gibt den Start mit "Release" frei oder hält ihn nach einem Absturz zurück
++	IOReturn setProperties(OSObject *properties) override;
  
- // R_X86_64_32S reaches only the top 2 GB. PureDarwin's xnu keeps its kmem ranges below it, so no vm_map
- // entry ever covers it, and the image's pages are entered there directly: a window is one with no page yet
-@@ -54,6 +58,7 @@ private:
+ private:
+ 	static void loadThread(void *arg, wait_result_t wr);
+@@ -54,13 +57,18 @@ private:
  	int linkObject(const char *path, int (*resolve)(void *, const char *, struct pdelf_target *),
  	    struct pdelf_obj *obj, uint64_t *base_out);
  	bool initRM(struct pdelf_obj *obj);
@@ -46,7 +45,8 @@ index 8632282..a273b65 100644
  	void initKMS(struct pdelf_obj *obj);
  
  	thread_t fThread;
-@@ -61,6 +66,9 @@ private:
++	volatile SInt32 fRelease;   // 1 frei, -1 zurückgehalten, 0 noch nichts gehört
+ };
  
  OSDefineMetaClassAndStructors(PDNVLoader, IOService);
  
@@ -56,7 +56,26 @@ index 8632282..a273b65 100644
  struct pdnv_file {
  	vnode_t vp;
  	vfs_context_t ctx;
-@@ -154,6 +162,9 @@ window_free(uint64_t va, uint64_t size)
+@@ -151,9 +159,28 @@ window_free(uint64_t va, uint64_t size)
+ 	return true;
+ }
+ 
++IOReturn
++PDNVLoader::setProperties(OSObject *properties)
++{
++	OSDictionary *dict = OSDynamicCast(OSDictionary, properties);
++	OSBoolean *release = dict != NULL ? OSDynamicCast(OSBoolean, dict->getObject("Release")) : NULL;
++
++	if (IOUserClient::clientHasPrivilege(current_task(), kIOClientPrivilegeAdministrator) != kIOReturnSuccess)
++		return kIOReturnNotPrivileged;
++	if (release == NULL)
++		return kIOReturnBadArgument;
++	// die erste Antwort gilt für diesen Start
++	if (OSCompareAndSwap(0, release->isTrue() ? 1 : (UInt32)-1, (volatile UInt32 *)&fRelease))
++		setProperty("Release", release);
++	return kIOReturnSuccess;
++}
++
  bool
  PDNVLoader::start(IOService *provider)
  {
@@ -66,36 +85,10 @@ index 8632282..a273b65 100644
  	if (!IOService::start(provider))
  		return false;
  
-@@ -283,6 +294,41 @@ out:
+@@ -283,6 +310,15 @@ out:
  	return error;
  }
  
-+// die Freigabe lesen: 1 frei, -1 zurückgehalten, 0 für diesen Start steht noch nichts da
-+static int
-+release_state(void)
-+{
-+	char uuid[64] = "", text[80] = "";
-+	size_t len = sizeof(uuid) - 1;
-+	vfs_context_t ctx;
-+	vnode_t root = vfs_rootvnode(), vp = NULL;
-+	int resid = 0, state = 0;
-+
-+	if (root == NULL)
-+		return 0;
-+	vnode_put(root);
-+	if (sysctlbyname("kern.bootsessionuuid", uuid, &len, NULL, 0) != 0 || (len = strlen(uuid)) == 0)
-+		return 0;
-+	ctx = vfs_context_create(NULL);
-+	if (vnode_open(PDNV_RELEASE_FILE, FREAD, 0, 0, &vp, ctx) == 0) {
-+		if (vn_rdwr(UIO_READ, vp, text, sizeof(text) - 1, 0, UIO_SYSSPACE, 0, vfs_context_ucred(ctx), &resid,
-+		    vfs_context_proc(ctx)) == 0 && strncmp(text, uuid, len) == 0)
-+			state = strncmp(text + len, " on", 3) == 0 ? 1 : strncmp(text + len, " off", 4) == 0 ? -1 : 0;
-+		vnode_close(vp, FREAD, ctx);
-+	}
-+	vfs_context_rele(ctx);
-+	return state;
-+}
-+
 +void
 +PDNVLoader::giveUp(const char *why)
 +{
@@ -108,15 +101,14 @@ index 8632282..a273b65 100644
  // the resource manager, then the modeset core on top of it, as nvidia.ko and nvidia-modeset.ko load
  void
  PDNVLoader::load()
-@@ -297,13 +343,19 @@ PDNVLoader::load()
+@@ -297,13 +333,18 @@ PDNVLoader::load()
  	PE_parse_boot_argn("pdnvkms", kms, sizeof(kms));
  	pdnv_trap_set_trace(PE_parse_boot_argn("pdnvtrace", &flag, sizeof(flag)) && flag != 0);
  
-+	int state = 0;
-+	for (int waited = 0; (state = release_state()) == 0 && waited < PDNV_WAIT_SECONDS; waited++)
-+		IOSleep(1000);
-+	if (state != 1)
-+		return giveUp(state < 0 ? "held back by the driver guard" : "not released by the driver guard");
++	for (int waited = 0; fRelease == 0 && waited < PDNV_WAIT_SECONDS * 4; waited++)
++		IOSleep(250);
++	if (fRelease != 1)
++		return giveUp(fRelease < 0 ? "held back by the driver guard" : "not released by the driver guard");
 +
  	if (linkObject(path, pdnv_resolve, &obj, &base) != 0)
 -		return;
@@ -130,7 +122,7 @@ index 8632282..a273b65 100644
  
  	// pdnvkms=none leaves the modeset core out
  	if (strcmp(kms, "none") == 0 || linkObject(kms, pdnvkms_resolve, &kobj, &kbase) != 0)
-@@ -337,6 +389,7 @@ PDNVLoader::initRM(struct pdelf_obj *obj)
+@@ -337,6 +378,7 @@ PDNVLoader::initRM(struct pdelf_obj *obj)
  	pdnv_rm.cleanup_file_private = (void *)pdelf_export(obj, "rm_cleanup_file_private");
  	pdnv_rm.perform_version_check = (void *)pdelf_export(obj, "rm_perform_version_check");
  	pdnv_rm.get_gpu_numa_info = (void *)pdelf_export(obj, "rm_get_gpu_numa_info");
@@ -138,7 +130,7 @@ index 8632282..a273b65 100644
  	pdnvkms.rm_kernel_rmapi_op = (void *)pdelf_export(obj, "rm_kernel_rmapi_op");
  	pdnv_uvm_link(obj);
  	pdnv_uvm_link_device_calls(obj);
-@@ -358,8 +411,10 @@ PDNVLoader::initRM(struct pdelf_obj *obj)
+@@ -358,8 +400,10 @@ PDNVLoader::initRM(struct pdelf_obj *obj)
  	// the GPU drivers wait on this
  	if (ok && pdnv_dev_init() != 0)
  		IOLog("PDNVLoader: no /dev/nvidiactl\n");
