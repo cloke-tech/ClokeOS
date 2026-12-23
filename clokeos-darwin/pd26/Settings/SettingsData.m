@@ -515,20 +515,6 @@ NSDictionary *PDAccount(void)
     };
 }
 
-// the EFI system partition, by its GPT type
-static NSString *espDevice(void)
-{
-    __block NSString *bsd = nil;
-
-    eachService("IOMedia", ^(io_service_t m) {
-        NSString *content = stringProperty(m, "Content");
-
-        if (bsd == nil && [content caseInsensitiveCompare:@"C12A7328-F81F-11D2-BA4B-00A0C93EC93B"] == NSOrderedSame)
-            bsd = stringProperty(m, "BSD Name");
-    });
-    return bsd;
-}
-
 static int run(NSArray *argv)
 {
     char **args = calloc([argv count] + 1, sizeof(char *));
@@ -683,20 +669,38 @@ BOOL PDRestartSession(void)
     return err == 0;
 }
 
+// ClokeOS: cloke-bootargs (pd26/drivers) kennt die richtige Datei auf dem Datenträger, von dem das System läuft. Zuvor bekam die erste
+// EFI-Partition im Rechner die Zeile, und als angemeldeter Benutzer ließ sie sich gar nicht einhängen
+static NSArray *bootArgsTool(NSArray *arguments)
+{
+    NSArray *tool = getuid() == 0 ? @[ @"/usr/libexec/cloke-bootargs" ] : @[ @"/usr/bin/sudo", @"-n", @"/usr/libexec/cloke-bootargs" ];
+
+    return [tool arrayByAddingObjectsFromArray:arguments];
+}
+
+NSString *PDNextBootArgs(void)
+{
+    NSArray *argv = bootArgsTool(@[ @"show" ]);
+    NSTask *t = [[[NSTask alloc] init] autorelease];
+    NSPipe *out = [NSPipe pipe];
+    NSString *line = nil;
+
+    [t setLaunchPath:argv[0]];
+    [t setArguments:[argv subarrayWithRange:NSMakeRange(1, [argv count] - 1)]];
+    [t setStandardOutput:out];
+    @try {
+        [t launch];
+        line = [[[NSString alloc] initWithData:[[out fileHandleForReading] readDataToEndOfFile] encoding:NSUTF8StringEncoding] autorelease];
+        [t waitUntilExit];
+        if ([t terminationStatus] != 0)
+            line = nil;
+    } @catch (NSException *e) {
+        line = nil;
+    }
+    return [line stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+}
+
 NSString *PDWriteBootArgs(NSString *args)
 {
-    NSString *dev = espDevice(), *mnt = @"/Volumes/EFI", *file;
-    NSFileManager *fm = [NSFileManager defaultManager];
-    BOOL ok;
-
-    if (dev == nil)
-        return NSLocalizedString(@"No EFI partition was found.", @"");
-    [fm createDirectoryAtPath:mnt withIntermediateDirectories:YES attributes:nil error:NULL];
-    // PureDarwin's mount handles msdos itself, there is no separate mount_msdos
-    if (run(@[ @"/sbin/mount", @"-t", @"msdos", [@"/dev/" stringByAppendingString:dev], mnt ]) != 0)
-        return [NSString stringWithFormat:NSLocalizedString(@"Could not mount the EFI partition (%@).", @""), dev];
-    file = [mnt stringByAppendingPathComponent:@"EFI/BOOT/boot-args.txt"];
-    ok = [[args stringByAppendingString:@"\n"] writeToFile:file atomically:NO encoding:NSUTF8StringEncoding error:NULL];
-    unmount([mnt fileSystemRepresentation], 0);
-    return ok ? nil : NSLocalizedString(@"The EFI partition is mounted read-only.", @"");
+    return run(bootArgsTool(@[ @"set", args ])) == 0 ? nil : NSLocalizedString(@"The start options could not be saved. Only an administrator can change them.", @"");
 }

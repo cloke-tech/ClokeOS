@@ -79,7 +79,7 @@ se="$stage/Settings.app/Contents"; rm -rf "$stage/Settings.app"; mkdir -p "$se/M
 xcrun clang -arch $A -mmacosx-version-min=$MINV -c "$top/libcompat/chkstk.S" -o "$stage/settings-chkstk.o"
 xcrun clang -arch $A -mmacosx-version-min=$MINV -fno-objc-arc -fblocks -Wno-deprecated-declarations -Wno-unguarded-availability-new \
   -Wno-objc-method-access -I"$here/Settings" -I"$here/include" -I"$here/loginwindow" -I"$here/MenuBar/wifi" -include "$here/include/pdprivate.h" \
-  "$here"/Settings/{main,SettingsView,SettingsData,AccountSheet,SoundPane}.m "$stage/settings-chkstk.o" "$stage/PDWiFiUI.o" "$stage/pdwifi.o" "$stage/pdaccounts_client.o" \
+  "$here"/Settings/{main,SettingsView,SettingsData,AccountSheet,SoundPane,GraphicsPane,RunTool}.m "$stage/settings-chkstk.o" "$stage/PDWiFiUI.o" "$stage/pdwifi.o" "$stage/pdaccounts_client.o" \
   -framework AppKit -framework Foundation -framework IOKit -framework CoreAudio -framework SystemConfiguration -framework Carbon -Wl,-bind_at_load -o "$se/MacOS/Settings"
 cp "$here/Settings/Info.plist" "$se/"
 for l in "$here"/Settings/*.lproj; do mkdir -p "$se/Resources/$(basename "$l")"; cp "$l"/*.strings "$se/Resources/$(basename "$l")/"; done
@@ -96,6 +96,9 @@ for svg in "$here"/Settings/Resources/symbolic/*.svg; do
   esac
   swift "$here/MenuBar/art/render.swift" "$wt/$(basename "$svg")" "$se/Resources/$n.png" $sz 2>/dev/null || cp "$wt/$(basename "$svg")" /dev/null
 done
+# die Lupe der Suche zusätzlich in Weiß, für das dunkle Erscheinungsbild
+sed -e 's/#231F20/#ffffff/g' "$here/Settings/Resources/symbolic/search.svg" > "$wt/search-white.svg"
+swift "$here/MenuBar/art/render.swift" "$wt/search-white.svg" "$se/Resources/search-white.png" 48
 swift "$here/MenuBar/art/render.swift" "$here/Settings/Resources/colour/settings.svg" "$se/Resources/AppIcon.png" 256
 
 # Installer (pdinstall, e2fsprogs, Release-Image) gibt es bisher nur für x86_64
