@@ -383,6 +383,14 @@ class Backend(unittest.TestCase):
                 self.assertNotIn("fdroid", [p.backend for p in cloke.find("firefox")])
                 self.assertEqual(cloke.find("firefox", None, "fdroid")[0].as_dict()["missing"], [cloke.CAPS["android"]])
 
+    def test_search_shows_several_apps(self):
+        for i, n in enumerate(("Notes", "Notes Plus", "Notesy")):
+            self.add(f"org.n{i}.x", 1, name=n)
+        self.publish()
+        A.index()
+        rows = json.loads(self.cloke("search", "notes", "--from", "fdroid", "--json")[1])
+        self.assertEqual([r["name"] for r in rows], ["Notes", "Notesy", "Notes Plus"])
+
     def test_runtime_needs_a_writable_root(self):
         self.patches[-3].stop()       # echtes install_runtime
         try:

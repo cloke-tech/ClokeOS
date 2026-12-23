@@ -388,6 +388,8 @@ def find(q, only_os=None, only_backend=None):
         cands = [p for p in cands if p.score >= (3 if b == "appimage" else 2)]
         if cands:
             picks.append(cands[0])
+            if b == "fdroid":       # viele kleine Apps heißen ähnlich ("Currency", "Currency Converter"): nicht nur eine zeigen
+                picks.extend(cands[1:8 if ANDROID_ASKED else 3])
             if b == "brew" and cands[0].kind != "cask":
                 # Versionierte Formeln (python@3.12, node@20 ...) als weitere Wahl
                 base = cands[0].id.split("@")[0]
