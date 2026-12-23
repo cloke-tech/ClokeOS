@@ -1307,7 +1307,7 @@ def info_apk_file(path, as_json):
         if not m:
             raise RuntimeError("this system has no Android layer")
         i = m.describe(path)
-    except RuntimeError as e:
+    except (RuntimeError, OSError) as e:
         print(json.dumps({"error": str(e)})) if as_json else err(str(e))
         return 1
     if as_json:

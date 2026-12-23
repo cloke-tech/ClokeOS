@@ -376,11 +376,18 @@ def check(path, want=None):
 def describe(path):
     """Angaben für die Rückfrage des App Stores (cloke info <datei.apk> --json)."""
     scheme, signer, info, old = check(path)
-    note = f"Replaces the installed version ({old['code']} -> {info['version_code']})." if old else \
+    note = ("Installs the same version again." if old["code"] == info["version_code"] else "Updates the installed app.") if old else \
         "Android apps run with your user's rights, without Android's permission system."
     if not installed():
         note += f" The first Android app also loads the Android runtime (about {SIZE_MB} MB)."
-    return {"id": info["package"], "name": info["label"], "version": info["version"] or str(info["version_code"]), "signer": signer, "scheme": scheme, "note": note}
+    icon = ""
+    if _png_size(info["icon"]):
+        icon = os.path.join(C.CACHE, "icons", info["package"] + ".png")
+        os.makedirs(os.path.dirname(icon), exist_ok=True)
+        with open(icon, "wb") as f:
+            f.write(info["icon"])
+    return {"id": info["package"], "name": info["label"], "icon": icon, "version": info["version"] or str(info["version_code"]), "signer": signer, "scheme": scheme, "note": note,
+            "runtime": installed()}
 
 
 def install_apk(path, want=None, icon=None, source="file"):
