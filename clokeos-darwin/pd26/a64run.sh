@@ -34,6 +34,10 @@ A64_IMG="$arm" A64_LIBS="$st/x86lib" "$top/xlat/image.sh" "$st/stage" "$st/unuse
 [ -x "$st/stage/usr/bin/a64run" ] || { echo "a64run: nicht gebaut" >&2; exit 1; }
 printf '\n# arm64-Programme: exec-Haken laden (xlat/image.sh)\n[ -r /etc/clokeos-xlat.zsh ] && . /etc/clokeos-xlat.zsh\n' >> "$st/stage/etc/zshrc"
 s="$st/stage"
+# libSystem des Gastes mit libclokeos_compat wie im arm64-Image (pd26/macsys.sh): PDs eigene hat ein falsches ___chkstk_darwin, an dem jedes
+# Programm mit Stapelrahmen über 4 KiB scheitert (Swifts JSONEncoder), und ihr fehlen Funktionen, die Mac-Programme binden
+CLOKEOS_ARCH=arm64 "$top/libcompat/build.sh" "$s/Library/ClokeOS/arm64" "$arm" 2>&1 | grep -v -E "warning|^ld: " | tail -1
+[ -s "$s/Library/ClokeOS/arm64/usr/lib/system/libclokeos_compat.dylib" ] || { echo "a64run: libclokeos_compat (arm64) fehlt" >&2; exit 1; }
 # arm64-Mac-Frameworks für Cocoa-Programme ohne x86_64-Teil; CLOKEOS_NO_A64_MACFW=1 lässt sie weg (dann nur Konsolenprogramme)
 [ -n "${CLOKEOS_NO_A64_MACFW:-}" ] || "$here/a64-macfw.sh" "$arm" "$s/Library/ClokeOS/arm64" || { echo "a64run: arm64-Mac-Frameworks fehlen" >&2; exit 1; }
 # MIME- und .desktop-Dateien aus image.sh braucht die Mac-Oberfläche von pd26 nicht

@@ -31,6 +31,11 @@ fn host_cpu() -> TargetCpu {
         if bit(l7.ebx, 3) { t = t.with_bmi1(); }
         if bit(l7.ebx, 8) { t = t.with_bmi2(); }
     }
+    // ldapr/ldapur (Swift nutzt sie überall): ohne AVX verlangt Stela LineAtomic und lehnt die Befehle sonst ab. Intel sichert es zu, Apples
+    // Kerne unter Rosetta auch. Alten CPUs ohne AVX genügt es hier ebenso: a64run lässt nie zwei Gast-Threads zugleich rechnen, ein
+    // zerrissener Wert wäre nur bei unausgerichteten Zugriffen auf Speicher sichtbar, den ein anderer Prozess gerade schreibt.
+    let vendor = __cpuid(0);
+    if !avx || vendor.ebx == u32::from_le_bytes(*b"Genu") || vendor.ebx == u32::from_le_bytes(*b"Virt") { t = t.with_line_atomic(); }
     t
 }
 
