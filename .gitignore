@@ -3,3 +3,4 @@
 *.img.xz
 *.efi
 *.EFI
+__pycache__/
