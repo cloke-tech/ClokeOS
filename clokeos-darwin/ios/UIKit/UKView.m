@@ -285,16 +285,16 @@ static void autosize(double *o, double *s, double old, double now, BOOL a, BOOL 
 
 /* Layout */
 - (void)setNeedsLayout { [_layer setNeedsLayout]; }
-- (void)layoutIfNeeded { UIView *t = self; for (UIView *v = self; v; v = v->_super) { [v ukUpdateConstraintsNow]; if (v->_solve) t = v; } if (t != self) [t->_layer setNeedsLayout]; [_layer layoutIfNeeded]; }
+- (void)layoutIfNeeded { UIView *t = self; for (UIView *v = self; v && !(v != self && v->_layer->_clkInLayout); v = v->_super) { [v ukUpdateConstraintsNow]; if (v->_solve) t = v; } if (t != self) [t->_layer setNeedsLayout]; [_layer layoutIfNeeded]; }
 - (void)layoutSubviews {}
 - (void)layoutSublayersOfLayer:(CALayer *)l {
     if (l != _layer) return;
     [self ukUpdateConstraintsNow];
     UIEdgeInsets s = self.safeAreaInsets; if (!UIEdgeInsetsEqualToEdgeInsets(s, _lastSafe)) { _lastSafe = s; _solve = YES; [self safeAreaInsetsDidChange]; [_vc viewSafeAreaInsetsDidChange]; if (_marginsSafe) [self layoutMarginsDidChange]; for (UIView *c in _subs) [c->_layer setNeedsLayout]; }
     [_vc viewWillLayoutSubviews];
-    if (uk_layout_has(self)) { _solve = NO; uk_layout_solve(self); }
+    _solve = NO; if (uk_layout_has(self)) uk_layout_solve(self);
     [self layoutSubviews];
-    if (_solve && uk_layout_has(self)) { _solve = NO; uk_layout_solve(self); }
+    if (_solve) { _solve = NO; if (uk_layout_has(self)) uk_layout_solve(self); }
     [_vc viewDidLayoutSubviews];
 }
 - (void)updateConstraints { _needsCons = NO; }

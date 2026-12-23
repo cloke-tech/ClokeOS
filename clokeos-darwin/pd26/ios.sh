@@ -16,7 +16,7 @@ echo "$top/ios/install/clokeos-ipa=/usr/libexec/clokeos-ipa" > "$st/inject.args"
 if [ "$CLOKE_ARCH" = arm64 ]; then
   "$top/ios/build.sh" > "$st/build.log" 2>&1 || { tail -30 "$st/build.log" >&2; exit 1; }
   cp -R "$WORK/out/ios-arm64/IOSFrameworks" "$WORK/out/ios-arm64/IOSLibs" "$st/"
-  strip -x "$st"/IOSFrameworks/*.framework/{UIKit,QuartzCore,UIKitHost} "$st"/IOSLibs/*.dylib 2>/dev/null || true
+  [ -n "${CLOKEOS_IOS_SYMBOLS:-}" ] || strip -x "$st"/IOSFrameworks/*.framework/{UIKit,QuartzCore,UIKitHost} "$st"/IOSLibs/*.dylib 2>/dev/null || true
   printf '@%s=/Library/ClokeOS/%s\n' "$st/IOSFrameworks" IOSFrameworks "$st/IOSLibs" IOSLibs >> "$st/inject.args"
 fi
 echo "ios: $(du -sh "$st" | cut -f1), $(wc -l < "$st/inject.args") Einträge"

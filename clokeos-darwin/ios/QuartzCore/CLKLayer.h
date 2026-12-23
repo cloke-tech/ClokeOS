@@ -30,7 +30,7 @@ typedef struct {
     CGFloat _clkStoreScale; CGPoint _clkStoreOrigin;
     CALayer *_clkMask; __unsafe_unretained CALayer *_clkMaskOwner;
     CLKPixels *_clkShadow; CGSize _clkShadowSize; CGFloat _clkShadowRad, _clkShadowCorner;
-    BOOL _clkNeedsLayout, _clkNeedsDisplay;
+    BOOL _clkNeedsLayout, _clkNeedsDisplay, _clkInLayout;
 }
 @end
 

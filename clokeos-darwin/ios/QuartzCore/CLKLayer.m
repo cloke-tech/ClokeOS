@@ -722,13 +722,14 @@ EXO(NSDictionary *, style, setStyle, nil)
 - (void)setNeedsLayout { _clkNeedsLayout = YES; g_layout = YES; if (!_clkSuper) { if (!g_roots) g_roots = [NSHashTable weakObjectsHashTable]; } start_timer(); }
 - (BOOL)needsLayout { return _clkNeedsLayout; }
 static void layout_tree(CALayer *l, int depth) {
-    for (int i = 0; l->_clkNeedsLayout && i < 8; i++) { l->_clkNeedsLayout = NO; [l layoutSublayers]; }
+    for (int i = 0; l->_clkNeedsLayout && i < 8; i++) { l->_clkNeedsLayout = NO; BOOL w = l->_clkInLayout; l->_clkInLayout = YES; [l layoutSublayers]; l->_clkInLayout = w; }
     if (l->_clkMask) layout_tree(l->_clkMask, depth);
     if (l->_clkSubs.count && depth < 200) for (CALayer *s in [l->_clkSubs copy]) layout_tree(s, depth + 1);
 }
 - (void)layoutIfNeeded {
     CALayer *top = self;
-    for (CALayer *l = self; l; l = l->_clkSuper) if (l->_clkNeedsLayout) top = l;
+    if (_clkInLayout) { for (CALayer *s in [_clkSubs copy]) layout_tree(s, 1); return; }
+    for (CALayer *l = self; l && !l->_clkInLayout; l = l->_clkSuper) if (l->_clkNeedsLayout) top = l;     /* nicht über eine Ebene hinaus, die gerade anordnet */
     layout_tree(top, 0);
 }
 - (void)layoutSublayers {
