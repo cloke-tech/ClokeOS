@@ -1,6 +1,8 @@
 #!/bin/bash
-# ClokeOS: schreibt Kernel-Log und Netzwerkstand auf den EFI-Teil des Startmediums (FAT, am Mac lesbar).
+# ClokeOS: schreibt Kernel-Log, Grafik- und Netzwerkstand auf den EFI-Teil des Startmediums (FAT, am Mac lesbar).
+#   save-log [datei]     Standard: log.txt
 M=/Volumes/ClokeLogEFI
+f="${1:-log.txt}"
 root=$(stat -c %D /)
 disk=
 for n in /dev/disk*s*; do
@@ -9,20 +11,25 @@ for n in /dev/disk*s*; do
 	[ "$dev" = "$root" ] && disk=$(basename "$n" | sed 's/s[0-9]*$//') && break
 done
 [ -n "$disk" ] || { echo "Startmedium nicht gefunden"; exit 1; }
+# erst fertig sammeln, dann kurz einhängen: je kürzer der EFI-Teil offen ist, desto weniger schadet ein Ausschalten
+t=/tmp/save-log.txt
+{
+	echo "==== $(date) $(sysctl -n kern.bootargs)"
+	uptime; sysctl machdep.cpu.brand_string hw.memsize kern.uuid
+	echo "==== Treiberwächter"; cat /var/run/cloke-drivers; tail -n +1 /var/db/clokeos-drivers/*; /usr/libexec/cloke-drivers status
+	echo "==== Schreibtisch (Compositor, Dock, Menüleiste)"; tail -n 400 /var/log/argon.log
+	echo "==== Grafik"; ls -l /dev/dri; ps ax | grep -i "neuswc\|pdkext\|WindowServer" | grep -v grep
+	ioreg -l -w0 | grep -E "PDDRM|PDDisplay|IOGOPFramebuffer|\"IOFBCurrent" | cut -c1-400
+	echo "==== WLAN"; wifiutil info; cat /tmp/diag-scan.txt /tmp/diag-join.txt; ifconfig -a
+	echo "---- autojoin"; tail -n 40 /var/log/wifi-autojoin.log
+	echo "==== Kernel"; dmesg
+	echo "==== ioreg rtw88"; ioreg -l | grep -i -B3 -A25 rtw88
+	echo "==== ioreg i2c/hid"; ioreg -l | grep -i -B2 -A12 "i2c\|hid"
+} > "$t" 2>&1
 for m in $(mount | awk -v d="/dev/${disk}s1" '$1 == d { print $3 }'); do umount "$m"; done
 mkdir -p "$M"
-mount -t msdos "/dev/${disk}s1" "$M" || { echo "EFI-Teil nicht einhaengbar"; exit 1; }
-{
-	dmesg
-	echo "---- ifconfig"; ifconfig -a
-	echo "---- wifiutil info"; wifiutil info
-	echo "---- wifiutil scan"; cat /tmp/wifi-scan.txt
-	echo "---- wifiutil join (Testversuch)"; cat /tmp/wifi-join.txt
-	echo "---- sysctl"; cat /tmp/wifi-sysctl.txt
-	echo "---- ioreg rtw88"; ioreg -l | grep -i -B3 -A25 rtw88
-	echo "---- ioreg usb"; ioreg -l | grep -i -B2 -A12 "usb"
-	echo "---- ioreg i2c/hid"; ioreg -l | grep -i -B2 -A12 "i2c\|hid"
-} > "$M/log.txt" 2>&1
+mount -t msdos "/dev/${disk}s1" "$M" || { echo "EFI-Teil nicht einhängbar"; exit 1; }
+cp "$t" "$M/$f"
 sync
 umount "$M"
-echo "geschrieben: log.txt auf dem EFI-Teil des Sticks"
+echo "geschrieben: $f auf dem EFI-Teil des Sticks"

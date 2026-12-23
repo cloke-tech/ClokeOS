@@ -1,14 +1,31 @@
 #!/bin/bash
-# ClokeOS: nur auf dem Installationsstick. Schreibt nach dem Start mehrfach Kernel-Log und Gerätestand auf den
-# EFI-Teil des Sticks (log.txt, am Mac lesbar), damit Ergebnisse von echter Hardware ohne Netz zurückkommen.
+# ClokeOS: nur auf dem Teststick, nie in einem Release. Schreibt nach dem Start mehrfach auf den EFI-Teil des Sticks, was Kernel,
+# Grafik und WLAN tun (am Mac lesbar), damit Ergebnisse von echter Hardware ohne Netz zurückkommen. Jeder Start bekommt eigene
+# Dateien, so hinterlässt auch ein schwarzer Bildschirm Spuren:
+#   start<n>-1.txt   die erste Minute, darin das Laden des Grafiktreibers
+#   start<n>-2.txt   danach, mit den WLAN-Versuchen
 [ -e /.pd-install-media ] || exit 0
-n=0
-for wait in 60 90 120 300 300 300; do
-	sleep "$wait"
-	# ab dem zweiten Durchlauf scannt die Diagnose selbst, damit die Treibermeldungen dazu im Log stehen
-	n=$((n + 1))
-	[ "$n" -ge 2 ] && { wifiutil scan >/dev/null 2>&1; sleep 15; wifiutil scan > /tmp/wifi-scan.txt 2>&1
-		# Anmeldeversuch mit absichtlich falschem Passwort: zeigt, wie weit Authentifizierung, Assoziation und 4-Wege-Handshake kommen
-		[ "$n" -eq 2 ] && { sysctl -w compat.linuxkpi.80211.debug=0x110070 > /tmp/wifi-sysctl.txt 2>&1; for t in 1 2 3 4 5; do wifiutil scan > /dev/null 2>&1; sleep 12; wifiutil -n join "Maxi-Mix" "falsches-passwort-test" >> /tmp/wifi-join.txt 2>&1; done; sleep 10; }; }
-	/usr/local/bin/save-log >/dev/null 2>&1
-done
+c=/var/db/clokeos-diag.count
+n=$(( $(cat $c 2>/dev/null || echo 0) + 1 )); echo $n > $c
+save() { /usr/local/bin/save-log "start$n-$1.txt" >/dev/null 2>&1; }
+
+# Anmeldung mit absichtlich falschem Passwort. "Check the password" nach wenigen Sekunden heißt: Authentifizierung, Assoziation und
+# Schlüsselaustausch mit dem Zugangspunkt funktionieren. Nach 45 Sekunden: der Schlüsselaustausch hängt. "didn't accept": schon die
+# Authentifizierung kommt nicht durch
+versuche() {
+	wifiutil scan > /tmp/diag-scan.txt 2>&1
+	for t in 1 2 3; do
+		s=$(date +%s)
+		m=$(wifiutil -n join "Maxi-Mix" "falsches-passwort-test" 2>&1)
+		echo "$(date +%T) nach $(( $(date +%s) - s )) s: ${m:-verbunden}" >> /tmp/diag-join.txt
+		sleep 5
+	done
+}
+
+save 1
+for wait in 10 15 30; do sleep "$wait"; save 1; done
+sleep 60; save 2
+versuche; save 2
+sleep 120; save 2
+versuche; save 2
+for wait in 120 240 300; do sleep "$wait"; save 2; done
