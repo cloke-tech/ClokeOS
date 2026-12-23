@@ -6,6 +6,7 @@ Vertrauen: F-Droids entry.jar ist mit einem festen Schlüssel signiert (PIN) und
 Unterzeichner jeder APK; die Signatur der APK selbst wird immer geprüft. Eine installierte App wird nur durch eine desselben
 Unterzeichners ersetzt.
 """
+import fcntl
 import json
 import os
 import plistlib
@@ -251,8 +252,20 @@ def install_runtime():
     if st.f_bavail * st.f_frsize < 1200 << 20:
         raise RuntimeError("the Android runtime needs 1.2 GB of free disk space")
     T = os.environ.get("TUX_ROOT", "/TUX")
-    print(f"Installing the Android runtime (once, about {SIZE_MB} MB to load): Android Translation Layer and ART from Alpine Linux")
     os.makedirs(ROOT, exist_ok=True)
+    with open(ROOT + "/.clokeos-lock", "w") as lock:       # zwei Installationen zugleich: die zweite wartet und findet alles fertig vor
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            C.note("another installation is loading the Android runtime, waiting for it")
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        if not installed():
+            _load_runtime(T)
+    sync()
+
+
+def _load_runtime(T):
+    print(f"Installing the Android runtime (once, about {SIZE_MB} MB to load): Android Translation Layer and ART from Alpine Linux")
     for d in ("var/log", "var/cache/apk", "etc/apk", "etc/ssl/certs", "etc/gtk-4.0", "lib/apk/db", "tmp", "root", "dev", "proc", "sbin", "usr/lib", "bin"):
         os.makedirs(f"{ROOT}/{d}", exist_ok=True)
     # apk leiht sich zum Start seine Bibliotheken aus /TUX und installiert sich dann selbst neu
@@ -285,7 +298,6 @@ def install_runtime():
     m = re.search(r"android-translation-layer-(\S+)", out)
     with open(ROOT + "/etc/clokeos-android.json", "w") as f:
         json.dump({"version": m.group(1) if m else "", "packages": out.split("\n")[:4], "time": int(time.time())}, f)
-    sync()
 
 
 def bwrap_shim():

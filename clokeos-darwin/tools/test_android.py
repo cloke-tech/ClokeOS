@@ -15,6 +15,8 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 import zipfile
 from unittest import mock
@@ -398,6 +400,25 @@ class Backend(unittest.TestCase):
                 A.install_runtime()
         finally:
             self.patches[-3].start()
+
+
+class Runtime(unittest.TestCase):
+    def test_two_installations_load_the_runtime_once(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        done, calls = [False], []
+
+        def load(_):
+            calls.append(1)
+            time.sleep(0.3)
+            done[0] = True
+        with mock.patch.multiple(A, C=cloke, ROOT=d, installed=lambda: done[0], writable=lambda: True, _load_runtime=load, sync=lambda: None), \
+                mock.patch.object(cloke, "OFFLINE", False), mock.patch.object(A.os, "statvfs", lambda p: mock.Mock(f_bavail=1 << 30, f_frsize=4096)), \
+                contextlib.redirect_stderr(io.StringIO()):
+            ts = [threading.Thread(target=A.install_runtime) for _ in range(3)]
+            [t.start() for t in ts]
+            [t.join() for t in ts]
+        self.assertEqual(calls, [1])
 
 
 if __name__ == "__main__":

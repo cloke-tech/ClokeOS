@@ -78,3 +78,29 @@ Removing an app keeps its data in `~/.local/share/android_translation_layer/<pac
 A system that came by file update (`clokeos-update`) has neither the patched arm64 kernel nor the folder `/TUX-android`:
 `cloke doctor` says what is missing. It needs an image built with `pd26/build.sh`.
 
+## Tested (arm64 VM with HVF, PD 26.5, normal user uid 501, 2026-12-23)
+
+Image built with `pd26/build.sh`, new user made in the setup assistant. `cloke doctor`, install from F-Droid and by double click, Launchpad,
+Dock icon, traffic lights, update check and remove work. First installation with runtime: about 5 minutes on a normal connection.
+
+| App | Kind | Result |
+|---|---|---|
+| [Currency](https://f-droid.org/packages/org.billthefarmer.currency/) 1.58 | simple, list, network | works: live rates, typing, copy and paste with ClokeOS apps |
+| [NewPipe](https://f-droid.org/packages/org.schabi.newpipe/) 0.29.3 | lists, network, images | works: live list, thumbnails, dark look. A dialog still has GTK's title bar. Playing a video was not tested |
+| [Apple Flinger](https://f-droid.org/packages/com.gitlab.ardash.appleflinger.android/) 1.6.1 | OpenGL ES game | playable with the mouse, sound works. Some letters and particles show wrong pieces of the texture |
+| Compose sample, Gravity Defied, gles3jni, ATL's demo app | ATL's test set | work |
+
+### What does not work
+
+| App | Reason |
+|---|---|
+| [Editor](https://f-droid.org/packages/org.billthefarmer.editor/) 1.98 | ATL has no `ActionBar.setSubtitle`, and `getActionBar()` returns null |
+| [Signal Generator](https://f-droid.org/packages/org.billthefarmer.siggen/) 1.37 | ATL has no `ActionBar.setCustomView(int)` |
+| [Transistor](https://f-droid.org/packages/org.y20k.transistor/) 4.3.11 | ATL has no `android.app.TaskStackBuilder` |
+| Flower finder (Google's RecyclerView sample) | starts, but the list stays empty (`Resources$NotFoundException`) |
+
+The same classes are missing in ATL's current source, so these need work in ATL itself.
+
+Known gaps on ClokeOS's side: no JIT (slow Java code), no sandbox, the menu bar keeps the name of the last Mac app, a
+light/dark switch reaches an app when it starts (switching while it runs is not proven), camera, location, Bluetooth and
+notifications are untested, one window per app.
