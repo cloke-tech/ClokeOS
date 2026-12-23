@@ -49,9 +49,11 @@ compile() {   # <objektordner> <ios|mac> <quellen...>: nur, was neuer ist als se
 framework() {   # <name> <objektordner> <ld-argumente...>
   local n="$1" d="$obj/$2"; shift 2
   mkdir -p "$dst/$n.framework"
-  "${LD[@]}" -o "$obj/$n" "$d"/*.o -install_name "/System/Library/Frameworks/$n.framework/$n" -compatibility_version 1 -current_version 9000 "$@" \
+  "${LD[@]}" -o "$obj/$n" "$d"/*.o -install_name "/System/Library/Frameworks/$n.framework/$n" -compatibility_version 300 -current_version 9000 "$@" \
     > "$obj/$n.ld.log" 2>&1 || { grep -v "ld: warning" "$obj/$n.ld.log" | head -60; exit 1; }
   cp "$obj/$n" "$dst/$n.framework/$n"
+  # Darlings AppKit verlangt QuartzCore über Versions/A: derselbe Pfad muss zu unserer Fassung führen, sonst lädt dyld beide
+  if [ "$n" = QuartzCore ]; then mkdir -p "$dst/$n.framework/Versions/A"; ln -sfn ../../QuartzCore "$dst/$n.framework/Versions/A/QuartzCore"; fi
 }
 echo UIKitHost;  compile host mac "$here/host/CLKHost.m"
 framework UIKitHost host "${sys[@]}" "$fw/AppKit.framework/AppKit"

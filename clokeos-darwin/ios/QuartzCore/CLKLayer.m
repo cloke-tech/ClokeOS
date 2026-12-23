@@ -781,6 +781,7 @@ static void display_tree(CALayer *l, int depth) {
 }
 static __weak CALayer *g_root;
 void clk_layout_and_display(CALayer *root) {
+    if (!root) return;
     if (root) g_root = root;
     CALayer *r = g_root;
     if (!r) return;
@@ -1134,6 +1135,7 @@ static void paint(CALayer *l, CATransform3D parent, const clk_clip *clip, clk_ta
 }
 
 void clk_render(CALayer *root, uint32_t *px, int w, int h, int stride, double scale) {
+    if (!root) return;
     double now = CACurrentMediaTime();
     clk_target t = {px, w, h, stride, 0, 0};
     clk_clip c = {{0, 0, w, h}, 0, {{0}}};

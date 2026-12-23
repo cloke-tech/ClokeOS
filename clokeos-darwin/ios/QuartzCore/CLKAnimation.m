@@ -450,7 +450,7 @@ XN(BOOL, wrapped, setWrapped, boolValue, NO)
 XN(BOOL, allowsFontSubpixelQuantization, setAllowsFontSubpixelQuantization, boolValue, NO)
 XO(NSString *, truncationMode, setTruncationMode, kCATruncationNone)
 XO(NSString *, alignmentMode, setAlignmentMode, kCAAlignmentNatural)
-- (BOOL)isWrapped { return self.wrapped; }
+- (BOOL)isWrapped { return [_clkExtra[@"wrapped"] boolValue]; }
 - (void)drawInContext:(CGContextRef)c {
     id s = self.string; CGRect b = self.bounds;
     if (!s) return;
@@ -538,6 +538,9 @@ XO(NSArray *, emitterCells, setEmitterCells, nil)
 - (NSMethodSignature *)methodSignatureForSelector:(SEL)s { return [NSMethodSignature signatureWithObjCTypes:"v@:"]; }
 - (void)forwardInvocation:(NSInvocation *)i {}
 @end
+/* verlangt Darlings X11-Backend beim Laden */
+@interface CAWindowOpenGLContext : NSObject @end
+@implementation CAWindowOpenGLContext @end
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wincomplete-implementation"
 @implementation CAOpenGLLayer @end
