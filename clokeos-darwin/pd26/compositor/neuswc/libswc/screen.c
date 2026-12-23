@@ -273,20 +273,13 @@ screens_update_pointer_region(void)
 	pixman_region32_fini(&region);
 }
 
-// a new display mode: the framebuffer, then everything sized from the screen
-bool
-screen_set_mode(struct screen *screen, const struct mode *mode)
+#ifndef ENABLE_DRM
+// everything sized from the screen follows the framebuffer's new size
+static void
+screen_follow_mode(struct screen *screen, const struct mode *mode)
 {
 	struct output *output;
 
-#ifdef ENABLE_DRM
-	(void)screen;
-	(void)mode;
-	return false;
-#else
-	// the displays past the first have the one mode their framebuffer is in
-	if (screen->id != 0 || !fb_set_mode(mode->fb_id))
-		return false;
 	screen->planes.primary.mode = *mode;
 	view_set_size(&screen->planes.primary.view, swc_fb.width, swc_fb.height);
 	screen->base.geometry.width = swc_fb.width;
@@ -300,6 +293,36 @@ screen_set_mode(struct screen *screen, const struct mode *mode)
 	if (screen->handler->geometry_changed)
 		screen->handler->geometry_changed(screen->handler_data);
 	output_management_changed();
+}
+
+// ClokeOS: der erste Bildschirm hängt jetzt an einem anderen Framebuffer (ein Grafiktreiber hat übernommen)
+void
+screen_replace_modes(struct screen *screen, const struct mode *modes, int count, int current)
+{
+	struct output *output;
+
+	wl_list_for_each(output, &screen->outputs, link)
+	{
+		if (output_replace_modes(output, modes, count, current))
+			output_management_modes_replaced(output);
+	}
+	screen_follow_mode(screen, &modes[current]);
+}
+#endif
+
+// a new display mode: the framebuffer, then everything sized from the screen
+bool
+screen_set_mode(struct screen *screen, const struct mode *mode)
+{
+#ifdef ENABLE_DRM
+	(void)screen;
+	(void)mode;
+	return false;
+#else
+	// the displays past the first have the one mode their framebuffer is in
+	if (screen->id != 0 || !fb_set_mode(mode->fb_id))
+		return false;
+	screen_follow_mode(screen, mode);
 	return true;
 #endif
 }

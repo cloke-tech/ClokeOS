@@ -119,13 +119,39 @@ send_head_state(struct om_head *head)
 	zwlr_output_head_v1_send_scale(head->resource, wl_fixed_from_int(1));
 }
 
+// one mode object per mode of the output, in order
+static void
+send_head_modes(struct om_head *head)
+{
+	struct wl_client *wl = wl_resource_get_client(head->resource);
+	uint32_t version = wl_resource_get_version(head->resource);
+	struct mode *mode;
+
+	wl_array_for_each(mode, &head->output->modes)
+	{
+		struct wl_resource **slot = wl_array_add(&head->modes, sizeof(*slot));
+		struct wl_resource *resource = wl_resource_create(wl, &zwlr_output_mode_v1_interface, version < 3 ? version : 3, 0);
+
+		if (!slot)
+			break;
+		*slot = resource;
+		if (!resource)
+			continue;
+		wl_resource_set_implementation(resource, &mode_impl, mode, NULL);
+		zwlr_output_head_v1_send_mode(head->resource, resource);
+		zwlr_output_mode_v1_send_size(resource, mode->width, mode->height);
+		zwlr_output_mode_v1_send_refresh(resource, mode->refresh);
+		if (mode->preferred)
+			zwlr_output_mode_v1_send_preferred(resource);
+	}
+}
+
 static void
 send_head(struct om_client *client, struct output *output)
 {
 	struct wl_client *wl = wl_resource_get_client(client->resource);
 	uint32_t version = wl_resource_get_version(client->resource);
 	struct om_head *head = calloc(1, sizeof(*head));
-	struct mode *mode;
 
 	if (!head)
 		return;
@@ -144,23 +170,7 @@ send_head(struct om_client *client, struct output *output)
 	zwlr_output_head_v1_send_description(head->resource, output->name);
 	if (output->physical_width && output->physical_height)
 		zwlr_output_head_v1_send_physical_size(head->resource, output->physical_width, output->physical_height);
-	wl_array_for_each(mode, &output->modes)
-	{
-		struct wl_resource **slot = wl_array_add(&head->modes, sizeof(*slot));
-		struct wl_resource *resource = wl_resource_create(wl, &zwlr_output_mode_v1_interface, version < 3 ? version : 3, 0);
-
-		if (!slot)
-			break;
-		*slot = resource;
-		if (!resource)
-			continue;
-		wl_resource_set_implementation(resource, &mode_impl, mode, NULL);
-		zwlr_output_head_v1_send_mode(head->resource, resource);
-		zwlr_output_mode_v1_send_size(resource, mode->width, mode->height);
-		zwlr_output_mode_v1_send_refresh(resource, mode->refresh);
-		if (mode->preferred)
-			zwlr_output_mode_v1_send_preferred(resource);
-	}
+	send_head_modes(head);
 	if (version >= 2) {
 		zwlr_output_head_v1_send_make(head->resource, "PureDarwin");
 		zwlr_output_head_v1_send_model(head->resource, output->name);
@@ -462,6 +472,36 @@ output_management_create(struct wl_display *display)
 	om.serial = 1;
 	om.global = wl_global_create(display, &zwlr_output_manager_v1_interface, 4, NULL, &bind_manager);
 	return om.global != NULL;
+}
+
+// ClokeOS: die Ausgabe hat andere Modi als bisher, die alten Mode-Objekte sind damit erledigt. Den Rest schickt
+// output_management_changed
+void
+output_management_modes_replaced(struct output *output)
+{
+	struct om_client *client;
+	struct om_head *head;
+	struct wl_resource **mode;
+
+	if (!om.global)
+		return;
+	wl_list_for_each(client, &om.clients, link)
+	{
+		wl_list_for_each(head, &client->heads, link)
+		{
+			if (head->output != output)
+				continue;
+			wl_array_for_each(mode, &head->modes)
+			{
+				if (!*mode)
+					continue;
+				wl_resource_set_user_data(*mode, NULL);
+				zwlr_output_mode_v1_send_finished(*mode);
+			}
+			head->modes.size = 0;
+			send_head_modes(head);
+		}
+	}
 }
 
 void

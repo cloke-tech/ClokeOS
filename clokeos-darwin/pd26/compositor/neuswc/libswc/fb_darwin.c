@@ -7,7 +7,9 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/sysctl.h>
+#include <time.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <stdarg.h>
@@ -217,28 +219,131 @@ present_flipped(struct swc_fb *fb)
 
 #include <CoreFoundation/CoreFoundation.h>
 
-// the firmware framebuffer marks itself once the gpu driver has given up, so waiting longer is pointless
+// ClokeOS: ob noch ein Grafiktreiber kommt, der das Firmware-Bild ablöst. Der Kernel (IOGOPFramebuffer) sagt mit
+// PDDRMExpected, dass er einen erwartet, und mit PDDRMGaveUp, dass er aufgegeben hat. Der Treiber selbst hinterlässt den
+// Grund in PDDRMStatus an der Karte. Ohne diese Angaben (älterer Kernel) bleibt es offen
+enum gpu_outlook { GPU_UNKNOWN, GPU_NOT_EXPECTED, GPU_EXPECTED, GPU_LATER, GPU_WILL_NOT_COME };
+
+// was der Treiberwächter (cloke-drivers) über diesen Start sagt: "off" ausgelassen, "loaded" geladen
+#define DRIVER_STATE_FILE "/var/run/cloke-drivers"
+
 static bool
-gpu_driver_gave_up(void)
+is_boot_framebuffer(const char *name)
+{
+	return !strcmp(name, "IOGOPFramebuffer") || !strcmp(name, "IOBootFramebuffer");
+}
+
+static bool
+registry_string(io_registry_entry_t entry, CFStringRef key, char *out, size_t size)
+{
+	CFTypeRef value = IORegistryEntryCreateCFProperty(entry, key, kCFAllocatorDefault, 0);
+	bool ok = value && CFGetTypeID(value) == CFStringGetTypeID() &&
+	          CFStringGetCString(value, out, (CFIndex)size, kCFStringEncodingUTF8);
+
+	if (value)
+		CFRelease(value);
+	return ok;
+}
+
+// ein Grafiktreiber hängt schon an der Karte und fährt sie vielleicht gerade hoch
+static bool
+gpu_driver_attached(io_registry_entry_t gpu)
+{
+	io_iterator_t children;
+	io_registry_entry_t child;
+	bool attached = false;
+
+	if (IORegistryEntryGetChildIterator(gpu, kIOServicePlane, &children) != KERN_SUCCESS)
+		return false;
+	while ((child = IOIteratorNext(children)) != IO_OBJECT_NULL) {
+		io_name_t name = "";
+
+		IOObjectGetClass(child, name);
+		if (!strncmp(name, "PDDRM", 5) || !strncmp(name, "PDNVGPU", 7))
+			attached = true;
+		IOObjectRelease(child);
+	}
+	IOObjectRelease(children);
+	return attached;
+}
+
+static enum gpu_outlook
+driver_outlook(io_service_t gop)
+{
+	char expected[64] = "", status[256] = "", state[32] = "";
+	CFTypeRef gave_up = IORegistryEntryCreateCFProperty(gop, CFSTR("PDDRMGaveUp"), kCFAllocatorDefault, 0);
+	bool gone = gave_up == kCFBooleanTrue, attached;
+	io_registry_entry_t gpu;
+	struct stat st;
+
+	if (gave_up)
+		CFRelease(gave_up);
+	if (gone)
+		return GPU_WILL_NOT_COME;
+	if (!registry_string(gop, CFSTR("PDDRMExpected"), expected, sizeof(expected)))
+		return GPU_UNKNOWN;
+
+	// der Wächter hat die Treiber nach einem Absturz ausgelassen
+	int fd = open(DRIVER_STATE_FILE, O_RDONLY | O_CLOEXEC);
+	time_t since = 0;
+	if (fd >= 0) {
+		if (read(fd, state, sizeof(state) - 1) < 0)
+			state[0] = 0;
+		if (fstat(fd, &st) == 0)
+			since = time(NULL) - st.st_mtime;
+		close(fd);
+	}
+	// NVIDIAs Treiber steckt im Startkernel, die anderen lädt der Wächter
+	bool loadable = strcmp(expected, "nvidia") != 0;
+	if (loadable && !strncmp(state, "off", 3))
+		return GPU_WILL_NOT_COME;
+
+	if (IORegistryEntryGetParentEntry(gop, kIOServicePlane, &gpu) != KERN_SUCCESS)
+		return GPU_EXPECTED;
+	attached = gpu_driver_attached(gpu);
+	registry_string(gpu, CFSTR("PDDRMStatus"), status, sizeof(status));
+	IOObjectRelease(gpu);
+	if (!strcmp(status, "attach delayed by pddrm_delay"))
+		return GPU_LATER;
+	if (status[0] && strcmp(status, "attached, no display lit yet")) {
+		fb_note("neuswc: %s: %s\n", expected, status);
+		return GPU_WILL_NOT_COME;
+	}
+	// die Treiber sind geladen, und keiner hat sich für diese Karte gemeldet
+	if (loadable && !attached && !status[0] && !strncmp(state, "loaded", 6) && since >= 5) {
+		fb_note("neuswc: no loaded driver took this gpu\n");
+		return GPU_WILL_NOT_COME;
+	}
+	return GPU_EXPECTED;
+}
+
+static enum gpu_outlook
+gpu_driver_outlook(void)
 {
 	io_iterator_t iterator;
 	io_service_t service;
 	CFMutableDictionaryRef matching = IOServiceMatching("IOGOPFramebuffer");
-	bool gave_up = false;
+	enum gpu_outlook outlook = GPU_NOT_EXPECTED;
 
 	if (!matching || IOServiceGetMatchingServices(darwin_fb.master_port, matching, &iterator) != KERN_SUCCESS)
-		return false;
+		return GPU_NOT_EXPECTED;
 	while ((service = IOIteratorNext(iterator)) != IO_OBJECT_NULL) {
-		CFTypeRef value = IORegistryEntryCreateCFProperty(service, CFSTR("PDDRMGaveUp"), kCFAllocatorDefault, 0);
-
-		if (value == kCFBooleanTrue)
-			gave_up = true;
-		if (value)
-			CFRelease(value);
+		if (outlook == GPU_NOT_EXPECTED)
+			outlook = driver_outlook(service);
 		IOObjectRelease(service);
 	}
 	IOObjectRelease(iterator);
-	return gave_up;
+	return outlook;
+}
+
+// Prüfhilfe: SWC_TEST_TAKEOVER=<Sekunden> beginnt auf dem Firmware-Bild und zieht nach dieser Zeit auf den ersten anderen
+// Framebuffer um, auch auf den einer zweiten Karte. 0 ohne Prüfung
+static int
+takeover_test(void)
+{
+	const char *seconds = getenv("SWC_TEST_TAKEOVER");
+
+	return seconds ? atoi(seconds) : 0;
 }
 
 // opens the first framebuffer that accepts, one left behind by a replaced driver refuses
@@ -251,9 +356,11 @@ open_framebuffer(io_connect_t *connection)
 		framebuffer_class = "IOFramebuffer";
 
 	// the same choice with Apple's IOKitLib: a gpu driver's framebuffer before the firmware's
+	// ClokeOS: gewartet wird nur auf einen Treiber, den der Kernel erwartet. Zeichnet neuswc schon in das Firmware-Bild,
+	// wenn der Treiber die Karte übernimmt, landen die Pixel in dessen Speicher und der Schirm bleibt schwarz
 	const char *wait = getenv("SWC_WAIT_HW_FB");
-	int wait_left = wait ? atoi(wait) : 0;
-	for (int pass = 0; pass < 2; pass++) {
+	int wait_left = wait ? atoi(wait) : gpu_driver_outlook() == GPU_EXPECTED ? 40 : 0;
+	for (int pass = takeover_test() > 0 ? 1 : 0; pass < 2; pass++) {
 		io_iterator_t iterator;
 		CFMutableDictionaryRef matching = IOServiceMatching(framebuffer_class);
 
@@ -262,7 +369,7 @@ open_framebuffer(io_connect_t *connection)
 		while ((service = IOIteratorNext(iterator)) != IO_OBJECT_NULL) {
 			io_name_t name = "";
 			IOObjectGetClass(service, name);
-			bool boot = !strcmp(name, "IOGOPFramebuffer") || !strcmp(name, "IOBootFramebuffer");
+			bool boot = is_boot_framebuffer(name);
 
 			if (boot == (pass == 1)) {
 				kern_return_t kr = IOServiceOpen(service, mach_task_self(), 0, connection);
@@ -275,9 +382,14 @@ open_framebuffer(io_connect_t *connection)
 		IOObjectRelease(iterator);
 		if (service != IO_OBJECT_NULL)
 			return service;
-		if (pass == 0 && wait_left > 0 && gpu_driver_gave_up()) {
-			fb_note("neuswc: the gpu driver gave up, using the firmware framebuffer\n");
-			wait_left = 0;
+		if (pass == 0 && wait_left > 0) {
+			enum gpu_outlook outlook = gpu_driver_outlook();
+
+			if (outlook == GPU_WILL_NOT_COME || outlook == GPU_LATER) {
+				fb_note("neuswc: %s, using the firmware framebuffer\n",
+				        outlook == GPU_LATER ? "the gpu driver comes later" : "no gpu driver will take over");
+				wait_left = 0;
+			}
 		}
 		if (pass == 0 && wait_left-- > 0) {
 			if (wait_left % 5 == 4)
@@ -688,6 +800,25 @@ framebuffer_modes(struct fb_mode *modes, int max)
 	return found;
 }
 
+// whether gpu is one of the services the framebuffer hangs on
+static bool
+is_above(io_registry_entry_t gpu, io_service_t framebuffer)
+{
+	io_registry_entry_t entry = framebuffer, parent;
+	bool found = false;
+
+	IOObjectRetain(entry);
+	for (int i = 0; i < 4 && !found; i++) {
+		if (IORegistryEntryGetParentEntry(entry, kIOServicePlane, &parent) != KERN_SUCCESS)
+			break;
+		IOObjectRelease(entry);
+		entry = parent;
+		found = IOObjectIsEqualTo(entry, gpu);
+	}
+	IOObjectRelease(entry);
+	return found;
+}
+
 // maps whatever mode the display is in now, and the presenter's flip pair for it
 static bool
 remap_current(struct swc_fb *fb)
@@ -765,6 +896,64 @@ framebuffer_reattach(struct swc_fb *fb)
 		return false;
 	unmap_display();
 	return remap_current(fb);
+}
+
+// ClokeOS: neuswc zeichnet ins Firmware-Bild und ein Grafiktreiber hat dieselbe Karte inzwischen übernommen: auf dessen
+// Framebuffer umziehen. 1 umgezogen, 0 noch nichts, -1 es kommt keiner mehr
+int
+framebuffer_takeover(struct swc_fb *fb)
+{
+	io_registry_entry_t gpu = IO_OBJECT_NULL;
+	io_iterator_t iterator;
+	io_service_t service;
+	io_connect_t connection = 0;
+	io_name_t name = "";
+	CFMutableDictionaryRef matching;
+	static time_t started;
+
+	if (darwin_fb.service == IO_OBJECT_NULL)
+		return -1;
+	if (!started)
+		started = time(NULL);
+	if (takeover_test() > 0 && time(NULL) - started < takeover_test())
+		return 0;
+	IOObjectGetClass(darwin_fb.service, name);
+	if (!is_boot_framebuffer(name) ||
+	    IORegistryEntryGetParentEntry(darwin_fb.service, kIOServicePlane, &gpu) != KERN_SUCCESS)
+		return -1;
+	matching = IOServiceMatching("IOFramebuffer");
+	if (!matching || IOServiceGetMatchingServices(darwin_fb.master_port, matching, &iterator) != KERN_SUCCESS) {
+		IOObjectRelease(gpu);
+		return 0;
+	}
+	while ((service = IOIteratorNext(iterator)) != IO_OBJECT_NULL) {
+		IOObjectGetClass(service, name);
+		// nur ein Framebuffer an derselben Karte nimmt uns das Bild weg, der einer zweiten Karte nicht
+		if (!is_boot_framebuffer(name) && (is_above(gpu, service) || takeover_test() > 0) &&
+		    IOServiceOpen(service, mach_task_self(), 0, &connection) == KERN_SUCCESS)
+			break;
+		IOObjectRelease(service);
+	}
+	IOObjectRelease(iterator);
+	IOObjectRelease(gpu);
+	if (service == IO_OBJECT_NULL) {
+		enum gpu_outlook outlook = gpu_driver_outlook();
+
+		return outlook == GPU_EXPECTED || outlook == GPU_LATER || takeover_test() > 0 ? 0 : -1;
+	}
+
+	unmap_display();
+	IOServiceClose(darwin_fb.connection);
+	IOObjectRelease(darwin_fb.service);
+	darwin_fb.service = service;
+	darwin_fb.connection = connection;
+	memset(&gpu_scanout, 0, sizeof(gpu_scanout));
+	if (!remap_current(fb)) {
+		fb_note("neuswc: %s took the display over, but its framebuffer cannot be mapped\n", name);
+		return -1;
+	}
+	fb_note("neuswc: moved to %s, %ux%u\n", name, fb->width, fb->height);
+	return 1;
 }
 
 const char *
