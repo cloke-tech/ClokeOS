@@ -223,12 +223,26 @@ static id obj_animator(id self, SEL s) { return self; }
 static id font_copyname(NSFont *self, SEL s) { return [[self fontName] copy]; }
 static NSRect font_bounds(NSFont *self, SEL s) { return [self boundingRectForFont]; }
 
+/* Textfarbe einer Textfeldzelle, am Mac gemessen: gesperrte Eingabefelder (editierbar oder mit Rand) zeichnen ohne eigene Farbe mit
+ * disabledControlTextColor, sonst mit der halben Deckkraft ihrer Farbe; gesperrte Beschriftungen bleiben, wie sie sind */
+NSColor *ClkFieldTextColor(NSCell *cell, NSColor *c) {
+    BOOL std = c == nil;
+    @try {
+        if (!std && [[c colorSpaceName] isEqual: NSNamedColorSpace] && [[c colorNameComponent] isEqual: @"controlTextColor"]) std = YES;
+    } @catch (id e) {}
+    if ([cell isEnabled] || !([cell isEditable] || [cell isBezeled])) return std ? [NSColor controlTextColor] : c;
+    if (std) return [NSColor disabledControlTextColor];
+    NSColor *rgb = [c colorUsingColorSpaceName: NSDeviceRGBColorSpace];
+    return rgb ? [c colorWithAlphaComponent: [rgb alphaComponent] / 2] : c;
+}
 static id cell_textattrs(NSCell *self, SEL s) {
     NSMutableDictionary *d = [NSMutableDictionary dictionary];
     NSFont *f = [self font];
     d[NSFontAttributeName] = f ? f : [NSFont systemFontOfSize: [NSFont systemFontSize]];
-    NSColor *c = [self respondsToSelector: @selector(textColor)] ? [(id)self textColor] : nil;
-    d[NSForegroundColorAttributeName] = c ? c : ([self isEnabled] ? [NSColor controlTextColor] : [NSColor disabledControlTextColor]);
+    if ([self respondsToSelector: @selector(textColor)])
+        d[NSForegroundColorAttributeName] = ClkFieldTextColor(self, [(id) self textColor]);
+    else
+        d[NSForegroundColorAttributeName] = [self isEnabled] ? [NSColor controlTextColor] : [NSColor disabledControlTextColor];
     NSMutableParagraphStyle *p = [[[NSParagraphStyle defaultParagraphStyle] mutableCopy] autorelease];
     [p setAlignment: [self alignment]];
     [p setLineBreakMode: [self lineBreakMode]];
