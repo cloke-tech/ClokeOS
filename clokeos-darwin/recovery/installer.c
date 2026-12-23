@@ -1759,7 +1759,8 @@ static void set_entry(Layout *l, int s, const char *fs, uint64_t first, uint64_t
   } else {
     memset(e + 56, 0, 72);
   }
-  memcpy(e, !strcmp(fs, "fat32") ? GUID_BASIC : GUID_LINUX, 16);
+  /* eine EFI-Partition bleibt beim Löschen eine, sonst findet die Firmware das Startprogramm nicht mehr */
+  if (fresh || strcmp(fs, "fat32") || memcmp(e, GUID_ESP, 16)) memcpy(e, !strcmp(fs, "fat32") ? GUID_BASIC : GUID_LINUX, 16);
   uint64_t last = first + count - 1;
   memcpy(e + 32, &first, 8);
   memcpy(e + 40, &last, 8);

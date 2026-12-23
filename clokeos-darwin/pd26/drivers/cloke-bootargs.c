@@ -26,6 +26,7 @@
 extern char **environ;
 
 #define ESP_TYPE   "C12A7328-F81F-11D2-BA4B-00A0C93EC93B"
+#define DATA_TYPE  "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7"   // so hat der Installer von 4.0 Alpha 1 die EFI-Partition hinterlassen
 #define OWN_MOUNT  "/var/run/cloke-efi"
 #define LINE_MAX_  1000             // XNU nimmt höchstens 1024 Zeichen
 
@@ -74,7 +75,7 @@ disk_length(const char *bsd)
 
 struct esp {
 	char bsd[32];
-	bool same_disk;
+	int pass;
 };
 
 static int
@@ -98,12 +99,15 @@ find_esps(struct esp *found, int max)
 				if (media_number(media, CFSTR("BSD Major")) == major(root.st_dev) &&
 				    media_number(media, CFSTR("BSD Minor")) == minor(root.st_dev))
 					strlcpy(root_name, name, sizeof(root_name));
-			} else if (n < max && media_string(media, CFSTR("Content"), content, sizeof(content)) &&
-			           strcasecmp(content, ESP_TYPE) == 0) {
+			} else if (n < max && media_string(media, CFSTR("Content"), content, sizeof(content))) {
 				size_t len = disk_length(name);
+				bool same = root_name[0] && len == disk_length(root_name) && !strncmp(name, root_name, len);
+				bool efi = strcasecmp(content, ESP_TYPE) == 0;
 
-				strlcpy(found[n].bsd, name, sizeof(found[n].bsd));
-				found[n++].same_disk = root_name[0] && len == disk_length(root_name) && !strncmp(name, root_name, len);
+				if (efi || (same && strcasecmp(content, DATA_TYPE) == 0)) {
+					strlcpy(found[n].bsd, name, sizeof(found[n].bsd));
+					found[n++].pass = !same ? 2 : !efi;
+				}
 			}
 			IOObjectRelease(media);
 		}
@@ -305,12 +309,12 @@ main(int argc, char **argv)
 
 	n = find_esps(esps, 16);
 	// erst der eigene Datenträger; ein installiertes System erkennt seine Zeile auch auf einem anderen an der Kennung
-	for (int pass = 0; pass < 2 && done == 0; pass++) {
+	for (int pass = 0; pass < 3 && done == 0; pass++) {
 		for (int i = 0; i < n; i++) {
 			char where[PATH_MAX], path[PATH_MAX], line[2048];
 			bool own;
 
-			if (esps[i].same_disk != (pass == 0) || (pass == 1 && !uuid[0]))
+			if (esps[i].pass != pass || (pass > 0 && !uuid[0]))
 				continue;
 			if (!mount_esp(esps[i].bsd, where, sizeof(where), &own))
 				continue;

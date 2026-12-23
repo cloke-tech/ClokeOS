@@ -98,6 +98,7 @@ static NSMenu *addMenu(NSMenu *mainMenu, NSString *title)
         [_view showPane:open];
         PDSetPref(@"org.puredarwin.Settings", @"OpenPane", nil);
     }
+    [_window center];   // ClokeOS: sonst öffnet es links unten hinter dem Dock
     [_window makeKeyAndOrderFront:nil];
 }
 

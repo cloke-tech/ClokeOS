@@ -124,11 +124,15 @@ check_disk() {
 	[ "$1" != "$(boot_disk)" ] || fail "$1 holds the running system"
 }
 
-# ClokeOS: das Kopieren dauert Minuten; der Fortschritt (15 bis 70 %) kommt aus dem belegten Platz auf dem Ziel
+# ClokeOS: das Kopieren dauert Minuten; der Fortschritt (15 bis 70 %) kommt aus dem belegten Platz auf dem Ziel, abzüglich
+# dessen, was das leere Dateisystem selbst belegt (bei großen Platten mehrere GB)
+used() {
+	df -k "$1" | awk 'END { print $3 }'
+}
+
 copy_meter() {
-	all=$(df -k / | awk 'END { print $3 }')
 	while sleep 2; do
-		df -k "$TARGET" | awk -v all="$all" 'END { p = 15 + 55 * $3 / all; print "progress " int(p > 69 ? 69 : p) }'
+		used "$TARGET" | awk -v all="$1" -v empty="$2" '{ p = 15 + 55 * ($1 - empty) / all; print "progress " int(p > 69 ? 69 : p) }'
 	done
 }
 
@@ -145,7 +149,7 @@ copy_system() {
 		esac
 	done
 	say "run tar -C / -cf - $* | tar -C $TARGET -xpf -"
-	copy_meter &
+	copy_meter "$(used /)" "$(used "$TARGET")" &
 	METER=$!
 	(tar -C / -cf - "$@" | tar -C "$TARGET" -xpf -) >> "$LOG" 2>&1 || fail "copying the system failed"
 	kill "$METER"
@@ -264,8 +268,9 @@ cmd_erase() {
 	for n in /dev/"$disk"s*; do [ -b "$n" ] && release "$n"; done
 	gpt destroy "$disk" >> "$LOG" 2>&1
 	run gpt create -f "$disk"
-	run gpt add -t efi -s 200m -l EFI "$disk"
-	run gpt add -t linux-data -l ClokeOS "$disk"
+	# ClokeOS: an 1 MiB ausgerichtet; sonst liegt jeder 4-KB-Block des Systems auf zwei Blöcken der SSD
+	run gpt add -a 1m -t efi -s 200m -l EFI "$disk"
+	run gpt add -a 1m -t linux-data -l ClokeOS "$disk"
 	sleep 1
 	[ -b "/dev/${disk}s2" ] || fail "the new partitions did not appear"
 	run clokeos-installer format "$disk" 1 fat32 EFI   # ClokeOS: PD 26.5 hat kein newfs_msdos

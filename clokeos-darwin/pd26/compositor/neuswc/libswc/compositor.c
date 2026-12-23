@@ -408,6 +408,36 @@ corner_region(struct compositor_view *view, pixman_region32_t *corners)
 	pixman_region32_union_rect(corners, corners, g->x + g->width - r, g->y + g->height - r, r, r);
 }
 
+// ClokeOS: Glas (Suche, Kontrollzentrum) rundet seine Ecken selbst und weiter als das Fenster. Was dort im Rechteck des Fensters neben
+// dem Glas liegt, gehört zum Schatten, sonst stehen helle Quadrate in den Ecken
+#define GLASS_CORNER 40
+
+static void
+open_glass_corners(struct compositor_view *view, pixman_region32_t *interior)
+{
+	const struct swc_rectangle *g = &view->base.geometry;
+	int32_t s = (int32_t)MIN(GLASS_CORNER, MIN(g->width, g->height) / 2);
+	pixman_region32_t glass, corner, inside;
+
+	pixman_region32_init(&glass);
+	pixman_region32_copy(&glass, &view->surface->state.blur);
+	pixman_region32_translate(&glass, g->x - view->buffer_offset_x, g->y - view->buffer_offset_y);
+	// unter einer Titelleiste liegen die oberen Ecken des Inhalts mitten im Fenster
+	for (int i = view->decor.top ? 2 : 0; i < 4; i++) {
+		pixman_region32_init_rect(&corner, i & 1 ? g->x + (int32_t)g->width - s : g->x,
+		                          i & 2 ? g->y + (int32_t)g->height - s : g->y, (uint32_t)s, (uint32_t)s);
+		pixman_region32_init(&inside);
+		pixman_region32_intersect(&inside, &corner, &glass);
+		if (pixman_region32_not_empty(&inside)) {
+			pixman_region32_subtract(&corner, &corner, &glass);
+			pixman_region32_subtract(interior, interior, &corner);
+		}
+		pixman_region32_fini(&inside);
+		pixman_region32_fini(&corner);
+	}
+	pixman_region32_fini(&glass);
+}
+
 static void
 repaint_view(struct target *target, struct compositor_view *view,
              pixman_region32_t *damage)
@@ -478,6 +508,8 @@ repaint_view(struct target *target, struct compositor_view *view,
 				pixman_region32_union_rect(&interior, &interior, geom->x, win_y + (int32_t)r,
 				                           geom->width, win_h - 2 * r);
 		}
+		if (pixman_region32_not_empty(&view->surface->state.blur))
+			open_glass_corners(view, &interior);
 		pixman_region32_subtract(&shadow, &shadow, &interior);
 		pixman_region32_fini(&interior);
 		if (pixman_region32_not_empty(&shadow)) {

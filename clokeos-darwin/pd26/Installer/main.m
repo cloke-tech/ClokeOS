@@ -260,6 +260,7 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
     BOOL _home;             // Recovery-Startseite vor den Installationsschritten
     NSInteger _homeSel;
     NSString *_homeBusy;    // Update oder Neustart läuft: Text statt Liste
+    BOOL _restarting;       // „Neustart“ am Ende der Installation gedrückt
     BOOL _homeFailed;       // das Update ließ sich nicht einspielen
     NSMutableArray *_homeItems;
 }
@@ -1081,14 +1082,14 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
     case StepNetwork: return [self connected] ? NSLocalizedString(@"Continue", @"") : NSLocalizedString(@"Continue Without a Network", @"");
     case StepType: return _useFree ? NSLocalizedString(@"Install", @"") : NSLocalizedString(@"Erase and Install", @"");
     case StepInstall: return NSLocalizedString(@"Continue", @"");
-    case StepDone: return _error ? NSLocalizedString(@"Quit", @"") : NSLocalizedString(@"Restart", @"");
+    case StepDone: return _error ? NSLocalizedString(@"Quit", @"") : _restarting ? NSLocalizedString(@"Restarting…", @"") : NSLocalizedString(@"Restart", @"");
     default: return NSLocalizedString(@"Continue", @"");
     }
 }
 
 - (BOOL)goEnabled
 {
-    if (_step == StepInstall)
+    if (_step == StepInstall || _restarting)
         return NO;
     if (_step == StepDestination)
         return [self destinationOK];
@@ -1510,8 +1511,10 @@ static NSImage *homeIcon(int action)
     case StepDone:
         if (_error)
             [NSApp terminate:self];
-        else
-            execl("/sbin/reboot", "reboot", (char *)NULL);
+        else {
+            _restarting = YES;
+            system("/bin/shutdown -r &");   // ClokeOS: PDs Installer ruft /sbin/reboot, das es dort nicht gibt
+        }
         break;
     default:
         _step++;
