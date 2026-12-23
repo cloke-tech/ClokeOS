@@ -2964,6 +2964,65 @@ index 247b706b..422adf95 100644
  		throw std::runtime_error("invalid access token storage");
  	const auto mapped = ::mmap(nullptr, sizeof(Shared), PROT_READ | PROT_WRITE, MAP_SHARED, descriptor, 0);
  	if (mapped == MAP_FAILED)
+diff --git a/native/nt/alpc_api.cpp b/native/nt/alpc_api.cpp
+index f5d38294..9e90f7fe 100644
+--- a/native/nt/alpc_api.cpp
++++ b/native/nt/alpc_api.cpp
+@@ -43,8 +43,7 @@ public:
+ 	bool authenticate()
+ 	{
+ 		ucred peer{};
+-		socklen_t size = sizeof(peer);
+-		if (::getsockopt(descriptor, SOL_SOCKET, SO_PEERCRED, &peer, &size) || size != sizeof(peer) || peer.uid != ::geteuid() ||
++		if (unix_socket::credentials(descriptor, peer) || peer.uid != ::geteuid() ||
+ 			peer.pid <= 0 || !process_request_channel(peer.pid))
+ 			return false;
+ 		process_id = uint32_t(peer.pid);
+@@ -76,7 +75,7 @@ public:
+ 			std::memcpy(CMSG_DATA(descriptor), &description.descriptor, sizeof(int));
+ 		}
+ 		ssize_t sent;
+-		do sent = ::sendmsg(descriptor, &header, MSG_NOSIGNAL); while (sent < 0 && errno == EINTR);
++		do sent = unix_socket::sendmsg(descriptor, &header, MSG_NOSIGNAL); while (sent < 0 && errno == EINTR);
+ 		if (sent < 0 && (errno == EAGAIN || errno == ENOBUFS))
+ 			return 0xc0000044u;
+ 		return sent == ssize_t(sizeof(fields) + message.data.size()) ? 0 : 0xc0000037u;
+@@ -86,7 +85,7 @@ public:
+ 	{
+ 		std::array<uint32_t, 7> fields{};
+ 		ssize_t count;
+-		do count = ::recv(descriptor, fields.data(), sizeof(fields), MSG_PEEK); while (count < 0 && errno == EINTR);
++		do count = unix_socket::recv(descriptor, fields.data(), sizeof(fields), MSG_PEEK); while (count < 0 && errno == EINTR);
+ 		if (count < 0 && errno == EAGAIN)
+ 			return false;
+ 		if (count != ssize_t(sizeof(fields)) || fields[0] != wire_version || fields[1] < uint32_t(AlpcPacket::connect) ||
+@@ -102,7 +101,7 @@ public:
+ 		header.msg_iovlen = 2;
+ 		header.msg_control = control;
+ 		header.msg_controllen = sizeof(control);
+-		do count = ::recvmsg(descriptor, &header, MSG_CMSG_CLOEXEC); while (count < 0 && errno == EINTR);
++		do count = unix_socket::recvmsg(descriptor, &header, MSG_CMSG_CLOEXEC); while (count < 0 && errno == EINTR);
+ 		struct PendingToken {
+ 			int fd = -1;
+ 			~PendingToken() { if (fd >= 0) ::close(fd); }
+@@ -425,7 +424,7 @@ void watch_alpc_listener(Reactor &reactor, const std::shared_ptr<AlpcPort> &port
+ 		if (!listener || listener->closed)
+ 			return true;
+ 		for (unsigned count = 0; count < 16; ++count) {
+-			AlpcPeer incoming(::accept4(listener->listener_socket->descriptor, nullptr, nullptr, SOCK_CLOEXEC | SOCK_NONBLOCK));
++			AlpcPeer incoming(unix_socket::accept4(listener->listener_socket->descriptor, nullptr, nullptr, SOCK_CLOEXEC | SOCK_NONBLOCK));
+ 			if (incoming.descriptor < 0)
+ 				break;
+ 			std::erase_if(listener->remote_connections, [](const auto &item) { return item.expired(); });
+@@ -799,7 +798,7 @@ void register_alpc_api(ApiRegistry &registry, KernelContext &context)
+ 			AlpcPeer peer(::socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK, 0));
+ 			if (peer.descriptor < 0)
+ 				return 0xc000009au;
+-			if (::connect(peer.descriptor, reinterpret_cast<const sockaddr *>(&address), length))
++			if (unix_socket::connect(peer.descriptor, reinterpret_cast<const sockaddr *>(&address), length))
+ 				return errno == EAGAIN ? 0xc0000044u : 0xc0000034u;
+ 			if (!peer.authenticate())
+ 				return 0xc0000022u;
 diff --git a/native/nt/authenticode.cpp b/native/nt/authenticode.cpp
 index 7b15b601..40f03305 100644
 --- a/native/nt/authenticode.cpp
@@ -3013,7 +3072,7 @@ index 98738f90..d949eb25 100644
  	};
  	std::optional<NativePaths::Resolved> image;
 diff --git a/native/nt/child_process.cpp b/native/nt/child_process.cpp
-index 2960d043..e10986dd 100644
+index 2960d043..2eeb16b0 100644
 --- a/native/nt/child_process.cpp
 +++ b/native/nt/child_process.cpp
 @@ -29,6 +29,23 @@
@@ -3054,20 +3113,26 @@ index 2960d043..e10986dd 100644
  	if (descriptor < 0)
  		return false;
  	::fcntl(descriptor, F_SETFD, FD_CLOEXEC);
-@@ -102,6 +125,12 @@ bool runtime_process_alive(pid_t pid)
+@@ -102,6 +125,18 @@ bool runtime_process_alive(pid_t pid)
  {
  	if (pid <= 0)
  		return false;
 +#ifdef __APPLE__
 +	const auto process = raven_process(pid);
-+	return process.exists && !process.zombie && raven_process_path(pid) == raven_self_exe().string();
++	if (!process.exists || process.zombie)
++		return false;
++	// Der erste Prozess läuft als "raven", die von ihm gestarteten als "raven-runtime" aus demselben Ordner; beide sind Raven-Prozesse.
++	// Nur gleiche Pfade gelten zu lassen, hieß: OpenProcess auf steam.exe schlug fehl, und der webhelper hielt Steam für beendet.
++	const std::filesystem::path theirs = raven_process_path(pid), mine = raven_self_exe();
++	const auto known = [](const std::filesystem::path &path) { return path.filename() == "raven" || path.filename() == "raven-runtime"; };
++	return theirs == mine || (known(theirs) && known(mine) && theirs.parent_path() == mine.parent_path());
 +#else
 +	if (pid <= 0)
 +		return false;
  	std::ifstream stat("/proc/" + std::to_string(pid) + "/stat");
  	std::string text;
  	std::getline(stat, text);
-@@ -116,6 +145,7 @@ bool runtime_process_alive(pid_t pid)
+@@ -116,6 +151,7 @@ bool runtime_process_alive(pid_t pid)
  	if (theirs_length < 0 && errno == EACCES)
  		return process_requests_bound(pid);
  	return mine_length > 0 && mine_length == theirs_length && std::equal(mine, mine + mine_length, theirs);
@@ -3075,7 +3140,7 @@ index 2960d043..e10986dd 100644
  }
  
  void ProcessObject::adopt(int process)
-@@ -184,7 +214,13 @@ std::shared_ptr<ProcessObject> spawn_child(const ChildLaunch &launch, uint32_t &
+@@ -184,7 +220,13 @@ std::shared_ptr<ProcessObject> spawn_child(const ChildLaunch &launch, uint32_t &
  	// The child may write to the terminal too, moving the cursor where this process cannot follow it.
  	TerminalConsole::instance().mark_stale();
  	char self[4096];
@@ -3089,7 +3154,7 @@ index 2960d043..e10986dd 100644
  	if (length <= 0) {
  		error = 5;
  		return nullptr;
-@@ -226,7 +262,7 @@ std::shared_ptr<ProcessObject> spawn_child(const ChildLaunch &launch, uint32_t &
+@@ -226,7 +268,7 @@ std::shared_ptr<ProcessObject> spawn_child(const ChildLaunch &launch, uint32_t &
  	};
  	if (!launch.environment.empty()) {
  		// The block travels in an anonymous file the child reads once and closes.
@@ -3098,7 +3163,7 @@ index 2960d043..e10986dd 100644
  		if (file < 0) {
  			error = 8;
  			return nullptr;
-@@ -265,7 +301,7 @@ std::shared_ptr<ProcessObject> spawn_child(const ChildLaunch &launch, uint32_t &
+@@ -265,7 +307,7 @@ std::shared_ptr<ProcessObject> spawn_child(const ChildLaunch &launch, uint32_t &
  		records.push_back(std::move(record));
  	}
  	if (!records.empty()) {
@@ -3107,7 +3172,7 @@ index 2960d043..e10986dd 100644
  		const auto bytes = serialize_inherited(records);
  		if (file < 0 || ::write(file, bytes.data(), bytes.size()) != ssize_t(bytes.size())) {
  			if (file >= 0)
-@@ -283,7 +319,7 @@ std::shared_ptr<ProcessObject> spawn_child(const ChildLaunch &launch, uint32_t &
+@@ -283,7 +325,7 @@ std::shared_ptr<ProcessObject> spawn_child(const ChildLaunch &launch, uint32_t &
  	// The runtime's messages in the child go where this runtime writes its own, apart from the program's standard error.
  	arguments.push_back("--diagnostics-fd=" + std::to_string(pass(2)));
  	// The child writes its exit code into a file both share.
@@ -3116,7 +3181,7 @@ index 2960d043..e10986dd 100644
  	const int exit_kept = exit_file < 0 ? -1 : ::fcntl(exit_file, F_DUPFD_CLOEXEC, 0);
  	if (exit_kept >= 0) {
  		owned.push_back(exit_file);
-@@ -375,6 +411,11 @@ std::shared_ptr<ProcessObject> spawn_child(const ChildLaunch &launch, uint32_t &
+@@ -375,6 +417,11 @@ std::shared_ptr<ProcessObject> spawn_child(const ChildLaunch &launch, uint32_t &
  	release();
  	}
  	if (status) {
@@ -3353,10 +3418,47 @@ index 0b79ee8b..4b118e1a 100644
  #ifdef RAVEN_FONT_DIRECTORY
  	else if (std::filesystem::is_directory(RAVEN_FONT_DIRECTORY, error))
 diff --git a/native/nt/handle_channel.cpp b/native/nt/handle_channel.cpp
-index d3585892..9368d184 100644
+index d3585892..a71fbf86 100644
 --- a/native/nt/handle_channel.cpp
 +++ b/native/nt/handle_channel.cpp
-@@ -200,12 +200,14 @@ std::optional<InheritedHandle> HandleChannel::exchange(NativeObjects &objects, N
+@@ -55,8 +55,7 @@ sockaddr_un process_address(pid_t pid, socklen_t &length)
+ bool process_peer(int descriptor, pid_t expected = 0)
+ {
+ 	ucred peer{};
+-	socklen_t length = sizeof(peer);
+-	return !::getsockopt(descriptor, SOL_SOCKET, SO_PEERCRED, &peer, &length) && peer.uid == ::geteuid() &&
++	return !unix_socket::credentials(descriptor, peer) && peer.uid == ::geteuid() &&
+ 		peer.pid > 0 && (!expected || peer.pid == expected) && runtime_process_alive(peer.pid);
+ }
+ 
+@@ -106,7 +105,7 @@ std::shared_ptr<HandleChannel> process_request_channel(pid_t pid)
+ 		return nullptr;
+ 	socklen_t length;
+ 	const auto address = process_address(pid, length);
+-	if (::connect(descriptor, reinterpret_cast<const sockaddr *>(&address), length) || !process_peer(descriptor, pid)) {
++	if (unix_socket::connect(descriptor, reinterpret_cast<const sockaddr *>(&address), length) || !process_peer(descriptor, pid)) {
+ 		::close(descriptor);
+ 		return nullptr;
+ 	}
+@@ -117,7 +116,7 @@ std::shared_ptr<HandleChannel> process_request_channel(pid_t pid)
+ bool HandleChannel::connected() const
+ {
+ 	uint8_t byte;
+-	const auto count = ::recv(descriptor, &byte, 1, MSG_PEEK | MSG_DONTWAIT);
++	const auto count = unix_socket::recv(descriptor, &byte, 1, MSG_PEEK | MSG_DONTWAIT);
+ 	return count > 0 || (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR));
+ }
+ 
+@@ -147,7 +146,7 @@ bool HandleChannel::send_frame(const InheritedHandle &record, int shared)
+ 		std::memcpy(CMSG_DATA(header), &shared, sizeof(int));
+ 	}
+ 	ssize_t sent;
+-	do sent = ::sendmsg(descriptor, &message, MSG_NOSIGNAL); while (sent < 0 && errno == EINTR);
++	do sent = unix_socket::sendmsg(descriptor, &message, MSG_NOSIGNAL); while (sent < 0 && errno == EINTR);
+ 	return sent == ssize_t(bytes.size());
+ }
+ 
+@@ -200,12 +199,14 @@ std::optional<InheritedHandle> HandleChannel::exchange(NativeObjects &objects, N
  		return std::nullopt;
  	}
  	// The other process answers when it next schedules its threads; meanwhile the threads of this one run.
@@ -3373,6 +3475,29 @@ index d3585892..9368d184 100644
  	}, deadline);
  	const auto found = answers.find(number);
  	if (found == answers.end() || !found->second) {
+@@ -229,7 +230,7 @@ void HandleChannel::receive(NativeObjects &objects)
+ 		message.msg_control = control;
+ 		message.msg_controllen = sizeof(control);
+ 		ssize_t count;
+-		do count = ::recvmsg(descriptor, &message, MSG_DONTWAIT | MSG_CMSG_CLOEXEC); while (count < 0 && errno == EINTR);
++		do count = unix_socket::recvmsg(descriptor, &message, MSG_DONTWAIT | MSG_CMSG_CLOEXEC); while (count < 0 && errno == EINTR);
+ 		if (count <= 0)
+ 			return;
+ 		int received = -1;
+@@ -416,11 +417,11 @@ void receive_handles(NativeObjects &objects)
+ 		descriptors.push_back({channel->host_descriptor(), POLLIN, 0});
+ 	int ready = 0;
+ 	if (!descriptors.empty())
+-		do ready = ::poll(descriptors.data(), descriptors.size(), 0); while (ready < 0 && errno == EINTR);
++		do ready = unix_socket::poll(descriptors.data(), descriptors.size(), 0); while (ready < 0 && errno == EINTR);
+ 	// A failed readiness query falls back to the nonblocking receives rather than losing pending transfers.
+ 	if (listener && (ready < 0 || descriptors[0].revents)) {
+ 		for (;;) {
+-			const int descriptor = ::accept4(process_channels.listener, nullptr, nullptr, SOCK_CLOEXEC | SOCK_NONBLOCK);
++			const int descriptor = unix_socket::accept4(process_channels.listener, nullptr, nullptr, SOCK_CLOEXEC | SOCK_NONBLOCK);
+ 			if (descriptor < 0) break;
+ 			if (!process_peer(descriptor) || process_channels.accepted.size() >= 256) {
+ 				::close(descriptor);
 diff --git a/native/nt/host_api.cpp b/native/nt/host_api.cpp
 index 3dfade6a..ed05072b 100644
 --- a/native/nt/host_api.cpp
@@ -3469,6 +3594,54 @@ index 7e55300a..c7646ca8 100644
 +#endif
  		call.ret(1);
  	});
+ }
+diff --git a/native/nt/local_socket.h b/native/nt/local_socket.h
+index 16444385..b62dc732 100644
+--- a/native/nt/local_socket.h
++++ b/native/nt/local_socket.h
+@@ -2,6 +2,7 @@
+ 
+ #include "host_names.h"
+ #include "shared_file.h"
++#include "../platform/unix_seqpacket.h"
+ 
+ #include <algorithm>
+ #include <cerrno>
+@@ -40,6 +41,9 @@ inline socklen_t local_socket_address(const std::string &name, sockaddr_un &stor
+ // The host socket files live sockets are bound to: the kernel lists every bound socket, with its path last, in /proc/net/unix.
+ inline std::unordered_set<std::string> bound_local_sockets()
+ {
++#ifdef __APPLE__
++	return unix_socket::bound();
++#else
+ 	std::unordered_set<std::string> paths;
+ 	std::ifstream list("/proc/net/unix");
+ 	std::string line;
+@@ -47,6 +51,7 @@ inline std::unordered_set<std::string> bound_local_sockets()
+ 		if (const auto space = line.rfind(' '); space != std::string::npos)
+ 			paths.insert(line.substr(space + 1));
+ 	return paths;
++#endif
+ }
+ 
+ // Whether a live socket is bound to a host socket file.
+@@ -60,7 +65,7 @@ inline int bind_local_socket(int descriptor, const std::string &name)
+ {
+ 	sockaddr_un storage;
+ 	const auto length = local_socket_address(name, storage);
+-	if (!::bind(descriptor, reinterpret_cast<const sockaddr *>(&storage), length))
++	if (!unix_socket::bind(descriptor, reinterpret_cast<const sockaddr *>(&storage), length))
+ 		return 0;
+ 	if (errno != EADDRINUSE)
+ 		return -1;
+@@ -69,7 +74,7 @@ inline int bind_local_socket(int descriptor, const std::string &name)
+ 		return -1;
+ 	}
+ 	::unlink(storage.sun_path);
+-	return ::bind(descriptor, reinterpret_cast<const sockaddr *>(&storage), length);
++	return unix_socket::bind(descriptor, reinterpret_cast<const sockaddr *>(&storage), length);
+ }
+ 
  }
 diff --git a/native/nt/memory_api.cpp b/native/nt/memory_api.cpp
 index 8c94f7fe..10ffe4ed 100644
@@ -3766,6 +3939,74 @@ index b589ffe5..abb8c5ec 100644
  	bool wow64 = false, redirecting = true;
  	std::function<std::vector<std::u16string>()> package_roots;
  	std::function<std::u16string()> search_path;
+diff --git a/native/nt/pipe.cpp b/native/nt/pipe.cpp
+index 51a7837b..9ed467a2 100644
+--- a/native/nt/pipe.cpp
++++ b/native/nt/pipe.cpp
+@@ -127,7 +127,7 @@ int attempt(KernelContext &context, PipeObject &pipe, Transfer &transfer, uint32
+ 			pipe.carry.clear();
+ 			if (message.empty()) {
+ 				message.resize(1 << 16);
+-				const ssize_t count = ::recv(pipe.descriptor, message.data(), message.size(), MSG_DONTWAIT);
++				const ssize_t count = unix_socket::recv(pipe.descriptor, message.data(), message.size(), MSG_DONTWAIT);
+ 				if (count < 0) {
+ 					if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
+ 						return 1;
+@@ -153,7 +153,7 @@ int attempt(KernelContext &context, PipeObject &pipe, Transfer &transfer, uint32
+ 			return 0;
+ 		}
+ 		std::vector<uint8_t> data(std::min<size_t>(transfer.size, 1 << 20));
+-		const ssize_t count = ::recv(pipe.descriptor, data.data(), data.size(), MSG_DONTWAIT);
++		const ssize_t count = unix_socket::recv(pipe.descriptor, data.data(), data.size(), MSG_DONTWAIT);
+ 		if (count < 0) {
+ 			if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
+ 				return 1;
+@@ -170,7 +170,7 @@ int attempt(KernelContext &context, PipeObject &pipe, Transfer &transfer, uint32
+ 		return 0;
+ 	}
+ 	while (transfer.sent < transfer.outgoing.size()) {
+-		const ssize_t count = ::send(pipe.descriptor, transfer.outgoing.data() + transfer.sent, transfer.outgoing.size() - transfer.sent, MSG_DONTWAIT | MSG_NOSIGNAL);
++		const ssize_t count = unix_socket::send(pipe.descriptor, transfer.outgoing.data() + transfer.sent, transfer.outgoing.size() - transfer.sent, MSG_DONTWAIT | MSG_NOSIGNAL);
+ 		if (count < 0) {
+ 			if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
+ 				return 1;
+@@ -194,7 +194,7 @@ void wait_for(KernelContext &context, const PipeObject &pipe, bool reading)
+ 		if (pipe.descriptor < 0)
+ 			return true;
+ 		pollfd entry{pipe.descriptor, short(reading ? POLLIN : POLLOUT), 0};
+-		return ::poll(&entry, 1, 0) != 0;
++		return unix_socket::poll(&entry, 1, 0) != 0;
+ 	}, std::nullopt);
+ }
+ 
+@@ -288,7 +288,7 @@ int connect_to(const std::u16string &name, int &type, uint32_t &error)
+ 			error = error_not_enough_memory;
+ 			return -1;
+ 		}
+-		if (::connect(descriptor, reinterpret_cast<sockaddr *>(&storage), length) == 0) {
++		if (unix_socket::connect(descriptor, reinterpret_cast<sockaddr *>(&storage), length) == 0) {
+ 			type = candidate;
+ 			return descriptor;
+ 		}
+@@ -382,7 +382,7 @@ bool ensure_pipe_connected(PipeObject &pipe)
+ 		return true;
+ 	if (!pipe.server || !pipe.listener)
+ 		return false;
+-	const int descriptor = ::accept4(pipe.listener->descriptor, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
++	const int descriptor = unix_socket::accept4(pipe.listener->descriptor, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
+ 	if (descriptor < 0)
+ 		return false;
+ 	pipe.descriptor = descriptor;
+@@ -701,8 +701,7 @@ void register_pipe_api(ApiRegistry &registry, KernelContext &context)
+ 			return;
+ 		}
+ 		ucred credentials{};
+-		socklen_t length = sizeof(credentials);
+-		if (pipe->descriptor < 0 || ::getsockopt(pipe->descriptor, SOL_SOCKET, SO_PEERCRED, &credentials, &length)) {
++		if (pipe->descriptor < 0 || unix_socket::credentials(pipe->descriptor, credentials)) {
+ 			call.fail(error_not_connected);
+ 			return;
+ 		}
 diff --git a/native/nt/prefix.cpp b/native/nt/prefix.cpp
 index 8d550297..8aeaa9d8 100644
 --- a/native/nt/prefix.cpp
@@ -4366,10 +4607,15 @@ index c0240184..fa3676a6 100644
  	};
  	registry.add("UnregisterWait", 1, [unregister_wait](ApiCall &call) { unregister_wait(call, false); });
 diff --git a/native/nt/threads.cpp b/native/nt/threads.cpp
-index 649d1a7d..940d8cfb 100644
+index 649d1a7d..0760923b 100644
 --- a/native/nt/threads.cpp
 +++ b/native/nt/threads.cpp
-@@ -35,6 +35,9 @@
+@@ -1,3 +1,4 @@
++#include "../platform/unix_seqpacket.h"
+ #include "threads.h"
+ #include "cpu/agent.h"
+ #include "cpu/agent_tasks.h"
+@@ -35,6 +36,9 @@
  #include <csignal>
  #include <sys/wait.h>
  
@@ -4379,7 +4625,7 @@ index 649d1a7d..940d8cfb 100644
  namespace raven {
  
  // Each host thread serves one guest thread for its whole life (see host_main), and the first one the main thread.
-@@ -509,10 +512,15 @@ void NativeThreads::release_resources(GuestThread &thread)
+@@ -509,10 +513,15 @@ void NativeThreads::release_resources(GuestThread &thread)
  		thread.snapshot.served_guest = 0;
  		thread.snapshot.served_block = nullptr;
  	}
@@ -4397,7 +4643,7 @@ index 649d1a7d..940d8cfb 100644
  	environment.release_thread_block(thread.teb);
  	thread.teb = 0;
  	if (thread.stack_low) {
-@@ -559,6 +567,38 @@ std::shared_ptr<GuestThread> NativeThreads::pick(bool include_current, bool only
+@@ -559,6 +568,38 @@ std::shared_ptr<GuestThread> NativeThreads::pick(bool include_current, bool only
  	for (size_t index = 0; index < count; ++index)
  		if (threads[index].get() == running)
  			start = index;
@@ -4436,7 +4682,7 @@ index 649d1a7d..940d8cfb 100644
  	// A thread that computes until its slice is taken away, as a compiler working in the background, shares one processor here with
  	// the threads that draw and answer the pointer. Those go first: the computing thread runs when none of them can, or once it has
  	// been kept waiting for a few slices.
-@@ -621,6 +661,8 @@ void NativeThreads::switch_to(GuestThread &next)
+@@ -621,6 +662,8 @@ void NativeThreads::switch_to(GuestThread &next)
  	process.load_thread(next.snapshot);
  	environment.set_current(next.teb);
  	running = &next;
@@ -4445,7 +4691,7 @@ index 649d1a7d..940d8cfb 100644
  	if (previous.state == GuestThread::State::running)
  		previous.state = GuestThread::State::ready;
  	next.state = GuestThread::State::running;
-@@ -1159,7 +1201,11 @@ bool NativeThreads::hand_over_to(const std::vector<Waiter> &waited)
+@@ -1159,7 +1202,11 @@ bool NativeThreads::hand_over_to(const std::vector<Waiter> &waited)
  		if ((any && settled) || none || now - started >= std::chrono::milliseconds(100))
  			break;
  		const timespec nap{0, 100000};
@@ -4457,7 +4703,7 @@ index 649d1a7d..940d8cfb 100644
  	}
  	handing.fetch_sub(1, std::memory_order_acq_rel);
  	{
-@@ -1184,6 +1230,8 @@ void NativeThreads::detach_current()
+@@ -1184,6 +1231,8 @@ void NativeThreads::detach_current()
  		exit_hook();
  	if (notifier)
  		notifier(3);
@@ -4466,7 +4712,7 @@ index 649d1a7d..940d8cfb 100644
  }
  
  void NativeThreads::terminate(const std::shared_ptr<GuestThread> &thread, uint32_t code)
-@@ -1304,7 +1352,11 @@ void NativeThreads::moved()
+@@ -1304,7 +1353,11 @@ void NativeThreads::moved()
  {
  	moves.fetch_add(1, std::memory_order_release);
  	if (handing.load(std::memory_order_acquire))
@@ -4478,7 +4724,7 @@ index 649d1a7d..940d8cfb 100644
  }
  
  void NativeThreads::install(GuestThread &me)
-@@ -1471,8 +1523,12 @@ uint32_t NativeThreads::sleep_on_words(GuestThread &me, const std::vector<std::s
+@@ -1471,8 +1524,12 @@ uint32_t NativeThreads::sleep_on_words(GuestThread &me, const std::vector<std::s
  // Whether the kernel can sleep on several words at once (futex_waitv, Linux 5.16): an empty list is refused as invalid where it can.
  bool NativeThreads::can_wait_words()
  {
@@ -4491,7 +4737,7 @@ index 649d1a7d..940d8cfb 100644
  }
  
  std::optional<uint32_t> NativeThreads::wait_shared_beside(const std::vector<std::shared_ptr<KernelObject>> &held,
-@@ -2279,7 +2335,11 @@ uint32_t NativeThreads::wait_in_line(const std::vector<uint32_t> &table, bool al
+@@ -2279,7 +2336,11 @@ uint32_t NativeThreads::wait_in_line(const std::vector<uint32_t> &table, bool al
  static void signal_calls(GuestThread &thread)
  {
  	thread.calls.fetch_add(1);
@@ -4503,6 +4749,15 @@ index 649d1a7d..940d8cfb 100644
  	if (const int signal = thread.calls_signal.load(); signal >= 0) {
  		const uint64_t one = 1;
  		[[maybe_unused]] const auto written = ::write(signal, &one, sizeof one);
+@@ -2290,7 +2351,7 @@ bool NativeThreads::wait_descriptor(int descriptor, short events, std::optional<
+ {
+ 	const auto ready = [descriptor, events] {
+ 		pollfd entry{descriptor, events, 0};
+-		return ::poll(&entry, 1, 0) != 0;
++		return unix_socket::poll(&entry, 1, 0) != 0;
+ 	};
+ 	if (ready())
+ 		return true;
 diff --git a/native/nt/threads.h b/native/nt/threads.h
 index d7b5f665..c503f832 100644
 --- a/native/nt/threads.h
@@ -5304,10 +5559,10 @@ index 00000000..4a299ef6
 +open(target, 'w').write('\n'.join(out) + '\n')
 diff --git a/native/platform/darwin_compat.h b/native/platform/darwin_compat.h
 new file mode 100644
-index 00000000..d5d8d958
+index 00000000..3327356b
 --- /dev/null
 +++ b/native/platform/darwin_compat.h
-@@ -0,0 +1,343 @@
+@@ -0,0 +1,357 @@
 +// ClokeOS: the Linux interfaces Raven uses that XNU does not have. Included into every source file on Darwin
 +// (CMake adds -include). Keep this file free of logic that belongs in the Mach backend (cpu/native_cpu_mach.cpp).
 +#pragma once
@@ -5397,18 +5652,32 @@ index 00000000..d5d8d958
 +}
 +static inline int raven_socket(int domain, int type, int protocol)
 +{
-+	const int fd = socket(domain, type & ~(SOCK_CLOEXEC | SOCK_NONBLOCK), protocol);
++	int base = type & ~(SOCK_CLOEXEC | SOCK_NONBLOCK);
++	const bool packets = domain == AF_UNIX && base == SOCK_SEQPACKET;
++	const int fd = socket(domain, packets ? SOCK_STREAM : base, protocol);
 +	raven_apply_flags(fd, type);
++	// Kennung für den Ersatz in platform/unix_seqpacket.h
++	if (packets && fd >= 0) {
++		const struct timeval marker = {4711, 5};
++		setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &marker, sizeof marker);
++	}
 +	return fd;
 +}
 +static inline int raven_socketpair(int domain, int type, int protocol, int sv[2])
 +{
 +	// Darwin has no SOCK_SEQPACKET for AF_UNIX: datagram sockets keep the message boundaries
 +	int base = type & ~(SOCK_CLOEXEC | SOCK_NONBLOCK);
-+	if (domain == AF_UNIX && base == 5 /* Linux SOCK_SEQPACKET */)
++	const bool packets = domain == AF_UNIX && base == SOCK_SEQPACKET;
++	if (packets)
 +		base = SOCK_DGRAM;
 +	const int rc = socketpair(domain, base, protocol, sv);
 +	if (rc == 0) {
++		// Vorgabe sind 2 KiB je Nachricht, Linux lässt gut 200 KiB zu.
++		const int size = 256 * 1024;
++		for (int end = 0; packets && end < 2; end++) {
++			setsockopt(sv[end], SOL_SOCKET, SO_SNDBUF, &size, sizeof size);
++			setsockopt(sv[end], SOL_SOCKET, SO_RCVBUF, &size, sizeof size);
++		}
 +		raven_apply_flags(sv[0], type);
 +		raven_apply_flags(sv[1], type);
 +	}
@@ -7276,6 +7545,345 @@ index 00000000..54d58dbe
 +data[offset:offset + 3] = b'\x31\xc0\xc3'
 +open(dst, 'wb').write(data)
 +print('patched uncaught_exceptions at', hex(offset))
+diff --git a/native/platform/unix_seqpacket.h b/native/platform/unix_seqpacket.h
+new file mode 100644
+index 00000000..d6e4fcfb
+--- /dev/null
++++ b/native/platform/unix_seqpacket.h
+@@ -0,0 +1,333 @@
++#pragma once
++
++// Lokale Sockets mit Nachrichtengrenzen und Verbindung (Linux: AF_UNIX + SOCK_SEQPACKET) auf Darwin.
++//
++// Darwin kennt die Sorte nicht. Ersatz: Der Lauscher ist ein SOCK_STREAM-Socket. Wer sich verbindet, legt ein SOCK_DGRAM-Paar an, schickt
++// das eine Ende über den Strom an den Lauscher und benutzt das andere selbst; der Strom hat danach ausgedient. Datagramm-Paare halten die
++// Nachrichtengrenzen, übertragen Deskriptoren und verlieren nichts. Was ihnen fehlt, ergänzen die Funktionen hier:
++//  - Ende der Gegenseite: recv liefert einmal ECONNRESET und dann für immer EAGAIN, poll meldet nichts. Hier: 0 Bytes bzw. POLLIN|POLLHUP.
++//  - Voller Puffer: send liefert ENOBUFS. Hier: EAGAIN.
++//  - Prozessnummer der Gegenseite: steht nur am Strom; sie wird beim Verbinden gemerkt.
++// Auf Linux reichen alle Funktionen den Aufruf nur durch.
++
++#include <cerrno>
++#include <poll.h>
++#include <string>
++#include <sys/socket.h>
++#include <sys/stat.h>
++#include <sys/un.h>
++#include <unistd.h>
++#include <unordered_set>
++
++#ifdef __APPLE__
++#include <algorithm>
++#include <atomic>
++#include <cstring>
++#include <fcntl.h>
++#include <map>
++#include <mutex>
++#include <sys/sysctl.h>
++#include <sys/time.h>
++#include <vector>
++
++namespace raven::unix_socket {
++
++// Der Lauscher ist am Socket selbst gekennzeichnet (eine sonst nie benutzte Sendefrist), damit die Kennung auch einen Deskriptor begleitet,
++// der an einen anderen Prozess geht; der Dateiname eines solchen Lauschers an seinen Rechten.
++constexpr timeval marker{4711, 5};
++constexpr mode_t marker_mode = 0610;
++
++struct State {
++	std::mutex lock;
++	std::map<int, ucred> peers;
++	// Verbindungen, deren Lauscher sein Ende noch nicht abgeholt hat. Solange bleibt eine Kopie davon hier offen: Der Kern räumt sonst
++	// Deskriptoren weg, die nur noch in einer nicht angenommenen Verbindung unterwegs sind.
++	struct Pending { int stream, far; };
++	std::vector<Pending> pending;
++	std::atomic<size_t> open{0};
++};
++inline State &state() { static State *const one = new State; return *one; }
++
++inline void reap()
++{
++	auto &all = state();
++	if (!all.open.load())
++		return;
++	std::lock_guard lock(all.lock);
++	std::erase_if(all.pending, [](const State::Pending &entry) {
++		pollfd watch{entry.stream, POLLIN, 0};
++		if (::poll(&watch, 1, 0) <= 0)
++			return false;
++		::close(entry.far);
++		::close(entry.stream);
++		return true;
++	});
++	all.open = all.pending.size();
++}
++
++inline bool marked(int descriptor)
++{
++	timeval value{};
++	socklen_t length = sizeof value;
++	return !::getsockopt(descriptor, SOL_SOCKET, SO_SNDTIMEO, &value, &length) && value.tv_sec == marker.tv_sec && value.tv_usec == marker.tv_usec;
++}
++
++// Die Gegenseite eines Datagramm-Paars ist weg.
++inline bool dead(int descriptor)
++{
++	int type = 0;
++	socklen_t length = sizeof type;
++	if (::getsockopt(descriptor, SOL_SOCKET, SO_TYPE, &type, &length) || type != SOCK_DGRAM)
++		return false;
++	sockaddr_storage address{};
++	length = sizeof address;
++	if (!::getpeername(descriptor, reinterpret_cast<sockaddr *>(&address), &length) || errno != ENOTCONN)
++		return false;
++	length = sizeof address;
++	return !::getsockname(descriptor, reinterpret_cast<sockaddr *>(&address), &length) && address.ss_family == AF_UNIX;
++}
++
++inline int credentials(int descriptor, ucred &peer)
++{
++	socklen_t length = sizeof peer;
++	if (!raven_getsockopt(descriptor, SOL_SOCKET, SO_PEERCRED, &peer, &length))
++		return 0;
++	auto &all = state();
++	std::lock_guard lock(all.lock);
++	const auto found = all.peers.find(descriptor);
++	if (found == all.peers.end())
++		return -1;
++	peer = found->second;
++	return 0;
++}
++
++inline int bind(int descriptor, const sockaddr *address, socklen_t length)
++{
++	const int result = ::bind(descriptor, address, length);
++	if (!result && address->sa_family == AF_UNIX && marked(descriptor))
++		::chmod(reinterpret_cast<const sockaddr_un *>(address)->sun_path, marker_mode);
++	return result;
++}
++
++inline int connect(int descriptor, const sockaddr *address, socklen_t length)
++{
++	if (address->sa_family != AF_UNIX)
++		return ::connect(descriptor, address, length);
++	reap();
++	const bool packets = marked(descriptor);
++	struct stat file{};
++	if (!::lstat(reinterpret_cast<const sockaddr_un *>(address)->sun_path, &file) && S_ISSOCK(file.st_mode) &&
++		((file.st_mode & 07777) == marker_mode) != packets) {
++		errno = EPROTOTYPE;
++		return -1;
++	}
++	if (const int result = ::connect(descriptor, address, length); result || !packets)
++		return result;
++	ucred peer{};
++	socklen_t size = sizeof peer;
++	const bool known = !raven_getsockopt(descriptor, SOL_SOCKET, SO_PEERCRED, &peer, &size);
++	int pair[2];
++	if (::raven_socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK, 0, pair))
++		return -1;
++	uint8_t byte = 's';
++	iovec vector{&byte, 1};
++	alignas(cmsghdr) char control[CMSG_SPACE(sizeof(int))] = {};
++	msghdr message{};
++	message.msg_iov = &vector;
++	message.msg_iovlen = 1;
++	message.msg_control = control;
++	message.msg_controllen = sizeof control;
++	auto *const header = CMSG_FIRSTHDR(&message);
++	header->cmsg_level = SOL_SOCKET;
++	header->cmsg_type = SCM_RIGHTS;
++	header->cmsg_len = CMSG_LEN(sizeof(int));
++	std::memcpy(CMSG_DATA(header), &pair[1], sizeof(int));
++	ssize_t sent;
++	do sent = ::sendmsg(descriptor, &message, MSG_NOSIGNAL); while (sent < 0 && errno == EINTR);
++	const int stream = sent == 1 ? ::fcntl(descriptor, F_DUPFD_CLOEXEC, 0) : -1;
++	const int status = ::fcntl(descriptor, F_GETFL), flags = ::fcntl(descriptor, F_GETFD);
++	if (stream < 0 || ::dup2(pair[0], descriptor) < 0) {
++		if (stream >= 0)
++			::close(stream);
++		::close(pair[0]);
++		::close(pair[1]);
++		errno = ECONNREFUSED;
++		return -1;
++	}
++	::close(pair[0]);
++	::fcntl(descriptor, F_SETFL, status);
++	::fcntl(descriptor, F_SETFD, flags);
++	auto &all = state();
++	std::lock_guard lock(all.lock);
++	if (known)
++		all.peers[descriptor] = peer;
++	else
++		all.peers.erase(descriptor);
++	all.pending.push_back({stream, pair[1]});
++	all.open = all.pending.size();
++	return 0;
++}
++
++inline int accept4(int listener, sockaddr *address, socklen_t *length, int flags)
++{
++	if (!marked(listener))
++		return ::accept4(listener, address, length, flags);
++	reap();
++	const int stream = ::accept4(listener, address, length, SOCK_CLOEXEC | SOCK_NONBLOCK);
++	if (stream < 0)
++		return -1;
++	ucred peer{};
++	socklen_t size = sizeof peer;
++	const bool known = !raven_getsockopt(stream, SOL_SOCKET, SO_PEERCRED, &peer, &size);
++	int received = -1;
++	// Der Verbindende schickt sein Ende gleich nach dem Verbinden; dazwischen liegen nur wenige Befehle.
++	pollfd watch{stream, POLLIN, 0};
++	if (::poll(&watch, 1, 2000) > 0) {
++		uint8_t byte = 0;
++		iovec vector{&byte, 1};
++		alignas(cmsghdr) char control[CMSG_SPACE(sizeof(int))] = {};
++		msghdr message{};
++		message.msg_iov = &vector;
++		message.msg_iovlen = 1;
++		message.msg_control = control;
++		message.msg_controllen = sizeof control;
++		if (::recvmsg(stream, &message, 0) == 1)
++			if (const auto *header = CMSG_FIRSTHDR(&message); header && header->cmsg_level == SOL_SOCKET && header->cmsg_type == SCM_RIGHTS)
++				std::memcpy(&received, CMSG_DATA(header), sizeof(int));
++	}
++	const uint8_t taken = 'k';
++	if (received >= 0)
++		::send(stream, &taken, 1, MSG_NOSIGNAL);
++	::close(stream);
++	if (received < 0) {
++		errno = ECONNABORTED;
++		return -1;
++	}
++	// Das Ende trägt die Flags des Verbindenden; F_SETFL gilt für beide Kopien, die andere wird nie gelesen.
++	::fcntl(received, F_SETFD, flags & SOCK_CLOEXEC ? FD_CLOEXEC : 0);
++	const int status = ::fcntl(received, F_GETFL);
++	::fcntl(received, F_SETFL, flags & SOCK_NONBLOCK ? status | O_NONBLOCK : status & ~O_NONBLOCK);
++	auto &all = state();
++	std::lock_guard lock(all.lock);
++	if (known)
++		all.peers[received] = peer;
++	else
++		all.peers.erase(received);
++	return received;
++}
++
++// Liest mit `read`; ist nichts da und die Gegenseite weg, gilt das als Ende. Zwischen Lesen und Nachsehen kann sie noch etwas geschickt und
++// dann geschlossen haben, darum wird danach noch einmal gelesen.
++template <class Read> inline ssize_t until_end(int descriptor, Read read)
++{
++	reap();
++	ssize_t count = read();
++	if (count >= 0 || (errno != EAGAIN && errno != ECONNRESET && errno != ENOTCONN))
++		return count;
++	const int cause = errno;
++	if (!dead(descriptor)) {
++		errno = cause;
++		return count;
++	}
++	// Der erste Versuch nach dem Ende kann noch den vermerkten Fehler liefern, obwohl Daten warten könnten.
++	for (int attempt = 0; attempt < 3; ++attempt)
++		if (count = read(); count >= 0)
++			return count;
++	return 0;
++}
++
++inline ssize_t recv(int descriptor, void *data, size_t size, int flags)
++{
++	return until_end(descriptor, [&] { return ::recv(descriptor, data, size, flags); });
++}
++inline ssize_t recvmsg(int descriptor, msghdr *message, int flags)
++{
++	const auto count = until_end(descriptor, [&] { return ::recvmsg(descriptor, message, flags); });
++	if (count == 0)
++		message->msg_controllen = 0;
++	return count;
++}
++
++inline ssize_t refused(int descriptor, ssize_t count)
++{
++	if (count < 0 && errno == ENOBUFS)
++		errno = EAGAIN;
++	else if (count < 0 && (errno == EDESTADDRREQ || errno == ENOTCONN || errno == ECONNRESET) && dead(descriptor))
++		errno = EPIPE;
++	return count;
++}
++
++inline ssize_t send(int descriptor, const void *data, size_t size, int flags) { return refused(descriptor, ::send(descriptor, data, size, flags)); }
++inline ssize_t sendmsg(int descriptor, const msghdr *message, int flags) { return refused(descriptor, ::sendmsg(descriptor, message, flags)); }
++
++// Nur für Abfragen ohne Wartezeit gedacht.
++inline int poll(pollfd *entries, nfds_t count, int timeout)
++{
++	reap();
++	int ready = ::poll(entries, count, timeout);
++	if (ready < 0)
++		return ready;
++	for (nfds_t index = 0; index < count; ++index)
++		if (!entries[index].revents && entries[index].fd >= 0 && (entries[index].events & POLLIN) && dead(entries[index].fd)) {
++			entries[index].revents = POLLIN | POLLHUP;
++			++ready;
++		}
++	return ready;
++}
++
++// Die Dateinamen, an die lebende Strom-Sockets gebunden sind: Linux liest sie aus /proc/net/unix, Darwin gibt sie als sysctl heraus. Jeder
++// Satz beginnt mit seiner Länge; die eigene Adresse steht vor der der Gegenseite, beide als sockaddr_un.
++inline std::unordered_set<std::string> bound()
++{
++	std::unordered_set<std::string> paths;
++	std::vector<char> list;
++	for (int attempt = 0; attempt < 5; ++attempt) {
++		size_t size = 0;
++		if (::sysctlbyname("net.local.stream.pcblist", nullptr, &size, nullptr, 0))
++			return paths;
++		size += size / 4 + 16384;
++		list.resize(size);
++		if (!::sysctlbyname("net.local.stream.pcblist", list.data(), &size, nullptr, 0)) {
++			list.resize(size);
++			break;
++		}
++		list.clear();
++		if (errno != ENOMEM)
++			return paths;
++	}
++	uint32_t length = 0;
++	if (list.size() < sizeof length)
++		return paths;
++	std::memcpy(&length, list.data(), sizeof length);
++	constexpr size_t address_at = 64;
++	for (size_t at = length; length && at + sizeof length <= list.size(); at += length) {
++		std::memcpy(&length, list.data() + at, sizeof length);
++		// Der letzte Satz ist wieder der kurze Kopf.
++		if (length < address_at + sizeof(sockaddr_un) || at + length > list.size())
++			break;
++		sockaddr_un address;
++		std::memcpy(&address, list.data() + at + address_at, sizeof address);
++		if (address.sun_family == AF_UNIX && address.sun_path[0])
++			paths.emplace(address.sun_path, ::strnlen(address.sun_path, sizeof address.sun_path));
++	}
++	return paths;
++}
++
++}
++#else
++namespace raven::unix_socket {
++using ::accept4;
++using ::bind;
++using ::connect;
++using ::poll;
++using ::recv;
++using ::recvmsg;
++using ::send;
++using ::sendmsg;
++inline int credentials(int descriptor, ucred &peer)
++{
++	socklen_t length = sizeof peer;
++	return ::getsockopt(descriptor, SOL_SOCKET, SO_PEERCRED, &peer, &length);
++}
++}
++#endif
 diff --git a/scripts/provision-controls.py b/scripts/provision-controls.py
 index edfc3f94..86914e7d 100644
 --- a/scripts/provision-controls.py

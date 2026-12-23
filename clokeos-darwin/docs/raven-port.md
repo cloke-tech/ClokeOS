@@ -275,8 +275,13 @@ of a console program take about 2 s.
     * `RtlGetUnloadEventTraceEx` gives the address of a pointer to the ring, not the ring; steamui.dll crashed on it.
     * Result: Steam's own start window (logo, progress circle over the library artwork) is on the screen after about 8 minutes in the TCG
       VM, and the client's connectivity test succeeds.
-    * Open: after the cancel a webhelper thread jumped to an unmapped address (0x1390b2d6c); tier0_s64.dll+297xx faults on a freed
-      thread record early in each run (Steam goes on).
+    * 2026-12-23: every webhelper quit about 2 minutes after its start and Steam started a new one (60 times in one run). The webhelper
+      asks regularly whether Steam still runs (`OpenProcess` on Steam's id), and Raven said no. Three things were missing on Darwin:
+      the list of bound local sockets (`/proc/net/unix`; now `net.local.stream.pcblist`), `SOCK_SEQPACKET` sockets with a name (now a
+      stream listener that receives one end of a datagram pair, `native/platform/unix_seqpacket.h`), and `raven` and `raven-runtime`
+      counting as the same runtime. With them work between processes that are not parent and child: `OpenProcess`, `WaitNamedPipe`,
+      message pipes, ALPC connections, handle requests. Tests: `tls64`, `op64`, `np64` (Windows), `seq` (host sockets), all pass in the VM.
+    * Open: after the cancel a webhelper thread jumped to an unmapped address (0x1390b2d6c).
 * Ruled out on 013f61b with 32-bit test programs (`cx32.exe`, `px32.exe`, `gp32.exe`): `WSASocketW` overlapped + completion port +
   `SetFileCompletionNotificationModes` + `ConnectEx` + `GetQueuedCompletionStatusEx` + `SO_UPDATE_CONNECT_CONTEXT` + `WSASend`/
   `WSARecv` fetch the manifest (HTTP 200, 8504 bytes); `WinHttpGetIEProxyConfigForCurrentUser` (no proxy),
