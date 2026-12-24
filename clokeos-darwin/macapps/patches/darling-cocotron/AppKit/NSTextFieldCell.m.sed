@@ -55,3 +55,10 @@ NSColor *ClkFieldTextColor(NSCell *cell, NSColor *color);/
 /^- \(NSAttributedString \*\) attributedStringValue \{$/,/^\}$/s/attributes: attributes\]/attributes: ClkCellAttributes(self, attributes)]/
 # ClokeOS: ohne eigene Farbe meldet Apple controlTextColor, nicht nil
 /^- \(NSColor \*\) textColor \{$/,/^\}$/s/return _textColor;/return _textColor ?: [NSColor controlTextColor];/
+# ClokeOS: Inter reicht bei großen Schriften einen Punkt tiefer als Apples Systemschrift; in Feldern, die genau für Apples Zeilenhöhe
+# bemessen sind (30 pt für 26 pt Schrift, "Logic Pro" im Startbild), sonst unten gekappt: einen Punkt höher zeichnen
+s/^    \[drawValue _clipAndDrawInRect: titleRect$/    if ([control isFlipped] \&\& [[self font] pointSize] >= 20 \&\& [drawValue length] > 0) {\
+        CGFloat over = [drawValue size].height - titleRect.size.height;\
+        if (over > 0 \&\& over <= 1.5) titleRect.origin.y -= 1, titleRect.size.height += 1;\
+    }\
+&/
