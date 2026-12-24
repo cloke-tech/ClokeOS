@@ -78,7 +78,7 @@ volume_told(struct dev *d, int v)
 	else {
 		c->volume = v;
 		audio_volume(d, (float)v / 127.0f);
-		audio_own_volume(d);
+		audio_own_volume(d, true);
 	}
 	api_changed();
 }
@@ -156,7 +156,11 @@ response(struct dev *d, const uint8_t *p, int n)
 			watch_volume(d);
 	} else if (pdu == 0x50 && type == 0x9 && len >= 1) {
 		d->v.volume = q[0] & 0x7f;
-		audio_own_volume(d);
+		audio_own_volume(d, true);
+	} else if (pdu == 0x50 && (type == 0x8 || type == 0xa) && d->v.absvol) {
+		pdbt_log("avrcp: the headphones do not take a volume\n");
+		d->v.absvol = false;                       // dann rechnet sie der Rechner ein
+		audio_own_volume(d, false);
 	}
 }
 

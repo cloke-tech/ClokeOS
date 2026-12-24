@@ -128,7 +128,7 @@ class Headphones(Peer):
         self.records = {0x1200: did, 0x110b: cls(0x110b), 0x110e: cls(0x110e)}
         self.state = 'idle'; self.sbc = bytearray(); self.seq = None; self.ts = None; self.packets = 0; self.lost = 0; self.times = []; self.conf = None
         self.volume = 90; self.volnote = None; self.commands = []; self.mode = 2; self.level = {4: (80, 2), 2: (75, 1), 8: (40, 2)}; self.ears = (0, 0)
-        self.tracking = None; self.shaken = False; self.playnote = None; self.tid = 0; self.mute_ack = False; self.absvol = True; self.waits = {}; self.frames = 0
+        self.tracking = None; self.shaken = False; self.playnote = None; self.tid = 0; self.mute_ack = False; self.absvol = True; self.novol = False; self.waits = {}; self.frames = 0
     def down(self):
         super().down(); self.state = 'idle'; self.volnote = None; self.shaken = False; self.sig = self.media = self.av = self.ap = None
         if self.tracking: self.tracking.cancel(); self.tracking = None
@@ -225,6 +225,7 @@ class Headphones(Peer):
             self.volnote = (tid, p[1:8]); rsp(15, bytes([0x0d, self.volume]))
         elif pdu == 0x50:
             if p[0] != 0: self.sim.fault('SetAbsoluteVolume ist ein Control-Befehl')
+            if self.novol: rsp(10, b'\x01'); return
             self.volume = q[0]; self.log.append(('volume', q[0])); rsp(9, q)
         else: self.sim.fault('AVRCP-Befehl %02x' % pdu)
     def turn(self, v):
@@ -391,7 +392,7 @@ class Sim:
         elif op == 0x1408: q = self.by_handle(struct.unpack('<H', p[:2])[0]); self.done(op, ok + p[:2] + bytes([q.keysize if q else 0]))
         elif op == 0x0c1a: self.pagescan = p[0]; self.done(op)
         elif op in (0x080d, 0x0c37): self.done(op, ok + p[:2])
-        elif op in (0x0c13, 0x0c24, 0x0c56, 0x0c45, 0x0c6d, 0x0c7a, 0x0c18, 0x080f, 0x0c63, 0x0c05, 0x2001, 0x2005, 0x200b, 0x2010, 0x2011, 0x2012, 0x2029, 0x202d, 0x202e, 0x2022, 0x2024, 0x2027, 0x2028, 0x2006, 0x2008, 0x2009, 0x200a):
+        elif op in (0x0c13, 0x0c24, 0x0c56, 0x0c45, 0x0c6d, 0x0c7a, 0x0c18, 0x080f, 0x0c63, 0x0c05, 0x2001, 0x2005, 0x200b, 0x2010, 0x2011, 0x2012, 0x2029, 0x202d, 0x202e, 0x2022, 0x2024, 0x2027, 0x2028, 0x204e, 0x2006, 0x2008, 0x2009, 0x200a):
             if op == 0x0c13: self.hostname = p.split(b'\0')[0].decode()
             self.done(op)
         else: self.unknown.add('%04x' % op); self.done(op, b'\x01')

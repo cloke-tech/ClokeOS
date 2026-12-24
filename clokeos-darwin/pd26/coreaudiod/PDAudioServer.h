@@ -8,7 +8,9 @@
 #include <stdint.h>
 
 // coreaudiod checks this name in from its launchd plist
+#ifndef kPDAudioServerName    // the tests in ../bluetooth/test run several side by side
 #define kPDAudioServerName "org.puredarwin.audio.coreaudiod"
+#endif
 
 enum {
     kPDAudioServerConnect = 0x50444100,
@@ -162,6 +164,7 @@ enum {
     kPDAudioServerAddOutput = 0x50444180,
     kPDAudioServerAddOutputReply,
     kPDAudioOutputTakesOver = 1 << 0,      // becomes the default output now, until the user picks another one or it goes
+    kPDAudioOutputOwnVolume = 1 << 1,      // starts with ownVolume set
 };
 
 struct pd_audio_output_ring {
@@ -185,6 +188,7 @@ typedef struct {
     uint32_t channels;
     uint32_t latencyFrames;
     uint32_t flags;
+    float volume;                           // what the device is set to, negative: the last one for this uid, or a low one
     char uid[128];
     char name[64];
     char manufacturer[64];

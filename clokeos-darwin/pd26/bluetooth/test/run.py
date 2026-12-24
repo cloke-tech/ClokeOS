@@ -1,10 +1,10 @@
 # run.py - prüft pdbluetoothd gegen den simulierten Controller: run.py ORDNER [Abschnitt ...]
-# ORDNER enthält pdbluetoothd, gebaut mit -DPDBT_STATE_DIR='"ORDNER/state"'; dort landen auch Protokoll, Mitschnitt und Ton
+# die Programme liegen in $BIN (oder in ORDNER, von all.sh gebaut); in ORDNER landen Zustand, Protokoll, Mitschnitt und Ton
 import asyncio, json, math, os, random, shutil, struct, subprocess, sys, time, array
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from sim import *
 
-O = os.path.abspath(sys.argv[1]); only = sys.argv[2:]; bad = []; good = 0
+O = os.path.abspath(sys.argv[1]); BIN = os.environ.get('BIN', O); os.environ['PDAUDIO'] = 'org.clokeos.test.audio.%d' % os.getpid(); only = sys.argv[2:]; bad = []; good = 0
 def check(ok, what, more=''):
     global good
     if ok: good += 1
@@ -34,7 +34,7 @@ class Api:
 class Daemon:
     def __init__(self, port, sound=None, name='d'): self.port, self.sound, self.name = port, sound, name
     def start(self):
-        a = [O + '/pdbluetoothd', '-H', 'tcp:127.0.0.1:%d' % self.port, '-S', O + '/api', '-b', O + '/%s.btsnoop' % self.name]
+        a = [BIN + '/pdbluetoothd', '-H', 'tcp:127.0.0.1:%d' % self.port, '-S', O + '/api', '-b', O + '/%s.btsnoop' % self.name]
         if self.sound: a += ['-T', self.sound]
         self.log = open(O + '/%s.log' % self.name, 'a'); self.p = subprocess.Popen(a, stdout=self.log, stderr=self.log, cwd=O); return self
     def stop(self):
@@ -155,6 +155,65 @@ async def t_trouble():
     p.key = bytes(16); sim.linkdown(p, 0x13); await asyncio.sleep(.2); sim.call(p); check(await api.until(lambda s: api.dev(A).get('error') == 'pair again'), 'falscher Schlüssel: neu koppeln verlangt', api.dev(A).get('error')); check(not p.enc and p.sig is None, 'nichts läuft über die unverschlüsselte Verbindung'); await asyncio.sleep(.5)
     check(await pair(sim, api) and await api.until(lambda s: api.dev(A)['playing']), 'neu gekoppelt'); api.do('scan on'); await asyncio.sleep(2); lost = p.lost; check(sim.names >= 0 and d.alive(), 'Suche während der Musik', '%d Pakete ausgelassen' % lost)
     api.do('power off'); check(await api.until(lambda s: not s['power'] and not api.dev(A)['connected']) and await api.until(lambda s: sim.pagescan == 0), 'ausgeschaltet: getrennt und taub'); api.do('power on'); check(await api.until(lambda s: sim.pagescan == 2), 'wieder an'); await end(sim, d, api, 'Störungen')
+
+class Audio:
+    """coreaudiod aus ../coreaudiod, für den Mac gebaut, und play als Programm, das Ton abspielt"""
+    last = None
+    def __init__(self): self.start()
+    async def ready(self):
+        for _ in range(100):
+            await self.play()
+            if self.code == 0: return self
+            await asyncio.sleep(.1)
+        return self
+    def start(self): self.log = open(O + '/coreaudiod.log', 'a'); self.p = subprocess.Popen([BIN + '/coreaudiod'], stderr=self.log, cwd=O)
+    def stop(self): self.p.terminate(); self.p.wait()
+    async def play(self, *a):
+        p = await asyncio.create_subprocess_exec(BIN + '/play', *map(str, a), stdout=subprocess.PIPE); self.last = p if len(a) == 1 else self.last; t, _ = await p.communicate(); self.code = p.returncode
+        return {f[0].lstrip(' *'): dict(default=f[0][0] == '*', name=f[1], rate=int(f[2]), volume=float(f[3]), state=f[4]) for f in (l.split('|') for l in t.decode().split('\n')) if len(f) == 5}
+    async def until(self, f, t=5):
+        end = time.monotonic() + t
+        while time.monotonic() < end:
+            try:
+                if f(await self.play()): return True
+            except KeyError: pass
+            await asyncio.sleep(.05)
+        return False
+    def end(self):
+        self.stop(); t = open(O + '/coreaudiod.log').read(); check('ERROR: Address' not in t and 'runtime error' not in t, 'coreaudiod ohne Speicherfehler', [l for l in t.split('\n') if 'ERROR' in l or 'runtime' in l][:2])
+    def times(self): return subprocess.run(['ps', '-o', 'cputime=', '-p', str(self.p.pid)], capture_output=True, text=True).stdout.strip()
+
+def level(sbc):                                  # Effektivwert links und rechts
+    open(O + '/lv.sbc', 'wb').write(bytes(sbc)); subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'sbc', '-i', O + '/lv.sbc', '-f', 'f32le', O + '/lv.raw'], check=True)
+    a = array.array('f', open(O + '/lv.raw', 'rb').read()); return [math.sqrt(sum(v * v for v in a[c::2]) / (len(a) / 2)) for c in (0, 1)]
+
+async def t_output():
+    print('Ausgang in coreaudiod'); raw = O + '/tone5.raw'; sound(raw, 5); shutil.rmtree(O + '/prefs', ignore_errors=True); os.makedirs(O + '/prefs', exist_ok=True)
+    au = await Audio().ready(); check(await au.play() == {} and au.code == 0, 'ohne Kopfhörer kein Ausgang')
+    sim, d, api = await world(9317, name='output', peers=(PODS,)); p, = sim.peers; a = 'bluetooth:' + A
+    check(await pair(sim, api) and await au.until(lambda s: s[a]['default']), 'Kopfhörer erscheint und ist der Ausgang', await au.play()); check((await au.play())[a]['name'] == "Test’s AirPods", 'mit seinem Namen'); api.do('scan off')
+    check(await au.until(lambda s: abs(s[a]['volume'] - 90 / 127) < .01) and 'volume' not in [x[0] for x in p.log], 'Lautstärke der Kopfhörer übernommen, nicht verstellt'); await asyncio.sleep(1); check(p.packets == 0, 'solange nichts spielt, wird nichts gesendet')
+    t = time.monotonic(); await au.play(raw); took = time.monotonic() - t; check(au.code == 0 and 4.5 < took < 6, 'ein Programm spielt 5 s ab', '%.2f s' % took); check(await au.until(lambda s: s[a]['state'] == 'still') and await api.until(lambda s: not api.dev(A)['playing'], 3), 'danach still')
+    l, r, sec, late = snr(raw, p.sbc); check(l > 25 and r > 25, 'Ton unverändert, die Lautstärke regelt der Kopfhörer', 'Rauschabstand %.1f/%.1f dB, %.1f s' % (l, r, sec)); gap = max(y - x for x, y in zip(p.times, p.times[1:])); check(p.lost == 0 and gap < .06, 'lückenlos', 'größte Lücke %.0f ms' % (gap * 1000))
+    await au.play('-', .6); check(await api.until(lambda s: p.volume == 76), 'Regler am Rechner stellt den Kopfhörer', p.volume); p.turn(50); check(await au.until(lambda s: abs(s[a]['volume'] - 50 / 127) < .01), 'Drehen am Kopfhörer stellt den Regler am Rechner')
+    c0 = au.times(); await asyncio.sleep(1.5); check(au.times() == c0, 'ohne Programm keine Rechenzeit', '%s, %s' % (c0, au.times()))
+    au.stop(); await asyncio.sleep(.3); check(d.alive() and api.dev(A)['connected'], 'coreaudiod beendet: Verbindung bleibt'); au.start(); check(await au.until(lambda s: s[a]['default'], 8), 'neu gestartet: Ausgang meldet sich von selbst'); check(abs((await au.play())[a]['volume'] - 50 / 127) < .01, 'mit der letzten Lautstärke')
+    p.sbc = bytearray(); p.times = []; p.lost = 0; p.seq = None; await au.play(raw); await asyncio.sleep(.3); l, r, sec, late = snr(raw, p.sbc); check(l > 25, 'und spielt', 'Rauschabstand %.1f dB' % l)
+    await end(sim, d, api, 'Ausgang'); check(await au.until(lambda s: s == {}), 'Bluetooth-Dienst beendet: Ausgang weg'); au.end()
+
+async def t_outputs():
+    print('Zwei Ausgänge'); raw, raw44 = O + '/tone5.raw', O + '/tone6.raw'; sound(raw, 5); sound(raw44, 3, 44100); shutil.rmtree(O + '/prefs', ignore_errors=True); os.makedirs(O + '/prefs', exist_ok=True)
+    au = await Audio().ready(); sim, d, api = await world(9318, name='outputs', peers=(PODS, BOX)); p, q = sim.peers; q.absvol = False; a, b = 'bluetooth:' + A, 'bluetooth:' + B
+    check(await pair(sim, api) and await au.until(lambda s: s[a]['default']), 'Kopfhörer da'); check(await api.until(lambda s: api.dev(B)), 'Lautsprecher gefunden')
+    api.do('pair', B); check(await au.until(lambda s: s[b]['default'] and s[b]['rate'] == 44100), 'Lautsprecher kommt dazu und übernimmt, 44,1 kHz'); check(abs((await au.play())[b]['volume'] - .4) < .01, 'neues Gerät beginnt leise'); api.do('scan off')
+    await au.play(raw44, .5); await asyncio.sleep(.3); x, y = level(q.sbc[83 * 100:83 * 700]), array.array('f', open(raw44, 'rb').read()); full = [math.sqrt(sum(v * v for v in y[c::2]) / (len(y) / 2)) for c in (0, 1)]; db = [20 * math.log10(m / n) for m, n in zip(x, full)]
+    check(all(-13 < v < -11 for v in db), 'Gerät ohne eigene Lautstärke: der Rechner regelt', 'halb = %.1f/%.1f dB' % tuple(db)); n = q.packets
+    await au.play('-', -1, a); check(await au.until(lambda s: s[a]['default']), 'anderen Ausgang gewählt'); await au.play(raw44); check(p.packets > 100 and q.packets == n, 'Ton geht nur dorthin', '%d Pakete' % p.packets)
+    f = asyncio.create_task(au.play(raw)); await asyncio.sleep(1); n = q.packets; await au.play('-', -1, b); check(await api.until(lambda s: q.packets > n + 20) and await api.until(lambda s: not api.dev(A)['playing']), 'mitten im Ton gewechselt: spielt auf dem anderen weiter')
+    api.do('disconnect', B); check(await au.until(lambda s: b not in s and s[a]['default']), 'Lautsprecher getrennt: Ausgang weg, Kopfhörer übernimmt'); n = p.packets; check(await api.until(lambda s: p.packets > n + 5), 'der Ton zieht mit um')
+    api.do('disconnect', A); check(await au.until(lambda s: s == {}), 'Kopfhörer weg, während Ton läuft'); f.cancel(); au.last.terminate(); p.novol = True; p.volume = 64; api.do('connect', A); check(await au.until(lambda s: s[a]['default'], 8), 'wieder da')
+    await au.play('-', .5); check(await api.until(lambda s: 'do not take a volume' in d.text()), 'lehnt eine Lautstärke ab: der Rechner übernimmt'); p.sbc = bytearray(); await au.play(raw44); await asyncio.sleep(.2); x = level(p.sbc[119 * 100:119 * 700]); check(-13 < 20 * math.log10(x[0] / full[0]) < -11, 'und regelt selbst', '%.1f dB' % (20 * math.log10(x[0] / full[0])))
+    await end(sim, d, api, 'Zwei Ausgänge'); au.end()
 
 async def t_garbage():
     print('Datenmüll auf allen Kanälen'); random.seed(int(os.environ.get('SEED', '5'))); sim, d, api = await world(9315 + int(os.environ.get('SEED', '5')), sound=None, name='garbage', peers=(PODS,)); p, = sim.peers; n = 0; rounds = int(os.environ.get('RUNDEN', '12'))

@@ -233,7 +233,8 @@ add_output(struct output *o)
 	m.q.channels = 2;
 	// gemeldete Verzögerung der Kopfhörer, sonst was üblich ist; dazu unsere eigene
 	m.q.latencyFrames = (uint32_t)((d->a.delay > 0 ? d->a.delay / 10000.0 : 0.18) * o->rate) + 3 * PERIOD;
-	m.q.flags = kPDAudioOutputTakesOver;
+	m.q.flags = kPDAudioOutputTakesOver | (d->v.absvol ? kPDAudioOutputOwnVolume : 0);
+	m.q.volume = d->v.absvol && d->v.volume >= 0 ? (float)d->v.volume / 127.0f : -1.0f;
 	snprintf(m.q.uid, sizeof(m.q.uid), "bluetooth:%s", addr_text(d->addr, s));
 	snprintf(m.q.name, sizeof(m.q.name), "%s", d->name[0] != 0 ? d->name : "Bluetooth");
 	snprintf(m.q.manufacturer, sizeof(m.q.manufacturer), "Bluetooth");
@@ -262,6 +263,8 @@ add_output(struct output *o)
 		if (o->ring->channels != 2 || o->ring->frames < 2 * PERIOD ||
 		    o->size < sizeof(*o->ring) + (size_t)o->ring->frames * 2 * sizeof(float))
 			kr = KERN_NOT_SUPPORTED;
+		else
+			o->volume = o->ring->volume;       // die kennt der Kopfhörer schon oder bringt seine eigene mit
 	}
 	return kr;
 }
@@ -344,12 +347,12 @@ audio_spatial(struct dev *d)
 }
 
 void
-audio_own_volume(struct dev *d)
+audio_own_volume(struct dev *d, bool own)
 {
 	struct output *o = find(d);
 
 	if (o != NULL && o->ring != NULL)
-		o->ring->ownVolume = 1;
+		o->ring->ownVolume = own;
 }
 
 void

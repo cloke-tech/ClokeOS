@@ -1,12 +1,15 @@
 #!/bin/bash
 # all.sh - baut pdbluetoothd mit Speicherprüfung für den Mac und lässt alle Abschnitte nebeneinander laufen: all.sh ORDNER [Abschnitt ...]
-H=$(cd "$(dirname "$0")" && pwd); O=$1; shift; T=${*:-pair incoming controls trouble garbage}
+H=$(cd "$(dirname "$0")" && pwd); O=$1; shift; T=${*:-pair incoming controls trouble output outputs garbage}
 mkdir -p "$O/o"
-"$H/../build.sh" "$O" -g -fsanitize=address,undefined "-DPDBT_STATE_DIR='\"state\"'" > "$O/build.txt" 2>&1 || { grep -E 'error|Undefined' -A3 "$O/build.txt" | head -20; exit 1; }
+"$H/../build.sh" "$O" -g -fsanitize=address,undefined "-DPDBT_STATE_DIR='\"state\"'" "-DkPDAudioServerName='getenv(\"PDAUDIO\")'" > "$O/build.txt" 2>&1 || { grep -E 'error|Undefined' -A3 "$O/build.txt" | head -20; exit 1; }
 grep 'warning' "$O/build.txt" | head
+${CC:-xcrun clang} -O1 -g -fsanitize=address,undefined -Wall -Wno-deprecated-declarations -DPDAUDIO_TEST '-DPREFS_DIR="prefs"' '-DkPDAudioServerName=getenv("PDAUDIO")' -o "$O/coreaudiod" \
+    "$H/../../coreaudiod/coreaudiod.c" -framework IOKit -framework CoreFoundation || exit 1
+${CC:-xcrun clang} -O2 -Wall -Wno-deprecated-declarations '-DkPDAudioServerName=getenv("PDAUDIO")' -o "$O/play" "$H/play.c" || exit 1
 for t in $T; do
-    mkdir -p "$O/$t"; rm -f "$O/$t"/*.log; cp "$O/pdbluetoothd" "$O/$t/"
-    (cd "$O/$t" && perl -e 'alarm shift; exec @ARGV' "${FRIST:-80}" python3 -B "$H/run.py" "$O/$t" "$t" > out.txt 2> err.txt; echo "Ende $?" >> out.txt) &
+    mkdir -p "$O/$t"; rm -f "$O/$t"/*.log
+    (cd "$O/$t" && BIN=$O perl -e 'alarm shift; exec @ARGV' "${FRIST:-80}" python3 -B "$H/run.py" "$O/$t" "$t" > out.txt 2> err.txt; echo "Ende $?" >> out.txt) &
 done; wait
 for t in $T; do
     if [ -n "$KURZ" ]; then head -1 "$O/$t/out.txt"; grep -E 'FALSCH|Prüfungen|Ende [^0]' "$O/$t/out.txt"; else cat "$O/$t/out.txt"; fi

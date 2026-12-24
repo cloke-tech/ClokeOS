@@ -198,7 +198,7 @@ void audio_detach(struct dev *d);
 void audio_pose(struct dev *d);
 void audio_spatial(struct dev *d);
 void audio_volume(struct dev *d, float v);   // die Lautstärke wurde am Kopfhörer geändert
-void audio_own_volume(struct dev *d);        // ab jetzt regelt der Kopfhörer, coreaudiod gibt den Ton unverändert weiter
+void audio_own_volume(struct dev *d, bool own);   // regelt der Kopfhörer, gibt coreaudiod den Ton unverändert weiter
 extern const char *audio_test_file;
 
 // ---- api.c: Zustand und Befehle für Einstellungen und Kontrollzentrum ----

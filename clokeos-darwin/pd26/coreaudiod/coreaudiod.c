@@ -68,7 +68,9 @@ typedef struct {
 #define MAX_SUBSCRIBERS 64
 #define MAX_IDS 64
 #define FIRST_DEVICE_ID 0x100
+#ifndef PREFS_DIR
 #define PREFS_DIR "/Library/Preferences"
+#endif
 #define PREFS_PATH PREFS_DIR "/org.puredarwin.audio.plist"
 // a FIFO here is one more output device: the mix goes into it as interleaved 48 kHz stereo floats, for whatever
 // reads the other end to play, as a host system does when PureDarwin runs on top of one. Not in /var/run, which
@@ -112,6 +114,13 @@ struct engine {
     bool pipe;
     int pipeFd;
     uint64_t pipeStart;
+    // ClokeOS: another daemon plays this output (Bluetooth headphones), the mix goes into a ring it reads;
+    // clocked like the host output
+    bool remote;
+    struct pd_audio_output_ring *out;
+    size_t outSize;
+    semaphore_t outWake;
+    mach_port_t outSession;
 };
 
 struct client {
@@ -133,6 +142,8 @@ static mach_port_t sSubscribers[MAX_SUBSCRIBERS];
 static mach_port_t sNotifyPort;
 static uint32_t sGeneration;
 static uint32_t sDefaultOutput, sDefaultSystemOutput, sDefaultInput;
+// headphones that just arrived are the output, whatever the preference says, until the user picks another one
+static uint32_t sTakeover;
 static CFMutableDictionaryRef sPrefs;
 static IONotificationPortRef sIOPort;
 
@@ -224,6 +235,9 @@ static struct engine *clientEngine(const struct client *c)
 static void broadcastLocked(uint32_t what)
 {
     pd_audio_changed_msg m = { 0 };
+
+    // the engine a client plays on may be another one now
+    pthread_cond_broadcast(&sClientsChanged);
 
     sGeneration++;
     for (int i = 0; i < MAX_SUBSCRIBERS; i++) {
@@ -323,6 +337,8 @@ static uint32_t chooseDefault(CFStringRef key, uint32_t current, uint32_t flag)
     char uid[128];
     struct engine *e;
 
+    if ((flag & kPDAudioDeviceHasOutput) && sTakeover && engineWithID(sTakeover))
+        return sTakeover;
     if (prefUID(key, uid, sizeof(uid)) && (e = engineWithUID(uid)) && (e->info.flags & flag))
         return e->info.id;
     if ((e = engineWithID(current)) && (e->info.flags & flag))
@@ -363,6 +379,10 @@ static void setControlValue(io_registry_entry_t control, int32_t value)
 // hardware controls take the level and the mute, the mix does whatever the device has no control for
 static void applyVolume(struct engine *e)
 {
+    if (e->remote) {
+        e->out->volume = e->info.volume;
+        semaphore_signal(e->outWake);
+    }
     if (e->volumeControl) {
         int32_t span = e->volumeMax - e->volumeMin;
         float v = e->info.volume;
@@ -566,9 +586,13 @@ static void setEngineRunning(struct engine *e, bool run)
         e->pipeStart = mach_absolute_time();
         goto changed;
     }
-    if (e->hostOutput) {
+    if (e->hostOutput || e->remote) {
         if (run)
             e->hostStart = mach_absolute_time();
+        if (e->remote) {
+            e->out->running = run;
+            semaphore_signal(e->outWake);
+        }
         goto changed;
     }
     if (run && (kr = registerMixBuffer(e)) != KERN_SUCCESS) {
@@ -594,7 +618,7 @@ changed:
 // the engine's position: whole frames since it started, and the host time of the last wrap
 static void enginePosition(struct engine *e, uint64_t *loopStartFrame, uint64_t *loopTime)
 {
-    if (e->hostOutput) {
+    if (e->hostOutput || e->remote) {
         *loopStartFrame = 0;
         *loopTime = e->hostStart;
         return;
@@ -639,6 +663,27 @@ static bool anyPlaying(struct engine *e)
             return true;
     }
     return false;
+}
+
+// ClokeOS: waits until a client may have started. A client sets its ring's running field without a word, so while
+// one is connected to this engine that is looked at every 10 ms; without any there is nothing to look at
+static void waitForClients(struct engine *e)
+{
+    for (int i = 0; i < MAX_CLIENTS; i++) {
+        if (sClients[i].ring && clientEngine(&sClients[i]) == e) {
+            struct timespec idle;
+
+            clock_gettime(CLOCK_REALTIME, &idle);
+            idle.tv_nsec += 10 * 1000 * 1000;
+            if (idle.tv_nsec >= 1000000000) {
+                idle.tv_sec++;
+                idle.tv_nsec -= 1000000000;
+            }
+            pthread_cond_timedwait(&sClientsChanged, &sLock, &idle);
+            return;
+        }
+    }
+    pthread_cond_wait(&sClientsChanged, &sLock);
 }
 
 // one period of a client into out, rate converted by linear interpolation when its ring runs at another rate
@@ -698,7 +743,7 @@ static void mixClients(struct engine *e, uint64_t engineFrame)
 
     // a level without a hardware control is applied here, squared so the slider feels even
     float gain = 1.0f;
-    if (!e->volumeControl)
+    if (!e->volumeControl && !(e->remote && e->out->ownVolume))
         gain = e->info.volume * e->info.volume;
     if (!e->muteControl && e->info.mute)
         gain = 0.0f;
@@ -745,17 +790,9 @@ static void *pipeThread(struct engine *e)
     for (;;) {
         pthread_mutex_lock(&sLock);
         while (!anyPlaying(e)) {
-            struct timespec idle;
-
             setEngineRunning(e, false);
             next = 0;
-            clock_gettime(CLOCK_REALTIME, &idle);
-            idle.tv_nsec += 10 * 1000 * 1000;
-            if (idle.tv_nsec >= 1000000000) {
-                idle.tv_sec++;
-                idle.tv_nsec -= 1000000000;
-            }
-            pthread_cond_timedwait(&sClientsChanged, &sLock, &idle);
+            waitForClients(e);
         }
         setEngineRunning(e, true);
         mixClients(e, next);
@@ -809,18 +846,10 @@ static void *ioThread(void *arg)
     for (;;) {
         pthread_mutex_lock(&sLock);
         while (!e->gone && !anyPlaying(e)) {
-            struct timespec idle;
-
             setEngineRunning(e, false);
             next = 0;
             primed = false;
-            clock_gettime(CLOCK_REALTIME, &idle);
-            idle.tv_nsec += 10 * 1000 * 1000;
-            if (idle.tv_nsec >= 1000000000) {
-                idle.tv_sec++;
-                idle.tv_nsec -= 1000000000;
-            }
-            pthread_cond_timedwait(&sClientsChanged, &sLock, &idle);
+            waitForClients(e);
         }
         if (e->gone) {
             pthread_mutex_unlock(&sLock);
@@ -828,6 +857,24 @@ static void *ioThread(void *arg)
         }
         setEngineRunning(e, true);
         pthread_mutex_unlock(&sLock);
+
+        if (e->remote) {
+            uint64_t now = frameNow(e);
+            if (next + PERIOD_FRAMES < now)
+                next = now;
+            pthread_mutex_lock(&sLock);
+            mixClients(e, next);
+            pthread_mutex_unlock(&sLock);
+            struct pd_audio_output_ring *o = e->out;
+            uint64_t at = o->writeFrame % o->frames;    // a multiple of the period, as is the ring
+            memcpy(&o->data[at * o->channels], e->mix->fData, PERIOD_FRAMES * e->channels * sizeof(float));
+            __sync_synchronize();
+            o->writeFrame += PERIOD_FRAMES;
+            semaphore_signal(e->outWake);
+            next += PERIOD_FRAMES;
+            mach_wait_until(hostTimeOfFrame(e, next));
+            continue;
+        }
 
         if (e->hostOutput) {
             uint64_t now = frameNow(e);
@@ -926,6 +973,12 @@ static void closeEngine(struct engine *e)
         close(e->pipeFd);
     if (e->hostOutput)
         close(e->hostSocket);
+    if (e->out)
+        mach_vm_deallocate(mach_task_self(), (mach_vm_address_t)(uintptr_t)e->out, e->outSize);
+    if (e->outWake != MACH_PORT_NULL)
+        semaphore_destroy(mach_task_self(), e->outWake);
+    if (e->outSession != MACH_PORT_NULL)
+        mach_port_mod_refs(mach_task_self(), e->outSession, MACH_PORT_RIGHT_RECEIVE, -1);
     if (e->interest)
         IOObjectRelease(e->interest);
     if (e->connect)
@@ -1324,6 +1377,8 @@ static int32_t setLocked(const pd_audio_set_msg *m, uint32_t *what)
         uint32_t need = m->what == kPDAudioSetDefaultInput ? kPDAudioDeviceHasInput : kPDAudioDeviceHasOutput;
         if (!e || !(e->info.flags & need))
             return KERN_INVALID_ARGUMENT;
+        if (m->what == kPDAudioSetDefaultOutput)
+            sTakeover = 0;
         setPrefUID(keys[m->what], e->info.uid);
         if (chooseDefaultsLocked())
             *what |= kPDAudioChangedDefaults;
@@ -1370,8 +1425,174 @@ static void handleSet(mach_msg_header_t *in)
         replyStatus(in, kPDAudioServerSetReply, status);
 }
 
+// ---- ClokeOS: outputs of other daemons ----
+
+static void addOutputRefused(mach_msg_header_t *in, kern_return_t why)
+{
+    pd_audio_add_output_reply reply = { 0 };
+
+    if (!MACH_PORT_VALID(in->msgh_remote_port))
+        return;
+    reply.header.msgh_bits = MACH_MSGH_BITS(MACH_MSGH_BITS_REMOTE(in->msgh_bits), 0);
+    reply.header.msgh_remote_port = in->msgh_remote_port;
+    reply.header.msgh_size = sizeof(reply);
+    reply.header.msgh_id = kPDAudioServerAddOutputReply;
+    reply.status = why;
+    mach_msg(&reply.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(reply), 0, MACH_PORT_NULL, 100, MACH_PORT_NULL);
+}
+
+static bool goodText(const char *s, size_t size)
+{
+    return s[0] != 0 && memchr(s, 0, size) != NULL;
+}
+
+static void handleAddOutput(mach_msg_header_t *in, uid_t sender)
+{
+    const pd_audio_add_output_msg *m = (const pd_audio_add_output_msg *)in;
+    const vm_prot_t protection = VM_PROT_READ | VM_PROT_WRITE;
+    const uint32_t frames = 16 * PERIOD_FRAMES;
+    mach_port_t entry = MACH_PORT_NULL, previous;
+    memory_object_size_t entrySize;
+    mach_vm_address_t ring = 0;
+    vm_address_t mix = 0;
+    mach_timebase_info_data_t tb;
+    struct engine *e = NULL;
+
+    // whoever takes the output hears what every program plays: only a daemon as privileged as this one may
+    if (sender != geteuid())
+        return addOutputRefused(in, KERN_NO_ACCESS);
+    if (in->msgh_size < sizeof(*m) || m->channels != 2 || m->sampleRate < 8000 || m->sampleRate > 192000 ||
+        !goodText(m->uid, sizeof(m->uid)) || !goodText(m->name, sizeof(m->name)) || !memchr(m->manufacturer, 0, sizeof(m->manufacturer)))
+        return addOutputRefused(in, KERN_INVALID_ARGUMENT);
+
+    pthread_mutex_lock(&sLock);
+    if (engineWithUID(m->uid)) {
+        pthread_mutex_unlock(&sLock);
+        return addOutputRefused(in, KERN_NAME_EXISTS);
+    }
+    for (int i = 0; i < kPDAudioMaxDevices && !e; i++)
+        if (!sEngines[i].used)
+            e = &sEngines[i];
+    if (!e) {
+        pthread_mutex_unlock(&sLock);
+        return addOutputRefused(in, KERN_RESOURCE_SHORTAGE);
+    }
+    memset(e, 0, sizeof(*e));
+    e->remote = true;
+    e->rate = m->sampleRate;
+    e->channels = m->channels;
+    e->outSize = round_page(sizeof(*e->out) + (size_t)frames * e->channels * sizeof(float));
+    e->mixSize = round_page(sizeof(buffer_descriptor) + (size_t)PERIOD_FRAMES * e->channels * sizeof(float));
+    entrySize = e->outSize;
+    if (vm_allocate(mach_task_self(), &mix, e->mixSize, VM_FLAGS_ANYWHERE) == KERN_SUCCESS)
+        e->mix = (buffer_descriptor *)mix;
+    if (e->mix &&
+        mach_make_memory_entry_64(mach_task_self(), &entrySize, 0, MAP_MEM_NAMED_CREATE | protection, &entry, MACH_PORT_NULL) == KERN_SUCCESS &&
+        mach_vm_map(mach_task_self(), &ring, e->outSize, 0, VM_FLAGS_ANYWHERE, entry, 0, FALSE, protection, protection,
+                    VM_INHERIT_NONE) == KERN_SUCCESS)
+        e->out = (struct pd_audio_output_ring *)(uintptr_t)ring;
+    if (!e->out || semaphore_create(mach_task_self(), &e->outWake, SYNC_POLICY_FIFO, 0) != KERN_SUCCESS ||
+        mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &e->outSession) != KERN_SUCCESS)
+        goto fail;
+    mach_port_move_member(mach_task_self(), e->outSession, sNotifyPort);
+    mach_port_request_notification(mach_task_self(), e->outSession, MACH_NOTIFY_NO_SENDERS, 1, e->outSession,
+                                   MACH_MSG_TYPE_MAKE_SEND_ONCE, &previous);
+
+    mach_timebase_info(&tb);
+    e->ticksPerFrame = 1e9 / e->rate * tb.denom / tb.numer;
+    strlcpy(e->info.uid, m->uid, sizeof(e->info.uid));
+    strlcpy(e->info.name, m->name, sizeof(e->info.name));
+    strlcpy(e->info.manufacturer, m->manufacturer, sizeof(e->info.manufacturer));
+    e->info.flags = kPDAudioDeviceHasOutput;
+    e->info.sampleRate = e->rate;
+    e->info.outputChannels = e->channels;
+    e->info.latencyFrames = m->latencyFrames < e->rate ? m->latencyFrames : e->rate;
+    e->info.id = idForUID(e->info.uid);
+    // headphones sit in the ear: the first time they start low
+    e->info.volume = 0.4f;
+    CFMutableDictionaryRef prefs = devicePrefs(e->info.uid, false);
+    CFNumberRef volume = prefs ? CFDictionaryGetValue(prefs, CFSTR("Volume")) : NULL;
+    if (volume && CFGetTypeID(volume) == CFNumberGetTypeID())
+        CFNumberGetValue(volume, kCFNumberFloat32Type, &e->info.volume);
+    if (m->volume >= 0)
+        e->info.volume = m->volume;
+    if (!(e->info.volume >= 0 && e->info.volume <= 1))
+        e->info.volume = 0.4f;
+    e->out->channels = e->channels;
+    e->out->frames = frames;
+    e->out->periodFrames = PERIOD_FRAMES;
+    e->out->sampleRate = e->rate;
+    e->out->volume = e->info.volume;
+    e->out->ownVolume = (m->flags & kPDAudioOutputOwnVolume) != 0;
+    e->used = true;
+
+    pd_audio_add_output_reply reply = { 0 };
+    reply.header.msgh_bits = MACH_MSGH_BITS(MACH_MSGH_BITS_REMOTE(in->msgh_bits), 0) | MACH_MSGH_BITS_COMPLEX;
+    reply.header.msgh_remote_port = in->msgh_remote_port;
+    reply.header.msgh_size = sizeof(reply);
+    reply.header.msgh_id = kPDAudioServerAddOutputReply;
+    reply.body.msgh_descriptor_count = 3;
+    reply.ring = (mach_msg_port_descriptor_t){ .name = entry, .disposition = MACH_MSG_TYPE_COPY_SEND, .type = MACH_MSG_PORT_DESCRIPTOR };
+    reply.wake = (mach_msg_port_descriptor_t){ .name = e->outWake, .disposition = MACH_MSG_TYPE_COPY_SEND, .type = MACH_MSG_PORT_DESCRIPTOR };
+    reply.session = (mach_msg_port_descriptor_t){ .name = e->outSession, .disposition = MACH_MSG_TYPE_MAKE_SEND, .type = MACH_MSG_PORT_DESCRIPTOR };
+    reply.ndr = NDR_record;
+    reply.device = e->info.id;
+    reply.ringSize = (uint32_t)e->outSize;
+    if (mach_msg(&reply.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(reply), 0, MACH_PORT_NULL, 500, MACH_PORT_NULL) != MACH_MSG_SUCCESS) {
+        in->msgh_remote_port = MACH_PORT_NULL;
+        goto fail;
+    }
+    in->msgh_remote_port = MACH_PORT_NULL;
+    mach_port_deallocate(mach_task_self(), entry);
+    entry = MACH_PORT_NULL;
+    startIOThread(e);
+    if (!e->threadUp)
+        goto fail;
+    fprintf(stderr, "coreaudiod: %s (%s) at %u Hz, played by another daemon\n", e->info.name, e->info.uid, e->rate);
+    if (m->flags & kPDAudioOutputTakesOver)
+        sTakeover = e->info.id;
+    uint32_t what = kPDAudioChangedDevices;
+    if (chooseDefaultsLocked())
+        what |= kPDAudioChangedDefaults;
+    broadcastLocked(what);
+    pthread_mutex_unlock(&sLock);
+    return;
+fail:
+    if (entry != MACH_PORT_NULL)
+        mach_port_deallocate(mach_task_self(), entry);
+    closeEngine(e);
+    pthread_mutex_unlock(&sLock);
+    addOutputRefused(in, KERN_RESOURCE_SHORTAGE);
+}
+
+// the daemon let its output go, or died
+static bool outputLeft(mach_port_t session)
+{
+    struct engine *e = NULL;
+
+    pthread_mutex_lock(&sLock);
+    for (int i = 0; i < kPDAudioMaxDevices && !e; i++)
+        if (sEngines[i].used && sEngines[i].remote && sEngines[i].outSession == session)
+            e = &sEngines[i];
+    if (!e) {
+        pthread_mutex_unlock(&sLock);
+        return false;
+    }
+    if (sTakeover == e->info.id)
+        sTakeover = 0;
+    engineLeavingLocked(e);
+    pthread_mutex_unlock(&sLock);
+    pthread_join(e->thread, NULL);
+    pthread_mutex_lock(&sLock);
+    closeEngine(e);
+    pthread_mutex_unlock(&sLock);
+    return true;
+}
+
 static void handleNoSenders(mach_port_t session)
 {
+    if (outputLeft(session))
+        return;
     pthread_mutex_lock(&sLock);
     for (int i = 0; i < MAX_CLIENTS; i++) {
         if (sClients[i].ring && sClients[i].session == session) {
@@ -1391,7 +1612,15 @@ int main(void)
         uint8_t bytes[8192];
     } msg;
 
+#ifdef PDAUDIO_TEST
+    // outside launchd, for the tests in ../bluetooth/test
+    mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &service);
+    mach_port_insert_right(mach_task_self(), service, service, MACH_MSG_TYPE_MAKE_SEND);
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    if (bootstrap_register(bootstrap_port, kPDAudioServerName, service) != KERN_SUCCESS) {
+#else
     if (bootstrap_check_in(bootstrap_port, kPDAudioServerName, &service) != KERN_SUCCESS) {
+#endif
         fprintf(stderr, "coreaudiod: bootstrap_check_in %s failed\n", kPDAudioServerName);
         return 1;
     }
@@ -1421,7 +1650,9 @@ int main(void)
         fprintf(stderr, "coreaudiod: no IOAudioEngine yet, waiting for one\n");
 
     for (;;) {
-        if (mach_msg(&msg.header, MACH_RCV_MSG, 0, sizeof(msg), sNotifyPort, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL) !=
+        // with the sender's identity in the trailer
+        if (mach_msg(&msg.header, MACH_RCV_MSG | MACH_RCV_TRAILER_TYPE(MACH_MSG_TRAILER_FORMAT_0) |
+                     MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AUDIT), 0, sizeof(msg), sNotifyPort, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL) !=
             MACH_MSG_SUCCESS)
             continue;
         if (msg.header.msgh_local_port == ioMachPort)
@@ -1436,6 +1667,11 @@ int main(void)
             handleSubscribe(&msg.header);
         else if (msg.header.msgh_id == kPDAudioServerSet)
             handleSet(&msg.header);
+        else if (msg.header.msgh_id == kPDAudioServerAddOutput) {
+            const mach_msg_audit_trailer_t *t = (const mach_msg_audit_trailer_t *)(msg.bytes + round_msg(msg.header.msgh_size));
+            // val[1] is the effective user id (audit_token_to_euid)
+            handleAddOutput(&msg.header, t->msgh_trailer_size >= sizeof(*t) ? (uid_t)t->msgh_audit.val[1] : (uid_t)-1);
+        }
         else
             mach_msg_destroy(&msg.header);
     }
