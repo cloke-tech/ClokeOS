@@ -118,6 +118,7 @@ static NSString * const DesktopPictures = @"/System/Library/Desktop Pictures";
 // the tile size and magnify switch come from Settings and can change while running
 static CGFloat TILE = 50;   // ClokeOS: 50 wie CloakServers Dock
 static BOOL magnify = YES;
+static BOOL indicators = YES;     // Punkt unter laufenden Programmen
 #define GAP 5
 #define PAD_X 8
 #define PAD_TOP 6
@@ -182,6 +183,7 @@ static NSColor *ckFg(BOOL dark) { return dark ? ck(0xf1, 0xee, 0xf6, 1) : ck(0x1
 @protocol DockBarDelegate
 - (void)dockBar:(DockBarView *)bar clickedItem:(DockItem *)item;
 - (void)dockBar:(DockBarView *)bar hoverItem:(DockItem *)item;
+- (void)dockBar:(DockBarView *)bar pointer:(BOOL)inside;
 @end
 
 @interface DockBarView : NSView {
@@ -307,7 +309,7 @@ static void ntStartGlyph(NSRect r)
         NSRect r = NSInsetRect(cell, (NT_CELL - NT_ICON) / 2, (NT_CELL - NT_ICON) / 2);
         if (item->start) ntStartGlyph(r);
         else CLDrawIcon(item->icon, r, 1);
-        if (item->running && !item->start) {
+        if (item->running && !item->start && indicators) {
             // laufend: kurzer Strich, im Vordergrund lang und im Akzent
             CGFloat w = item->active ? 16 : 6;
             [(item->active ? ck(0x7c, 0x5c, 0xff, 1) : [ckFg(dark) colorWithAlphaComponent:.55]) setFill];
@@ -410,12 +412,12 @@ static void ntStartGlyph(NSRect r)
         if (item->launching > 0) {
             CFAbsoluteTime t = CFAbsoluteTimeGetCurrent() - item->launching;
 
-            if (item->running || t > 10) item->launching = 0;
+            if (item->running || t > 10 || CLReduceMotion()) item->launching = 0;
             else r.origin.y += fabs(sin(t * 2.6 * M_PI)) * TILE * 0.34 * exp(-t * 0.12);
         }
         // Kanten, Licht und Schatten sind Teil der Symbole (pd26/icons)
         CLDrawIcon(item->icon, r, 1);
-        if (item->running) {
+        if (item->running && indicators) {
             [[ckFg(dark) colorWithAlphaComponent:dark ? .8 : .7] setFill];
             [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(NSMidX(item->frame) - 2, NSMinY(item->frame) - 5, 4, 4)] fill];
         }
@@ -447,9 +449,15 @@ static void ntStartGlyph(NSRect r)
     [self setHover:[self itemAtPoint:[self convertPoint:[event locationInWindow] fromView:nil]]];
 }
 
+- (void)mouseEntered:(NSEvent *)event
+{
+    [_delegate dockBar:self pointer:YES];
+}
+
 - (void)mouseExited:(NSEvent *)event
 {
     [self setHover:nil];
+    [_delegate dockBar:self pointer:NO];
 }
 
 - (void)mouseDown:(NSEvent *)event
@@ -530,6 +538,9 @@ static void ntStartGlyph(NSRect r)
     NSDictionary *_seen;     // Prozess -> Programm mit eigener Kachel (dockAppOfProcess)
     NSString *_trash;        // Symbol des Papierkorbs: leer oder voll
     struct timespec _trashTime;
+    BOOL _autohide, _inside; // Dock verschwindet unter dem Rand, bis der Zeiger dorthin kommt
+    CGFloat _away;           // 0 ganz zu sehen, 1 ganz weg
+    NSTimer *_slide;
 }
 - (void)reopenProcess:(pid_t)pid;
 @end
@@ -697,8 +708,47 @@ static NSString *dockAppOfProcess(const struct kinfo_proc *p, NSDictionary *know
     frame.origin.x = floor(NSMidX(screen) - NSWidth(frame) / 2);
     frame.origin.y = NSMinY(screen) + SCREEN_GAP - MARGIN;
     if (ntMode) frame.origin = NSMakePoint(NSMinX(screen), NSMinY(screen));
+    // ausgeblendet bleibt ein Streifen von 3 Punkten im Bild: er bemerkt den Zeiger am unteren Rand
+    if (_autohide)
+        frame.origin.y -= round(_away * (NSMaxY(frame) - NSMinY(screen) - 3));
     [_dock setFrame:frame display:YES];
     [_dock orderFront:nil];
+}
+
+// gleitet zum Rand oder zurück; der Weg wird zum Ende hin langsamer
+- (void)slideStep:(NSTimer *)t
+{
+    CGFloat goal = _autohide && !_inside ? 1 : 0;
+
+    _away += (goal - _away) * .34;
+    if (fabs(goal - _away) < .01) {
+        _away = goal;
+        [_slide invalidate];
+        _slide = nil;
+    }
+    [self placeDock];
+}
+
+- (void)slide
+{
+    if (_slide != nil || _away == (_autohide && !_inside ? 1 : 0))
+        return;
+    if (CLReduceMotion()) {
+        _away = _autohide && !_inside ? 1 : 0;
+        [self placeDock];
+        return;
+    }
+    _slide = [NSTimer scheduledTimerWithTimeInterval:1 / 60.0 target:self selector:@selector(slideStep:) userInfo:nil repeats:YES];
+}
+
+- (void)dockBar:(DockBarView *)bar pointer:(BOOL)inside
+{
+    _inside = inside;
+    if (!_autohide)
+        return;
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(slide) object:nil];
+    // kommt gleich, geht erst nach einem Augenblick, damit ein kurzes Verrutschen nichts ausblendet
+    [self performSelector:@selector(slide) withObject:nil afterDelay:inside ? .08 : .45];
 }
 
 // the bar window is rebuilt whole when its tile size changes
@@ -727,6 +777,15 @@ static NSString *dockAppOfProcess(const struct kinfo_proc *p, NSDictionary *know
     [_bar addTrackingRect:[_bar bounds] owner:_bar userData:NULL assumeInside:NO];
 }
 
+- (BOOL)readIndicators
+{
+    id dots = [self pref:@"ShowIndicators"];
+    BOOL before = indicators;
+
+    indicators = dots == nil || [dots boolValue];
+    return indicators != before;
+}
+
 - (void)checkPrefs
 {
     NSString *picture = [self pref:@"DesktopPicture"] ?: @"ClokeOS";
@@ -736,6 +795,17 @@ static NSString *dockAppOfProcess(const struct kinfo_proc *p, NSDictionary *know
 
     // ClokeOS: ohne Vergrößerung wie CloakServer (das Symbol hebt sich nur), einschaltbar in den Einstellungen
     magnify = mag != nil ? [mag boolValue] : NO;
+    if ([self readIndicators])
+        [_bar setNeedsDisplay:YES];
+    if ([[self pref:@"AutoHide"] boolValue] != _autohide) {
+        _autohide = !_autohide;
+        if (_autohide)
+            [self performSelector:@selector(slide) withObject:nil afterDelay:.45];
+        else {
+            [self slide];
+            [self placeDock];
+        }
+    }
     if (![picture isEqualToString:_picture] || (themed && _pictureDark != [[NSApp effectiveAppearance] _isDark])) {
         _picture = [picture copy];
         [_view setPicture:[self chosenPicture]];
@@ -760,6 +830,9 @@ static NSString *dockAppOfProcess(const struct kinfo_proc *p, NSDictionary *know
 {
     TILE = [self pref:@"TileSize"] != nil ? MIN(MAX([[self pref:@"TileSize"] doubleValue], 32), 72) : 50;
     ntMode = ntModeWanted();
+    [self readIndicators];
+    _autohide = [[self pref:@"AutoHide"] boolValue];
+    _away = _autohide ? 1 : 0;
     [self makeBar];
 
     _tipView = [[DockTipView alloc] initWithFrame:NSMakeRect(0, 0, 100, 30)];

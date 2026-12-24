@@ -99,7 +99,7 @@ id CLGlobalPref(NSString *key)
 }
 
 static CGFloat glassTint = -1;
-static int plain = -1;
+static int plain = -1, calm = -1;
 
 CGFloat CLGlassTint(void)
 {
@@ -112,14 +112,17 @@ CGFloat CLGlassTint(void)
     return glassTint;
 }
 
-BOOL CLReduceTransparency(void)
+static BOOL accessibility(CFStringRef key, int *kept)
 {
-    if (plain < 0) {
-        id v = [(id)CFPreferencesCopyAppValue(CFSTR("reduceTransparency"), CFSTR("com.apple.universalaccess")) autorelease];
-        plain = [v respondsToSelector:@selector(boolValue)] && [v boolValue];
+    if (*kept < 0) {
+        id v = [(id)CFPreferencesCopyAppValue(key, CFSTR("com.apple.universalaccess")) autorelease];
+        *kept = [v respondsToSelector:@selector(boolValue)] && [v boolValue];
     }
-    return plain;
+    return *kept;
 }
+
+BOOL CLReduceTransparency(void) { return accessibility(CFSTR("reduceTransparency"), &plain); }
+BOOL CLReduceMotion(void) { return accessibility(CFSTR("reduceMotion"), &calm); }
 
 CGFloat CLVeilAlpha(CGFloat base)
 {
@@ -191,7 +194,7 @@ void CLLookRegister(void (*flush)(void))
     CFPreferencesAppSynchronize(kCFPreferencesAnyApplication);
     CFPreferencesAppSynchronize(CFSTR("com.apple.universalaccess"));
     glassTint = -1;
-    plain = -1;
+    plain = calm = -1;
     if (!accentFixed) {
         [accent release];
         accent = nil;

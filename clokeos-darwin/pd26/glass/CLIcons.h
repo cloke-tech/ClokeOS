@@ -16,6 +16,7 @@ CLIconStyle CLIconStyleNow(void);          // "default", "dark", "auto" (folgt d
 
 NSImage *CLNamedIcon(NSString *name);      // folder, trash, volume, document-pdf, caution, ...; nil, wenn es das Symbol nicht gibt
 NSImage *CLSystemAppIcon(NSString *name);  // files, web, settings, ... im gewählten Stil
+NSImage *CLSystemAppIconIn(NSString *name, CLIconStyle style);   // in einem bestimmten (Vorschau in den Einstellungen)
 NSImage *CLAppIcon(NSString *bundlePath);  // Symbol eines Programms, nie nil
 NSImage *CLPathIcon(NSString *path);       // Programm, Ordner, Laufwerk oder Datei
 NSImage *CLFramedIcon(NSImage *image, NSString *key);   // beliebiges Bild in der Form der Programmsymbole (App Store); key: eindeutiger Name

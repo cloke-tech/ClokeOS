@@ -260,7 +260,7 @@ static NSDictionary *t(NSString *face, CGFloat size, NSColor *colour)
     } else if ([i->kind isEqualToString:@"settings"]) {
         [_owner close];
         // Settings opens on the pane named here, as the menu bar's other shortcuts do
-        CFPreferencesSetAppValue(CFSTR("OpenPane"), CFSTR("network"), CFSTR("org.puredarwin.Settings"));
+        CFPreferencesSetAppValue(CFSTR("OpenPane"), CFSTR("wifi"), CFSTR("org.puredarwin.Settings"));
         CFPreferencesAppSynchronize(CFSTR("org.puredarwin.Settings"));
         [[NSWorkspace sharedWorkspace] launchApplication:@"/Applications/Settings.app"];
     }

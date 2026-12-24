@@ -242,8 +242,12 @@ NSImage *CLNamedIcon(NSString *name)
 
 NSImage *CLSystemAppIcon(NSString *name)
 {
+    return CLSystemAppIconIn(name, CLIconStyleNow());
+}
+
+NSImage *CLSystemAppIconIn(NSString *name, CLIconStyle style)
+{
     static NSString *const dirs[] = { @"apps", @"apps-dark", @"apps-clear", @"apps-mono" };
-    CLIconStyle style = CLIconStyleNow();
     NSString *file = [dirs[style] stringByAppendingPathComponent:name ?: @""], *key = file;
     NSImage *img;
 

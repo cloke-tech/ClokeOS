@@ -68,6 +68,7 @@ void CLGlassFlush(void);                // Zwischenspeicher leeren (neuer Hinter
 id CLGlobalPref(NSString *key);           // globale Voreinstellung oder nil
 CGFloat CLGlassTint(void);                // Regler "Liquid Glass": 0 ganz klar bis 1 ganz getönt
 BOOL CLReduceTransparency(void);          // Bedienungshilfe: undurchsichtige Flächen statt Glas
+BOOL CLReduceMotion(void);                // Bedienungshilfe: nichts hüpft oder gleitet
 // Deckkraft eines Schleiers über unscharfem Hintergrund, die der Regler verschiebt; base gilt in der Mittelstellung
 CGFloat CLVeilAlpha(CGFloat base);
 // meldet dem Compositor Rundung, Schatten und Unschärfe der Fenster (globale Vorgaben PDWindowRoundedCorners, PDWindowShadows, ClokeGlassTint)

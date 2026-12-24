@@ -423,6 +423,9 @@ static NSImage *loadImage(NSString *name)
     CLLookObserve(^{ [me setNeedsDisplay:YES]; });
     [[NSDistributedNotificationCenter defaultCenter] addObserver:self selector:@selector(backdropChanged:)
                                                             name:@"com.clokeos.MenuBarBackdropChanged" object:nil];
+    // die Einstellungen haben Uhr oder Zeichen geändert
+    [[NSDistributedNotificationCenter defaultCenter] addObserver:self selector:@selector(optionsChanged:)
+                                                            name:@"org.clokeos.MenuBarChanged" object:nil];
     // ClokeOS: die Suche öffnet sich auch über eine verteilte Mitteilung (Tastenkürzel, andere Programme);
     // CLOKEOS_LOOKOUT_QUERY=<text> öffnet sie nach dem Start mit diesem Text (Test in der VM)
     [[NSDistributedNotificationCenter defaultCenter] addObserver:self selector:@selector(openLookout:)
@@ -436,29 +439,56 @@ static NSImage *loadImage(NSString *name)
     return self;
 }
 
-// wi-fi is drawn live from PDWiFi, left of these
-// ClokeOS: rechts wie CloakServer ... Lupe (Spotlight), Kontrollzentrum, Uhr; der Akku nur in Geräten, die einen haben
+// eine Vorgabe der Seite „Menüleiste“ in den Einstellungen
+static BOOL shown(CFStringRef key, BOOL preset)
+{
+    Boolean valid = false, v = CFPreferencesGetAppBooleanValue(key, CFSTR("org.puredarwin.MenuBar"), &valid);
+
+    return valid ? v : preset;
+}
+
+// ClokeOS: rechts wie CloakServer WLAN, Ton, Akku, Lupe (Spotlight), Kontrollzentrum, Uhr; WLAN und Akku nur in Geräten, die beides haben
 - (void)readStatus
 {
+    NSMutableArray *status = [NSMutableArray array];
+
+    CFPreferencesAppSynchronize(CFSTR("org.puredarwin.MenuBar"));
     _battery = CKBatteryNow();
-    _status = _battery.present ? @[ @"volume", @"battery", @"search", @"cc" ] : @[ @"volume", @"search", @"cc" ];
+    _percent = shown(CFSTR("BatteryPercentage"), NO);
+    if ([PDWiFi shared].hardware && shown(CFSTR("ShowWiFi"), YES))
+        [status addObject:@"wifi"];
+    if (shown(CFSTR("ShowSound"), YES))
+        [status addObject:@"volume"];
+    if (_battery.present && shown(CFSTR("ShowBattery"), YES))
+        [status addObject:@"battery"];
+    [status addObjectsFromArray:@[ @"search", @"cc" ]];
+    _status = status;
 }
 
 - (void)wifiChanged:(NSNotification *)note
 {
+    [self readStatus];
     [self setNeedsDisplay:YES];
 }
 
-// the left edge of the speaker's slot, the first image of the status items
-- (CGFloat)volumeX
+- (NSString *)percentText
 {
-    return NSWidth([self bounds]) - ItemPad - [self widthOfText:[self clockText] bold:NO] - [_status count] * (IconSize + 2 * ItemPad);
+    return [NSString stringWithFormat:@"%d %%", _battery.percent];
 }
 
-// the left edge of the wi-fi glyph's slot, the first status item left of the image ones
-- (CGFloat)wifiX
+// der Platz eines Zeichens rechts, gezählt von der Uhr nach links; leer, wenn es nicht zu sehen ist
+- (NSRect)statusRect:(NSString *)name
 {
-    return NSWidth([self bounds]) - ItemPad - [self widthOfText:[self clockText] bold:NO] - ([_status count] + 1) * (IconSize + 2 * ItemPad);
+    CGFloat x = NSWidth([self bounds]) - ItemPad - [self widthOfText:[self clockText] bold:NO];
+
+    for (NSString *s in [_status reverseObjectEnumerator]) {
+        CGFloat w = IconSize + 2 * ItemPad + (_percent && [s isEqualToString:@"battery"] ? [self widthOfText:[self percentText] bold:NO] + 6 : 0);
+
+        x -= w;
+        if ([s isEqualToString:name])
+            return NSMakeRect(x, 0, w, MenuBarHeight);
+    }
+    return NSZeroRect;
 }
 
 - (void)setDelegate:(id<MenuBarViewDelegate>)delegate
@@ -481,7 +511,7 @@ static NSAppearance *backdropAppearance(void);
 
     [self readStatus];
     _clockNow = [self makeClock];
-    _shown = [NSString stringWithFormat:@"%@ %d %d %d %d %@", _clockNow, _battery.present, _battery.percent, _battery.charging, _battery.external,
+    _shown = [NSString stringWithFormat:@"%@ %@ %d %d %d %d %@", _clockNow, [_status componentsJoinedByString:@" "], _battery.present, _battery.percent, _battery.charging, _battery.external,
                                         [backdropAppearance() name]];
     if (![_shown isEqualToString:before])
         [self setNeedsDisplay:YES];
@@ -653,19 +683,33 @@ static NSAppearance *backdropAppearance(void)
     }
 }
 
+- (void)optionsChanged:(NSNotification *)n
+{
+    _shown = nil;
+    [self tick:nil];
+}
+
 - (void)backdropChanged:(NSNotification *)n
 {
     [self setNeedsDisplay:YES];
 }
 
 // Zeichen rechts in der Leiste, aus demselben Satz wie in allen Programmen (CLSymbols)
-- (void)drawStatus:(NSString *)name in:(NSRect)r
+- (void)drawStatus:(NSString *)name in:(NSRect)slot
 {
     NSColor *color = barInk();
+    NSRect r = NSMakeRect(NSMaxX(slot) - ItemPad - IconSize, (MenuBarHeight - IconSize) / 2, IconSize, IconSize);
 
-    if ([name isEqualToString:@"battery"])
+    if ([name isEqualToString:@"battery"]) {
         CKDrawBattery(_battery, NSInsetRect(r, -3, 1.5), color);
-    else if ([name isEqualToString:@"volume"]) {
+        if (_percent)
+            [self drawText:[self percentText] bold:NO atX:NSMinX(slot) + ItemPad - 3];
+    } else if ([name isEqualToString:@"wifi"]) {
+        // the signal of the joined network, faint with the radio off
+        PDWiFi *wifi = [PDWiFi shared];
+
+        PDDrawWiFiGlyph(r, wifi.current ? [wifi.current bars] : 0, [color colorWithAlphaComponent:wifi.powered ? 1 : 0.35], NO);
+    } else if ([name isEqualToString:@"volume"]) {
         BOOL silent = [[SoundMenu shared] silent];
         CLDrawSymbol(silent ? @"volume-x" : [[SoundMenu shared] level] < .4 ? @"volume-1" : @"volume-2", NSInsetRect(r, -1, -1),
                      silent ? [color colorWithAlphaComponent:.5] : color, CLSymbolFill, 2);
@@ -708,21 +752,13 @@ static NSAppearance *backdropAppearance(void)
 
     x = NSWidth(bounds) - ItemPad - [self widthOfText:clock bold:NO];
     [self drawText:clock bold:NO atX:x];
-    for (NSString *name in [_status reverseObjectEnumerator]) {
-        x -= IconSize + 2 * ItemPad;
-        // the speaker is highlighted while its menu is open and faint when the output is silent
-        if ([name isEqualToString:@"volume"] && [[SoundMenu shared] isOpen])
-            [self drawHighlight:NSMakeRect(x, 0, IconSize + 2 * ItemPad, MenuBarHeight)];
-        [self drawStatus:name in:NSMakeRect(x + ItemPad, (MenuBarHeight - IconSize) / 2, IconSize, IconSize)];
-    }
-    // the signal of the joined network, faint with the radio off, nothing without the hardware
-    PDWiFi *wifi = [PDWiFi shared];
-    if (wifi.hardware) {
-        x -= IconSize + 2 * ItemPad;
-        if ([[WiFiMenu shared] isOpen])
-            [self drawHighlight:NSMakeRect(x, 0, IconSize + 2 * ItemPad, MenuBarHeight)];
-        PDDrawWiFiGlyph(NSMakeRect(x + ItemPad, (MenuBarHeight - IconSize) / 2, IconSize, IconSize), wifi.current ? [wifi.current bars] : 0,
-                        [barInk() colorWithAlphaComponent:wifi.powered ? 1 : 0.35], NO);
+    for (NSString *name in _status) {
+        NSRect slot = [self statusRect:name];
+
+        // the speaker and the signal are highlighted while their menu is open
+        if (([name isEqualToString:@"volume"] && [[SoundMenu shared] isOpen]) || ([name isEqualToString:@"wifi"] && [[WiFiMenu shared] isOpen]))
+            [self drawHighlight:slot];
+        [self drawStatus:name in:slot];
     }
 }
 
@@ -1155,26 +1191,23 @@ static NSAppearance *backdropAppearance(void)
 
     if (_ntStrip) goto titles;   // NT-Modus: nur Menütitel
     // ClokeOS: links neben der Uhr das Kontrollzentrum, daneben die Suche
-    CGFloat slot = IconSize + 2 * ItemPad;
-    CGFloat ccX = NSWidth([self bounds]) - ItemPad - [self widthOfText:[self clockText] bold:NO] - slot;
-    if (p.x >= ccX && p.x < ccX + slot) {
-        [[ControlCenter shared] toggle];
-        return;
-    }
-    CGFloat searchX = ccX - slot;
-    if (p.x >= searchX && p.x < searchX + IconSize + 2 * ItemPad) {
-        [self openLookout:nil];
-        return;
-    }
-    if ([_status count] >= 3 && p.x >= [self volumeX] && p.x < [self volumeX] + IconSize + 2 * ItemPad) {
-        NSPoint screen = [[self window] convertBaseToScreen:[self convertPoint:NSMakePoint([self volumeX], 0) toView:nil]];
-        [[SoundMenu shared] toggleAtX:screen.x];
-        [self setNeedsDisplay:YES];
-        return;
-    }
-    if ([PDWiFi shared].hardware && p.x >= [self wifiX] && p.x < [self wifiX] + IconSize + 2 * ItemPad) {
-        NSPoint screen = [[self window] convertBaseToScreen:[self convertPoint:NSMakePoint([self wifiX], 0) toView:nil]];
-        [[WiFiMenu shared] toggleAtX:screen.x];
+    for (NSString *name in _status) {
+        NSRect slot = [self statusRect:name];
+        NSPoint left;
+
+        if (p.x < NSMinX(slot) || p.x >= NSMaxX(slot))
+            continue;
+        left = [[self window] convertBaseToScreen:[self convertPoint:NSMakePoint(NSMinX(slot), 0) toView:nil]];
+        if ([name isEqualToString:@"cc"])
+            [[ControlCenter shared] toggle];
+        else if ([name isEqualToString:@"search"])
+            [self openLookout:nil];
+        else if ([name isEqualToString:@"volume"])
+            [[SoundMenu shared] toggleAtX:left.x];
+        else if ([name isEqualToString:@"wifi"])
+            [[WiFiMenu shared] toggleAtX:left.x];
+        else
+            [[ControlCenter shared] toggle];
         [self setNeedsDisplay:YES];
         return;
     }

@@ -24,6 +24,7 @@
     NSImage *_beak;
     NSArray *_status;       // Namen der Zeichen rechts, von links nach rechts
     CKBattery _battery;
+    BOOL _percent;          // Akkustand auch als Zahl
     NSString *_clockNow, *_shown;   // der Uhrtext, und was Uhr und Akku zuletzt gezeigt haben
     NSTimer *_next;
     NSInteger _open;

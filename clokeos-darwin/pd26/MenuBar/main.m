@@ -34,7 +34,10 @@ uint32_t notify_cancel(int token);
 #include <errno.h>
 #include <signal.h>
 #include <stdlib.h>
+#include <crt_externs.h>
+#include <spawn.h>
 #include <sys/ucontext.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 @interface NSMenu (PDCancelTracking)
@@ -62,6 +65,22 @@ uint32_t notify_cancel(int token);
     NSRect _lastFrame;
 }
 @end
+
+#define SCREENSHOT @"/Applications/Utilities/Screenshot"
+
+// das Bildschirmfoto-Programm ohne seine Leiste: es fotografiert gleich und beendet sich
+static void photographScreen(void)
+{
+    char *argv[] = { "/Applications/Utilities/Screenshot.app/Contents/MacOS/Screenshot", "-screen", NULL };
+    posix_spawnattr_t attr;
+    pid_t pid;
+
+    posix_spawnattr_init(&attr);
+    posix_spawnattr_setflags(&attr, POSIX_SPAWN_CLOEXEC_DEFAULT);
+    if (posix_spawn(&pid, argv[0], NULL, &attr, argv, *_NSGetEnviron()) == 0)
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{ waitpid(pid, NULL, 0); });
+    posix_spawnattr_destroy(&attr);
+}
 
 @implementation MenuBarServer
 
@@ -155,10 +174,32 @@ uint32_t notify_cancel(int token);
     notify_register_dispatch("org.puredarwin.lookout.toggle", &lookoutNotify, dispatch_get_main_queue(), ^(int t) {
         [_view toggleLookout];
     });
+    // Umschalt+Cmd+3 fotografiert den ganzen Bildschirm, 4 und 5 öffnen das Bildschirmfoto-Programm
+    int shotNotify, wholeNotify;
+    notify_register_dispatch("org.clokeos.screenshot", &shotNotify, dispatch_get_main_queue(), ^(int t) {
+        [[NSWorkspace sharedWorkspace] launchApplication:SCREENSHOT ".app"];
+    });
+    notify_register_dispatch("org.clokeos.screenshot.screen", &wholeNotify, dispatch_get_main_queue(), ^(int t) {
+        photographScreen();
+    });
+    // die Sitzung lebt so lange wie die Leiste, darum öffnet sie die Anmeldeobjekte genau einmal
+    [self performSelector:@selector(openLoginItems) withObject:nil afterDelay:3];
     if (ntModeWanted())
         [self modeChanged:nil];
     if (getenv("CLOKEOS_CC_OPEN"))
         [self performSelector:@selector(toggleControlCenter:) withObject:nil afterDelay:2];
+}
+
+// Einstellungen > Allgemein > Anmeldeobjekte
+- (void)openLoginItems
+{
+    NSArray *items = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("Items"), CFSTR("org.clokeos.loginitems")));
+
+    if (![items isKindOfClass:[NSArray class]])
+        return;
+    for (NSString *path in items)
+        if ([path isKindOfClass:[NSString class]] && access([path fileSystemRepresentation], F_OK) == 0)
+            [[NSWorkspace sharedWorkspace] launchApplication:path];
 }
 
 - (void)toggleControlCenter:(id)unused
