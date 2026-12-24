@@ -183,9 +183,16 @@ def complete():
     """Laufzeit da und mit allen Paketen, die diese Fassung von cloke will (PACKAGES wächst mit ClokeOS-Updates)."""
     try:
         with open(ROOT + "/etc/clokeos-android.json") as f:
-            return installed() and set(PACKAGES) <= set(json.load(f).get("want", []))
+            return installed() and set(PACKAGES) <= set(json.load(f).get("want", [])) and not broken()
     except (OSError, ValueError):
         return False
+
+
+def broken():
+    """Fehlt eine Abhängigkeit? apk zählt die gewünschten Pakete auch dann als installiert, wenn eins, das sie brauchen, nicht
+    ankam (etwa WebKit nach einem Netzfehler); ATL startet dann keine App. Der Probelauf rechnet nur und braucht kein Netz."""
+    out = run_root(["/sbin/apk", "add", "--simulate", "--no-interactive"] + ([] if os.geteuid() == 0 else ["--usermode"]), shutil.which("tux"), timeout=120)[1]
+    return "unable to select packages" in out or re.search(r"^\(\d+/\d+\) Installing", out, re.M) is not None
 
 
 def clean_env():
@@ -220,8 +227,10 @@ def probe():
         if not writable():
             return False, f"the Android runtime is not installed and {ROOT} is not writable for you"
         return True, f"ready; the first app also loads the Android runtime (about {SIZE_MB} MB, 700 MB on disk)"
+    if broken():
+        return writable(), "the Android runtime is incomplete" + ("; installing an Android app loads the missing parts" if writable() else "")
     sync()
-    rc, out = run_root(["/usr/bin/dalvikvm", "-Xnoimage-dex2oat", "-Xusejit:false", "-cp", "/usr/lib/clokeos/clokeos-probe.jar", "Probe"], timeout=60)
+    rc, out = run_root(["/usr/bin/dalvikvm", "-Xnoimage-dex2oat", "-Xusejit:false", "-cp", "/usr/lib/clokeos/clokeos-probe.jar", "Probe"], timeout=180)
     if "clokeos-art-ok" in out:
         v = json.load(open(ROOT + "/etc/clokeos-android.json")).get("version", "")
         extra = "" if merge_api() else ", without ClokeOS's additions (made for another version)"
@@ -327,6 +336,16 @@ def install_runtime():
     sync()
 
 
+def _apk_add(packages):
+    for _ in range(2):   # ein abgerissenes Paket holt der zweite Lauf nach
+        rc, _out = run_root(["/sbin/apk", "add", "--no-interactive", "--no-cache", "--force-overwrite", "--initdb"] + ([] if os.geteuid() == 0 else ["--usermode"]) + packages,
+                            shutil.which("tux"), quiet=False)
+        # Ein Fehler allein (etwa ein Skript, das unter tux nichts tun kann) schadet nicht, wenn alle Pakete da sind
+        if rc == 0 or run_root(["/sbin/apk", "info", "-e"] + packages, shutil.which("tux"))[0] == 0 and not broken():
+            return
+    raise RuntimeError(f"Alpine's package manager could not install the Android runtime (exit {rc}); run the command again to continue")
+
+
 def _load_runtime(T):
     if installed():
         print("Adding new parts to the Android runtime")
@@ -355,12 +374,8 @@ def _load_runtime(T):
         f.write(("aarch64" if arch() == "arm64-v8a" else "x86_64") + "\n")
     with open(ROOT + "/etc/apk/repositories", "w") as f:
         f.write("".join(f"{ALPINE}/{r}\n" for r in ("main", "community", "testing")))
-    user = [] if os.geteuid() == 0 else ["--usermode"]
-    base = ["/sbin/apk", "add", "--no-interactive", "--no-cache", "--force-overwrite", "--initdb"] + user
     for step in (["alpine-baselayout", "alpine-keys", "busybox", "musl-utils", "ca-certificates-bundle", "apk-tools"], PACKAGES):
-        rc, _ = run_root(base + step, shutil.which("tux"), quiet=False)
-        if rc != 0 and run_root(["/sbin/apk", "info", "-e"] + step, shutil.which("tux"))[0] != 0:
-            raise RuntimeError(f"Alpine's package manager could not install the Android runtime (exit {rc}); run the command again to continue")
+        _apk_add(step)
     _finish()
 
 

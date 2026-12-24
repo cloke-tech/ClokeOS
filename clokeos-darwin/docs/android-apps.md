@@ -78,6 +78,8 @@ the kernel can carry it and says that the first app loads it. The App Store and 
 when that probe passes. General searches never wait for the catalog (20 MB): they use the copy that is there, and it is
 renewed in the background (`cloke cache refresh`, also started by the App Store; daily with the runtime, weekly without).
 `cloke update` also renews the runtime's packages and checks that ART still runs.
+When the network breaks off while the runtime loads, `cloke` tries once more and then says so. An incomplete runtime (`cloke doctor` names it)
+is completed by the next installation of an Android app.
 
 Removing an app keeps its data in `~/.local/share/android_translation_layer/<package>.apk_`; `cloke` prints the path.
 

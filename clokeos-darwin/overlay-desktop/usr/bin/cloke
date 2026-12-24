@@ -633,11 +633,12 @@ def caps(force=False):
         return _CAPS
     stamp = _layer_stamp()
     data, ts = cache_read("caps")
-    if not force and data and data.get("stamp") == stamp and time.time() - ts < 86400:
+    # Fehlschläge nur kurz merken: auf einem ausgelasteten Rechner kann eine Probe auch nur zu lange gedauert haben
+    if not force and data and data.get("stamp") == stamp and time.time() - ts < (300 if data.get("slow") else 86400):
         _CAPS = data["caps"]
         return _CAPS
     _CAPS = probe_caps()
-    cache_write("caps", {"stamp": stamp, "caps": _CAPS})
+    cache_write("caps", {"stamp": stamp, "caps": _CAPS, "slow": any("timed out" in str(v["why"]) for v in _CAPS.values())})
     return _CAPS
 
 
@@ -1559,6 +1560,8 @@ def candidates(a):
         hints = []
         if HOST == "macos" and not shutil.which("brew") and not a.from_:
             hints.append("Homebrew is not set up, so its packages are not searched ('cloke bootstrap brew')")
+        if HOST == "macos" and ANDROID_ASKED and not a.from_ and not caps().get("android", {}).get("ok"):
+            hints.append(f"Android apps are not searched: {caps().get('android', {}).get('why', 'no Android layer')}")
         if OFFLINE:
             hints.append("offline mode: only cached results are used")
         print(f"cloke: nothing found for '{a.name}'" + ("".join(f"\n       ({h})" for h in hints)))

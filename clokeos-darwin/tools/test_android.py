@@ -457,6 +457,43 @@ class Runtime(unittest.TestCase):
             [t.join() for t in ts]
         self.assertEqual(calls, [1])
 
+    def test_incomplete_runtime_is_noticed_and_loaded_again(self):
+        # apk meldet einen Fehler, die gewünschten Pakete zählen aber als installiert, nur eine Abhängigkeit fehlt
+        for heals_at, tries in ((2, 2), (99, 2), (1, 1)):
+            adds = []
+
+            def run(args, tool=None, timeout=None, quiet=True):
+                missing = len(adds) < heals_at
+                if "--simulate" in args:
+                    return (1, "ERROR: unable to select packages:\n  so:libwebkitgtk-6.0.so.4 (no such package):") if missing else (0, "OK: 1 MiB in 2 packages")
+                if args[1] == "add":
+                    adds.append(args)
+                    return 1, ""   # auch der vollständige Lauf meldet hier einen Fehler (Skript eines Pakets)
+                return 0, "android-translation-layer"
+            with mock.patch.object(A, "run_root", run):
+                if heals_at == 99:
+                    self.assertRaises(RuntimeError, A._apk_add, A.PACKAGES)
+                else:
+                    A._apk_add(A.PACKAGES)
+            self.assertEqual(len(adds), tries)
+        with mock.patch.object(A, "run_root", lambda *a, **k: (1, "ERROR: unable to select packages:")), mock.patch.object(A, "installed", lambda: True), \
+                mock.patch.object(A, "writable", lambda: True), mock.patch.object(A, "tux", lambda: "/usr/bin/tux-low"), mock.patch.object(A.os.path, "exists", lambda p: True), \
+                mock.patch("builtins.open", mock.mock_open(read_data=json.dumps({"want": A.PACKAGES}))):
+            self.assertFalse(A.complete())
+            ok, why = A.probe()
+            self.assertTrue(ok and "incomplete" in why, why)
+
+    def test_a_probe_that_took_too_long_is_not_remembered_for_a_day(self):
+        saved = {}
+        slow = {"android": {"ok": False, "why": "ART does not run (exit -1): timed out"}}
+        with mock.patch.object(cloke, "_CAPS", None), mock.patch.object(cloke, "_layer_stamp", lambda: "s"), \
+                mock.patch.object(cloke, "cache_write", lambda k, v: saved.update(v)), mock.patch.object(cloke, "probe_caps", lambda: slow):
+            cloke.caps(force=True)
+            for age, again in ((60, False), (600, True)):
+                cloke._CAPS = None
+                with mock.patch.object(cloke, "cache_read", lambda k: (dict(saved), time.time() - age)), mock.patch.object(cloke, "probe_caps", lambda: {"android": {"ok": True, "why": ""}}):
+                    self.assertEqual(cloke.caps()["android"]["ok"], again)
+
     def test_additions_go_in_front_of_the_translation_layers_classes(self):
         d, lib = tempfile.mkdtemp(), tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d)
