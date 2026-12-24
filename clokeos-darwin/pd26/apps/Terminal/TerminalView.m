@@ -7,6 +7,7 @@
  */
 
 #import "TerminalView.h"
+#import "CLGlass.h"
 #include <CoreText/CoreText.h>
 #include <utmpx.h>
 #include <sys/time.h>
@@ -1659,11 +1660,16 @@ static BOOL isWordCharacter(uint32_t c)
 
 - (void)scrollWheel:(NSEvent *)event
 {
-    CGFloat dy = [event deltaY];
+    static CGFloat rest;        // ein Touchpad meldet Bruchteile einer Raste, die sich zu ganzen Zeilen summieren
+    CGFloat dy = CLScrollDelta(event);
 
-    if (dy == 0)
+    if (dy * rest < 0)
+        rest = 0;
+    rest += dy;
+    int lines = (int)rest;
+    rest -= lines;
+    if (lines == 0)
         return;
-    int lines = (int)(dy > 0 ? ceil(dy) : floor(dy));
 
     // wheel buttons 4 and 5 for a program reading the mouse
     if ([self reportsMouse:event]) {

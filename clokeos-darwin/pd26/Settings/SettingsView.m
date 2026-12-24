@@ -6,6 +6,7 @@
  * SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
  */
 
+#import "CLAsk.h"
 #import "SettingsKit.h"
 #import "PDWiFiUI.h"
 #import "CLField.h"
@@ -1883,9 +1884,10 @@ static BOOL matches(NSString *text, NSString *filter)
     [move concat];
     y = [self drawPaneAt:TB_H - _scroll];
     _contentHeight = y + _scroll - TB_H + 6;
-    // nach einem Wechsel des Fensters oder der Seite steht nichts mehr über das Ende hinaus
-    if (_scroll > MAX(0, _contentHeight - view)) {
-        _scroll = MAX(0, _contentHeight - view);
+    // nach einem Wechsel des Fensters oder der Seite steht nichts mehr über das Ende hinaus. Gerollt wird um ganze Punkte: mit
+    // Bruchteilen runden die Zeilen jedes Mal anders, die Höhe schwankt, und die Seite zeichnet sich an ihrem Ende ohne Pause neu
+    if (_scroll > MAX(0, ceil(_contentHeight - view))) {
+        _scroll = MAX(0, ceil(_contentHeight - view));
         [self performSelector:@selector(redraw) withObject:nil afterDelay:0];
     }
     if (_contentHeight > view) {
@@ -1897,7 +1899,7 @@ static BOOL matches(NSString *text, NSString *filter)
 
             if ([[NSApp currentEvent] type] == NSLeftMouseDown)
                 grab = (p.y >= top && p.y < top + h) ? p.y - top : h / 2;
-            _scroll = MIN(MAX((p.y - grab - TB_H) / (view - h) * (total - view), 0), total - view);
+            _scroll = MIN(MAX(round((p.y - grab - TB_H) / (view - h) * (total - view)), 0), ceil(total - view));
             [self setNeedsDisplay:YES];
         }];
     }
@@ -1911,10 +1913,23 @@ static BOOL matches(NSString *text, NSString *filter)
     [self setNeedsDisplay:YES];
 }
 
+// ein offener Dialog hat Vorrang vor dem Fenster dahinter: Klicks holen ihn nach vorn, Tasten gehen an ihn
+static NSWindow *dialogFirst(void)
+{
+    for (NSWindow *w in [NSApp windows])
+        if ([w isVisible] && ([[w contentView] isKindOfClass:[CLAsk class]] || [[w contentView] isKindOfClass:NSClassFromString(@"AccountSheetView")])) {
+            [w makeKeyAndOrderFront:nil];
+            return w;
+        }
+    return nil;
+}
+
 - (void)mouseDown:(NSEvent *)event
 {
     NSPoint p = [self convertPoint:[event locationInWindow] fromView:nil];
 
+    if (dialogFirst() != nil)
+        return;
     if (NSPointInRect(p, [self searchRect]))        // neben den Buchstaben, auf Lupe oder Rand
         [_searchField focus];
     for (SettingsHit *h in [_sideHits reverseObjectEnumerator]) {
@@ -1967,12 +1982,12 @@ static BOOL matches(NSString *text, NSString *filter)
 
 - (void)scrollWheel:(NSEvent *)event
 {
-    CGFloat by = [event deltaY] * LINE_SCROLL;
+    CGFloat by = CLScrollDelta(event) * LINE_SCROLL;
 
     if ([self convertPoint:[event locationInWindow] fromView:nil].x < SIDE_W)
         _sideScroll = MIN(MAX(_sideScroll - by, 0), MAX(0, _sideHeight - NSHeight([self listRect])));
     else
-        _scroll = MIN(MAX(_scroll - by, 0), MAX(0, _contentHeight - (NSHeight([self bounds]) - TB_H)));
+        _scroll = MIN(MAX(round(_scroll - by), 0), MAX(0, ceil(_contentHeight - (NSHeight([self bounds]) - TB_H))));
     [self setNeedsDisplay:YES];
 }
 
@@ -1997,6 +2012,12 @@ static BOOL matches(NSString *text, NSString *filter)
     NSString *chars = [event characters];
     unichar c = [chars length] > 0 ? [chars characterAtIndex:0] : 0;
 
+    // der Compositor gibt dem angeklickten Fenster die Tastatur, auch wenn der Dialog für AppKit vorn ist
+    NSWindow *dialog = dialogFirst();
+    if (dialog != nil) {
+        [[dialog firstResponder] keyDown:event];
+        return;
+    }
     if (!([event modifierFlags] & NSCommandKeyMask) && (c == NSUpArrowFunctionKey || c == NSDownArrowFunctionKey)) {
         [self step:c == NSUpArrowFunctionKey ? -1 : 1];
         return;

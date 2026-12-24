@@ -122,6 +122,21 @@ static BOOL accessibility(CFStringRef key, int *kept)
     return *kept;
 }
 
+CGFloat CLScrollDelta(NSEvent *event)
+{
+    NSWindow *w = [event window];
+    CGFloat y = [event deltaY];
+    NSEvent *next;
+
+    // nur was gleich dahinter wartet: ein Klick dazwischen behält seinen Platz
+    while (w != nil && (next = [w nextEventMatchingMask:NSAnyEventMask untilDate:[NSDate distantPast] inMode:NSEventTrackingRunLoopMode dequeue:NO]) != nil &&
+           [next type] == NSScrollWheel && [next window] == w) {
+        next = [w nextEventMatchingMask:NSAnyEventMask untilDate:[NSDate distantPast] inMode:NSEventTrackingRunLoopMode dequeue:YES];
+        y += [next deltaY];
+    }
+    return y;
+}
+
 BOOL CLReduceTransparency(void) { return accessibility(CFSTR("reduceTransparency"), &plain); }
 BOOL CLReduceMotion(void) { return accessibility(CFSTR("reduceMotion"), &calm); }
 

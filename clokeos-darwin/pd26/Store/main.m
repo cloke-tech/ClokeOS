@@ -606,7 +606,7 @@ static void glyph(int i, NSPoint c, NSColor *col)
     if (!n) return;
     NSRect last = [self card:n - 1];
     CGFloat max = MAX(0, NSMaxY(last) + _scroll + 24 - NSHeight([self bounds]));
-    _scroll = MIN(max, MAX(0, _scroll - [e scrollingDeltaY] * ([e hasPreciseScrollingDeltas] ? 1 : 12)));
+    _scroll = MIN(max, MAX(0, _scroll - CLScrollDelta(e) * ([e hasPreciseScrollingDeltas] ? 1 : 12)));
     [self setNeedsDisplay:YES];
 }
 

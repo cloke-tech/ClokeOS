@@ -206,6 +206,8 @@ tell(struct client *c, const struct text *t)
 		drop(c);
 }
 
+static struct text last;                   // was alle zuletzt bekommen haben
+
 static void
 push(void *arg)
 {
@@ -214,10 +216,16 @@ push(void *arg)
 	(void)arg;
 	dirty = false;
 	state(&t);
+	// Suche und Empfangsstärke melden sich ständig: Nur wenn sich für die Programme etwas ändert, zeichnen sie neu
+	if (t.b != NULL && last.b != NULL && strcmp(t.b, last.b) == 0) {
+		free(t.b);
+		return;
+	}
+	free(last.b);
+	last = t;
 	for (int i = 0; i < MAX_CLIENTS; i++)
 		if (clients[i].fd >= 0)
 			tell(&clients[i], &t);
-	free(t.b);
 }
 
 void
@@ -570,6 +578,8 @@ incoming(void *arg)
 	struct text t = { 0 };
 	state(&t);
 	tell(c, &t);
+	free(last.b);                      // der Neue kennt vielleicht schon mehr als die anderen: die nächste Meldung geht an alle
+	last = (struct text){ 0 };
 	free(t.b);
 }
 

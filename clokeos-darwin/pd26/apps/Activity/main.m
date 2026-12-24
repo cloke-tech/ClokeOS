@@ -2,6 +2,7 @@
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 
 #import <AppKit/AppKit.h>
+#import "CLGlass.h"
 #import "PDUtility.h"
 #import "CLIcons.h"
 #include <libproc.h>
@@ -997,7 +998,7 @@ static void stackArea(CoreSample *samples, unsigned stride, unsigned core, NSRec
 {
     CGFloat max = MAX(0, [_rows count] * ROW_H - (NSHeight([self tableRect]) - HEAD_H));
 
-    _scroll = MIN(MAX(_scroll - [event deltaY] * ROW_H * 2, 0), max);
+    _scroll = MIN(MAX(_scroll - CLScrollDelta(event) * ROW_H * 2, 0), max);
     [self setNeedsDisplay:YES];
 }
 

@@ -7,6 +7,7 @@
  */
 
 #import <AppKit/AppKit.h>
+#import "CLGlass.h"
 #import "PDUtility.h"
 #import "CLSymbols.h"
 
@@ -247,7 +248,7 @@ static void drawSectionIcon(NSUInteger i, NSRect r)
 {
     CGFloat max = MAX(0, _contentHeight - NSHeight([self mainRect]));
 
-    _scroll = MIN(MAX(_scroll - [event deltaY] * LINE_SCROLL, 0), max);
+    _scroll = MIN(MAX(_scroll - CLScrollDelta(event) * LINE_SCROLL, 0), max);
     [self setNeedsDisplay:YES];
 }
 

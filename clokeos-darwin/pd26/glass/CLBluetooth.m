@@ -98,6 +98,10 @@ void CLBluetoothStart(void)
 
 void CLBluetoothSend(NSString *command)
 {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ CLBluetoothSend(command); });
+        return;
+    }
     const char *s = [[command stringByAppendingString:@"\n"] UTF8String];
 
     if (line >= 0)

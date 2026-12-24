@@ -34,6 +34,14 @@ static NSArray *lines(NSString *text, NSDictionary *look, CGFloat width)
     return out;
 }
 
+void CLDialogGone(NSWindow *dialog)
+{
+    NSWindow *m = [NSApp mainWindow];
+
+    if (m != nil && m != dialog && [m isVisible] && ![m isKeyWindow])
+        [m makeKeyWindow];
+}
+
 @implementation CLAsk {
     NSString *_question, *_message, *_symbol, *_go, *_cancel;
     NSColor *_color;
@@ -112,6 +120,7 @@ static NSArray *lines(NSString *text, NSDictionary *look, CGFloat width)
     [_done release];
     _done = nil;
     [w orderOut:nil];
+    CLDialogGone(w);
     [w autorelease];
     [w autorelease];    // die Referenz aus ask:
 }
