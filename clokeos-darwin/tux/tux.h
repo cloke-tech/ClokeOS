@@ -110,6 +110,12 @@ const char *tux_map_find(uint64_t a, uint64_t *off);
 long tux_arch_gs(long code, uint64_t addr);
 void tux_gs_guest_call(void (*fn)(void *), void *arg);
 void tux_gs_thread_gone(void);
+void tux_gs_before_fork(void);
+void tux_gs_after_fork(void);
+#ifdef TUX_X86_64
+void tux_gs_guest(void);
+void *tux_host_fxsave(ucontext_t *uc);
+#endif
 extern int tux_fork_child;   // gesetzt im Kind nach fork(), bis der Handler zurückkehrt
 extern uint64_t tux_stack_lo;   // unteres Ende des Hauptstapels
 void tux_thread_exit(int code) __attribute__((noreturn));

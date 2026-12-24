@@ -1228,6 +1228,7 @@ static long syscall_inner(tux_regs *r)
 	case N_select: goto select_common;
 	case N_getdents: return -tux_errno(ENOSYS);
 	case N_fork: case N_vfork: {
+		tux_gs_before_fork();
 		pid_t p = fork();
 		if (p == 0) tux_threads_after_fork();
 		return p < 0 ? ERR() : p;
@@ -1595,6 +1596,7 @@ static long syscall_inner(tux_regs *r)
 		// CLONE_VM|CLONE_VFORK ohne CLONE_THREAD mit eigenem Stapel (musl posix_spawn, glib, Firefox): Kind teilt den Speicher,
 		// vfork.c. Ohne eigenen Stapel liefe das Kind auf dem Stapel, auf dem der Handler des Elternprozesses wartet: fork.
 		if ((fl & 0x4100) == 0x4100 && a1) return tux_vfork_clone(r, fl, a1, ptid);
+		tux_gs_before_fork();
 		pid_t p = fork();
 		if (p < 0) return ERR();
 		if (p == 0) {

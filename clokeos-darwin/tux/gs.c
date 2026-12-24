@@ -18,9 +18,10 @@
 
 #ifdef TUX_X86_64
 #define NGS 128
-struct gsent { uint64_t tid, host, guest; int64_t depth; };   // Aufbau fest: der Vorbau rechnet mit 32 Bytes
+struct gsent { uint64_t tid, host, guest, frei; };   // Aufbau fest: der Vorbau rechnet mit 32 Bytes
 struct gsent tux_gs_tab[NGS];
 int tux_gs_used;
+extern struct gsent *tux_gs_find(void);
 static pthread_mutex_t gs_m = PTHREAD_MUTEX_INITIALIZER;
 
 // Vorbau: _tux_gs_find liefert in rax den Eintrag des laufenden Threads oder 0 (verändert rcx, rdx, r11)
@@ -48,23 +49,29 @@ _Static_assert(sizeof(struct __darwin_mcontext64_full) == 744 && sizeof(struct _
     sizeof(struct __darwin_mcontext_avx512_64_full) == 2664 && offsetof(struct __darwin_mcontext64_full, __ss.__gsbase) == 208 &&
     offsetof(struct __darwin_mcontext_avx64_full, __ss.__gsbase) == 208 &&
     offsetof(struct __darwin_mcontext_avx512_64_full, __ss.__gsbase) == 208, "Signal-Kontext");
+//
+// Ob der Handler Gastcode oder tux selbst unterbrochen hat (Signal mitten in einem anderen Handler), sagt __gsbase im Kontext:
+// steht dort die Darwin-Basis, obwohl der Gast eine eigene hat (r13 = 1), bleibt es beim Verlassen dabei. Ein eigener Zähler
+// dafür reicht nicht: Darwin stellt Signale gern beim Rücksprung aus einem Systemaufruf zu, also genau zwischen dem Umstellen
+// der Basis und dem Zählen.
+#define GSFULL(yes) "	mov 40(%rdx), %rax\n	cmp $1064, %rax\n	je " yes "\n	cmp $744, %rax\n	je " yes "\n	cmp $2664, %rax\n	je " yes "\n"
 #define GSWRAP(w, t) __asm__(".text\n.p2align 4\n.globl _" w "\n_" w ":\n" \
 	"	push %rbp\n	mov %rsp, %rbp\n	push %r12\n	push %r13\n	push %rdi\n	push %rsi\n	push %rdx\n	sub $8, %rsp\n" \
-	"	xor %r12d, %r12d\n" \
+	"	xor %r12d, %r12d\n	xor %r13d, %r13d\n" \
 	"	cmpl $0, _tux_gs_used(%rip)\n	je 1f\n" \
 	"	call _tux_gs_find\n	mov %rax, %r12\n	test %rax, %rax\n	je 1f\n" \
-	"	cmpq $0, 24(%r12)\n	jne 4f\n" \
-	"	mov 8(%r12), %rdi\n	mov $0x3000003, %eax\n	syscall\n" \
-	"4:	incq 24(%r12)\n" \
+	"	mov 8(%r12), %rdi\n	cmpq $0, 16(%r12)\n	je 4f\n" \
+	"	mov -40(%rbp), %rdx\n" GSFULL("2f") "	jmp 4f\n" \
+	"2:	mov 48(%rdx), %rdx\n	cmp %rdi, 208(%rdx)\n	jne 4f\n	mov $1, %r13d\n" \
+	"4:	mov $0x3000003, %eax\n	syscall\n" \
 	"1:	mov -24(%rbp), %rdi\n	mov -32(%rbp), %rsi\n	mov -40(%rbp), %rdx\n" \
 	"	call _" t "\n" \
 	"	cmpl $0, _tux_gs_used(%rip)\n	je 9f\n" \
-	"	test %r12, %r12\n	je 5f\n" \
-	"	decq 24(%r12)\n	jmp 6f\n" \
-	"5:	call _tux_gs_find\n	mov %rax, %r12\n	test %rax, %rax\n	je 9f\n" \
-	"6:	cmpq $0, 24(%r12)\n	jne 9f\n" \
-	"	mov 16(%r12), %rdi\n	test %rdi, %rdi\n	jne 7f\n	mov 8(%r12), %rdi\n" \
-	"7:	mov -40(%rbp), %rdx\n	mov 40(%rdx), %rax\n	cmp $1064, %rax\n	je 3f\n	cmp $744, %rax\n	je 3f\n	cmp $2664, %rax\n	jne 8f\n" \
+	"	test %r12, %r12\n	jne 6f\n" \
+	"	call _tux_gs_find\n	mov %rax, %r12\n	test %rax, %rax\n	je 9f\n" \
+	"6:	mov 8(%r12), %rdi\n	test %r13d, %r13d\n	jne 7f\n" \
+	"	mov 16(%r12), %rax\n	test %rax, %rax\n	cmovne %rax, %rdi\n" \
+	"7:	mov -40(%rbp), %rdx\n" GSFULL("3f") "	jmp 8f\n" \
 	"3:	mov 48(%rdx), %rdx\n	mov %rdi, 208(%rdx)\n" \
 	"8:	mov $0x3000003, %eax\n	syscall\n" \
 	"9:	add $8, %rsp\n	pop %rdx\n	pop %rsi\n	pop %rdi\n	pop %r13\n	pop %r12\n	pop %rbp\n	ret\n")
@@ -120,9 +127,7 @@ long tux_arch_gs(long code, uint64_t addr)
 		if (!hb) return -tux_errno(EINVAL);
 		pthread_mutex_lock(&gs_m);
 		e = find(0);
-		// depth 0: der Vorbau dieses Handlers hat den Eintrag beim Eintritt nicht gezählt, setzt beim Verlassen aber die
-		// Basis des Gastes
-		if (e) { e->host = hb; e->guest = 0; e->depth = 0; e->tid = tid; }
+		if (e) { e->host = hb; e->guest = 0; e->tid = tid; }
 		pthread_mutex_unlock(&gs_m);
 		if (!e) return -tux_errno(ENOMEM);
 		if (tux_trace) fprintf(stderr, "tux[%d]: GS-Basis für Thread %llu (Darwin %llx)\n", getpid(), (unsigned long long)tid,
@@ -137,15 +142,32 @@ long tux_arch_gs(long code, uint64_t addr)
 void tux_gs_guest_call(void (*fn)(void *), void *arg)
 {
 	struct gsent *e = tux_gs_used ? find(self_tid()) : NULL;
-	if (!e || !e->guest) { fn(arg); return; }
-	// verlässt der Handler per longjmp alle Handler-Rahmen, stimmt depth 0 danach
-	uint64_t host = e->host;
-	int64_t d = e->depth;
-	e->depth = 0;
-	set_base(e->guest);
+	if (e && e->guest) set_base(e->guest);
 	fn(arg);
-	set_base(host);
-	e->depth = d;
+	// neu suchen (ohne libSystem, die braucht GS): der Handler kann ARCH_SET_GS selbst aufgerufen haben
+	if (tux_gs_used && (e = tux_gs_find())) set_base(e->host);
+}
+
+// fork: der Thread hat im Kind eine neue Nummer, die anderen Threads gibt es dort nicht. Das Kind kehrt nicht über den Vorbau
+// ins Programm zurück (tux.c), darum setzt tux_gs_guest die Basis des Gastes dort selbst.
+static __thread struct gsent *fork_ent;
+void tux_gs_before_fork(void) { fork_ent = tux_gs_used ? find(self_tid()) : NULL; }
+void tux_gs_after_fork(void)
+{
+	if (tux_gs_used) for (int i = 0; i < NGS; i++) tux_gs_tab[i].tid = &tux_gs_tab[i] == fork_ent ? self_tid() : 0;
+}
+void tux_gs_guest(void)
+{
+	struct gsent *e = tux_gs_used ? tux_gs_find() : NULL;
+	if (e && e->guest) set_base(e->guest);
+}
+
+// FXSAVE-Bereich im Darwin-Kontext: im vollen Aufbau stehen zwischen Registern und Fließkomma-Teil noch ds, es, ss und gsbase
+void *tux_host_fxsave(ucontext_t *uc)
+{
+	size_t n = uc->uc_mcsize;
+	int full = n == sizeof(struct __darwin_mcontext64_full) || n == sizeof(struct __darwin_mcontext_avx64_full) || n == sizeof(struct __darwin_mcontext_avx512_64_full);
+	return full ? (void *)&((struct __darwin_mcontext64_full *)uc->uc_mcontext)->__fs.__fpu_fcw : (void *)&uc->uc_mcontext->__fs.__fpu_fcw;
 }
 
 // Thread endet: Eintrag freigeben
@@ -159,4 +181,6 @@ void tux_gs_thread_gone(void)
 long tux_arch_gs(long code, uint64_t addr) { return -tux_errno(EINVAL); }
 void tux_gs_guest_call(void (*fn)(void *), void *arg) { fn(arg); }
 void tux_gs_thread_gone(void) {}
+void tux_gs_before_fork(void) {}
+void tux_gs_after_fork(void) {}
 #endif

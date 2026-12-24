@@ -203,8 +203,9 @@ __attribute__((used)) void tux_on_trap(int sig, siginfo_t *si, void *ucv)
 		static _STRUCT_X86_THREAD_STATE64 st;
 		static uint8_t fx[512] __attribute__((aligned(16)));
 		st = *ss;
-		memcpy(fx, &uc->uc_mcontext->__fs.__fpu_fcw, sizeof fx);
+		memcpy(fx, tux_host_fxsave(uc), sizeof fx);
 		sigprocmask(SIG_SETMASK, &uc->uc_sigmask, NULL);
+		tux_gs_guest();   // ab hier nichts mehr aus libSystem
 		tux_resume_fork(&st, fx);
 	}
 }

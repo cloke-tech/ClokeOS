@@ -99,6 +99,7 @@ void tux_threads_after_fork(void)
 #ifdef TUX_P4K
 	tux_p4k_after_fork();
 #endif
+	tux_gs_after_fork();
 	tux_forked = 1;
 	tux_pdeath_sig = 0;
 	tux_fork_child = 1;   // tux.c: Rückkehr aus dem Handler ohne sigreturn
