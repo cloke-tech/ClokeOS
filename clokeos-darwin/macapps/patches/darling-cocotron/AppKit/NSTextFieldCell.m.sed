@@ -47,7 +47,11 @@ s/^#import <AppKit\/NSTextFieldCell.h>$/&\
 # ClokeOS: Textattribute über das bei Apple private -_textAttributes, das Programme überschreiben (macapps/appkit/modern.m)
 s/^#import <AppKit\/NSParagraphStyle.h>$/&\
 NSDictionary *ClkCellAttributes(NSCell *cell, NSDictionary *own);\
-CGFloat ClkCellTextHeight(NSCell *cell, CGFloat h);/
+CGFloat ClkCellTextHeight(NSCell *cell, CGFloat h);\
+NSColor *ClkFieldTextColor(NSCell *cell, NSColor *color);/
+/^- \(NSAttributedString \*\) attributedStringValue \{$/,/^\}$/s/setObject: \[NSColor disabledControlTextColor\]/setObject: ClkFieldTextColor(self, _textColor)/
 /^- \(NSSize\) cellSize \{$/,/^\}$/s/^    NSSize size = \[\[self attributedStringValue\] size\];$/&\
     size.height = ClkCellTextHeight(self, size.height);/
 /^- \(NSAttributedString \*\) attributedStringValue \{$/,/^\}$/s/attributes: attributes\]/attributes: ClkCellAttributes(self, attributes)]/
+# ClokeOS: ohne eigene Farbe meldet Apple controlTextColor, nicht nil
+/^- \(NSColor \*\) textColor \{$/,/^\}$/s/return _textColor;/return _textColor ?: [NSColor controlTextColor];/

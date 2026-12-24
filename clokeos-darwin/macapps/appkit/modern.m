@@ -223,12 +223,26 @@ static id obj_animator(id self, SEL s) { return self; }
 static id font_copyname(NSFont *self, SEL s) { return [[self fontName] copy]; }
 static NSRect font_bounds(NSFont *self, SEL s) { return [self boundingRectForFont]; }
 
+/* Textfarbe einer Textfeldzelle, am Mac gemessen: gesperrte Eingabefelder (editierbar oder mit Rand) zeichnen ohne eigene Farbe mit
+ * disabledControlTextColor, sonst mit der halben Deckkraft ihrer Farbe; gesperrte Beschriftungen bleiben, wie sie sind */
+NSColor *ClkFieldTextColor(NSCell *cell, NSColor *c) {
+    BOOL std = c == nil;
+    @try {
+        if (!std && [[c colorSpaceName] isEqual: NSNamedColorSpace] && [[c colorNameComponent] isEqual: @"controlTextColor"]) std = YES;
+    } @catch (id e) {}
+    if ([cell isEnabled] || !([cell isEditable] || [cell isBezeled])) return std ? [NSColor controlTextColor] : c;
+    if (std) return [NSColor disabledControlTextColor];
+    NSColor *rgb = [c colorUsingColorSpaceName: NSDeviceRGBColorSpace];
+    return rgb ? [c colorWithAlphaComponent: [rgb alphaComponent] / 2] : c;
+}
 static id cell_textattrs(NSCell *self, SEL s) {
     NSMutableDictionary *d = [NSMutableDictionary dictionary];
     NSFont *f = [self font];
     d[NSFontAttributeName] = f ? f : [NSFont systemFontOfSize: [NSFont systemFontSize]];
-    NSColor *c = [self respondsToSelector: @selector(textColor)] ? [(id)self textColor] : nil;
-    d[NSForegroundColorAttributeName] = c ? c : ([self isEnabled] ? [NSColor controlTextColor] : [NSColor disabledControlTextColor]);
+    if ([self respondsToSelector: @selector(textColor)])
+        d[NSForegroundColorAttributeName] = ClkFieldTextColor(self, [(id) self textColor]);
+    else
+        d[NSForegroundColorAttributeName] = [self isEnabled] ? [NSColor controlTextColor] : [NSColor disabledControlTextColor];
     NSMutableParagraphStyle *p = [[[NSParagraphStyle defaultParagraphStyle] mutableCopy] autorelease];
     [p setAlignment: [self alignment]];
     [p setLineBreakMode: [self lineBreakMode]];
@@ -247,6 +261,48 @@ static id cell_unformatted_attr(NSCell *self, SEL s, id str) {
     if (tr) fprintf(stderr, "[unf] %s '%s' ctl=%s\n", object_getClassName(self), [str UTF8String],
                     object_getClassName([self controlView]));
     return [[[NSAttributedString alloc] initWithString: str attributes: ((id (*)(id, SEL)) objc_msgSend)(self, sel_registerName("_textAttributes"))] autorelease];
+}
+
+/* Umrechnung zwischen Grau, RGB und CMYK für -[NSColor_CGColor colorUsingColorSpaceName:device:] (patches/…/NSColor_CGColor.m.sed). Darling
+ * kannte nur einzelne Paare: aus sRGB-, Display-P3- und CGColor-Farben (Raum NSNamedColorSpace) wurde nil, Grau war nur der Blauanteil.
+ * Farben werden weiter nicht verwaltet, kalibriert und Gerät haben also gleiche Werte. Grau ist wie bei Apple die lineare Helligkeit. */
+static CGFloat clk_lin(CGFloat v) { return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4); }
+NSColor *ClkConvertColor(CGColorRef ref, NSString *dst) {
+    CGColorSpaceRef cs = ref ? CGColorGetColorSpace(ref) : NULL;
+    if (cs == NULL) return nil;
+    const CGFloat *k = CGColorGetComponents(ref);
+    size_t n = CGColorGetNumberOfComponents(ref);
+    CGFloat r, g, b, w, a;
+    switch (CGColorSpaceGetModel(cs)) {
+        case kCGColorSpaceModelMonochrome:
+            if (n < 2) return nil;
+            r = g = b = w = k[0], a = k[1];
+            break;
+        case kCGColorSpaceModelRGB:
+            if (n < 4) return nil;
+            r = k[0], g = k[1], b = k[2], a = k[3];
+            break;
+        case kCGColorSpaceModelCMYK:
+            if (n < 5) return nil;
+            r = (1 - k[0]) * (1 - k[3]), g = (1 - k[1]) * (1 - k[3]), b = (1 - k[2]) * (1 - k[3]), a = k[4];
+            break;
+        default: return nil;
+    }
+    if ([dst isEqualToString: NSCalibratedRGBColorSpace]) return [NSColor colorWithCalibratedRed: r green: g blue: b alpha: a];
+    if ([dst isEqualToString: NSDeviceRGBColorSpace]) return [NSColor colorWithDeviceRed: r green: g blue: b alpha: a];
+    if ([dst isEqualToString: NSDeviceCMYKColorSpace]) {
+        CGFloat m = MAX(r, MAX(g, b));
+        if (m <= 0) return [NSColor colorWithDeviceCyan: 0 magenta: 0 yellow: 0 black: 1 alpha: a];
+        return [NSColor colorWithDeviceCyan: 1 - r / m magenta: 1 - g / m yellow: 1 - b / m black: 1 - m alpha: a];
+    }
+    if (r == g && g == b) w = r;
+    else {
+        CGFloat y = 0.2126 * clk_lin(r) + 0.7152 * clk_lin(g) + 0.0722 * clk_lin(b);
+        w = y <= 0.0031308 ? y * 12.92 : 1.055 * pow(y, 1 / 2.4) - 0.055;
+    }
+    if ([dst isEqualToString: NSCalibratedWhiteColorSpace]) return [NSColor colorWithCalibratedWhite: w alpha: a];
+    if ([dst isEqualToString: NSDeviceWhiteColorSpace]) return [NSColor colorWithDeviceWhite: w alpha: a];
+    return nil;
 }
 
 /* -[NSColor colorUsingColorSpace:] (NSColorSpace-Objekt): nach dem Farbmodell des Ziels in Grau oder RGB umrechnen, Alpha bleibt.
