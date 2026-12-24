@@ -22,6 +22,7 @@
  */
 
 #include "compositor.h"
+#include "cl_keyboards.h"
 #include "data_device.h"
 #include "event.h"
 #include "input_conf.h"
@@ -83,9 +84,10 @@ struct seat {
 	struct wl_global *global;
 	struct wl_list resources;
 
-	int layout_token;
+	int layout_token, input_token;
+	struct wl_event_source *input_source;
 	struct wl_event_source *layout_source;
-	int layout;
+	const struct cl_keyboard *layout;
 };
 
 #ifdef __PUREDARWIN__
@@ -278,39 +280,27 @@ extern uint32_t notify_cancel(int token);
 
 #define LAYOUT_NOTIFY_NAME "com.apple.Carbon.TISNotifySelectedKeyboardInputSourceChanged"
 
-// Carbon's layouts in its own order, with the xkb layout that types the same characters
-static const struct {
-	const char *source_id, *layout, *variant;
-} layouts[] = {
-	{"com.apple.keylayout.US", "us", "basic"},
-	{"com.apple.keylayout.German", "de", "mac"},
-	{"com.apple.keylayout.French", "fr", "mac"},
-};
+// ClokeOS: every layout of cl_keyboards.h. The choice arrives as notify state from the session (this process runs as root and cannot read
+// the person's preferences), before that the system's preference counts. Carbon's own notification still works, for programs that choose
+// one of its three layouts themselves; whichever spoke last wins.
+static const char *const carbon_layouts[] = {"US", "German", "French"};
 
-// the layout Carbon last selected, from the notify state or else the saved preference
-static int
-selected_layout(struct seat *seat)
+static const struct cl_keyboard *
+preferred_layout(CFStringRef key, CFStringRef domain)
 {
-	uint64_t state = 0;
+	const struct cl_keyboard *found = NULL;
 	CFStringRef id;
-	int found = -1;
 
-	if (seat->layout_token >= 0 &&
-	    notify_get_state(seat->layout_token, &state) == 0 &&
-	    state >= 1 && state <= sizeof(layouts) / sizeof(layouts[0]))
-		return (int)state - 1;
-
-	CFPreferencesAppSynchronize(CFSTR("com.apple.HIToolbox"));
-	id = CFPreferencesCopyAppValue(CFSTR("AppleCurrentKeyboardLayoutInputSourceID"),
-	                               CFSTR("com.apple.HIToolbox"));
+	CFPreferencesAppSynchronize(domain);
+	id = CFPreferencesCopyAppValue(key, domain);
 	if (id && CFGetTypeID(id) == CFStringGetTypeID()) {
 		char buffer[128];
+		const char *name = buffer, *prefix = "com.apple.keylayout.";
 
 		if (CFStringGetCString(id, buffer, sizeof(buffer), kCFStringEncodingUTF8)) {
-			for (size_t i = 0; i < sizeof(layouts) / sizeof(layouts[0]); i++) {
-				if (!strcmp(buffer, layouts[i].source_id))
-					found = (int)i;
-			}
+			if (!strncmp(buffer, prefix, strlen(prefix)))
+				name += strlen(prefix);
+			found = cl_keyboard_with_id(name);
 		}
 	}
 	if (id)
@@ -318,22 +308,44 @@ selected_layout(struct seat *seat)
 	return found;
 }
 
-static void
-apply_layout(struct seat *seat)
+static const struct cl_keyboard *
+selected_layout(struct seat *seat, bool carbon)
 {
-	int layout = selected_layout(seat);
+	const struct cl_keyboard *found = NULL;
+	uint64_t state = 0;
+
+	if (carbon && seat->layout_token >= 0 && notify_get_state(seat->layout_token, &state) == 0 && state >= 1 &&
+	    state <= sizeof(carbon_layouts) / sizeof(carbon_layouts[0]))
+		return cl_keyboard_with_id(carbon_layouts[state - 1]);
+	if (seat->input_token >= 0 && notify_get_state(seat->input_token, &state) == 0 && state != 0)
+		found = cl_keyboard_with_hash(state);
+	if (!found)
+		found = preferred_layout(CFSTR("Current"), CFSTR(CL_KEYBOARD_DOMAIN));
+	if (!found)
+		found = preferred_layout(CFSTR("AppleCurrentKeyboardLayoutInputSourceID"), CFSTR("com.apple.HIToolbox"));
+	return found;
+}
+
+static void
+apply_layout(struct seat *seat, bool carbon)
+{
+	const struct cl_keyboard *k = selected_layout(seat, carbon);
+	char layout[64], variant[64];
 	struct xkb_rule_names names = {
 		.rules = "evdev",
 		.model = "pc105",
+		.layout = layout,
+		.variant = variant,
 	};
 
-	if (layout < 0 || layout == seat->layout)
+	if (!k || k == seat->layout)
 		return;
-	names.layout = layouts[layout].layout;
-	names.variant = layouts[layout].variant;
+	// a second group with Latin letters serves the shortcuts (keyboard.c)
+	snprintf(layout, sizeof(layout), k->latin ? "%s" : "%s,us", k->layout);
+	snprintf(variant, sizeof(variant), k->latin ? "%s" : "%s,basic", k->variant);
 	if (keyboard_set_keymap(seat->base.keyboard, &names)) {
-		seat->layout = layout;
-		DEBUG("Keyboard layout now %s(%s)\n", names.layout, names.variant);
+		seat->layout = k;
+		DEBUG("Keyboard layout now %s: %s(%s)\n", k->id, layout, variant);
 	}
 }
 
@@ -347,7 +359,20 @@ handle_layout_notify(int fd, uint32_t mask, void *data)
 	// each post leaves one token on the descriptor
 	while (read(fd, &token, sizeof(token)) == sizeof(token))
 		;
-	apply_layout(seat);
+	apply_layout(seat, true);
+	return 0;
+}
+
+static int
+handle_input_notify(int fd, uint32_t mask, void *data)
+{
+	struct seat *seat = data;
+	int token;
+
+	(void)mask;
+	while (read(fd, &token, sizeof(token)) == sizeof(token))
+		;
+	apply_layout(seat, false);
 	return 0;
 }
 
@@ -356,8 +381,16 @@ watch_layout(struct seat *seat)
 {
 	int fd = -1, check;
 
-	seat->layout = 0;
-	seat->layout_token = -1;
+	seat->layout = cl_keyboard_with_id("US");
+	seat->layout_token = seat->input_token = -1;
+	if (notify_register_check(CL_KEYBOARD_NOTIFY, &check) == 0)
+		seat->input_token = check;
+	if (notify_register_file_descriptor(CL_KEYBOARD_NOTIFY, &fd, 0, &check) == 0) {
+		fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+		seat->input_source = wl_event_loop_add_fd(swc.event_loop, fd, WL_EVENT_READABLE,
+		                                          handle_input_notify, seat);
+	}
+	fd = -1;
 	if (notify_register_check(LAYOUT_NOTIFY_NAME, &check) == 0)
 		seat->layout_token = check;
 	if (notify_register_file_descriptor(LAYOUT_NOTIFY_NAME, &fd, 0, &check) == 0) {
@@ -365,7 +398,7 @@ watch_layout(struct seat *seat)
 		seat->layout_source = wl_event_loop_add_fd(swc.event_loop, fd, WL_EVENT_READABLE,
 		                                           handle_layout_notify, seat);
 	}
-	apply_layout(seat);
+	apply_layout(seat, false);
 }
 
 static void
@@ -815,6 +848,10 @@ seat_destroy(struct swc_seat *seat_base)
 	wl_event_source_remove(seat->run_loop_source);
 	if (seat->layout_source)
 		wl_event_source_remove(seat->layout_source);
+	if (seat->input_source)
+		wl_event_source_remove(seat->input_source);
+	if (seat->input_token >= 0)
+		notify_cancel(seat->input_token);
 	if (seat->layout_token >= 0)
 		notify_cancel(seat->layout_token);
 #ifdef __PUREDARWIN__

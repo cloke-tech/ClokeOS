@@ -614,6 +614,11 @@ update_xkb_state:
 	    xkb_state_serialize_mods(xkb->state, XKB_STATE_LOCKED);
 	modifier_state.group =
 	    xkb_state_serialize_layout(xkb->state, XKB_STATE_LAYOUT_EFFECTIVE);
+	// ClokeOS: with Command or Control held, Cyrillic, Greek or Arabic keyboards type Latin letters, so shortcuts work as on the Mac
+	if (xkb_keymap_num_layouts(xkb->keymap.map) > 1 &&
+	    ((modifier_state.depressed | modifier_state.latched) &
+	     (1u << xkb->indices.ctrl | 1u << xkb->indices.super)))
+		modifier_state.group = 1;
 
 	if (modifier_state.depressed != keyboard->modifier_state.depressed ||
 	    modifier_state.latched != keyboard->modifier_state.latched ||

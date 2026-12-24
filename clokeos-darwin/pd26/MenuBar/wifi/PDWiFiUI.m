@@ -314,7 +314,7 @@ static NSArray *merged(NSArray *old, NSArray *found)
         dispatch_async(dispatch_get_main_queue(), ^{
             self.busy = nil;
             if (r != PDWIFI_OK)
-                self.lastError = NSLocalizedStringFromTable([NSString stringWithUTF8String:pdwifi_message(r)], @"WiFi", @"");
+                self.lastError = NSLocalizedString([NSString stringWithUTF8String:pdwifi_message(r)], @"");
             if (finish)
                 finish(r);
             [self tellOthers];
@@ -600,11 +600,11 @@ void PDDrawWiFiSpinner(NSRect r, NSColor *colour)
     NSRect b = [self bounds];
     CGFloat y, lx = 22, fx = 120, fw = NSWidth(b) - fx - 22;
     NSDictionary *label = uiText(@"Inter-Regular", 12, [self fg]);
-    NSString *title = [self other] ? NSLocalizedStringFromTable(@"Find and join a Wi-Fi network.", @"WiFi", @"")
-                                   : [NSString stringWithFormat:NSLocalizedStringFromTable(@"The Wi-Fi network “%1$@” requires a %2$@ password.", @"WiFi", @""), _network.ssid,
+    NSString *title = [self other] ? NSLocalizedString(@"Find and join a Wi-Fi network.", @"")
+                                   : [NSString stringWithFormat:NSLocalizedString(@"The Wi-Fi network “%1$@” requires a %2$@ password.", @""), _network.ssid,
                                                                 _network.security ?: @"WPA2"];
-    NSString *sub = [self other] ? NSLocalizedStringFromTable(@"Enter the name and security type of the network you want to join.", @"WiFi", @"")
-                                 : NSLocalizedStringFromTable(@"Enter the password to join this network.", @"WiFi", @"");
+    NSString *sub = [self other] ? NSLocalizedString(@"Enter the name and security type of the network you want to join.", @"")
+                                 : NSLocalizedString(@"Enter the password to join this network.", @"");
 
     CLDrawSheet(b);
 
@@ -646,10 +646,10 @@ void PDDrawWiFiSpinner(NSRect r, NSColor *colour)
     [self placeFieldsAt:y];
 
     if ([self other]) {
-        [NSLocalizedStringFromTable(@"Network Name", @"WiFi", @"") drawAtPoint:NSMakePoint(lx, y + 5) withAttributes:label];
+        [NSLocalizedString(@"Network Name", @"") drawAtPoint:NSMakePoint(lx, y + 5) withAttributes:label];
         y += 36;
-        [NSLocalizedStringFromTable(@"Security", @"WiFi", @"") drawAtPoint:NSMakePoint(lx, y + 4) withAttributes:label];
-        NSString *opts[2] = { NSLocalizedStringFromTable(@"None", @"WiFi", @""), NSLocalizedStringFromTable(@"WPA2 Personal", @"WiFi", @"") };
+        [NSLocalizedString(@"Security", @"") drawAtPoint:NSMakePoint(lx, y + 4) withAttributes:label];
+        NSString *opts[2] = { NSLocalizedString(@"None", @""), NSLocalizedString(@"WPA2 Personal", @"") };
         CGFloat x = fx;
         for (int i = 0; i < 2; i++) {
             NSDictionary *a = uiText(@"Inter-Regular", 12, [self fg]);
@@ -665,24 +665,24 @@ void PDDrawWiFiSpinner(NSRect r, NSColor *colour)
         y += 34;
     }
     if ([self needsPassword]) {
-        [NSLocalizedStringFromTable(@"Password", @"WiFi", @"") drawAtPoint:NSMakePoint(lx, y + 5) withAttributes:label];
+        [NSLocalizedString(@"Password", @"") drawAtPoint:NSMakePoint(lx, y + 5) withAttributes:label];
         y += 34;
         _showBox = NSMakeRect(fx, y, 160, 20);
-        [self check:_showBox label:NSLocalizedStringFromTable(@"Show password", @"WiFi", @"") on:_show];
+        [self check:_showBox label:NSLocalizedString(@"Show password", @"") on:_show];
         y += 24;
     }
     _keepBox = NSMakeRect(fx, y, 200, 20);
-    [self check:_keepBox label:NSLocalizedStringFromTable(@"Remember this network", @"WiFi", @"") on:_keep];
+    [self check:_keepBox label:NSLocalizedString(@"Remember this network", @"") on:_keep];
     y += 26;
     if (_error)
         [_error drawAtPoint:NSMakePoint(fx, y) withAttributes:uiText(@"Inter-Regular", 12, rgba(0xd9, 0x4f, 0x45, 1))];
 
     CGFloat by = NSHeight(b) - 46;
-    _joinRect = CLDrawSheetButton(NSLocalizedStringFromTable(@"Join", @"WiFi", @""), NSWidth(b) - 22, by, YES, nil, [self canJoin]);
-    _cancelRect = CLDrawSheetButton(NSLocalizedStringFromTable(@"Cancel", @"WiFi", @""), NSMinX(_joinRect) - 10, by, NO, nil, YES);
+    _joinRect = CLDrawSheetButton(NSLocalizedString(@"Join", @""), NSWidth(b) - 22, by, YES, nil, [self canJoin]);
+    _cancelRect = CLDrawSheetButton(NSLocalizedString(@"Cancel", @""), NSMinX(_joinRect) - 10, by, NO, nil, YES);
     if (_joining) {
         PDDrawWiFiSpinner(NSMakeRect(22, by + 6, 14, 14), _accent);
-        [NSLocalizedStringFromTable(@"Joining…", @"WiFi", @"") drawAtPoint:NSMakePoint(42, by + 5) withAttributes:uiText(@"Inter-Regular", 12, [self muted])];
+        [NSLocalizedString(@"Joining…", @"") drawAtPoint:NSMakePoint(42, by + 5) withAttributes:uiText(@"Inter-Regular", 12, [self muted])];
     }
 }
 
@@ -717,7 +717,7 @@ void PDDrawWiFiSpinner(NSRect r, NSColor *colour)
             [self close];
             return;
         }
-        _error = [NSLocalizedStringFromTable([NSString stringWithUTF8String:pdwifi_message(r)], @"WiFi", @"") retain];
+        _error = [NSLocalizedString([NSString stringWithUTF8String:pdwifi_message(r)], @"") retain];
         // a wrong password is typed again from scratch
         if (r == PDWIFI_BAD_PASSWORD) {
             [_password setString:@""];
@@ -784,7 +784,7 @@ void PDDrawWiFiSpinner(NSRect r, NSColor *colour)
     v->_password = [[NSMutableString alloc] init];
     v->_secure = YES;
     v->_keep = YES;
-    [w setTitle:NSLocalizedStringFromTable(@"Join a Wi-Fi Network", @"WiFi", @"")];
+    [w setTitle:NSLocalizedString(@"Join a Wi-Fi Network", @"")];
     [w setTitlebarAppearsTransparent:YES];
     [w setTitleVisibility:NSWindowTitleHidden];
     [w setLevel:NSFloatingWindowLevel];

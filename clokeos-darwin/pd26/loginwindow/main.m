@@ -1218,8 +1218,10 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
     envp[6] = envDisplay;
     // ClokeOS: Sprache der Person (AppleLanguages, vom Assistenten oder den Einstellungen)
     NSArray *langs = personPref(p, @".GlobalPreferences", @"AppleLanguages");
-    BOOL german = [langs isKindOfClass:[NSArray class]] && [langs count] && [langs[0] hasPrefix:@"de"];
-    envp[7] = german ? (char *)"LANG=de_DE.UTF-8" : (char *)"LANG=en_US.UTF-8";
+    NSString *lang = CLLanguageMatch(langs);
+    static char envLang[64];
+    snprintf(envLang, sizeof(envLang), "LANG=%.2s_%s.UTF-8", [lang UTF8String], [CLLanguageRegion(lang) UTF8String]);
+    envp[7] = envLang;
     snprintf(_mark, sizeof(_mark), SESSION_KEY "%08x%08x", arc4random(), arc4random());
     envp[8] = _mark;
     envp[9] = NULL;
@@ -1819,14 +1821,20 @@ static void mergePrefs(NSString *path, NSDictionary *values, uid_t uid, gid_t gi
     // Sprache für das Anmeldefenster (systemweit) und für die Person
     mergePrefs(@"/Library/Preferences/.GlobalPreferences.plist",
                @{ @"AppleLanguages": @[ setup->language ],
-                  @"AppleLocale": [setup->language isEqualToString:@"de"] ? @"de_DE" : @"en_US" }, 0, 0);
+                  @"AppleLocale": CLLocaleIdentifier(setup->language, setup->region) }, 0, 0);
+    // die Tastatur gilt auch vor der Anmeldung; wer keine lateinischen Buchstaben hat, bekommt eine mit dazu (Passwörter, Adressen)
+    NSArray *layouts = [@[ @"Russian", @"Russian-Phonetic", @"Ukrainian", @"Belarusian", @"Bulgarian", @"Bulgarian-Phonetic", @"Serbian", @"Macedonian", @"Kazakh", @"Georgian",
+                           @"Armenian", @"Hebrew", @"Arabic", @"Persian", @"Hindi", @"Thai", @"Greek" ] containsObject:setup->keyboard] ? @[ setup->keyboard, @"US" ] : @[ setup->keyboard ];
+    NSDictionary *input = @{ @"Layouts": layouts, @"Current": setup->keyboard };
+    mergePrefs(@"/Library/Preferences/org.clokeos.input.plist", input, 0, 0);
+    mergePrefs([created->home stringByAppendingPathComponent:@"Library/Preferences/org.clokeos.input.plist"], input, created->uid, created->gid);
     look = setup->look == 1 ? @{ @"AppleInterfaceStyle": @"Dark", @"AppleInterfaceStyleSwitchesAutomatically": [NSNull null] }
          : setup->look == 2 ? @{ @"AppleInterfaceStyle": [NSNull null], @"AppleInterfaceStyleSwitchesAutomatically": @YES }
                             : @{ @"AppleInterfaceStyle": [NSNull null], @"AppleInterfaceStyleSwitchesAutomatically": [NSNull null] };
     NSMutableDictionary *mine = [NSMutableDictionary dictionaryWithDictionary:look];
     mine[@"AppleLanguages"] = @[ setup->language ];
     // PDs CFLocale nimmt das Gebietsschema (Datum, Uhrzeit, Zahlen) nur aus AppleLocale, nicht aus der Sprache
-    mine[@"AppleLocale"] = [setup->language isEqualToString:@"de"] ? @"de_DE" : @"en_US";
+    mine[@"AppleLocale"] = CLLocaleIdentifier(setup->language, setup->region);
     mergePrefs([created->home stringByAppendingPathComponent:@"Library/Preferences/.GlobalPreferences.plist"], mine,
                created->uid, created->gid);
 

@@ -112,14 +112,15 @@ find_key_binding(uint32_t modifiers, uint32_t key)
 
 	/* Then try the keysym associated with shift-level 0 for the key. */
 	layout = xkb_state_key_get_layout(xkb->state, XKB_KEY(key));
-	xkb_keymap_key_get_syms_by_level(xkb->keymap.map, XKB_KEY(key), layout, 0,
-	                                 &keysyms);
+	if (xkb_keymap_key_get_syms_by_level(xkb->keymap.map, XKB_KEY(key), layout,
+	                                     0, &keysyms) > 0)
+		binding = find_binding(&key_bindings, modifiers, keysyms[0]);
 
-	if (!keysyms) {
-		return NULL;
-	}
-
-	binding = find_binding(&key_bindings, modifiers, keysyms[0]);
+	/* ClokeOS: layouts without Latin letters carry a Latin one for shortcuts. */
+	if (!binding && xkb_keymap_num_layouts(xkb->keymap.map) > 1 &&
+	    xkb_keymap_key_get_syms_by_level(xkb->keymap.map, XKB_KEY(key), 1, 0,
+	                                     &keysyms) > 0)
+		binding = find_binding(&key_bindings, modifiers, keysyms[0]);
 
 	return binding;
 }

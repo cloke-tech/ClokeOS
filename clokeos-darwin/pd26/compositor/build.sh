@@ -28,7 +28,7 @@ src="$B/neuswc-src"
 rsync -a --delete "$here/neuswc/" "$src/"
 mkdir -p "$src/pdwm"
 cp "$here/pdwm.c" "$src/pdwm/pdwm.c"
-cp "$here/../include/clokeawake.h" "$src/libswc/clokeawake.h"
+cp "$here/../include/clokeawake.h" "$here/../include/cl_keyboards.h" "$src/libswc/"
 echo "executable('pdwm', 'pdwm.c', dependencies: libswc)" > "$src/pdwm/meson.build"
 grep -q "subdir('pdwm')" "$src/meson.build" || echo "subdir('pdwm')" >> "$src/meson.build"
 

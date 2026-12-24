@@ -43,16 +43,18 @@ cc_mac() {   # <ausgabe> <quellen...>: Objective-C mit ARC für die Architektur 
 # PDs libSystem hat ___chkstk_darwin für arm64 nicht: große Stapelrahmen (WLAN-Listen, Einstellungen) würden ins Leere springen
 xcrun clang -arch $A -mmacosx-version-min=$MINV -c "$top/libcompat/chkstk.S" -o "$stage/chkstk.o"
 # Knöpfe, Felder und Flächen aus Liquid Glass, Zeichen und farbige Symbole (pd26/glass) für die selbst gezeichneten Programme, ohne ARC
-for g in CLGlass CLSymbols CLIcons CLAgent CLField CLAsk CLBluetooth; do
+for g in CLGlass CLSymbols CLIcons CLAgent CLField CLAsk CLBluetooth CLRegion; do
   xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -fno-objc-arc -Wno-deprecated-declarations -Wno-unguarded-availability-new \
     -I"$here/include" -include "$here/include/pdprivate.h" -c "$here/glass/$g.m" -o "$stage/glass-$g.o"
 done
 # als Archiv, nicht mit "ld -r": Apples Linker verwechselt dabei auf x86_64 Texte mit Umlauten und Sonderzeichen (alle zeigen auf den ersten)
-xcrun libtool -static -o "$stage/CLGlass.a" "$stage"/glass-CL{Glass,Symbols,Icons,Agent,Field,Ask,Bluetooth}.o
+xcrun libtool -static -o "$stage/CLGlass.a" "$stage"/glass-CL{Glass,Symbols,Icons,Agent,Field,Ask,Bluetooth,Region}.o
 
 echo "Thema"
 # Liquid Glass für alle Programme mit PDs AppKit (pd26/theme). Als Default.theme gilt es ohne Voreinstellung, auch nach einem Update.
 th="$stage/Default.theme"; rm -rf "$th"; mkdir -p "$th/Glass.bundle/Contents/MacOS"
+# an diesen leeren Dateien sehen alle Programme, welche Sprachen es gibt (glass/CLRegion.m, CLLanguages)
+mkdir -p "$th/Languages"; for l in "$here"/l10n/*.strings; do : > "$th/Languages/$(basename "$l" .strings)"; done
 cp "$here/theme/Info.plist" "$th/"; cp "$here/theme/Glass-Info.plist" "$th/Glass.bundle/Contents/Info.plist"
 # das Thema wird in jedes Programm geladen, auch in die mit eigenem Baukasten: seine Klassen heißen darum anders
 own=(-DCLBackdrop=CLThemeBackdrop -DCLSubmenu=CLThemeSubmenu -DCLLookObserver=CLThemeLookObserver)
@@ -61,11 +63,12 @@ xcrun clang -arch $A -mmacosx-version-min=$MINV -bundle -O2 -fno-objc-arc -Wno-d
   -framework AppKit -framework Foundation -o "$th/Glass.bundle/Contents/MacOS/Glass"
 
 echo "Dock"
+rm -rf "$stage/l10n/Dock"; python3 "$here/l10n/l10n.py" bau "$stage/l10n/Dock" Dock
 cc_mac "$stage/bin/Dock" "$here/Dock/main.m" -Wl,-force_load,"$stage/CLGlass.a" "$stage/chkstk.o"
 
 echo "MenuBar"
 # PureDarwins WLAN-Teile (wifiutil, PDWiFiUI.m, pdwifi.c) aus demselben Stand wie der Kernel (nix.sh), wie dort in die Leiste gebaut; ohne ARC
-w="$here/MenuBar/wifi"
+w="$here/MenuBar/wifi"; rm -rf "$stage/l10n/MenuBar"; python3 "$here/l10n/l10n.py" bau "$stage/l10n/MenuBar" MenuBar
 xcrun clang -arch $A -mmacosx-version-min=$MINV -fno-objc-arc -Wno-deprecated-declarations -Wno-unguarded-availability-new \
   -I"$here/include" -I"$w" -I"$here/glass" -include "$here/include/pdprivate.h" -c "$w/PDWiFiUI.m" -o "$stage/PDWiFiUI.o"
 xcrun clang -arch $A -mmacosx-version-min=$MINV -I"$w" -c "$w/pdwifi.c" -o "$stage/pdwifi.o"
@@ -82,22 +85,22 @@ r logo-gradient beak-large.png 192; r spot search-large.png 44
 echo "Launchpad"
 lp="$stage/Launchpad.app/Contents"; rm -rf "$stage/Launchpad.app"; mkdir -p "$lp/MacOS" "$lp/Resources"
 cc_mac "$lp/MacOS/Launchpad" "$here/Launchpad/main.m" -Wl,-force_load,"$stage/CLGlass.a" "$stage/chkstk.o"
-cp "$here/Launchpad/Info.plist" "$lp/"
+cp "$here/Launchpad/Info.plist" "$lp/"; python3 "$here/l10n/l10n.py" bau "$lp/Resources" Launchpad
 
 echo "App Store"
 st="$stage/App Store.app/Contents"; rm -rf "$stage/App Store.app"; mkdir -p "$st/MacOS" "$st/Resources"
 cc_mac "$st/MacOS/App Store" "$here/Store/main.m" -Wl,-force_load,"$stage/CLGlass.a" "$stage/chkstk.o"
-cp "$here/Store/Info.plist" "$st/"
+cp "$here/Store/Info.plist" "$st/"; python3 "$here/l10n/l10n.py" bau "$st/Resources" "App Store"
 
 echo "Anmeldung"
 # Anmeldefenster mit Einrichtungsassistent (pd26/loginwindow, Fork von PDs loginwindow, ohne ARC wie das Original)
-lw="$stage/loginwindow.app/Contents"; rm -rf "$stage/loginwindow.app"; mkdir -p "$lw/MacOS"
+lw="$stage/loginwindow.app/Contents"; rm -rf "$stage/loginwindow.app"; mkdir -p "$lw/MacOS" "$lw/Resources"
 xcrun clang -arch $A -mmacosx-version-min=$MINV -c "$here/loginwindow/pdaccounts.c" -o "$stage/pdaccounts.o"
 for c in pdaccounts_client fp_client; do xcrun clang -arch $A -mmacosx-version-min=$MINV -c "$here/loginwindow/$c.c" -o "$stage/$c.o"; done
 xcrun clang -arch $A -mmacosx-version-min=$MINV -fno-objc-arc -fblocks -Wno-deprecated-declarations -Wno-unguarded-availability-new \
   -Wno-objc-method-access -I"$here/include" -I"$here/glass" -include "$here/include/pdprivate.h" "$here"/loginwindow/{main,setup,l10n}.m -Wl,-force_load,"$stage/CLGlass.a" "$stage/chkstk.o" "$stage/pdaccounts.o" "$stage/pdaccounts_client.o" "$stage/fp_client.o" \
   -framework AppKit -framework Foundation -framework SystemConfiguration -framework IOKit -o "$lw/MacOS/loginwindow"
-cp "$here/loginwindow/Info.plist" "$lw/"
+cp "$here/loginwindow/Info.plist" "$lw/"; python3 "$here/l10n/l10n.py" bau "$lw/Resources" loginwindow
 
 echo "Energie"
 # Deckel, Ein/Aus-Taste, Untätigkeit, Schlaf (pd26/power): ersetzt PDs pdpowerd
@@ -128,7 +131,7 @@ xcrun clang -arch $A -mmacosx-version-min=$MINV -fno-objc-arc -fblocks -Wno-depr
   "$here"/Settings/{main,SettingsView,Kit,PowerPanes,LookPanes,InputPanes,GeneralPanes,SettingsData,AccountSheet,SoundPane,GraphicsPane,BluetoothPane,RunTool}.m -Wl,-force_load,"$stage/CLGlass.a" "$stage/chkstk.o" "$stage/PDWiFiUI.o" "$stage/pdwifi.o" "$stage/pdaccounts_client.o" "$stage/fp_client.o" \
   -framework AppKit -framework Foundation -framework IOKit -framework CoreAudio -framework SystemConfiguration -framework Carbon -Wl,-bind_at_load -o "$se/MacOS/Settings"
 cp "$here/Settings/Info.plist" "$se/"
-for l in "$here"/Settings/*.lproj; do mkdir -p "$se/Resources/$(basename "$l")"; cp "$l"/*.strings "$se/Resources/$(basename "$l")/"; done
+python3 "$here/l10n/l10n.py" bau "$se/Resources" Settings
 
 echo "Web"
 # Browser (pd26/Web, Fork von PureDarwins Web): GTK-Oberfläche in C, Menüs und Hell/Dunkel über Foundation. Die Köpfe kommen aus Homebrew
@@ -147,7 +150,7 @@ web_app() {
     xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -fobjc-arc -Wno-deprecated-declarations -Wno-unused-command-line-argument $gtk -I"$here/include" \
       "$here"/Web/*.c "$here/Web/system.m" "$wl"/lib{gtk-3.0,gdk-3.0,pango-1.0.0,gio-2.0.0,gobject-2.0.0,glib-2.0.0,cairo.2,webkit2gtk-4.1.0}.dylib \
       -framework Foundation -Wl,-w -o "$we/MacOS/Web"
-    cp "$here/Web/Info.plist" "$we/"; cp -R "$here/Web/Resources/." "$we/Resources/"
+    cp "$here/Web/Info.plist" "$we/"; cp -R "$here/Web/Resources/." "$we/Resources/"; python3 "$here/l10n/l10n.py" bau "$we/Resources" Web
   else
     echo "  übersprungen: braucht 'brew install gtk+3' und ein Basis-Image mit WebKitGTK"
   fi
@@ -169,6 +172,7 @@ app_mac() {   # <ordner> <name des Programms> [weitere Quellen und Schalter...]
 }
 pids=()
 for a in Activity Calculator Disks ImageViewer Logs Screenshot TextEditor; do app_mac $a $a & pids+=($!); done
+for a in Activity Calculator Disks ImageViewer Logs Screenshot TextEditor SystemInformation Terminal; do rm -rf "$stage/l10n/$a"; python3 "$here/l10n/l10n.py" bau "$stage/l10n/$a" $a & pids+=($!); done
 app_mac SystemInformation "System Information" & pids+=($!)
 mkdir -p "$stage/vterm"
 for f in "$vt"/src/*.c; do xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -std=c99 -w -I"$vt/include" -c "$f" -o "$stage/vterm/$(basename "$f" .c).o"; done
@@ -183,7 +187,7 @@ ins="$stage/Install ClokeOS.app/Contents"; rm -rf "$stage/Install ClokeOS.app"; 
 xcrun clang -arch x86_64 -mmacosx-version-min=10.15 -fno-objc-arc -fblocks -Wno-deprecated-declarations -Wno-unguarded-availability-new \
   -Wno-objc-method-access -I"$here/include" -I"$here/glass" -I"$here/MenuBar/wifi" -include "$here/include/pdprivate.h" "$here/Installer/main.m" -Wl,-force_load,"$stage/CLGlass.a" \
   "$stage/PDWiFiUI.o" "$stage/pdwifi.o" -framework AppKit -framework Foundation -framework IOKit -o "$ins/MacOS/Installer"
-cp "$here/Installer/Info.plist" "$ins/"; cp -R "$here/Installer/en.lproj" "$here/Installer/de.lproj" "$ins/Resources/"
+cp "$here/Installer/Info.plist" "$ins/"; python3 "$here/l10n/l10n.py" bau "$ins/Resources" Installer
 for n in beak-white beak-mark beak-grey; do cp "$stage/menubar/beak-large.png" "$ins/Resources/$n.png"; done
 fi
 
@@ -338,8 +342,20 @@ args+=("$stage/GlobalPreferences.plist=/Library/Preferences/.GlobalPreferences.p
 args+=("$stage/apps/Calculator=/Applications/Calculator.app/Contents/MacOS/Calculator" "$stage/apps/ImageViewer=/Applications/Image Viewer.app/Contents/MacOS/ImageViewer"
        "$stage/apps/TextEditor=/Applications/Text Editor.app/Contents/MacOS/TextEditor")
 for a in Activity Disks Logs Screenshot "System Information" Terminal; do args+=("$stage/apps/$a=/Applications/Utilities/$a.app/Contents/MacOS/$a"); done
-# ihre Texte kommen aus dem Fork (ClokeOS statt PureDarwin im Wortlaut)
-for l in "$here"/apps/Activity/*.lproj; do args+=("$l=/Applications/Utilities/Activity.app/Contents/Resources/$(basename "$l")"); done
+# ihre Texte in allen Sprachen, auch die von Dock und Menüleiste, deren Bündel aus dem Basis-Image kommen
+while read -r a b; do for l in "$stage/l10n/$a"/*.lproj; do args+=("$l=$b/Contents/Resources/$(basename "$l")"); done; done <<'APPS'
+Dock /System/Library/CoreServices/Dock.app
+MenuBar /System/Library/CoreServices/MenuBar.app
+Calculator /Applications/Calculator.app
+ImageViewer /Applications/Image Viewer.app
+TextEditor /Applications/Text Editor.app
+Activity /Applications/Utilities/Activity.app
+Disks /Applications/Utilities/Disks.app
+Logs /Applications/Utilities/Logs.app
+Screenshot /Applications/Utilities/Screenshot.app
+SystemInformation /Applications/Utilities/System Information.app
+Terminal /Applications/Utilities/Terminal.app
+APPS
 # Anmeldung, Einrichtung und Branding: loginwindow mit Assistent, Sitzungsskripte, Rechnername, clokefetch,
 # Zeitzonen vom Mac (PD hat keine; der Assistent verlinkt /etc/localtime)
 # Zonen wie bei macOS unter /var/db/timezone/zoneinfo (dort sucht PDs CFTimeZone), /usr/share/zoneinfo als Link dorthin
