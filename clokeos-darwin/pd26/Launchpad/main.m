@@ -434,7 +434,7 @@ static NSArray *recentFiles(NSUInteger max)
     // Fußleiste: Benutzer links, Ein/Aus rechts, etwas dunkler abgesetzt
     NSRect f = [self footer];
     [NSGraphicsContext saveGraphicsState];
-    [panel addClip];
+    [[NSBezierPath bezierPathWithRoundedRect:b xRadius:8 yRadius:8] addClip];
     [(dark ? [NSColor colorWithCalibratedWhite:0 alpha:.18] : [NSColor colorWithCalibratedWhite:0 alpha:.04]) setFill];
     NSRectFillUsingOperation(f, NSCompositingOperationSourceOver);
     [NSGraphicsContext restoreGraphicsState];
