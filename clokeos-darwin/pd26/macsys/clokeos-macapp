@@ -201,6 +201,16 @@ def launch(app, exe, files, translate=False):
     # (NSBundle …) Darlings verdrängen, und AppKit findet kein Backend mehr ("Failed to connect to a window server").
     if os.path.isdir("/Library/ClokeOS/MacLibs"):
         env["DYLD_LIBRARY_PATH"] = "/Library/ClokeOS/MacLibs"
+    # Eigene Einstellungen einzelner Programme (macapps/appcompat/): Umgebungsvariablen und Einschub-Bibliotheken
+    try:
+        with open("/Library/ClokeOS/AppCompat/%s.plist" % plist(app).get("CFBundleIdentifier", ""), "rb") as f:
+            compat = plistlib.load(f)
+        env.update(compat.get("Environment", {}))
+        libs = [l for l in compat.get("InsertLibraries", []) if os.path.exists(l)]
+        if libs:
+            env["DYLD_INSERT_LIBRARIES"] = ":".join(libs)
+    except (OSError, ValueError, plistlib.InvalidFileException):
+        pass
     # Der Compositor läuft als root, sein Socket liegt auch bei angemeldeten Benutzern unter /var/run/user/0
     # (session/argon-session). Die Login-Shell setzt XDG_RUNTIME_DIR auf den eigenen, dort leeren Ordner.
     disp = env.setdefault("WAYLAND_DISPLAY", "wayland-0")
