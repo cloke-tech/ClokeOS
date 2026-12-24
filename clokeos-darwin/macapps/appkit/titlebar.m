@@ -274,8 +274,14 @@ static void ck_sendEvent(NSWindow *self, SEL _cmd, NSEvent *ev) {
 
 /* NSToolbarView (patches/…/NSToolbarView.m.sed): linker Rand der Werkzeugleiste; in der Titelleiste Platz für die Ampelknöpfe
  * wie bei macOS 27 unified (erstes Element bei etwa x = 86) */
+BOOL ClkToolbarCentred(NSToolbar *tb, NSWindow *w);           /* toolbar.m */
+CGFloat ClkToolbarContentWidth(NSToolbar *tb);
 static CGFloat ck_toolbar_margin(NSView *v) {
     NSWindow *w = [v window];
+    if (w && ck_get(w, kPublished) <= 0 && ClkToolbarCentred([w toolbar], w)) {
+        CGFloat m = floor((NSWidth([w frame]) - ClkToolbarContentWidth([w toolbar])) / 2);
+        return m > 5 ? m : 5;
+    }
     return w && ck_get(w, kPublished) > 0 ? 86 : 5;
 }
 

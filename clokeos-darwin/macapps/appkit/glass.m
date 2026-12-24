@@ -20,6 +20,7 @@
 + (NSColor *) systemYellowColor;
 + (NSColor *) systemGreenColor;
 + (NSColor *) secondaryLabelColor;
++ (NSColor *) tertiaryLabelColor;
 @end
 
 static BOOL dark, flipped;
@@ -307,47 +308,118 @@ void ClkDrawPopUpBezel(NSPopUpButtonCell *c, NSRect f, NSRect arrows, NSView *v)
 
 #pragma mark Reiter
 
-@interface NSTabView (ClkGlassPriv)
-- (NSRect) rectForBorder;
-- (NSRect) rectForItemLabelAtIndex: (NSUInteger) i;
-@end
+/* Maße am Mac abgelesen (Tests tabm, taba): gekippt, Kasten 7 vom Rand, die Leiste sitzt mittig auf seiner Kante, die Ansicht des Reiters liegt 3
+ * im Kasten. c: Steuerelementgröße 0 normal, 1 klein, 2 mini. Die Reiter eines Einstellungsfensters setzt Logic Pro mit diesen Zahlen selbst. */
 @implementation NSTabView (ClkGlass)
-/* Leiste mittig auf der Oberkante des Kastens; i < 0: die ganze Leiste */
+- (BOOL) isFlipped { return YES; }
+- (NSUInteger) controlSize { return _controlSize; }
+- (void) setControlSize: (NSUInteger) c { _controlSize = c; [[_selectedItem view] setFrame: [self contentRect]]; [self setNeedsDisplay: YES]; }
+- (void) setTabViewType: (NSTabViewType) t { _type = t; [[_selectedItem view] setFrame: [self contentRect]]; [self setNeedsDisplay: YES]; }
+/* seit 10.12 dasselbe in zwei Teilen: Lage der Reiter (0 keine, oben, links, unten, rechts) und Rahmen ohne Reiter (0 keiner, Linie, Kasten) */
+- (NSUInteger) tabPosition { return _type <= NSRightTabsBezelBorder ? _type + 1 : 0; }
+- (void) setTabPosition: (NSUInteger) p { if (p && p < 5) [self setTabViewType: p - 1]; else if (_type <= NSRightTabsBezelBorder) [self setTabViewType: NSNoTabsBezelBorder]; }
+- (NSUInteger) tabViewBorderType { return _type == NSNoTabsLineBorder ? 1 : _type == NSNoTabsNoBorder ? 0 : 2; }
+- (void) setTabViewBorderType: (NSUInteger) b { if (_type > NSRightTabsBezelBorder) [self setTabViewType: b == 0 ? NSNoTabsNoBorder : b == 1 ? NSNoTabsLineBorder : NSNoTabsBezelBorder]; }
+- (int) clkSize { return MIN(2, MAX(0, (int) _controlSize)); }
+- (NSRect) rectForBorder {
+    static const CGFloat top[3] = {16, 12, 10}, bottom[3] = {17, 14, 9}, left[3] = {28, 25, 22}, right[3] = {27, 24, 22};
+    NSSize s = [self bounds].size;
+    int c = [self clkSize];
+    CGFloat x = 7, y = 4, r = 7, u = 10;
+    switch (_type) {
+    case NSTopTabsBezelBorder: y = top[c]; break;
+    case NSLeftTabsBezelBorder: x = left[c]; break;
+    case NSBottomTabsBezelBorder: u = bottom[c]; break;
+    case NSRightTabsBezelBorder: r = right[c]; break;
+    case NSNoTabsBezelBorder: x = r = 3; y = 2; u = 4; break;
+    default: x = y = r = u = 0;
+    }
+    return NSMakeRect(x, y, MAX(0, s.width - x - r), MAX(0, s.height - y - u));
+}
+- (NSRect) contentRect {
+    static const CGFloat top[3] = {33, 25, 19}, side[3] = {32, 26, 19}, bottom[3] = {31, 25, 19}, right[3] = {31, 25, 19};
+    NSSize s = [self bounds].size;
+    int c = [self clkSize];
+    CGFloat x = 10, y = 7, r = 10, u = 13;
+    switch (_type) {
+    case NSTopTabsBezelBorder: y = top[c]; break;
+    case NSLeftTabsBezelBorder: x = side[c]; break;
+    case NSBottomTabsBezelBorder: u = bottom[c]; break;
+    case NSRightTabsBezelBorder: r = right[c]; break;
+    case NSNoTabsBezelBorder: break;
+    case NSNoTabsLineBorder: x = y = r = u = 1; break;
+    default: x = y = r = u = 0;
+    }
+    return NSMakeRect(x, y, MAX(0, s.width - x - r), MAX(0, s.height - y - u));
+}
+- (NSEdgeInsets) alignmentRectInsets {
+    static const CGFloat t[3] = {6, 3, 2}, l[3] = {5, 3, 2}, b[3] = {6, 5, 2}, r[3] = {6, 5, 2};
+    int c = [self clkSize];
+    switch (_type) {
+    case NSTopTabsBezelBorder: return NSEdgeInsetsMake(t[c], 7, 10, 7);
+    case NSLeftTabsBezelBorder: return NSEdgeInsetsMake(4, l[c], 10, 7);
+    case NSBottomTabsBezelBorder: return NSEdgeInsetsMake(4, 7, b[c], 7);
+    case NSRightTabsBezelBorder: return NSEdgeInsetsMake(4, 7, 10, r[c]);
+    case NSNoTabsBezelBorder: return NSEdgeInsetsMake(2, c ? 3 : 4, 4, c ? 3 : 4);
+    default: return NSEdgeInsetsMake(0, 0, 0, 0);
+    }
+}
+- (BOOL) clkSide { return _type == NSLeftTabsBezelBorder || _type == NSRightTabsBezelBorder; }
+- (NSFont *) clkFont { return [NSFont systemFontOfSize: 13 - 2 * [self clkSize]]; }
+/* Reiter index, < 0: die ganze Leiste */
 - (NSRect) clkTabRect: (NSInteger) index {
-    CGFloat h = 24 - _controlSize, x = 0, w = 0, a = 0, all = 0;
+    static const CGFloat height[3] = {24, 20, 16}, edge[3] = {4, 2, 2}, foot[3] = {28, 22, 18};
+    int c = [self clkSize];
+    CGFloat h = height[c], w = 0, a = 0, all = 0;
+    NSSize s = [self bounds].size;
+    NSDictionary *at = @{NSFontAttributeName: [self clkFont]};
     for (NSUInteger i = 0; i < [_items count]; i++) {
-        CGFloat z = ceil([[_items objectAtIndex: i] sizeOfLabel: NO].width) + 24;
+        CGFloat z = ceil([([[_items objectAtIndex: i] label] ?: @"") sizeWithAttributes: at].width) + 24 - 4 * c;
         if ((NSInteger) i == index) a = all, w = z;
         all += z;
     }
-    x = MAX(0, floor(([self bounds].size.width - all) / 2));
-    return NSMakeRect(x + a, [self isFlipped] ? 0 : [self bounds].size.height - h, index < 0 ? all : w, h);
+    if (index < 0) w = all;
+    if (_type == NSLeftTabsBezelBorder) return NSMakeRect(edge[c], MAX(0, floor((s.height - all) / 2)) + all - a - w, h, w);
+    if (_type == NSRightTabsBezelBorder) return NSMakeRect(s.width - foot[c], MAX(0, floor((s.height - all) / 2)) + a, h, w);
+    return NSMakeRect(MAX(0, floor((s.width - all) / 2)) + a, _type == NSBottomTabsBezelBorder ? s.height - foot[c] : edge[c], w, h);
 }
 - (NSRect) rectForItemLabelAtIndex: (NSUInteger) i { return [self clkTabRect: i]; }
+- (NSSize) minimumSize {
+    static const CGFloat h[3] = {36, 32, 27};
+    if (_type == NSNoTabsBezelBorder) return NSMakeSize(12, 12);
+    if (_type == NSNoTabsLineBorder) return NSMakeSize(2, 2);
+    if (_type == NSNoTabsNoBorder) return NSZeroSize;
+    CGFloat t = h[[self clkSize]], w = 12 - 12 * [self clkSize];      /* wie am Mac: immer in 13 Punkt, ohne den Rand der Reiter */
+    for (NSTabViewItem *i in _items) w += ceil([([i label] ?: @"") sizeWithAttributes: @{NSFontAttributeName: [NSFont systemFontOfSize: 13]}].width);
+    return [self clkSide] ? NSMakeSize(t, w) : NSMakeSize(w, t);
+}
 - (void) drawRect: (NSRect) dirty {
+    NSRect b = [self rectForBorder];
     if (_type == NSNoTabsNoBorder) {
-        if (_drawsBackground) { [[NSColor controlColor] setFill]; NSRectFill([self rectForBorder]); }
+        if (_drawsBackground) { [[NSColor controlColor] setFill]; NSRectFill(b); }
         return;
     }
-    NSRect b = [self rectForBorder];
-    BOOL tabs = _type != NSNoTabsBezelBorder && _type != NSNoTabsLineBorder;
     start(b, self);
-    if (tabs) {   /* der Kasten beginnt in der Mitte der Leiste */
-        b.size.height += 12;
-        if ([self isFlipped]) b.origin.y -= 12;
-    }
-    fill(b, 12, ink(.035, .055));
-    if (!tabs || [_items count] == 0) return;
-    NSRect bar = [self clkTabRect: -1];
+    if (_type == NSNoTabsLineBorder) { [[NSColor tertiaryLabelColor] setFill]; NSFrameRect(b); return; }
+    fill(b, 10, ink(.035, .055));
+    if (_type == NSNoTabsBezelBorder || [_items count] == 0) return;
     unsigned st = night();
-    glass(bar, -1, CLGlassRegular, nil, st, self);
+    glass([self clkTabRect: -1], -1, CLGlassRegular, nil, st, self);
     for (NSUInteger i = 0; i < [_items count]; i++) {
         NSTabViewItem *it = [_items objectAtIndex: i];
         NSRect r = [self clkTabRect: i];
         if (it == _selectedItem) glass(NSInsetRect(r, 2, 2), -1, CLGlassRegular, dark ? [NSColor colorWithCalibratedWhite: .46 alpha: .9] : [NSColor colorWithCalibratedWhite: .80 alpha: .9], st | CLFlat, self);
-        NSFont *font = [self font] ?: [NSFont systemFontOfSize: 13];
-        box = r;
-        text([it label] ?: @"", r.size.width / 2, r.size.height / 2, [font pointSize], NO, ink(.85, .85), 1);
+        NSString *label = [it label] ?: @"";
+        CGFloat size = [[self clkFont] pointSize];
+        if (![self clkSide]) { box = r; text(label, r.size.width / 2, r.size.height / 2, size, NO, ink(.85, .85), 1); continue; }
+        NSAffineTransform *turn = [NSAffineTransform transform];      /* seitliche Leiste: Schrift gedreht, links von unten nach oben */
+        [NSGraphicsContext saveGraphicsState];
+        [turn translateXBy: NSMidX(r) yBy: NSMidY(r)];
+        [turn rotateByDegrees: _type == NSLeftTabsBezelBorder ? -90 : 90];
+        [turn concat];
+        box = NSMakeRect(-r.size.height / 2, -r.size.width / 2, r.size.height, r.size.width);
+        text(label, box.size.width / 2, box.size.height / 2, size, NO, ink(.85, .85), 1);
+        [NSGraphicsContext restoreGraphicsState];
     }
 }
 @end
