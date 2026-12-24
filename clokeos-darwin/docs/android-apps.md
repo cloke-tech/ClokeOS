@@ -95,20 +95,32 @@ a whole game) were tested on the working image before it.
 | App | Kind | Result |
 |---|---|---|
 | [Currency](https://f-droid.org/packages/org.billthefarmer.currency/) 1.58 | simple, list, network | works: live rates, typing, copy and paste with ClokeOS apps |
-| [NewPipe](https://f-droid.org/packages/org.schabi.newpipe/) 0.29.3 | lists, network, images | works: live list, thumbnails, dark look. A dialog still has GTK's title bar. Playing a video was not tested |
+| [NewPipe](https://f-droid.org/packages/org.schabi.newpipe/) 0.29.3 | lists, network, images | works: live list, thumbnails, dark look. Playing a video was not tested |
 | [Apple Flinger](https://f-droid.org/packages/com.gitlab.ardash.appleflinger.android/) 1.6.1 | OpenGL ES game | playable with the mouse, sound works. Some letters and particles show wrong pieces of the texture |
 | Compose sample, Gravity Defied, gles3jni, ATL's demo app | ATL's test set | work |
 
-### What does not work
+With ClokeOS's additions (next section), on the arm64 VM as uid 501 on 2026-12-24:
 
-| App | Reason |
+| App | Result |
 |---|---|
-| [Editor](https://f-droid.org/packages/org.billthefarmer.editor/) 1.98 | ATL has no `ActionBar.setSubtitle`, and `getActionBar()` returns null |
-| [Signal Generator](https://f-droid.org/packages/org.billthefarmer.siggen/) 1.37 | ATL has no `ActionBar.setCustomView(int)` |
-| [Transistor](https://f-droid.org/packages/org.y20k.transistor/) 4.3.11 | ATL has no `android.app.TaskStackBuilder` |
-| Flower finder (Google's RecyclerView sample) | starts, but the list stays empty (`Resources$NotFoundException`) |
+| [Editor](https://f-droid.org/packages/org.billthefarmer.editor/) 1.98 | works: typing over several lines, word count, save, open again, "Save as", the overflow menu, search with highlighted matches |
+| [Signal Generator](https://f-droid.org/packages/org.billthefarmer.siggen/) 1.37 | starts; menu, settings page and the dark theme work (the choice is kept). Changing the wave form showed no visible effect, and the sound was not checked |
+| [Transistor](https://f-droid.org/packages/org.y20k.transistor/) 4.3.11 | starts; the search finds stations over the network, but choosing one from the list does nothing, so no station can be played |
 
-The same classes are missing in ATL's current source, so these need work in ATL itself.
+Flower finder (Google's RecyclerView sample) starts, but its list stays empty (`Resources$NotFoundException`).
+
+### Additions to ATL (`android/api`)
+
+ATL's framework classes have gaps that kept these apps from starting: no action bar, no settings pages, dialogs without their
+own content, text fields with one line, no motion curves from resources. ClokeOS adds them without a build of ATL of its own:
+
+- `android/api/src` holds new or replaced classes, `android/api/atl.patch` changes to ATL's own source. Both together are compiled to
+  `android/clokeos-api.dex`, which is in the repository, so building an image needs no Android SDK.
+- `cloke` puts this file in front of ATL's classes (`classes.dex`, ATL's own becomes `classes2.dex` in `api-impl.jar`). It only does so
+  when ATL's file is exactly the build the additions were made for (SHA-256 in `clokeos-api.dex.txt`). After an ATL update that does not
+  match, apps run with ATL's classes alone until the additions are built again; `cloke doctor` repairs or reports the state.
+- `android/atl-native.c` has the GTK side: multi-line fields, scrolling, pop-up menus, the dark look of app themes. `android/atl-window.c`
+  also lets dialogs grow with their content.
 
 Known gaps on ClokeOS's side: no JIT (slow Java code), no sandbox, the menu bar keeps the name of the last Mac app, a
 light/dark switch reaches an app when it starts (switching while it runs is not proven), camera, location, Bluetooth and
@@ -119,5 +131,7 @@ says that ART runs; an installation cut off by a power loss was completed by run
 and takes mouse and keyboard; Apple Flinger with its x86_64 library reaches its menu, with the same wrong letters as on arm64. Starting takes one to
 three minutes under emulation. Not tested on x86_64: sound, NewPipe, clipboard, the App Store card, and an image built by `pd26/build.sh`
 (the parts were put into a finished image). `cloke` refuses apps that only have arm64 native code and says why; running them would need an arm64 translator.
-Open on real hardware: `tux/gs.c` restores the program's GS base after a signal only for the AVX context size; processors without AVX and
-threads that use AVX-512 are untested.
+
+`tux/gs.c` keeps the program's GS base across signals and `fork`. `android/test_gs.py` checks it with real `%gs` accesses, two threads and a
+fast timer: no error in the x86_64 VM with an AVX processor and with one without AVX, with `tux` and `tux-low` (2026-12-24). Before
+that fix, a signal that arrived while tux switched the base crashed the program. Threads that use AVX-512 are untested, QEMU cannot emulate it.
