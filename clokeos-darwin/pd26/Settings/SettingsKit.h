@@ -54,7 +54,7 @@ void fillRounded(NSRect r, CGFloat radius, NSColor *color);
 NSString *byteString(double bytes);
 // Befehl als root; Verwalter brauchen kein Kennwort, bei allen anderen scheitert er
 NSArray *asAdmin(NSArray *argv);
-void ckPowerRequest(const char *name);  // Neustart oder Ausschalten, loginwindow hört darauf
+void ckEndSession(const char *kind, BOOL ask);  // "restart", "recovery": Neustart über die Menüleiste, mit oder ohne Rückfrage
 NSString *clokeVersionString(void);
 // ein Eintrag für itemRow: und userRow: @[Titel, ob als Taste, Block]; der Block wird kopiert, ohne ARC läge er sonst auf dem Stapel
 NSArray *action(NSString *title, BOOL button, void (^block)(void));

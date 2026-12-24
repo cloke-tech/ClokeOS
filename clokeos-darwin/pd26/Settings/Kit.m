@@ -266,15 +266,17 @@ NSArray *asAdmin(NSArray *argv)
     return getuid() == 0 ? argv : [@[ @"/usr/bin/sudo", @"-n" ] arrayByAddingObjectsFromArray:argv];
 }
 
-// Neustart oder Ausschalten aus der Sitzung: loginwindow (root) hört auf diese Meldung, mit dem Schlüssel der Sitzung als Status
-void ckPowerRequest(const char *name)
+// Neustart aus der Sitzung: die Menüleiste fragt nach (außer mit ask NO), lässt die Programme sichern und gibt es an loginwindow weiter
+void ckEndSession(const char *kind, BOOL ask)
 {
     const char *k = getenv("PD_LOGIN_SESSION");
+    char name[64];
     int token;
 
-    if (k == NULL || notify_register_check(name, &token) != 0)
+    snprintf(name, sizeof(name), "org.clokeos.end.%s", kind);
+    if (notify_register_check(name, &token) != 0)
         return;
-    notify_set_state(token, strtoull(k, NULL, 16));
+    notify_set_state(token, ask || k == NULL ? 0 : strtoull(k, NULL, 16));
     notify_post(name);
     notify_cancel(token);
 }

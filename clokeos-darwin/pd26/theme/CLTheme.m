@@ -6,6 +6,7 @@
 //
 // Regeln: Glas nur für Bedienelemente, nicht für Inhalt. Getönt ist nur die Hauptaktion. Ecken laufen ineinander:
 // Fenster 16, Kästen 12, Menüs 12 mit Auswahl 7, Felder 7, Knöpfe sind Kapseln.
+#include <notify.h>
 #import "CLGlass.h"
 #import "CLIcons.h"
 #import "CLSymbols.h"
@@ -838,12 +839,24 @@ static void orderToFront(NSWindow *self, SEL cmd, id sender)
     frontOrder(self, cmd, sender);
 }
 
+// "Beenden" aus dem Dock und vor Neustart oder Abmelden (Dock/main.m, MenuBar/EndSession.m): wie der Eintrag im Menü des Programms, es
+// darf also nach dem Sichern fragen. Jedes Programm hört auf seinen eigenen Namen, die anderen weckt das nicht
+static void listenForQuit(void)
+{
+    char name[64];
+    int token;
+
+    snprintf(name, sizeof(name), "org.clokeos.app.quit.%d", getpid());
+    notify_register_dispatch(name, &token, dispatch_get_main_queue(), ^(int t) { [NSApp terminate:nil]; });
+}
+
 @implementation CLThemeRenderer
 
 + (void)load
 {
     if (NSClassFromString(@"NSInterfaceTheme") == Nil)   // auf dem Mac (Probe des Themas) bleibt alles, wie es ist
         return;
+    listenForQuit();
     itemDraw = (void *)drawMenuItem;
     menuDraw = (void *)swap(@"NSMenuView", @"drawRect:", (IMP)drawMenu);
     swap(@"NSMenuView", @"_drawMenuItem:inRect:selected:", (IMP)drawMenuItem);

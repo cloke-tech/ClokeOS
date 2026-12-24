@@ -24,6 +24,7 @@ libswc_src = files(
   'panel_manager.c',
   'pd_decoration.c',
   'shield.c',
+  'menus.c',
   'pointer.c',
   'pointer_constraints.c',
   'primary_plane.c',

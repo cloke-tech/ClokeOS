@@ -13,6 +13,7 @@
 #import "PDMenuServer.h"
 #import "MenuBarView.h"
 #import "ControlCenter.h"
+#import "EndSession.h"
 #include <dlfcn.h>
 #include <errno.h>
 #include <dispatch/dispatch.h>
@@ -20,6 +21,7 @@
 #include <stdint.h>
 #if __has_include(<notify.h>)
 #include <notify.h>
+#include <libproc.h>
 #else
 // libSystem exports notify(3) but this sdk does not ship its header
 #define NOTIFY_STATUS_OK 0
@@ -191,11 +193,39 @@ static void photographScreen(void)
         photographScreen();
     });
     // die Sitzung lebt so lange wie die Leiste, darum öffnet sie die Anmeldeobjekte genau einmal
+    __weak typeof(self) me = self;
+    [EndSession shared].programs = ^NSArray *{ return [me runningPrograms]; };
+    [[EndSession shared] listen];
     [self performSelector:@selector(openLoginItems) withObject:nil afterDelay:3];
     if (ntModeWanted())
         [self modeChanged:nil];
     if (getenv("CLOKEOS_CC_OPEN"))
         [self performSelector:@selector(toggleControlCenter:) withObject:nil afterDelay:2];
+}
+
+// wer Menüs hat, wird vor dem Ende der Sitzung gebeten zu gehen; Fundus bleibt wie der Finder bis zuletzt
+- (NSArray *)runningPrograms
+{
+    NSString *prefix = [PDMenuClientNameFormat stringByReplacingOccurrencesOfString:@"%d" withString:@""];
+    NSMutableArray *out = [NSMutableArray array];
+
+    for (NSString *client in [_menus allKeys]) {
+        pid_t pid = [client hasPrefix:prefix] ? (pid_t)[[client substringFromIndex:[prefix length]] intValue] : 0;
+        char path[PROC_PIDPATHINFO_MAXSIZE];
+        NSString *exe, *app, *title;
+
+        if (pid <= 0 || pid == getpid() || proc_pidpath(pid, path, sizeof(path)) <= 0)
+            continue;
+        exe = [NSString stringWithUTF8String:path];
+        app = [[[exe stringByDeletingLastPathComponent] stringByDeletingLastPathComponent] stringByDeletingLastPathComponent];
+        if ([[app lastPathComponent] isEqualToString:@"Fundus.app"])
+            continue;
+        title = [[[_menus[client] objectForKey:@"items"] firstObject] objectForKey:@"title"];
+        [out addObject:@{ @"pid": @(pid), @"name": [title length] > 0 ? title : [exe lastPathComponent],
+                          @"linux": @([exe rangeOfString:@"/tux"].location != NSNotFound ||
+                                      access([[app stringByAppendingString:@"/Contents/Resources/tux-command"] fileSystemRepresentation], F_OK) == 0) }];
+    }
+    return out;
 }
 
 // Einstellungen > Allgemein > Anmeldeobjekte

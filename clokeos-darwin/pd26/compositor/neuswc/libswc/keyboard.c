@@ -27,6 +27,7 @@
 
 #include "keyboard.h"
 #include "shield.h"
+#include "menus.h"
 #include "compositor.h"
 #include "internal.h"
 #include "linux_client.h"
@@ -576,6 +577,9 @@ keyboard_handle_key(struct keyboard *keyboard,
 
 	/* Bildschirm aus: der Tastendruck weckt nur (shield.c), sein Loslassen fällt oben heraus */
 	if (shield_input(SHIELD_KEY)) {
+		return;
+	}
+	if (value == 1 /* KEY_ESC */ && menus_escape()) {
 		return;
 	}
 

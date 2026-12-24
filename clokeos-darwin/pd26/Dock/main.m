@@ -11,6 +11,7 @@
 #import "PDMenuServer.h"
 #import "clokemacapp.h"
 #import "CLGlass.h"
+#import "CLAsk.h"
 #import "CLIcons.h"
 #include <sys/sysctl.h>
 #include <sys/stat.h>
@@ -182,6 +183,7 @@ static NSColor *ckFg(BOOL dark) { return dark ? ck(0xf1, 0xee, 0xf6, 1) : ck(0x1
 
 @protocol DockBarDelegate
 - (void)dockBar:(DockBarView *)bar clickedItem:(DockItem *)item;
+- (NSMenu *)dockBar:(DockBarView *)bar menuForItem:(DockItem *)item;
 - (void)dockBar:(DockBarView *)bar hoverItem:(DockItem *)item;
 - (void)dockBar:(DockBarView *)bar pointer:(BOOL)inside;
 @end
@@ -196,6 +198,25 @@ static NSColor *ckFg(BOOL dark) { return dark ? ck(0xf1, 0xee, 0xf6, 1) : ck(0x1
 - (void)startBounce;
 - (void)setHover:(DockItem *)item;
 @end
+
+@interface NSMenu (PDCancelTracking)
++ (void)_pdCancelTracking;
+@end
+
+static void menuOpen(BOOL open)
+{
+    static int state = NOTIFY_TOKEN_INVALID, dismiss;
+
+    // die Schleife des Menüs belegt die Hauptwarteschlange; der Merker darf von überall kommen
+    if (state == NOTIFY_TOKEN_INVALID) {
+        notify_register_check("org.clokeos.menu.open", &state);
+        notify_register_dispatch("org.clokeos.menu.dismiss", &dismiss, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^(int t) {
+            [NSMenu _pdCancelTracking];
+        });
+    }
+    notify_set_state(state, open ? (uint64_t)getpid() : 0);
+    notify_post("org.clokeos.menu.open");
+}
 
 @implementation DockBarView
 
@@ -476,8 +497,40 @@ static void ntStartGlyph(NSRect r)
     }
     DockItem *item = [self itemAtPoint:at];
 
-    if (item != nil)
+    if (item != nil && ([event modifierFlags] & NSControlKeyMask))
+        [self popUpMenuForItem:item];
+    else if (item != nil)
         [_delegate dockBar:self clickedItem:item];
+}
+
+- (void)rightMouseDown:(NSEvent *)event
+{
+    DockItem *item = [self itemAtPoint:[self convertPoint:[event locationInWindow] fromView:nil]];
+
+    if (item != nil)
+        [self popUpMenuForItem:item];
+}
+
+- (void)popUpMenuForItem:(DockItem *)item
+{
+    NSMenu *menu = [_delegate dockBar:self menuForItem:item];
+    NSView *measure;
+    CGFloat height = 0;
+
+    if (menu == nil)
+        return;
+    // die Stelle ist die linke obere Ecke des Menüs: um seine eigene Höhe angehoben, steht es über der Leiste
+    measure = [[NSClassFromString(@"NSMenuView") alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)];
+    if ([measure respondsToSelector:@selector(setMenu:)]) {
+        [(id)measure setMenu:menu];
+        [(id)measure sizeToFit];
+        height = MAX(0, NSHeight([measure frame]) - 32);    // 16 Punkte Schatten an jeder Seite
+    }
+    [self setHover:nil];
+    // Klick daneben und Esc sieht nur der Compositor (neuswc, menus.c); er meldet beides, solange die Prozessnummer hier steht
+    menuOpen(YES);
+    [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(NSMinX(item->frame), NSMaxY([self barRect]) + 4 + height) inView:self];
+    menuOpen(NO);
 }
 
 @end
@@ -645,6 +698,7 @@ static NSString *trashName(void)
         if (entry == [NSNull null]) {
             item->separator = YES;
         } else {
+            if ([[self appList:@"RemovedApps"] containsObject:entry[2]]) continue;     // „Im Dock behalten“ abgewählt
             // ClokeOS: nicht installierte Programme (das Image hat z. B. kein Web und keine Karten) nicht zeigen
             if ([entry[2] length] && ![[NSFileManager defaultManager] fileExistsAtPath:entry[2]]) continue;
 
@@ -969,7 +1023,8 @@ static BOOL prefsTouched(void)
     _seen = seen;
     // angeheftete Programme haben schon ihre Kachel; die übrigen in der Reihenfolge, in der sie zuerst liefen
     NSMutableArray *extra = [NSMutableArray array];
-    for (NSString *app in _extraPaths) if ([apps containsObject:app]) [extra addObject:app];
+    for (NSString *app in [self appList:@"KeptApps"]) if (access([app fileSystemRepresentation], F_OK) == 0) [extra addObject:app];
+    for (NSString *app in _extraPaths) if ([apps containsObject:app] && ![extra containsObject:app]) [extra addObject:app];
     for (NSString *app in [apps sortedArrayUsingSelector:@selector(compare:)]) {
         BOOL pinned = [extra containsObject:app];
         for (DockItem *item in _items)
@@ -1050,6 +1105,158 @@ static BOOL prefsTouched(void)
             [_bar setNeedsDisplay:YES];
         });
     });
+}
+
+#pragma mark Kontextmenü
+
+- (NSArray *)appList:(NSString *)key
+{
+    id list = [self pref:key];
+
+    return [list isKindOfClass:[NSArray class]] ? list : @[];
+}
+
+static void setList(NSString *domain, NSString *key, NSArray *list)
+{
+    CFPreferencesSetAppValue((__bridge CFStringRef)key, (__bridge CFPropertyListRef)list, (__bridge CFStringRef)domain);
+    CFPreferencesAppSynchronize((__bridge CFStringRef)domain);
+}
+
+static NSArray *loginItems(void)
+{
+    CFPreferencesAppSynchronize(CFSTR("org.clokeos.loginitems"));
+    id list = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("Items"), CFSTR("org.clokeos.loginitems")));
+
+    return [list isKindOfClass:[NSArray class]] ? list : @[];
+}
+
+- (NSMenuItem *)add:(NSString *)title to:(NSMenu *)menu action:(SEL)action item:(DockItem *)item
+{
+    NSMenuItem *entry = [menu addItemWithTitle:title action:action keyEquivalent:@""];
+
+    [entry setTarget:self];
+    [entry setRepresentedObject:item];
+    return entry;
+}
+
+- (BOOL)isFixed:(DockItem *)item
+{
+    return ![_extraPaths containsObject:item->path];
+}
+
+- (NSMenu *)dockBar:(DockBarView *)bar menuForItem:(DockItem *)item
+{
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@""], *options;
+    BOOL fundus = [[item->path lastPathComponent] isEqualToString:@"Fundus.app"], running = item->running && item->pid > 0;
+    BOOL launchpad = [[item->path lastPathComponent] isEqualToString:@"Launchpad.app"], kept;
+
+    [menu setAutoenablesItems:NO];
+    if (item->trash) {
+        [self add:NSLocalizedString(@"Open", @"") to:menu action:@selector(openItem:) item:item];
+        [menu addItem:[NSMenuItem separatorItem]];
+        [[self add:NSLocalizedString(@"Empty Trash\u2026", @"") to:menu action:@selector(emptyTrash:) item:item]
+            setEnabled:[[[NSFileManager defaultManager] contentsOfDirectoryAtPath:trashPath() error:NULL] count] > 0];
+        return menu;
+    }
+    if (item->separator || item->start || [item->path length] == 0 || item->executable == nil)
+        return nil;
+    if (!fundus) {
+        options = [[NSMenu alloc] initWithTitle:@""];
+        [options setAutoenablesItems:NO];
+        kept = [self isFixed:item] || [[self appList:@"KeptApps"] containsObject:item->path];
+        [[self add:NSLocalizedString(@"Keep in Dock", @"") to:options action:@selector(toggleKept:) item:item] setState:kept ? NSOnState : NSOffState];
+        if (!launchpad)
+            [[self add:NSLocalizedString(@"Open at Login", @"") to:options action:@selector(toggleLogin:) item:item]
+                setState:[loginItems() containsObject:item->path] ? NSOnState : NSOffState];
+        [self add:NSLocalizedString(@"Show in Fundus", @"") to:options action:@selector(showInFundus:) item:item];
+        [[menu addItemWithTitle:NSLocalizedString(@"Options", @"") action:NULL keyEquivalent:@""] setSubmenu:options];
+        [menu addItem:[NSMenuItem separatorItem]];
+    }
+    if (running && !fundus && !launchpad)
+        [self add:NSLocalizedString(@"Quit", @"") to:menu action:@selector(quitItem:) item:item];
+    else
+        [self add:NSLocalizedString(@"Open", @"") to:menu action:@selector(openItem:) item:item];
+    return menu;
+}
+
+- (void)openItem:(NSMenuItem *)sender
+{
+    [self dockBar:_bar clickedItem:[sender representedObject]];
+}
+
+- (void)showInFundus:(NSMenuItem *)sender
+{
+    DockItem *item = [sender representedObject];
+
+    @try { [NSTask launchedTaskWithLaunchPath:@"/usr/bin/open" arguments:@[ [item->path stringByDeletingLastPathComponent] ]]; }
+    @catch (NSException *e) { NSLog(@"Dock: Fundus: %@", e); }
+}
+
+- (void)toggleKept:(NSMenuItem *)sender
+{
+    DockItem *item = [sender representedObject];
+    BOOL fixed = [self isFixed:item];
+    NSString *key = fixed ? @"RemovedApps" : @"KeptApps";
+    NSMutableArray *list = [[self appList:key] mutableCopy];
+
+    // ein festes Programm, das jemand entfernt hatte und wieder behalten will, steht unter den laufenden
+    if (!fixed && [[self appList:@"RemovedApps"] containsObject:item->path]) {
+        list = [[self appList:@"RemovedApps"] mutableCopy];
+        [list removeObject:item->path];
+        setList(@"org.puredarwin.Dock", @"RemovedApps", list);
+    } else {
+        if ([list containsObject:item->path]) [list removeObject:item->path]; else [list addObject:item->path];
+        setList(@"org.puredarwin.Dock", key, list);
+    }
+    _extraPaths = nil;
+    [self updateRunning:nil];
+    [_tip orderOut:nil];
+    [self makeBar];
+    [self placeDock];
+    [self updateRunning:nil];
+}
+
+- (void)toggleLogin:(NSMenuItem *)sender
+{
+    DockItem *item = [sender representedObject];
+    NSMutableArray *list = [loginItems() mutableCopy];
+
+    if ([list containsObject:item->path]) [list removeObject:item->path]; else [list addObject:item->path];
+    setList(@"org.clokeos.loginitems", @"Items", [list count] > 0 ? list : nil);
+}
+
+// wie "Beenden" im Menü des Programms: es darf nach dem Sichern fragen. Linux-Programme schließen ihre Fenster
+- (void)quitItem:(NSMenuItem *)sender
+{
+    DockItem *item = [sender representedObject];
+    BOOL linux = access([[item->path stringByAppendingString:@"/Contents/Resources/tux-command"] fileSystemRepresentation], F_OK) == 0;
+    int token;
+
+    if (item->pid <= 0)
+        return;
+    if (!linux) {
+        notify_post([[NSString stringWithFormat:@"org.clokeos.app.quit.%d", item->pid] UTF8String]);
+    } else if (notify_register_check("com.clokeos.app.close", &token) == NOTIFY_STATUS_OK) {
+        notify_set_state(token, (uint64_t)item->pid);
+        notify_post("com.clokeos.app.close");
+        notify_cancel(token);
+    }
+}
+
+- (void)emptyTrash:(id)sender
+{
+    [CLAsk ask:NSLocalizedString(@"Are you sure you want to permanently erase the items in the Trash?", @"")
+       message:NSLocalizedString(@"You can\u2019t undo this action.", @"") symbol:@"trash-2" color:@"graphite"
+            go:NSLocalizedString(@"Empty Trash", @"") destructive:YES cancel:NSLocalizedString(@"Cancel", @"") done:^(BOOL yes) {
+        NSFileManager *files = [NSFileManager defaultManager];
+
+        if (!yes)
+            return;
+        for (NSString *name in [files contentsOfDirectoryAtPath:trashPath() error:NULL])
+            [files removeItemAtPath:[trashPath() stringByAppendingPathComponent:name] error:NULL];
+        if ([self checkTrash])
+            [_bar setNeedsDisplay:YES];
+    }];
 }
 
 - (void)launchNative:(DockItem *)item

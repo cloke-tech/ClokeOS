@@ -513,10 +513,16 @@ static void wake(const char *why)
 
 static void powerButton(void)
 {
+    static double asked = -60;
     int what = conf.button >= 0 ? conf.button : battery ? BUTTON_SLEEP : BUTTON_OFF;
 
     if (state != ON) {
         wake("Ein/Aus-Taste");
+    } else if (what == BUTTON_OFF && !media && inSession() && now() - asked > 8) {
+        // die Menüleiste fragt nach und lässt sichern; ein zweiter Druck schaltet gleich aus
+        asked = now();
+        say("Ein/Aus-Taste: Rückfrage in der Sitzung");
+        notify_post("org.clokeos.end.shutdown");
     } else if (media || what == BUTTON_OFF) {
         say("Ein/Aus-Taste: der Rechner schaltet aus");
         sync();

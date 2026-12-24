@@ -13,6 +13,7 @@
 #import "PDWiFiUI.h"
 #import "AboutPanel.h"
 #import "ControlCenter.h"
+#import "EndSession.h"
 #import "Battery.h"
 #import "CLGlass.h"
 #import "CLIcons.h"
@@ -169,19 +170,6 @@ static void lookoutCentred(NSString *text, NSDictionary *attrs, CGFloat midX, CG
     MenuBarView *owner;
 }
 @end
-
-// ClokeOS: Neustart oder Ausschalten aus der Sitzung: loginwindow (root) hört auf diese Meldung, mit dem Schlüssel der Sitzung als Status
-static void ckPowerRequest(const char *name)
-{
-    const char *k = getenv("PD_LOGIN_SESSION");
-    int token;
-
-    if (k == NULL || notify_register_check(name, &token) != NOTIFY_STATUS_OK)
-        return;
-    notify_set_state(token, strtoull(k, NULL, 16));
-    notify_post(name);
-    notify_cancel(token);
-}
 
 @implementation LookoutView
 
@@ -1123,17 +1111,17 @@ static NSAppearance *backdropAppearance(void)
     return menu;
 }
 
-// the session is one process group, so ending the group ends every app in it and loginwindow comes back
+// ClokeOS: fragt nach und lässt die Programme sichern, bevor die Sitzung endet (EndSession.m)
 - (void)logOut:(id)sender
 {
-    kill(0, SIGTERM);
+    [[EndSession shared] begin:EndLogOut ask:YES];
 }
 
 - (void)sleepMachine:(id)sender { notify_post("org.clokeos.sleep"); }
 - (void)lockScreen:(id)sender { notify_post("org.clokeos.lock"); }
-- (void)restartMachine:(id)sender { ckPowerRequest("org.puredarwin.loginwindow.restart"); }
-- (void)restartRecovery:(id)sender { ckPowerRequest("org.clokeos.loginwindow.recovery"); }
-- (void)shutDownMachine:(id)sender { ckPowerRequest("org.puredarwin.loginwindow.shutdown"); }
+- (void)restartMachine:(id)sender { [[EndSession shared] begin:EndRestart ask:YES]; }
+- (void)restartRecovery:(id)sender { [[EndSession shared] begin:EndRecovery ask:YES]; }
+- (void)shutDownMachine:(id)sender { [[EndSession shared] begin:EndShutDown ask:YES]; }
 
 - (void)openAbout:(id)sender
 {

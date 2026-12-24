@@ -738,7 +738,7 @@ static NSString *shortName(NSString *real)
     // in der Recovery lässt sich das System neu installieren, ohne dass Dateien verloren gehen
     if (access("/System/Library/CoreServices/Installer.app", F_OK) == 0)
         y = [self card:@[ [self buttonRow:T(@"Restart…") note:T(@"Restart in Recovery to repair or reinstall ClokeOS.") action:^{
-            ckPowerRequest("org.clokeos.loginwindow.recovery");     // die Anmeldung fragt nach
+            ckEndSession("recovery", YES);
         }] ] at:y];
     y = [self title:NSLocalizedString(@"Boot arguments", @"") at:y];
     y = [self lead:NSLocalizedString(@"Arguments passed to xnu at the next start, kept in boot-args.txt on the EFI partition.", @"") at:y];
@@ -1442,7 +1442,7 @@ static NSString *upTool(void)
                     CKRunTool(@[ upTool(), @"apply" ], ^(NSString *line) {}, ^(int status) {
                         if (status == 0) {
                             upScheduled = YES;
-                            ckPowerRequest("org.puredarwin.loginwindow.restart");   // loginwindow beendet die Sitzung und startet neu
+                            ckEndSession("restart", NO);     // gefragt hat schon der Knopf
                         } else {
                             upError = [NSLocalizedString(@"Only an administrator can install updates.", @"") retain];
                             upState = UpFailed;
@@ -1544,7 +1544,7 @@ static NSString *upTool(void)
     if ([g needsRestart] || (s[@"next"] != nil && ![s[@"next"] isEqualToString:s[@"running"]]))
         [rows addObject:[self buttonRow:NSLocalizedString(@"Restart…", @"") note:NSLocalizedString(@"The change takes effect after a restart.", @"") primary:!busy action:^{
             if (!busy)
-                ckPowerRequest("org.puredarwin.loginwindow.restart");
+                ckEndSession("restart", YES);
         }]];
     if ([rows count] > 0)
         y = [self card:rows at:y];

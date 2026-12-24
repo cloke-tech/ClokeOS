@@ -542,6 +542,10 @@ BOOL PDClickButtons(NSArray *buttons, NSPoint p)
     if (s->_field != nil) {
         [[host window] makeFirstResponder:s->_field];
         [[s->_field currentEditor] selectAll:nil];
+    } else {
+        // ClokeOS: Esc und Eingabetaste gelten dem Blatt, nicht dem Text darunter
+        s->_before = [[[host window] firstResponder] retain];
+        [[host window] makeFirstResponder:s];
     }
     return s;
 }
@@ -557,6 +561,7 @@ BOOL PDClickButtons(NSArray *buttons, NSPoint p)
     [_field release];
     [_rects release];
     [_done release];
+    [_before release];
     [super dealloc];
 }
 
@@ -654,6 +659,19 @@ BOOL PDClickButtons(NSArray *buttons, NSPoint p)
         done(i, value);
 }
 
+// ClokeOS: Esc ist „Abbrechen“, wo immer es steht; bei „Nicht sichern, Abbrechen, Sichern“ wäre der erste Knopf der falsche
+- (NSInteger)cancelIndex
+{
+    NSUInteger i = [_buttons indexOfObject:NSLocalizedString(@"Cancel", @"")];
+
+    return i == NSNotFound ? 0 : (NSInteger)i;
+}
+
+- (void)cancelOperation:(id)sender
+{
+    [self finish:[self cancelIndex]];
+}
+
 - (void)fieldDone:(id)sender
 {
     // return in the field presses the last button, the default one
@@ -677,7 +695,7 @@ BOOL PDClickButtons(NSArray *buttons, NSPoint p)
     NSString *c = [event charactersIgnoringModifiers];
 
     if ([c isEqualToString:@"\e"])
-        [self finish:0];
+        [self finish:[self cancelIndex]];
     else if ([c isEqualToString:@"\r"])
         [self finish:[_buttons count] - 1];
     else
@@ -694,7 +712,10 @@ BOOL PDClickButtons(NSArray *buttons, NSPoint p)
     NSWindow *w = [self window];
 
     [self removeFromSuperview];
-    [w makeFirstResponder:[w contentView]];
+    if ([_before isKindOfClass:[NSView class]] && [(NSView *)_before window] == w)
+        [w makeFirstResponder:_before];
+    else
+        [w makeFirstResponder:[w contentView]];
 }
 
 @end

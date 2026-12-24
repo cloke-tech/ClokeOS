@@ -68,7 +68,11 @@ struct xdg_popup {
 	struct xdg_surface *xdg_surface;
 	struct xdg_positioner positioner;
 	struct compositor_view *view;
+	struct wl_list grab; /* ClokeOS: in grabs, sonst leer */
 };
+
+/* ClokeOS: die offenen Menüs, das oberste zuletzt */
+static struct wl_list grabs = { &grabs, &grabs };
 
 /* xdg_positioner */
 static void
@@ -605,6 +609,7 @@ destroy_popup(struct wl_resource *resource)
 {
 	struct xdg_popup *popup = wl_resource_get_user_data(resource);
 
+	wl_list_remove(&popup->grab);
 	compositor_view_destroy(popup->view);
 	free(popup);
 }
@@ -613,6 +618,26 @@ static void
 grab(struct wl_client *client, struct wl_resource *resource,
      struct wl_resource *seat, uint32_t serial)
 {
+	struct xdg_popup *popup = wl_resource_get_user_data(resource);
+
+	wl_list_remove(&popup->grab);
+	wl_list_insert(grabs.prev, &popup->grab);
+}
+
+/* ClokeOS: das Programm schließt daraufhin selbst, das innerste Menü zuerst (menus.c) */
+void
+xdg_popups_dismiss(struct wl_client *client)
+{
+	struct xdg_popup *popup, *next;
+
+	wl_list_for_each_reverse_safe(popup, next, &grabs, grab)
+	{
+		if (client && wl_resource_get_client(popup->resource) == client)
+			continue;
+		wl_list_remove(&popup->grab);
+		wl_list_init(&popup->grab);
+		xdg_popup_send_popup_done(popup->resource);
+	}
 }
 
 /* ClokeOS: a popup that would leave the screen its parent is on flips to the
@@ -728,6 +753,7 @@ xdg_popup_new(struct wl_client *client, uint32_t version, uint32_t id,
 	}
 	popup->xdg_surface = xdg_surface;
 	popup->positioner = *positioner;
+	wl_list_init(&popup->grab);
 	popup->resource =
 	    wl_resource_create(client, &xdg_popup_interface, version, id);
 	if (!popup->resource) {

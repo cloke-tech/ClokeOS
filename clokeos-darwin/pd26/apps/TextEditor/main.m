@@ -1,6 +1,7 @@
 // main.m - Text Editor: plain text documents, one window each
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 
+#include <notify.h>
 #import <AppKit/AppKit.h>
 #import "PDUtility.h"
 
@@ -18,6 +19,19 @@ static NSFont *editorFont(void)
 @class EditorController;
 
 // one document: the toolbar and status line drawn around a text view, the find bar dropping under the toolbar
+// ClokeOS: das Programm soll enden und fragt gerade nach dem Sichern
+static BOOL quitting;
+static NSWindow *askedWindow;
+
+// „Abbrechen“: das Programm bleibt, und die Menüleiste bricht einen Neustart ab (EndSession.m)
+static void stayOpen(void)
+{
+    if (quitting)
+        notify_post("org.clokeos.quit.refused");
+    quitting = NO;
+    askedWindow = nil;
+}
+
 @interface EditorView : NSView <NSTextFieldDelegate> {
 @public
     NSScrollView *_scroll;
@@ -238,6 +252,8 @@ static NSFont *editorFont(void)
     [[self window] setTitle:[path lastPathComponent]];
     [[self window] setDocumentEdited:NO];
     [self setNeedsDisplay:YES];
+    if (quitting)
+        [NSApp performSelector:@selector(terminate:) withObject:nil afterDelay:0];
     return YES;
 }
 
@@ -261,7 +277,9 @@ static NSFont *editorFont(void)
                    done:^(NSInteger i, NSString *field) {
                        NSString *n = [field stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
 
-                       if (i == 1 && [n length] > 0)
+                       if (i != 1 || [n length] == 0)
+                           stayOpen();
+                       else
                            [self writeTo:[n isAbsolutePath] ? [n stringByExpandingTildeInPath] : [dir stringByAppendingPathComponent:n]];
                        [[self window] makeFirstResponder:_text];
                    }];
@@ -496,17 +514,37 @@ static NSFont *editorFont(void)
                            [w close];
                        } else if (i == 2) {
                            [v saveDocumentAs:nil];
+                       } else {
+                           stayOpen();
                        }
                    }];
     return NO;
+}
+
+// ClokeOS: Beenden fragt für jedes geänderte Fenster, statt den Text zu verwerfen
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)app
+{
+    for (NSWindow *w in _windows) {
+        if (![(EditorView *)[w contentView] edited])
+            continue;
+        if (!quitting || w != askedWindow) {
+            quitting = YES;
+            askedWindow = w;
+            [NSApp activateIgnoringOtherApps:YES];
+            [w makeKeyAndOrderFront:nil];
+            [self windowShouldClose:w];
+        }
+        return NSTerminateCancel;
+    }
+    return NSTerminateNow;
 }
 
 - (void)windowWillClose:(NSNotification *)note
 {
     [[[note object] retain] autorelease];
     [_windows removeObject:[note object]];
-    if ([_windows count] == 0)
-        [NSApp terminate:self];
+    if ([_windows count] == 0 || quitting)
+        [NSApp performSelector:@selector(terminate:) withObject:self afterDelay:0];
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)note

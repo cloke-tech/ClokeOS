@@ -97,6 +97,7 @@ BOOL PDClickButtons(NSArray *buttons, NSPoint p);
     NSArray *_styles;
     NSTextField *_field;
     NSMutableArray *_rects;
+    NSResponder *_before;     // ClokeOS: hatte die Tastatur, bevor das Blatt kam
     void (^_done)(NSInteger index, NSString *field);
 }
 + (PDSheet *)showInView:(NSView *)host icon:(NSString *)icon title:(NSString *)title message:(NSString *)message

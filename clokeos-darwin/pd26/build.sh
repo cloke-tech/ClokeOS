@@ -43,11 +43,11 @@ cc_mac() {   # <ausgabe> <quellen...>: Objective-C mit ARC für die Architektur 
 # PDs libSystem hat ___chkstk_darwin für arm64 nicht: große Stapelrahmen (WLAN-Listen, Einstellungen) würden ins Leere springen
 xcrun clang -arch $A -mmacosx-version-min=$MINV -c "$top/libcompat/chkstk.S" -o "$stage/chkstk.o"
 # Knöpfe, Felder und Flächen aus Liquid Glass, Zeichen und farbige Symbole (pd26/glass) für die selbst gezeichneten Programme, ohne ARC
-for g in CLGlass CLSymbols CLIcons CLAgent CLField; do
+for g in CLGlass CLSymbols CLIcons CLAgent CLField CLAsk; do
   xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -fno-objc-arc -Wno-deprecated-declarations -Wno-unguarded-availability-new \
     -I"$here/include" -include "$here/include/pdprivate.h" -c "$here/glass/$g.m" -o "$stage/glass-$g.o"
 done
-xcrun ld -r -arch $A "$stage"/glass-CL{Glass,Symbols,Icons,Agent,Field}.o -o "$stage/CLGlass.o"
+xcrun ld -r -arch $A "$stage"/glass-CL{Glass,Symbols,Icons,Agent,Field,Ask}.o -o "$stage/CLGlass.o"
 
 echo "Thema"
 # Liquid Glass für alle Programme mit PDs AppKit (pd26/theme). Als Default.theme gilt es ohne Voreinstellung, auch nach einem Update.

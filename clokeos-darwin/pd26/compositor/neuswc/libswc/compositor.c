@@ -29,6 +29,7 @@
 
 #include "compositor.h"
 #include "shield.h"
+#include "menus.h"
 #ifndef ENABLE_DRM
 #include "fb.h"
 #endif
@@ -2426,6 +2427,7 @@ handle_button(struct pointer_handler *handler, uint32_t time,
 	// the compositor owns the button first so a move hands its release back here and ends,
 	// and false keeps pointer_handle_button from taking the button back off the move
 	if (strip) {
+		menus_pressed(NULL);
 		pointer_set_focus(swc.seat->pointer, NULL);
 		window_clicked(strip->window);
 		raise_window(strip);
@@ -2447,6 +2449,7 @@ handle_button(struct pointer_handler *handler, uint32_t time,
 		        view ? view->base.geometry.x : 0, view ? view->base.geometry.y : 0,
 		        view ? view->base.geometry.width : 0, view ? view->base.geometry.height : 0, view ? (void *)view->parent : NULL);
 	}
+	menus_pressed(view && view->surface && view->surface->resource ? wl_resource_get_client(view->surface->resource) : NULL);
 	pointer_set_focus(swc.seat->pointer, view);
 	if (view && view->focus_on_click)
 		keyboard_set_focus(swc.seat->keyboard, view);
@@ -2624,6 +2627,7 @@ compositor_initialize(void)
 
 	watch_window_style();
 	shield_initialize();
+	menus_initialize();
 	compositor.initialized = true;
 
 	return true;

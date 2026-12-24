@@ -5,6 +5,8 @@
 #import <Foundation/Foundation.h>
 #import <AppKit/NSWorkspace.h>
 #include <libproc.h>
+#include <dispatch/dispatch.h>
+#include <notify.h>
 #include <unistd.h>
 
 @interface NSRunningApplication : NSObject
@@ -109,3 +111,21 @@
 - (BOOL)forceTerminate { return kill(_pid, SIGKILL) == 0; }
 
 @end
+
+/* "Beenden" aus dem Dock und vor Neustart oder Abmelden (pd26/Dock, pd26/MenuBar/EndSession.m) heißt org.clokeos.app.quit.<pid>.
+ * Es gilt wie der Eintrag im Menü: das Programm darf noch nach dem Sichern fragen. Für PDs AppKit tut das pd26/theme/CLTheme.m. */
+@interface NSObject (ClkQuit)
++ (id)sharedApplication;
+- (void)terminate:(id)sender;
+@end
+
+__attribute__((constructor)) static void clk_listen_for_quit(void)
+{
+    char name[64];
+    int token;
+
+    snprintf(name, sizeof name, "org.clokeos.app.quit.%d", getpid());
+    notify_register_dispatch(name, &token, dispatch_get_main_queue(), ^(int t) {
+        [[NSClassFromString(@"NSApplication") sharedApplication] terminate:nil];
+    });
+}
