@@ -1,0 +1,674 @@
+// cloke-powerd: Energie-Dienst von ClokeOS (ersetzt PDs pdpowerd, der nur die Ein/Aus-Taste kennt und dann ausschaltet)
+//
+// Drei Zustände: an, dunkel (Bildschirm aus, alles läuft weiter) und Schlaf (Bildschirm aus, Programme eingefroren, WLAN aus,
+// Prozessor in seiner sparsamsten Stufe). In den Schlaf führen Zuklappen, die Ein/Aus-Taste, das Menü und Untätigkeit; heraus
+// das Aufklappen, die Ein/Aus-Taste oder eine Taste. Ist ein Passwort verlangt, ist gesperrt, bevor das Bild wiederkommt.
+//
+// Der Dienst fragt nichts reihum ab: er schläft in select() bis zu einem Ereignis oder bis zum nächsten fälligen Zeitpunkt.
+//
+// Eingaben:    Kernel-Ereignisse org.puredarwin.acpi (Taste, Deckel: pd26/kernel/pdacpi-power.patch), Meldungen
+//              org.clokeos.sleep (jetzt schlafen), org.clokeos.wake (Eingabe bei dunklem Bild), org.clokeos.power (Einstellungen neu)
+// Ausgaben:    /var/run/clokeos-dark und org.clokeos.shield an den Compositor, org.clokeos.lock an die Anmeldung,
+//              notify-Zustand org.clokeos.powerstate: 0 an, 1 dunkel, 2 Schlaf
+// Einstellung: /Library/Preferences/org.clokeos.power.conf, Zeilen NAME=Zahl (Vorgaben siehe conf unten)
+//
+// Aufruf ohne Angaben als Dienst; "cloke-powerd status" zeigt, was gilt, "sleep" und "dark" lösen aus, "lid 0|1|-1" täuscht den
+// Deckel zur Probe vor, "idle <Sekunden>" misst, wie tief der Prozessor schläft
+
+#include <CoreFoundation/CoreFoundation.h>
+#include <IOKit/IOKitLib.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <mach/mach_time.h>
+#include <signal.h>
+#include <spawn.h>
+#include <stdarg.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/kern_event.h>
+#include <sys/reboot.h>
+#include <sys/select.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/sysctl.h>
+#include <sys/wait.h>
+#include <syslog.h>
+#include <time.h>
+#include <unistd.h>
+
+#define CONF       "/Library/Preferences/org.clokeos.power.conf"
+#define DARK_FILE  "/var/run/clokeos-dark"
+#define LOCK_FILE  "/var/run/clokeos-lock"
+#define SESSION    "/var/run/org.puredarwin.loginwindow.session"
+#define STATE_DIR  "/var/db/clokeos-power"
+#define TRY_FILE   STATE_DIR "/cstate-try"      // diese Stufe wird gerade erprobt
+#define GOOD_FILE  STATE_DIR "/cstate-good"     // bis zu dieser Stufe lief der Rechner
+
+uint32_t notify_post(const char *name);
+uint32_t notify_register_file_descriptor(const char *name, int *notify_fd, int flags, int *out_token);
+uint32_t notify_register_check(const char *name, int *out_token);
+uint32_t notify_get_state(int token, uint64_t *state);
+uint32_t notify_set_state(int token, uint64_t state);
+extern int pid_suspend(int pid);
+extern int pid_resume(int pid);
+extern void *reboot2(uint64_t flags);
+extern char **environ;
+
+enum { ON, DARK, ASLEEP };
+enum { LID_NOTHING, LID_DARK, LID_SLEEP };
+enum { BUTTON_NOTHING, BUTTON_SLEEP, BUTTON_OFF };
+
+static struct {
+    int displayBattery, displayPower;       // Sekunden ohne Eingabe bis dunkel, 0 = nie
+    int sleepBattery, sleepPower;           // Sekunden bis Schlaf, 0 = nie
+    int lid, button;
+    int password, passwordDelay;            // Passwort nach dem Aufwachen, ab so vielen Sekunden Dunkelheit
+    int cstate;                             // 0 = tiefe Prozessorstufen aus
+} conf;
+
+// die Zeiten stehen als Minuten in der Datei, mit angehängtem s als Sekunden (zum Prüfen)
+static struct { const char *name; int *value; int preset; bool time; } options[] = {
+    { "DISPLAY_BATTERY", &conf.displayBattery, 180, true },  { "DISPLAY_POWER", &conf.displayPower, 600, true },
+    { "SLEEP_BATTERY", &conf.sleepBattery, 600, true },      { "SLEEP_POWER", &conf.sleepPower, 0, true },
+    { "LID", &conf.lid, LID_SLEEP },                 { "BUTTON", &conf.button, -1 },
+    { "PASSWORD", &conf.password, 1 },               { "PASSWORD_DELAY", &conf.passwordDelay, 5 },
+    { "CSTATE", &conf.cstate, 1 },
+};
+#define COUNT(a) (sizeof(a) / sizeof((a)[0]))
+
+static int      state = ON, stateToken = -1, inputToken = -1, wakeToken = -1;
+static bool     battery, onBattery, lidClosed, media, panelOff;
+static double   darkSince, awakeSince, bootGood;
+static int      savedEPP = -1;
+
+static void say(const char *format, ...)
+{
+    char text[400];
+    va_list ap;
+
+    va_start(ap, format);
+    vsnprintf(text, sizeof(text), format, ap);
+    va_end(ap);
+    fprintf(stderr, "cloke-powerd: %s\n", text);
+    syslog(LOG_NOTICE, "%s", text);
+}
+
+// dieselbe Uhr wie org.puredarwin.hid.lastinput
+static double now(void)
+{
+    static mach_timebase_info_data_t base;
+
+    if (base.denom == 0)
+        mach_timebase_info(&base);
+    return mach_absolute_time() * (double)base.numer / base.denom / 1e9;
+}
+
+static void nap(double seconds)
+{
+    struct timespec t = { (time_t)seconds, (long)((seconds - (time_t)seconds) * 1e9) };
+    nanosleep(&t, NULL);
+}
+
+static int number(const char *name, int missing)
+{
+    int v = 0;
+    size_t len = sizeof(v);
+    return sysctlbyname(name, &v, &len, NULL, 0) == 0 ? v : missing;
+}
+
+static int setNumber(const char *name, int v)
+{
+    return sysctlbyname(name, NULL, NULL, &v, sizeof(v)) == 0 ? 0 : errno;
+}
+
+static void run(const char *program, ...)
+{
+    char *argv[8];
+    int n = 0, status;
+    pid_t pid;
+    va_list ap;
+
+    argv[n++] = (char *)program;
+    va_start(ap, program);
+    while (n < 7 && (argv[n] = va_arg(ap, char *)) != NULL)
+        n++;
+    va_end(ap);
+    argv[n] = NULL;
+    if (access(program, X_OK) != 0)
+        return;
+    if (posix_spawn(&pid, program, NULL, NULL, argv, environ) == 0)
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
+            ;
+}
+
+static int readFile(const char *path, int missing)
+{
+    char text[32];
+    int fd = open(path, O_RDONLY), v = missing;
+    ssize_t n;
+
+    if (fd < 0)
+        return missing;
+    if ((n = read(fd, text, sizeof(text) - 1)) > 0) {
+        text[n] = '\0';
+        v = atoi(text);
+    }
+    close(fd);
+    return v;
+}
+
+static void writeFile(const char *path, int v)
+{
+    char neu[200], text[32];
+    int fd, n = snprintf(text, sizeof(text), "%d\n", v);
+
+    snprintf(neu, sizeof(neu), "%s.neu", path);
+    unlink(neu);
+    if ((fd = open(neu, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0644)) < 0)
+        return;
+    write(fd, text, n);
+    fchmod(fd, 0644);
+    fsync(fd);
+    close(fd);
+    rename(neu, path);
+}
+
+static void readConf(void)
+{
+    char line[128];
+    FILE *f = fopen(CONF, "r");
+
+    for (size_t i = 0; i < COUNT(options); i++)
+        *options[i].value = options[i].preset;
+    while (f != NULL && fgets(line, sizeof(line), f)) {
+        char *is = strchr(line, '=');
+
+        if (is == NULL)
+            continue;
+        *is = '\0';
+        for (size_t i = 0; i < COUNT(options); i++)
+            if (strcmp(line, options[i].name) == 0)
+                *options[i].value = atoi(is + 1) * (options[i].time && strchr(is + 1, 's') == NULL ? 60 : 1);
+    }
+    if (f != NULL)
+        fclose(f);
+}
+
+// ein Akku und ob er gerade den Strom liefert: aus der IORegistry, wie PDACPIBattery ihn dort einträgt
+static void readBattery(void)
+{
+    io_iterator_t it;
+    io_service_t s;
+
+    battery = onBattery = false;
+    if (IOServiceGetMatchingServices(kIOMasterPortDefault, IOServiceMatching("IOPMPowerSource"), &it) != KERN_SUCCESS)
+        return;
+    while ((s = IOIteratorNext(it)) != IO_OBJECT_NULL) {
+        CFTypeRef in = IORegistryEntryCreateCFProperty(s, CFSTR("BatteryInstalled"), NULL, 0);
+        CFTypeRef ac = IORegistryEntryCreateCFProperty(s, CFSTR("ExternalConnected"), NULL, 0);
+
+        if (in == NULL || in != kCFBooleanFalse)
+            battery = true;
+        if (battery && ac != NULL && ac == kCFBooleanFalse)
+            onBattery = true;
+        if (in != NULL) CFRelease(in);
+        if (ac != NULL) CFRelease(ac);
+        IOObjectRelease(s);
+    }
+    IOObjectRelease(it);
+}
+
+static bool inSession(void)
+{
+    return access(SESSION, F_OK) == 0;
+}
+
+// Bildschirme mit eigenem Treiber lassen sich ganz ausschalten (PDDRMFramebuffer, Klient "pddm", Befehl 4); sonst bleibt das
+// Bild schwarz. Schlägt das Einschalten fehl, noch einmal: ein dunkler Bildschirm wäre der schlimmste Fall
+static void panel(bool on)
+{
+    io_iterator_t it;
+    io_service_t s;
+    int done = 0;
+
+    if (!on && conf.lid < 0)
+        return;
+    if (IOServiceGetMatchingServices(kIOMasterPortDefault, IOServiceMatching("PDDRMFramebuffer"), &it) != KERN_SUCCESS)
+        return;
+    while ((s = IOIteratorNext(it)) != IO_OBJECT_NULL) {
+        io_connect_t c;
+
+        if (IOServiceOpen(s, mach_task_self(), 0x7064646d, &c) == KERN_SUCCESS) {
+            uint64_t v = on;
+            kern_return_t r = IOConnectCallScalarMethod(c, 4, &v, 1, NULL, NULL);
+
+            for (int i = 0; on && r != KERN_SUCCESS && r != kIOReturnUnsupported && i < 5; i++) {
+                nap(.2);
+                r = IOConnectCallScalarMethod(c, 4, &v, 1, NULL, NULL);
+            }
+            if (r == KERN_SUCCESS)
+                done++;
+            else if (r != kIOReturnUnsupported)
+                say("Bildschirm %s: Fehler 0x%x", on ? "an" : "aus", r);
+            IOServiceClose(c);
+        }
+        IOObjectRelease(s);
+    }
+    IOObjectRelease(it);
+    panelOff = !on && done > 0;
+}
+
+// alles, was Personen gehört, anhalten oder weiterlaufen lassen. pid_suspend statt SIGSTOP: Eltern und Terminals merken nichts,
+// und wer sich selbst angehalten hat, bleibt es
+static int people(int (*act)(int))
+{
+    int mib[3] = { CTL_KERN, KERN_PROC, KERN_PROC_ALL }, n = 0;
+    struct kinfo_proc *all = NULL;
+    size_t len = 0;
+
+    if (sysctl(mib, 3, NULL, &len, NULL, 0) != 0 || (all = malloc(len += 64 * sizeof(*all))) == NULL)
+        return 0;
+    if (sysctl(mib, 3, all, &len, NULL, 0) == 0)
+        for (size_t i = 0; i < len / sizeof(*all); i++) {
+            const struct extern_proc *p = &all[i].kp_proc;
+
+            if (all[i].kp_eproc.e_ucred.cr_uid >= 500 && p->p_pid > 1 && p->p_stat != SZOMB && act(p->p_pid) == 0)
+                n++;
+        }
+    free(all);
+    return n;
+}
+
+static void announce(int s)
+{
+    state = s;
+    if (stateToken < 0 && notify_register_check("org.clokeos.powerstate", &stateToken) != 0)
+        stateToken = -1;
+    if (stateToken >= 0)
+        notify_set_state(stateToken, s);
+    notify_post("org.clokeos.powerstate");
+}
+
+static bool lock(void)
+{
+    if (!conf.password || !inSession() || access(LOCK_FILE, F_OK) == 0)
+        return true;
+    notify_post("org.clokeos.lock");
+    for (int i = 0; i < 40 && access(LOCK_FILE, F_OK) != 0; i++)
+        nap(.05);
+    return access(LOCK_FILE, F_OK) == 0;
+}
+
+static void goDark(void)
+{
+    if (state != ON)
+        return;
+    writeFile(DARK_FILE, 1);
+    notify_post("org.clokeos.shield");
+    darkSince = now();
+    announce(DARK);
+    nap(.15);                   // das schwarze Bild soll noch hinaus
+    panel(false);
+    say("Bildschirm aus%s", panelOff ? "" : " (schwarz)");
+}
+
+static void goLight(void)
+{
+    if (panelOff)
+        panel(true);
+    unlink(DARK_FILE);
+    notify_post("org.clokeos.shield");
+    awakeSince = now();
+    announce(ON);
+    say("Bildschirm an nach %.0f s", awakeSince - darkSince);
+}
+
+static void goSleep(const char *why)
+{
+    int n;
+
+    if (state == ASLEEP || media)
+        return;
+    say("Schlaf: %s", why);
+    if (!lock())
+        say("die Anmeldung sperrt nicht");
+    if (state == ON)
+        goDark();
+    savedEPP = number("machdep.power.epp", -1);
+    if (savedEPP >= 0)
+        setNumber("machdep.power.epp", 255);
+    announce(ASLEEP);           // cloke-netwatch hört auf, nach einem Netz zu suchen
+    run("/usr/sbin/wifiutil", "off", NULL);
+    n = people(pid_suspend);
+    sync();
+    say("%d Programme angehalten", n);
+}
+
+static void wake(const char *why)
+{
+    if (state == ASLEEP) {
+        int n = people(pid_resume);
+
+        if (savedEPP >= 0)
+            setNumber("machdep.power.epp", savedEPP);
+        say("Aufwachen: %s, %d Programme laufen weiter", why, n);
+        goLight();
+        run("/usr/sbin/wifiutil", "on", NULL);     // das Netz sucht cloke-netwatch
+    } else if (state == DARK) {
+        goLight();
+    }
+}
+
+static void powerButton(void)
+{
+    int what = conf.button >= 0 ? conf.button : battery ? BUTTON_SLEEP : BUTTON_OFF;
+
+    if (state != ON) {
+        wake("Ein/Aus-Taste");
+    } else if (media || what == BUTTON_OFF) {
+        say("Ein/Aus-Taste: der Rechner schaltet aus");
+        sync();
+        reboot2(RB_HALT);
+    } else if (what == BUTTON_SLEEP && now() - awakeSince > 1) {
+        goSleep("Ein/Aus-Taste");
+    }
+}
+
+static void lidMoved(bool open)
+{
+    lidClosed = !open;
+    say("Deckel %s", open ? "auf" : "zu");
+    if (open)
+        wake("Deckel auf");
+    else if (conf.lid == LID_SLEEP)
+        goSleep("Deckel zu");
+    else if (conf.lid == LID_DARK)
+        goDark();
+}
+
+// Tiefe Prozessorstufen: erst wenn ein Start sie zwei Minuten lang ausgehalten hat, gelten sie als gut. Bleibt der Rechner dabei
+// stehen, findet der nächste Start die Probe unbeendet vor und nimmt die halbe Tiefe
+static void processorStart(void)
+{
+    char names[128] = "";
+    size_t len = sizeof(names);
+    int have = 0, level, tried = readFile(TRY_FILE, -1);
+
+    if (!conf.cstate || media || sysctlbyname("machdep.power.cstates", names, &len, NULL, 0) != 0 || names[0] == '\0')
+        return;
+    for (char *c = names; *c; c++)
+        have += c == names || c[-1] == ' ';
+    mkdir(STATE_DIR, 0755);
+    level = readFile(GOOD_FILE, have);
+    if (level > have)
+        level = have;
+    if (tried >= 0) {
+        level = tried / 2;
+        say("der letzte Start endete mit Prozessorstufe %d, jetzt %d", tried, level);
+    }
+    if (level <= 0) {
+        writeFile(GOOD_FILE, 0);
+        unlink(TRY_FILE);
+        return;
+    }
+    if (readFile(GOOD_FILE, -1) != level) {
+        writeFile(TRY_FILE, level);
+        sync();
+        bootGood = now() + 120;
+    }
+    setNumber("machdep.power.cstate", level);
+    if (number("machdep.power.epp", -2) == -1)
+        setNumber("machdep.power.epp", onBattery ? 192 : 128);
+    say("Prozessorstufen %s, bis %d", names, level);
+}
+
+static void processorGood(void)
+{
+    writeFile(GOOD_FILE, number("machdep.power.cstate", 0));
+    unlink(TRY_FILE);
+    sync();
+    bootGood = 0;
+    say("Prozessorstufen laufen gut");
+}
+
+static double lastInput(void)
+{
+    uint64_t v = 0;
+
+    if (inputToken < 0 && notify_register_check("org.puredarwin.hid.lastinput", &inputToken) != 0)
+        inputToken = -1;
+    return inputToken >= 0 && notify_get_state(inputToken, &v) == 0 ? v / 1e9 : 0;
+}
+
+// spielt gerade etwas Ton? Dann geht das Bild nicht von selbst aus (Filme, Musik). PDs CoreAudio nennt es am Ausgabegerät;
+// dlopen, damit der Dienst auch ohne Ton startet
+#include <dlfcn.h>
+struct address { uint32_t selector, scope, element; };
+
+static bool audioRuns(void)
+{
+    static OSStatus (*get)(uint32_t, const struct address *, uint32_t, const void *, uint32_t *, void *);
+    static bool tried;
+    struct address output = { 'dOut', 'glob', 0 }, running = { 'gone', 'glob', 0 };
+    uint32_t device = 0, on = 0, size = sizeof(device);
+
+    if (!tried) {
+        void *h = dlopen("/System/Library/Frameworks/CoreAudio.framework/CoreAudio", RTLD_LAZY);
+
+        tried = true;
+        if (h != NULL)
+            *(void **)&get = dlsym(h, "AudioObjectGetPropertyData");
+    }
+    if (get == NULL || get(1, &output, 0, NULL, &size, &device) != 0 || device == 0)
+        return false;
+    size = sizeof(on);
+    return get(device, &running, 0, NULL, &size, &on) == 0 && on != 0;
+}
+
+// was als Nächstes fällig ist: erledigen, was es schon ist, und die Wartezeit bis zum Rest nennen (Sekunden, 0 = keine)
+static double due(void)
+{
+    double t = now(), next = 0, idle, input = lastInput();
+    int dark = onBattery ? conf.displayBattery : conf.displayPower, sleepy = onBattery ? conf.sleepBattery : conf.sleepPower;
+
+#define SOONER(x) do { double w = (x); if (w < .05) w = .05; if (next == 0 || w < next) next = w; } while (0)
+    if (bootGood > 0) {
+        if (t >= bootGood)
+            processorGood();
+        else
+            SOONER(bootGood - t);
+    }
+    if (media)
+        return next;
+    if (input < awakeSince)
+        input = awakeSince;
+    idle = t - input;
+    if (state == ON && dark > 0) {
+        if (idle < dark) {
+            SOONER(dark - idle);
+        } else if (audioRuns()) {
+            SOONER(60);
+        } else {
+            goDark();
+        }
+    }
+    if (state == DARK) {
+        double was = now() - darkSince;
+
+        if (conf.password && inSession() && access(LOCK_FILE, F_OK) != 0) {
+            if (was >= conf.passwordDelay)
+                lock();
+            else
+                SOONER(conf.passwordDelay - was);
+        }
+        if (sleepy > 0) {
+            if (idle >= sleepy && !audioRuns())
+                goSleep("lange keine Eingabe");
+            else
+                SOONER(idle >= sleepy ? 60 : sleepy - idle);
+        }
+    }
+    return next;
+}
+
+static void status(void)
+{
+    char text[400] = "";
+    size_t len = sizeof(text);
+    uint64_t s = 0;
+    int token;
+
+    readConf();
+    readBattery();
+    if (notify_register_check("org.clokeos.powerstate", &token) == 0)
+        notify_get_state(token, &s);
+    printf("Zustand: %s\nStrom: %s\n", s == 2 ? "Schlaf" : s == 1 ? "dunkel" : "an",
+           !battery ? "kein Akku" : onBattery ? "Akku" : "Netzteil");
+    printf("Deckel: %d (0 zu, 1 auf, -1 keiner)\n", number("machdep.power.lid", -1));
+    if (sysctlbyname("machdep.power.cstates", text, &len, NULL, 0) == 0)
+        printf("Prozessorstufen: %s, erlaubt bis %d, epp %d\n", text[0] ? text : "nur HLT", number("machdep.power.cstate", 0),
+               number("machdep.power.epp", -1));
+    len = sizeof(text);
+    if (sysctlbyname("machdep.power.residency", text, &len, NULL, 0) == 0)
+        printf("Zähler: %s\n", text);
+    for (size_t i = 0; i < COUNT(options); i++)
+        printf("%s=%d%s\n", options[i].name, *options[i].value, options[i].time && *options[i].value ? "s" : "");
+}
+
+// die Zähler vorher und nachher: welchen Anteil der Zeit das Paket in welcher Stufe war
+static int measure(int seconds)
+{
+    char a[400], b[400], *sa, *sb;
+    size_t la = sizeof(a), lb = sizeof(b);
+    double tsc = 0;
+
+    if (sysctlbyname("machdep.power.residency", a, &la, NULL, 0) != 0)
+        return printf("dieser Kernel zählt nichts\n"), 1;
+    sleep(seconds);
+    sysctlbyname("machdep.power.residency", b, &lb, NULL, 0);
+    for (char *x = strtok_r(a, " ", &sa), *y = strtok_r(b, " ", &sb); x && y; x = strtok_r(NULL, " ", &sa), y = strtok_r(NULL, " ", &sb)) {
+        char *vx = strtok_r(NULL, " ", &sa), *vy = strtok_r(NULL, " ", &sb);
+        double d;
+
+        if (vx == NULL || vy == NULL)
+            break;
+        d = strtoull(vy, NULL, 10) - (double)strtoull(vx, NULL, 10);
+        if (strcmp(x, "tsc") == 0)
+            tsc = d;
+        else
+            printf("%s %.1f %%\n", x, tsc > 0 ? 100 * d / tsc : 0);
+    }
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    int events = socket(PF_SYSTEM, SOCK_RAW, SYSPROTO_EVENT), notes = -1, sleepToken, confToken;
+    struct kev_vendor_code vendor = {};
+    bool filtered = false;
+    double retry = 0;
+
+    if (argc > 1 && strcmp(argv[1], "status") == 0)
+        return status(), 0;
+    if (argc > 1 && strcmp(argv[1], "sleep") == 0)
+        return notify_post("org.clokeos.sleep") != 0;
+    if (argc > 1 && strcmp(argv[1], "lock") == 0)
+        return notify_post("org.clokeos.lock") != 0;
+    if (argc > 2 && strcmp(argv[1], "lid") == 0)
+        return setNumber("machdep.power.lid", atoi(argv[2]));
+    if (argc > 2 && strcmp(argv[1], "idle") == 0)
+        return measure(atoi(argv[2]));
+    if (argc > 1 || geteuid() != 0)
+        return fprintf(stderr, "cloke-powerd [status | sleep | lock | lid 0|1|-1 | idle <Sekunden>], als Dienst nur für root\n"), 64;
+
+    openlog("cloke-powerd", LOG_PID, LOG_DAEMON);
+    signal(SIGPIPE, SIG_IGN);
+    media = access("/.pd-install-media", F_OK) == 0;
+    readConf();
+    readBattery();
+    // nach einem Absturz des Dienstes: nichts bleibt angehalten oder dunkel
+    people(pid_resume);
+    if (access(DARK_FILE, F_OK) == 0) {
+        panel(true);
+        unlink(DARK_FILE);
+        notify_post("org.clokeos.shield");
+    }
+    awakeSince = now();
+    announce(ON);
+    processorStart();
+
+    notify_register_file_descriptor("org.clokeos.wake", &notes, 0, &wakeToken);
+    notify_register_file_descriptor("org.clokeos.sleep", &notes, 1 /* NOTIFY_REUSE */, &sleepToken);
+    notify_register_file_descriptor("org.clokeos.power", &notes, 1, &confToken);
+    strlcpy(vendor.vendor_string, "org.puredarwin.acpi", sizeof(vendor.vendor_string));
+
+    for (;;) {
+        double wait = due();
+        struct timeval tv;
+        fd_set r;
+
+        // den Hersteller kennt der Kernel erst, wenn ACPI läuft, ein paar Sekunden nach dem Start
+        if (!filtered && events >= 0) {
+            struct kev_request filter = { 0, 1, 1 };
+
+            if (ioctl(events, SIOCGKEVVENDOR, &vendor) == 0) {
+                filter.vendor_code = vendor.vendor_code;
+                filtered = ioctl(events, SIOCSKEVFILT, &filter) == 0;
+                say("hört auf Taste und Deckel%s", battery ? ", Akku vorhanden" : "");
+            } else if (retry < 120) {
+                retry++;
+                if (wait == 0 || wait > 1)
+                    wait = 1;
+            }
+        }
+        FD_ZERO(&r);
+        if (filtered)
+            FD_SET(events, &r);
+        if (notes >= 0)
+            FD_SET(notes, &r);
+        tv.tv_sec = (time_t)wait;
+        tv.tv_usec = (suseconds_t)((wait - (time_t)wait) * 1e6);
+        if (select((events > notes ? events : notes) + 1, &r, NULL, NULL, wait > 0 ? &tv : NULL) <= 0) {
+            readBattery();
+            continue;
+        }
+        if (filtered && FD_ISSET(events, &r)) {
+            uint8_t buf[1024];
+            ssize_t n = read(events, buf, sizeof(buf));
+            struct kern_event_msg *ev = (struct kern_event_msg *)buf;
+
+            readBattery();
+            // ein Ereignis ohne Daten ist kürzer als die Struktur
+            if (n >= (ssize_t)KEV_MSG_HEADER_SIZE && ev->vendor_code == vendor.vendor_code) {
+                if (ev->event_code == 1)
+                    powerButton();
+                else if (ev->event_code == 2 && n >= (ssize_t)(KEV_MSG_HEADER_SIZE + sizeof(uint32_t)))
+                    lidMoved(ev->event_data[0] != 0);
+            }
+        }
+        if (notes >= 0 && FD_ISSET(notes, &r)) {
+            uint32_t token = 0;
+            uint64_t kind = 1;
+
+            if (read(notes, &token, sizeof(token)) != sizeof(token))
+                continue;
+            token = ntohl(token);
+            if (token == (uint32_t)wakeToken) {
+                notify_get_state(wakeToken, &kind);
+                // mit zugeklapptem Deckel weckt nichts, im Schlaf nur eine Taste, sonst jede Eingabe
+                if (!(lidClosed && conf.lid != LID_NOTHING) && (state == DARK || kind == 1))
+                    wake("Eingabe");
+            } else if (token == (uint32_t)sleepToken) {
+                goSleep("verlangt");
+            } else if (token == (uint32_t)confToken) {
+                readConf();
+                readBattery();
+                if (!conf.cstate)
+                    setNumber("machdep.power.cstate", 0);
+            }
+        }
+    }
+}

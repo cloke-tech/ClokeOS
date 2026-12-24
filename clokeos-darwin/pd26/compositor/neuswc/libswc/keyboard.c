@@ -26,6 +26,7 @@
  */
 
 #include "keyboard.h"
+#include "shield.h"
 #include "compositor.h"
 #include "internal.h"
 #include "linux_client.h"
@@ -555,6 +556,11 @@ keyboard_handle_key(struct keyboard *keyboard,
 
 	/* If we get a unpaired release event, just ignore it. */
 	if (state == WL_KEYBOARD_KEY_STATE_RELEASED) {
+		return;
+	}
+
+	/* Bildschirm aus: der Tastendruck weckt nur (shield.c), sein Loslassen fällt oben heraus */
+	if (shield_input(SHIELD_KEY)) {
 		return;
 	}
 

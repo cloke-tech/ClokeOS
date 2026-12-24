@@ -5,6 +5,7 @@
 #include "internal.h"
 #include "output.h"
 #include "pointer.h"
+#include "shield.h"
 #include "screen.h"
 #include "seat.h"
 #include "util.h"
@@ -1308,7 +1309,7 @@ extra_present_flip(int i, struct wld_buffer *buffer, struct wld_buffer *cursor, 
 static bool
 fb_present_extra(int i, struct wld_buffer *buffer, int32_t origin_x, int32_t origin_y)
 {
-	struct pointer *pointer = swc.seat ? swc.seat->pointer : NULL;
+	struct pointer *pointer = swc.seat && !shield_dark() ? swc.seat->pointer : NULL; // ClokeOS: dunkel ohne Zeiger
 	struct wld_buffer *cursor = NULL;
 	int32_t cursor_x = 0, cursor_y = 0;
 	uint32_t width, height;
@@ -1378,7 +1379,7 @@ fb_present(struct wld_buffer *buffer, int32_t origin_x, int32_t origin_y)
 {
 	struct timespec present_start;
 	clock_gettime(CLOCK_MONOTONIC, &present_start);
-	struct pointer *pointer = swc.seat ? swc.seat->pointer : NULL;
+	struct pointer *pointer = swc.seat && !shield_dark() ? swc.seat->pointer : NULL; // ClokeOS: dunkel ohne Zeiger
 	struct wld_buffer *cursor = NULL;
 	int32_t cursor_x = 0, cursor_y = 0;
 	uint32_t width, height, x, y;

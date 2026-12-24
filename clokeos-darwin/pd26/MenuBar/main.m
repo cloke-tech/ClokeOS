@@ -54,7 +54,7 @@ uint32_t notify_cancel(int token);
     NSNumber *_activeWindow;
     NSWindow *_window;
     MenuBarView *_view;
-    NSTimer *_clock;
+    NSTimer *_follow;
     // ClokeOS NT-Modus: Menüleiste am aktiven Fenster statt oben
     NSWindow *_ntWindow;
     MenuBarView *_ntView;
@@ -126,9 +126,18 @@ uint32_t notify_cancel(int token);
                                                                        object:nil userInfo:nil deliverImmediately:YES];
     }
 
-    _clock = [NSTimer scheduledTimerWithTimeInterval:10 target:_view selector:@selector(tick:)
-                                             userInfo:nil repeats:YES];
-    [NSTimer scheduledTimerWithTimeInterval:1 target:self selector:@selector(dropExitedClients:) userInfo:nil repeats:YES];
+    [_view tick:nil];   // stellt sich von da an selbst
+    [NSTimer scheduledTimerWithTimeInterval:3 target:self selector:@selector(dropExitedClients:) userInfo:nil repeats:YES];
+    // der Bildschirm ist wieder an (cloke-powerd): die Uhr stand so lange
+    int powerNotify;
+    notify_register_dispatch("org.clokeos.powerstate", &powerNotify, dispatch_get_main_queue(), ^(int t) {
+        uint64_t s = 1;
+
+        if (notify_get_state(t, &s) == NOTIFY_STATUS_OK && s == 0) {
+            [_view tick:nil];
+            [_view setNeedsDisplay:YES];
+        }
+    });
 
     // ClokeOS: andere Programme (Tastenkürzel, Dock) öffnen das Kontrollzentrum über eine verteilte Mitteilung;
     // CLOKEOS_CC_OPEN=1 öffnet es gleich nach dem Start (Test in der VM ohne genaue Maus)
@@ -141,7 +150,6 @@ uint32_t notify_cancel(int token);
     notify_register_dispatch("com.clokeos.focus.geometry", &geometryNotify, dispatch_get_main_queue(), ^(int t) {
         [self followWindow:nil];
     });
-    [NSTimer scheduledTimerWithTimeInterval:0.5 target:self selector:@selector(followWindow:) userInfo:nil repeats:YES];
     // Cmd+Leertaste (am PC Windows+Leertaste): der Compositor nimmt die Taste an und meldet sie hierher
     int lookoutNotify;
     notify_register_dispatch("org.puredarwin.lookout.toggle", &lookoutNotify, dispatch_get_main_queue(), ^(int t) {
@@ -203,6 +211,8 @@ static BOOL ntModeWanted(void)
     if (ntModeWanted() && !ntFrameSource())
         NSLog(@"MenuBar: NT-Modus gewünscht, aber der Compositor meldet keine Fensterpositionen: Leiste bleibt oben");
     NSLog(@"MenuBar: %@", _nt ? @"NT-Modus, Menüs am Fenster" : @"Leiste oben");
+    [_follow invalidate];
+    _follow = _nt ? [NSTimer scheduledTimerWithTimeInterval:0.5 target:self selector:@selector(followWindow:) userInfo:nil repeats:YES] : nil;
     if (_nt) {
         [_window orderOut:nil];
         if (!_ntWindow) {
@@ -444,6 +454,7 @@ int main(int argc, const char *argv[])
     sigaction(SIGFPE, &action, NULL);
     @autoreleasepool {
         [NSApplication sharedApplication];
+        CLQuietAgent();
         // NSApp hält seinen Delegaten nur schwach: der Server lebt so lange wie main
         MenuBarServer *server = [[MenuBarServer alloc] init];
         [NSApp setDelegate:server];

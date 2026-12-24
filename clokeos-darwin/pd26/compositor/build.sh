@@ -50,6 +50,6 @@ P="$here/neuswc/protocol/pd-decoration-v1.xml"; g="$B/pddecor"; mkdir -p "$g"
 arch="${CLOKEOS_ARCH:-x86_64}"; minv=10.15; [ "$arch" = x86_64 ] || minv=11.0
 xcrun clang -arch "$arch" -mmacosx-version-min=$minv -O2 -I"$R/inc" -c "$g/pd-decoration-v1.c" -o "$g/protocol.o"
 xcrun clang -arch "$arch" -mmacosx-version-min=$minv -O2 -fno-objc-arc -fblocks -Wno-deprecated-declarations -Wno-unguarded-availability-new \
-  -Wno-objc-method-access -I"$here/../include" -I"$R/inc" -I"$g" "$here/../pddecor/main.m" "$g/protocol.o" \
+  -Wno-objc-method-access -I"$here/../include" -I"$R/inc" -I"$g" "$here/../pddecor/main.m" "$here/../glass/CLAgent.m" "$g/protocol.o" \
   "$R/lib/libwayland-client.0.dylib" -Wl,-rpath,/usr/lib -Wl,-rpath,/lib -framework AppKit -framework Foundation -o "$out/pddecor"
 echo "gebaut: $out/pddecor"

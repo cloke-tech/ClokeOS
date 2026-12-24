@@ -27,6 +27,7 @@
 #include "internal.h"
 #include "keyboard.h"
 #include "pointer.h"
+#include "shield.h"
 #include "seat.h"
 #include "surface.h"
 #include "util.h"
@@ -68,6 +69,9 @@ struct seat {
 	int keyboard_fd;
 	int mouse_fd;
 	uint8_t mouse_buttons;
+	struct wl_event_source *keyboard_source, *mouse_source;
+	int asked;            // so oft wurde geprüft, ob der Kernel Eingaben von selbst meldet
+	uint32_t last_event;
 #endif
 
 	struct wl_listener swc_listener;
@@ -506,12 +510,83 @@ dispatch_run_loop(void *data)
 	return result;
 }
 
+#ifdef __PUREDARWIN__
+static int
+handle_device(int fd, uint32_t mask, void *data)
+{
+	struct seat *seat = data;
+
+	(void)fd;
+	if (mask & (WL_EVENT_HANGUP | WL_EVENT_ERROR)) {
+		wl_event_source_remove(seat->keyboard_source);
+		wl_event_source_remove(seat->mouse_source);
+		seat->keyboard_source = seat->mouse_source = NULL;
+	}
+	return dispatch_run_loop(data);
+}
+
+// Kernel mit pd26/kernel/pdhid-select.patch melden Eingaben von selbst. Ältere behaupten auch bei leerer Warteschlange, es sei
+// etwas da; sie werden abgefragt, und je länger nichts kommt, desto seltener: 125 Nachfragen je Sekunde halten sonst auch einen
+// Rechner wach, der nichts tut
+static void
+watch_devices(struct seat *seat)
+{
+	struct timeval none = { 0, 0 };
+	fd_set r;
+
+	if (seat->keyboard_source || seat->keyboard_fd < 0 || seat->mouse_fd < 0 || seat->asked > 200)
+		return;
+	seat->asked++;
+	FD_ZERO(&r);
+	FD_SET(seat->keyboard_fd, &r);
+	FD_SET(seat->mouse_fd, &r);
+	if (select(MAX(seat->keyboard_fd, seat->mouse_fd) + 1, &r, NULL, NULL, &none) != 0)
+		return;
+	seat->keyboard_source = wl_event_loop_add_fd(swc.event_loop, seat->keyboard_fd, WL_EVENT_READABLE, &handle_device, seat);
+	seat->mouse_source = wl_event_loop_add_fd(swc.event_loop, seat->mouse_fd, WL_EVENT_READABLE, &handle_device, seat);
+	if (seat->keyboard_source && seat->mouse_source) {
+		fprintf(stderr, "neuswc: input devices report events, no polling\n");
+		return;
+	}
+	if (seat->keyboard_source)
+		wl_event_source_remove(seat->keyboard_source);
+	if (seat->mouse_source)
+		wl_event_source_remove(seat->mouse_source);
+	seat->keyboard_source = seat->mouse_source = NULL;
+	seat->asked = 1000;
+}
+
+// für pdwm: wie viele Millisekunden bis zum nächsten Vergleich der Fensterlage, und ein Ruf, wenn nach einer Pause wieder jemand
+// etwas bewegt
+EXPORT void (*swc_activity)(void);
+static uint32_t *activity_time;
+
+EXPORT int
+swc_rest_interval(void)
+{
+	uint32_t idle = activity_time ? get_time() - *activity_time : 0;
+
+	return shield_dark() ? 5000 : idle < 1500 ? 100 : 1000;
+}
+
+static int
+poll_interval(struct seat *seat)
+{
+	uint32_t idle = get_time() - seat->last_event;
+
+	if (shield_dark())
+		return 100;
+	return idle < 3000 ? 8 : idle < 15000 ? 16 : 33;
+}
+#endif
+
 static int
 dispatch_run_loop_body(struct seat *seat)
 {
 #ifdef __PUREDARWIN__
 	struct pd_hid_keyboard_event keyboard_event;
 	struct pd_hid_mouse_event mouse_event;
+	bool any = false;
 
 	if (seat->keyboard_fd < 0) {
 		seat->keyboard_fd = open("/dev/usb_hid_kbd", O_RDONLY | O_NONBLOCK);
@@ -524,6 +599,8 @@ dispatch_run_loop_body(struct seat *seat)
 	           sizeof(keyboard_event)) {
 		uint16_t key = hid_to_evdev[keyboard_event.usage];
 
+		any = true;
+		publish_last_input();
 		if (key) {
 			keyboard_handle_key(seat->base.keyboard, get_time(), key,
 			                    keyboard_event.down
@@ -538,6 +615,8 @@ dispatch_run_loop_body(struct seat *seat)
 		uint8_t changed = mouse_event.buttons ^ seat->mouse_buttons;
 		unsigned bit;
 
+		any = true;
+		publish_last_input();
 		if (mouse_event.flags & PD_HID_MOUSE_ABSOLUTE) {
 			pixman_box32_t *box = pixman_region32_extents(&seat->base.pointer->region);
 			uint16_t abs_x;
@@ -570,6 +649,20 @@ dispatch_run_loop_body(struct seat *seat)
 		}
 		pointer_handle_frame(seat->base.pointer);
 	}
+	if (any) {
+		uint32_t before = seat->last_event;
+
+		seat->last_event = get_time();
+		activity_time = &seat->last_event;
+		if (swc_activity && seat->last_event - before >= 1000)
+			swc_activity();
+	} else {
+		watch_devices(seat);
+	}
+	if (seat->keyboard_source)
+		return 0;
+	wl_event_source_timer_update(seat->run_loop_source, poll_interval(seat));
+	return 0;
 #else
 	/* A zero interval returns before PureDarwin's run loop services the HID
 	 * Mach port. Keep the wait bounded so Wayland remains the outer loop. */

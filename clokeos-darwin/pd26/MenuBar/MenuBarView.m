@@ -472,10 +472,22 @@ static NSImage *loadImage(NSString *name)
     [self setNeedsDisplay:YES];
 }
 
+static NSAppearance *backdropAppearance(void);
+
+// Uhr und Akku: zur vollen Minute, spätestens nach 10 s. Gezeichnet wird nur, wenn etwas anderes dasteht als zuletzt
 - (void)tick:(NSTimer *)timer
 {
+    NSString *before = _shown;
+
     [self readStatus];
-    [self setNeedsDisplay:YES];
+    _clockNow = [self makeClock];
+    _shown = [NSString stringWithFormat:@"%@ %d %d %d %d %@", _clockNow, _battery.present, _battery.percent, _battery.charging, _battery.external,
+                                        [backdropAppearance() name]];
+    if (![_shown isEqualToString:before])
+        [self setNeedsDisplay:YES];
+    [_next invalidate];
+    _next = [NSTimer scheduledTimerWithTimeInterval:MIN(10, 60.02 - fmod([[NSDate date] timeIntervalSince1970], 60)) target:self
+                                           selector:@selector(tick:) userInfo:nil repeats:NO];
 }
 
 - (NSFont *)fontBold:(BOOL)bold
@@ -526,6 +538,11 @@ static NSImage *loadImage(NSString *name)
 
 // Settings' Date & Time switches, read on every tick so a change shows within the minute
 - (NSString *)clockText
+{
+    return _clockNow ?: (_clockNow = [self makeClock]);
+}
+
+- (NSString *)makeClock
 {
     static NSDateFormatter *dayFormat, *timeFormat;
     static NSString *current;
@@ -1030,9 +1047,11 @@ static NSAppearance *backdropAppearance(void)
     item = [menu addItemWithTitle:@"Terminal" action:@selector(openTerminal:) keyEquivalent:@""];
     [item setTarget:self];
     [menu addItem:[NSMenuItem separatorItem]];
-    [[menu addItemWithTitle:NSLocalizedString(@"Sleep", @"") action:NULL keyEquivalent:@""] setEnabled:NO];
-    // Neustart und Ausschalten gehen über loginwindow und gibt es nur in einer Sitzung, die es gestartet hat
-    BOOL power = getenv("PD_LOGIN_SESSION") != NULL;
+    // Neustart und Ausschalten gehen über loginwindow und gibt es nur in einer Sitzung, die es gestartet hat; den Ruhezustand
+    // macht cloke-powerd (pd26/power)
+    BOOL power = getenv("PD_LOGIN_SESSION") != NULL, sleep = power && access("/usr/libexec/cloke-powerd", X_OK) == 0;
+    item = [menu addItemWithTitle:NSLocalizedString(@"Sleep", @"") action:sleep ? @selector(sleepMachine:) : NULL keyEquivalent:@""];
+    [item setTarget:self]; [item setEnabled:sleep];
     item = [menu addItemWithTitle:NSLocalizedString(@"Restart\u2026", @"") action:power ? @selector(restartMachine:) : NULL keyEquivalent:@""];
     [item setTarget:self]; [item setEnabled:power];
     item = [menu addItemWithTitle:NSLocalizedString(@"Restart in Recovery\u2026", @"") action:power ? @selector(restartRecovery:) : NULL keyEquivalent:@""];
@@ -1047,6 +1066,11 @@ static NSAppearance *backdropAppearance(void)
                         pw ? [NSString stringWithUTF8String:pw->pw_name] : @"";
 
         [menu addItem:[NSMenuItem separatorItem]];
+        if (power) {    // das Kürzel nimmt der Compositor entgegen, es gilt in jedem Programm
+            item = [menu addItemWithTitle:NSLocalizedString(@"Lock Screen", @"") action:@selector(lockScreen:) keyEquivalent:@"q"];
+            [item setKeyEquivalentModifierMask:NSControlKeyMask | NSCommandKeyMask];
+            [item setTarget:self];
+        }
         item = [menu addItemWithTitle:[NSString stringWithFormat:NSLocalizedString(@"Log Out %@\u2026", @""), who]
                                action:@selector(logOut:) keyEquivalent:@""];
         [item setTarget:self];
@@ -1060,6 +1084,8 @@ static NSAppearance *backdropAppearance(void)
     kill(0, SIGTERM);
 }
 
+- (void)sleepMachine:(id)sender { notify_post("org.clokeos.sleep"); }
+- (void)lockScreen:(id)sender { notify_post("org.clokeos.lock"); }
 - (void)restartMachine:(id)sender { ckPowerRequest("org.puredarwin.loginwindow.restart"); }
 - (void)restartRecovery:(id)sender { ckPowerRequest("org.clokeos.loginwindow.recovery"); }
 - (void)shutDownMachine:(id)sender { ckPowerRequest("org.puredarwin.loginwindow.shutdown"); }

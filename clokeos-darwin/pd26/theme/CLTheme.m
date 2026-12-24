@@ -675,6 +675,32 @@ static void selectField(id self, SEL cmd, NSRect r, NSView *v, NSText *editor, i
     forEditor = nil;
 }
 
+// Klick im Dock auf ein Programm, dessen Fenster alle minimiert sind: das zuletzt minimierte kommt zurück. PDs _reopen macht dann
+// ein neues Fenster auf.
+static void (*reopenApp)(id, SEL);
+static void reopen(NSApplication *app, SEL cmd)
+{
+    NSWindow *last = nil;
+    id delegate = [app delegate];
+
+    for (NSWindow *w in [app windows]) {
+        if ([w isKindOfClass:[NSPanel class]])
+            continue;
+        if ([w isMiniaturized]) {
+            last = w;
+        } else if ([w isVisible]) {
+            last = nil;
+            break;
+        }
+    }
+    if (last == nil || [app isHidden])
+        return reopenApp(app, cmd);
+    [app activateIgnoringOtherApps:YES];
+    if (![delegate respondsToSelector:@selector(applicationShouldHandleReopen:hasVisibleWindows:)] ||
+        [delegate applicationShouldHandleReopen:app hasVisibleWindows:NO])
+        [last deminiaturize:nil];
+}
+
 @implementation CLThemeRenderer
 
 + (void)load
@@ -702,6 +728,7 @@ static void selectField(id self, SEL cmd, NSRect r, NSView *v, NSText *editor, i
     fieldEdit = (void *)swap(@"NSTextFieldCell", @"editWithFrame:inView:editor:delegate:event:", (IMP)editField);
     fieldSelect = (void *)swap(@"NSTextFieldCell", @"selectWithFrame:inView:editor:delegate:start:length:", (IMP)selectField);
     themeIcon = (void *)swap(@"NSInterfaceTheme", @"iconNamed:", (IMP)iconNamed);
+    reopenApp = (void *)swap(@"NSApplication", @"_reopen", (IMP)reopen);
     swap(@"NSWorkspace", @"iconForFile:", (IMP)iconForFile);
     swap(@"NSWorkspace", @"iconForFileType:", (IMP)iconForType);
     // Akzentfarbe, Glas oder Symbolstil gewechselt: offene Fenster neu zeichnen

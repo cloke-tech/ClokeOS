@@ -28,6 +28,7 @@
  */
 
 #include "compositor.h"
+#include "shield.h"
 #ifndef ENABLE_DRM
 #include "fb.h"
 #endif
@@ -184,6 +185,20 @@ handle_screen_destroy(struct wl_listener *listener, void *data)
 	free(target);
 }
 
+// gesperrt gibt es nur die Fenster der Anmeldung (shield.c)
+static inline bool
+shown(struct compositor_view *view)
+{
+	return view->visible && !shield_hides(view);
+}
+
+// gesperrt oder dunkel gibt es keine Bildschirmlupe, ihr Weg zeichnet alle Fenster
+static inline bool
+zoomed(void)
+{
+	return compositor.zoom != 1.0f && !shield_locked() && !shield_dark();
+}
+
 static struct target *
 target_get(struct screen *screen)
 {
@@ -205,7 +220,7 @@ handle_screen_frame(struct view_handler *handler, uint32_t time)
 
 	wl_list_for_each(view, &compositor.views, link)
 	{
-		if (view->visible && view->base.screens & target->mask) {
+		if (shown(view) && view->base.screens & target->mask) {
 			view_frame(&view->base, time);
 		}
 	}
@@ -711,6 +726,16 @@ renderer_repaint(struct target *target, pixman_region32_t *damage,
 
 	wld_set_target_surface(swc.backend->renderer, target->surface);
 
+	if (shield_dark()) {
+		pixman_region32_t all;
+
+		pixman_region32_init_rect(&all, 0, 0, target_geom->width, target_geom->height);
+		wld_fill_region(swc.backend->renderer, 0xff000000, &all);
+		pixman_region32_fini(&all);
+		wld_flush(swc.backend->renderer);
+		return;
+	}
+
 	if (pixman_region32_not_empty(base_damage)) {
 		pixman_region32_translate(base_damage, -target->view->geometry.x,
 		                          -target->view->geometry.y);
@@ -720,7 +745,7 @@ renderer_repaint(struct target *target, pixman_region32_t *damage,
 
 	wl_list_for_each_reverse(view, views, link)
 	{
-		if (view->visible && view->base.screens & target->mask) {
+		if (shown(view) && view->base.screens & target->mask) {
 			repaint_view(target, view, damage);
 		}
 	}
@@ -1503,7 +1528,7 @@ view_at(int32_t x, int32_t y)
 
 	wl_list_for_each(view, &compositor.views, link)
 	{
-		if (!view->visible) {
+		if (!shown(view)) {
 			continue;
 		}
 
@@ -2118,7 +2143,7 @@ calculate_damage(void)
 	/* Go through views top-down to calculate clipping regions. */
 	wl_list_for_each(view, &compositor.views, link)
 	{
-		if (!view->visible) {
+		if (!shown(view)) {
 			continue;
 		}
 
@@ -2196,7 +2221,7 @@ calculate_damage(void)
 	{
 		pixman_region32_t blur, touched;
 
-		if (!view->visible || !pixman_region32_not_empty(&view->surface->state.blur))
+		if (!shown(view) || !pixman_region32_not_empty(&view->surface->state.blur))
 			continue;
 		geom = &view->base.geometry;
 		pixman_region32_init(&blur);
@@ -2245,7 +2270,7 @@ update_screen(struct screen *screen)
 	}
 
 	/* check if zoom */
-	if (compositor.zoom != 1.0f) {
+	if (zoomed()) {
 		pixman_region32_fini(&damage);
 
 		struct wld_buffer *zoomed =
@@ -2283,7 +2308,7 @@ update_screen(struct screen *screen)
 
 #ifndef ENABLE_DRM
 	// the scanout copy only needs what changed this frame, the zoomed path redraws everything
-	if (compositor.zoom != 1.0f) {
+	if (zoomed()) {
 		fb_set_damage(NULL);
 	} else {
 		pixman_region32_t frame;
@@ -2317,6 +2342,12 @@ perform_update(void *data)
 		return;
 	}
 
+	// Bildschirm aus: nach dem schwarzen Bild kommt keins mehr, der Schaden bleibt bis zum Aufwachen stehen
+	if (shield_skip_frame(updates)) {
+		compositor.scheduled_updates = 0;
+		return;
+	}
+
 	DEBUG("Performing update\n");
 
 	compositor.updating = true;
@@ -2344,7 +2375,7 @@ strip_at(int32_t x, int32_t y)
 	wl_list_for_each(view, &compositor.views, link) {
 		const struct swc_rectangle *g = &view->base.geometry;
 
-		if (!view->visible)
+		if (!shown(view))
 			continue;
 		if (view->window && view->window->frame.height &&
 		    x >= g->x && x < g->x + (int32_t)g->width &&
@@ -2450,6 +2481,15 @@ handle_lookout(void *data, uint32_t time, uint32_t value, uint32_t state)
 {
 	if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
 		notify_post("org.puredarwin.lookout.toggle");
+	}
+}
+
+// Ctrl-Command-Q sperrt den Bildschirm wie am Mac (loginwindow)
+static void
+handle_lock(void *data, uint32_t time, uint32_t value, uint32_t state)
+{
+	if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+		notify_post("org.clokeos.lock");
 	}
 }
 
@@ -2562,6 +2602,7 @@ compositor_initialize(void)
 	                XKB_KEY_BackSpace, &handle_terminate, NULL);
 
 	swc_add_binding(SWC_BINDING_KEY, SWC_MOD_LOGO, XKB_KEY_space, &handle_lookout, NULL);
+	swc_add_binding(SWC_BINDING_KEY, SWC_MOD_CTRL | SWC_MOD_LOGO, XKB_KEY_q, &handle_lock, NULL);
 
 	for (keysym = XKB_KEY_XF86Switch_VT_1; keysym <= XKB_KEY_XF86Switch_VT_12;
 	     ++keysym) {
@@ -2570,6 +2611,7 @@ compositor_initialize(void)
 	}
 
 	watch_window_style();
+	shield_initialize();
 	compositor.initialized = true;
 
 	return true;
@@ -2603,7 +2645,7 @@ compositor_get_buffer(struct screen *screen)
 struct wld_buffer *
 compositor_render_to_shm(struct screen *screen)
 {
-	if (compositor.zoom != 1.0f) {
+	if (zoomed()) {
 		return render_zoomed_to_shm(screen, compositor.zoom);
 	}
 
@@ -2641,7 +2683,7 @@ compositor_render_to_shm(struct screen *screen)
 	{
 		struct wld_buffer *src = view->buffer;
 
-		if (!view->visible) {
+		if (!shown(view)) {
 			continue;
 		}
 

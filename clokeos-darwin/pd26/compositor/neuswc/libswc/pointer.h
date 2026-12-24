@@ -128,6 +128,8 @@ pointer_hold_motion(struct pointer *pointer);
 // what was held, sent before any event that must come after it
 void
 pointer_send_held_motion(struct pointer *pointer);
+void pointer_show_cursor(struct pointer *pointer, bool show);
+
 void
 pointer_warp(struct pointer *pointer, wl_fixed_t x, wl_fixed_t y);
 

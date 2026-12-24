@@ -48,11 +48,14 @@ static struct wl_display *display;
 static struct screen *active_screen;
 static struct window *focused_window;
 
+static void look_again(void);
+
 static void
 focus(struct window *window)
 {
 	focused_window = window;
 	swc_window_focus(window ? window->swc : NULL);
+	look_again();
 }
 
 // a bar that reserves its space after windows are up pushes any window it covers down below it
@@ -230,14 +233,18 @@ static const struct swc_manager manager = {&new_screen, &new_window};
  * Windows 11). AppKit-Programme kennen nur ihre eigenen Fenster, die Lage aller kennt nur der Compositor.
  * Über notify(3): com.clokeos.focus.geometry hält x, y, Breite, Höhe zu je 16 Bit (oben links, globale
  * Koordinaten), com.clokeos.focus.pid den Prozess des Fensters; nach einer Änderung wird
- * com.clokeos.focus.geometry gepostet. Ohne Fenster ist die Geometrie 0. Alle 100 ms verglichen. */
+ * com.clokeos.focus.geometry gepostet. Ohne Fenster ist die Geometrie 0. Verglichen wird alle 100 ms, solange jemand
+ * etwas tut, sonst jede Sekunde und bei dunklem Bild alle 5 s (swc_rest_interval, libswc/seat-darwin.c). */
+extern int swc_rest_interval(void);
+extern void (*swc_activity)(void);
+extern void (*swc_unlocked)(pid_t login);
 static int geometry_token = -1, pid_token = -1;
 static uint64_t last_geometry = UINT64_MAX, last_pid = UINT64_MAX;
 static struct wl_event_source *focus_timer;
 
-/* ClokeOS: Klick auf ein laufendes Programm im Dock. AppKit-Programme holen sich nach "reopen" selbst nach vorn,
- * Linux-Programme (tux) kennen das Signal nicht, ihre Fenster hebt der Compositor. X11-Fenster gehören alle
- * xwayland-satellite, dort entscheidet die app_id (WM_CLASS). */
+/* ClokeOS: Klick auf ein laufendes Programm im Dock. PDs AppKit setzt nach "reopen" nur seinen eigenen Merker, Linux-Programme
+ * (tux) kennen die Meldung nicht: alle Fenster des Programms hebt deshalb der Compositor, in ihrer Reihenfolge wie auf dem
+ * Mac. X11-Fenster gehören alle xwayland-satellite, dort entscheidet die app_id (WM_CLASS). */
 static bool
 bundle_of(pid_t pid, char *out, size_t size, char *name, size_t name_size)
 {
@@ -263,23 +270,28 @@ bundle_of(pid_t pid, char *out, size_t size, char *name, size_t name_size)
 }
 
 static void
-raise_linux_app(pid_t pid)
+raise_app(pid_t pid)
 {
 	char app[1024], name[256], other[1024], unused[256], path[1100];
 	struct window *window, *hits[32];
+	bool linux_app = false;
 	int n = 0;
 
-	if (!active_screen || !bundle_of(pid, app, sizeof(app), name, sizeof(name)))
+	if (!active_screen || pid <= 0)
 		return;
-	snprintf(path, sizeof(path), "%s/Contents/Resources/tux-command", app);
-	if (access(path, F_OK) != 0)
-		return;
+	if (bundle_of(pid, app, sizeof(app), name, sizeof(name))) {
+		snprintf(path, sizeof(path), "%s/Contents/Resources/tux-command", app);
+		linux_app = access(path, F_OK) == 0;
+	}
 	wl_list_for_each(window, &active_screen->windows, link) {
 		const char *id = window->swc->app_id;
-		if (window->hidden || n == 32)
+		pid_t owner = swc_window_get_pid(window->swc);
+
+		if (window->hidden || no_focus(window) || n == 32)
 			continue;
-		if ((id && strcasecmp(id, name) == 0) ||
-		    (bundle_of(swc_window_get_pid(window->swc), other, sizeof(other), unused, sizeof(unused)) && strcmp(other, app) == 0))
+		if (owner == pid ||
+		    (linux_app && ((id && strcasecmp(id, name) == 0) ||
+		                   (bundle_of(owner, other, sizeof(other), unused, sizeof(unused)) && strcmp(other, app) == 0))))
 			hits[n++] = window;
 	}
 	// die Liste beginnt mit dem zuletzt benutzten Fenster, das soll auch wieder zuoberst liegen
@@ -289,30 +301,54 @@ raise_linux_app(pid_t pid)
 	}
 }
 
+// entsperrt: das Anmeldefenster (eine Ebene über den Fenstern) verschwindet erst einen Augenblick später, die Tastatur gehört aber
+// schon wieder dem Fenster von vorher, sonst fehlen die ersten getippten Zeichen
 static void
-check_reopen(void)
+unlocked(pid_t login)
 {
-	static int token = -1;
-	int posted = 0;
-	uint64_t pid = 0;
+	struct window *window = focused_window;
 
-	if (token < 0) {
-		if (notify_register_check("org.puredarwin.appkit.reopen", &token) != NOTIFY_STATUS_OK)
-			token = -1;
-		else
-			notify_check(token, &posted);   // die erste Abfrage meldet immer eine Änderung
+	if (!active_screen)
 		return;
+	if (!window || window->hidden || swc_window_get_pid(window->swc) == login) {
+		wl_list_for_each(window, &active_screen->windows, link) {
+			if (!window->hidden && !no_focus(window) && swc_window_get_pid(window->swc) != login)
+				break;
+		}
+		if (&window->link == &active_screen->windows)
+			return;
 	}
-	if (notify_check(token, &posted) == NOTIFY_STATUS_OK && posted && notify_get_state(token, &pid) == NOTIFY_STATUS_OK)
-		raise_linux_app((pid_t)pid);
+	focus(window);
+}
+
+static int
+reopen_posted(int fd, uint32_t mask, void *data)
+{
+	int token = *(int *)data;
+	uint64_t pid = 0;
+	char drain[64];
+
+	(void)mask;
+	if (read(fd, drain, sizeof(drain)) > 0 && notify_get_state(token, &pid) == NOTIFY_STATUS_OK)
+		raise_app((pid_t)pid);
+	return 0;
+}
+
+static void
+listen_reopen(struct wl_event_loop *loop)
+{
+	static int fd, token;
+
+	if (notify_register_file_descriptor("org.puredarwin.appkit.reopen", &fd, 0, &token) != NOTIFY_STATUS_OK)
+		return;
+	fcntl(fd, F_SETFD, FD_CLOEXEC);
+	wl_event_loop_add_fd(loop, fd, WL_EVENT_READABLE, &reopen_posted, &token);
 }
 
 static int
 publish_focus(void *data)
 {
 	uint64_t g = 0, pid = 0;
-
-	check_reopen();
 
 	if (geometry_token < 0 && notify_register_check("com.clokeos.focus.geometry", &geometry_token) != NOTIFY_STATUS_OK)
 		geometry_token = -1;
@@ -322,7 +358,7 @@ publish_focus(void *data)
 	 * richtigen Fenster */
 	if (focused_window && !focused_window->hidden &&
 	    (!focused_window->swc->title || !focused_window->swc->title[0] || no_focus(focused_window))) {
-		wl_event_source_timer_update(focus_timer, 100);
+		wl_event_source_timer_update(focus_timer, swc_rest_interval());
 		return 0;
 	}
 	if (focused_window && !focused_window->hidden) {
@@ -353,8 +389,15 @@ publish_focus(void *data)
 		notify_post("com.clokeos.focus.geometry");
 		last_geometry = g, last_pid = pid;
 	}
-	wl_event_source_timer_update(focus_timer, 100);
+	wl_event_source_timer_update(focus_timer, swc_rest_interval());
 	return 0;
+}
+
+static void
+look_again(void)
+{
+	if (focus_timer)
+		wl_event_source_timer_update(focus_timer, 20);
 }
 
 // the session log gets where the compositor died, the kernel alone only reports the signal
@@ -503,9 +546,12 @@ main(int argc, char *argv[])
 			notify_post("com.clokeos.compositor");
 		}
 	}
+	listen_reopen(wl_display_get_event_loop(display));
 	focus_timer = wl_event_loop_add_timer(wl_display_get_event_loop(display), &publish_focus, NULL);
 	if (focus_timer)
-		wl_event_source_timer_update(focus_timer, 100);
+		wl_event_source_timer_update(focus_timer, swc_rest_interval());
+	swc_activity = &look_again;
+	swc_unlocked = &unlocked;
 	wl_display_run(display);
 	if (stop_source) {
 		signal(SIGTERM, SIG_DFL);

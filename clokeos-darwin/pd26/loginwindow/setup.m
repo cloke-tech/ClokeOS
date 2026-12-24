@@ -751,6 +751,8 @@ static CGFloat drawWrapped(NSString *text, NSRect r, NSDictionary *attrs, BOOL c
     int sel = _page == PageLanguage ? ([language isEqualToString:@"de"] ? 1 : 0) : _region;
     BOOL button = _key == CtlBack || _key == CtlNext || _key == CtlGo;
 
+    if (c >= 0x20 && c < 0x7f && ([event modifierFlags] & (NSCommandKeyMask | NSControlKeyMask)))
+        return;     // Kürzel tippen nichts ins Feld
     if (c == '\r' || c == 3 || (c == ' ' && button)) {
         if (_key == CtlBack)
             [self back];

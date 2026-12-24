@@ -22,6 +22,7 @@
  */
 
 #include "bindings.h"
+#include "shield.h"
 #include "internal.h"
 #include "keyboard.h"
 #include "pointer.h"
@@ -174,6 +175,10 @@ bool
 handle_key(struct keyboard *keyboard, uint32_t time, struct key *key,
            uint32_t state)
 {
+	/* gesperrt gibt es keine Kürzel (shield.c), weder die Suche noch das Beenden des Compositors */
+	if (shield_locked() && state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+		return false;
+	}
 	return handle_binding(time, &key->press, state, &find_key_binding);
 }
 

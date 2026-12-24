@@ -48,6 +48,17 @@ extern Boolean SCDynamicStoreSetConsoleUser(void *store, const char *user, uid_t
 #define POWER_SHUTDOWN_NOTIFY "org.puredarwin.loginwindow.shutdown"
 #define POWER_RECOVERY_NOTIFY "org.clokeos.loginwindow.recovery"   // ClokeOS: Neustart in die Recovery
 #define RECOVERY_FILE "/var/db/.ClokeOSRecovery"
+
+// Sperren (ClokeOS): PureDarwin kennt nur An- und Abmelden. Gesperrt läuft die Sitzung weiter, dieses Fenster legt sich mit nur
+// der angemeldeten Person darüber, und der Compositor zeigt und bedient nichts anderes mehr, solange LOCK_FILE unsere
+// Prozessnummer nennt (compositor/neuswc/libswc/shield.c). Sperren darf jeder, entsperren nur das richtige Passwort
+uint32_t notify_post(const char *name);
+void CLQuietAgent(void);    // glass/CLAgent.m
+#define LOCK_FILE "/var/run/clokeos-lock"
+#define LOCK_NOTIFY "org.clokeos.lock"
+#define SHIELD_NOTIFY "org.clokeos.shield"
+#define DARK_FILE "/var/run/clokeos-dark"      // cloke-powerd: der Bildschirm ist aus
+#define POWER_STATE_NOTIFY "org.clokeos.powerstate"
 uint32_t notify_register_dispatch(const char *name, int *out_token, dispatch_queue_t queue, void (^handler)(int token));
 uint32_t notify_get_state(int token, uint64_t *state64);
 
@@ -221,6 +232,7 @@ typedef enum { HitNone, HitSubmit, HitRestart, HitShutDown, HitField, HitFace = 
 @interface LoginView : NSView {
 @public
     NSArray *_people;
+    BOOL _locked;
     NSUInteger _current;
     NSMutableString *_password;
     NSString *_hint;
@@ -384,15 +396,19 @@ typedef enum { HitNone, HitSubmit, HitRestart, HitShutDown, HitField, HitFace = 
     [self startAnimating];
 }
 
+// zur vollen Minute, und nur, wenn jemand die Uhr sehen kann
 - (void)tick:(NSTimer *)timer
 {
-    [self setNeedsDisplayInRect:NSMakeRect(0, 0, NSWidth([self bounds]), floor(NSHeight([self bounds]) * .4))];
+    if ([[self window] isVisible] && access(DARK_FILE, F_OK) != 0)
+        [self setNeedsDisplayInRect:NSMakeRect(0, 0, NSWidth([self bounds]), floor(NSHeight([self bounds]) * .4))];
+    _tick = [NSTimer scheduledTimerWithTimeInterval:60.02 - fmod([[NSDate date] timeIntervalSince1970], 60) target:self
+                                           selector:@selector(tick:) userInfo:nil repeats:NO];
 }
 
 - (void)viewDidMoveToWindow
 {
     if ([self window] != nil && _tick == nil)
-        _tick = [NSTimer scheduledTimerWithTimeInterval:10 target:self selector:@selector(tick:) userInfo:nil repeats:YES];
+        [self tick:nil];
     [[self window] setAcceptsMouseMovedEvents:YES];
 }
 
@@ -743,7 +759,10 @@ typedef enum { HitNone, HitSubmit, HitRestart, HitShutDown, HitField, HitFace = 
     }
     if (NSMaxY(dirty) > NSHeight(b) * .4) {
         [self drawPerson];
-        [self drawPower];
+        if (_locked)    // Neustart und Ausschalten nähmen der gesperrten Sitzung ihre offene Arbeit
+            _powerRects[0] = _powerRects[1] = NSZeroRect;
+        else
+            [self drawPower];
         [self drawHost];
     }
 }
@@ -848,7 +867,12 @@ typedef enum { HitNone, HitSubmit, HitRestart, HitShutDown, HitField, HitFace = 
 
     if (_busy || _lockedUntil != nil || _update >= 0)
         return;
+    // Kürzel wie Befehl-A tippen nichts ins Feld
+    if (c >= 0x20 && c < 0x7f && ([event modifierFlags] & (NSCommandKeyMask | NSControlKeyMask)))
+        return;
     // Tab geht vom Feld zu Neustart und Ausschalten, die Leertaste oder der Zeilenschalter löst aus
+    if (_locked && (c == '\t' || c == 25))
+        return;
     if (c == '\t' || c == 25) {
         static const int order[] = { HitNone, HitRestart, HitShutDown };
         int at = 0;
@@ -922,6 +946,7 @@ typedef enum { HitNone, HitSubmit, HitRestart, HitShutDown, HitField, HitFace = 
     // the fingerprint check running in the background, and when to start the next one
     int _fpCancel[2];
     BOOL _fpRunning;
+    NSTimer *_fpTimer;      // läuft nur, solange das Fenster zu sehen ist
     NSString *_fpArmed;
     NSDate *_fpNext;
     // what every process of the session carries in its environment
@@ -1088,8 +1113,70 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
     }];
 }
 
+- (void)writeLock
+{
+    char text[16];
+    int n = snprintf(text, sizeof(text), "%d\n", (int)getpid()), fd;
+
+    unlink(LOCK_FILE ".neu");
+    fd = open(LOCK_FILE ".neu", O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0644);
+    if (fd >= 0) {
+        write(fd, text, n);
+        fchmod(fd, 0644);
+        close(fd);
+        rename(LOCK_FILE ".neu", LOCK_FILE);
+    }
+    notify_post(SHIELD_NOTIFY);
+}
+
+- (void)removeLock
+{
+    if (unlink(LOCK_FILE) == 0)
+        notify_post(SHIELD_NOTIFY);
+}
+
+- (void)lock
+{
+    Person *mine = nil;
+
+    if (_session == 0 || _ending != NULL || _setup != 0 || _view->_locked)
+        return;
+    for (Person *p in loadPeople())
+        if (p->uid == _sessionUid)
+            mine = p;
+    if (mine == nil)
+        return;
+    _view->_locked = YES;
+    [_view->_people release];
+    _view->_people = [@[ mine ] retain];
+    _view->_current = 0;
+    _view->_busy = NO;
+    [_view reset];
+    [_view loadLook];
+    [_window orderFront:nil];
+    [_window makeKeyWindow];
+    [_window makeFirstResponder:_view];
+    [_view display];
+    [self writeLock];
+    [self watchScreen];
+}
+
+// erst die Sperre auf, dann das Fenster weg: der Compositor gibt die Tastatur sonst keinem Fenster darunter
+- (void)unlock
+{
+    _view->_locked = NO;
+    [self removeLock];
+    [_window performSelector:@selector(orderOut:) withObject:nil afterDelay:0.08];
+    [self performSelector:@selector(reloadPeople) withObject:nil afterDelay:0.1];
+}
+
 - (void)showLogin
 {
+    if (_view->_locked) {   // die gesperrte Sitzung ist zu Ende gegangen
+        _view->_locked = NO;
+        [self reloadPeople];
+    }
+    [self removeLock];
     setConsoleUser(NULL, 0, 0);
     [self lendDisplayTo:0 gid:0];
     [_view reset];
@@ -1097,6 +1184,7 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
     [_window orderFront:nil];
     [_window makeKeyWindow];
     [_window makeFirstResponder:_view];
+    [self watchScreen];
 }
 
 // the child becomes the person and runs their session, nothing of root's state comes along
@@ -1172,13 +1260,18 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
 
 - (void)finishLogin:(Person *)p
 {
-    [_window orderOut:nil];
+    if (!_view->_locked)
+        [_window orderOut:nil];
     [_view->_fadeStart release];
     _view->_fadeStart = nil;
     // nothing animates on the hidden screen while the person works
     _view->_busy = NO;
     [_view->_animation invalidate];
     _view->_animation = nil;
+    if (_view->_locked) {
+        [self unlock];
+        return;
+    }
     if (![self startSessionFor:p]) {
         [self sessionEnded];
         [_view say:NSLocalizedString(@"The session couldn't start.", @"") bad:YES];
@@ -1239,7 +1332,7 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
 - (void)fingerprintDone:(NSString *)account match:(BOOL)match result:(NSString *)result had:(BOOL)had
 {
     Person *p = [_view person];
-    BOOL same = p != nil && [p->account isEqualToString:account] && !_view->_busy && _session == 0 && _setup == 0 &&
+    BOOL same = p != nil && [p->account isEqualToString:account] && !_view->_busy && (_session == 0 || _view->_locked) && _setup == 0 &&
         [_window isVisible];
     NSTimeInterval again = 30;
 
@@ -1313,11 +1406,27 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
     });
 }
 
+// sobald das Fenster (wieder) zu sehen ist: Uhr richtig stellen, Fingerabdruck und Update-Stand im Sekundentakt ansehen
+- (void)watchScreen
+{
+    if (![_window isVisible] || access(DARK_FILE, F_OK) == 0)
+        return;
+    [_view setNeedsDisplay:YES];
+    if (_fpTimer == nil)
+        _fpTimer = [NSTimer scheduledTimerWithTimeInterval:1 target:self selector:@selector(fingerprintTick:) userInfo:nil repeats:YES];
+}
+
 - (void)fingerprintTick:(NSTimer *)timer
 {
     Person *p = [_view person];
-    BOOL idle = p != nil && _session == 0 && _setup == 0 && !_view->_busy && [_window isVisible];
+    BOOL seen = [_window isVisible] && access(DARK_FILE, F_OK) != 0;
+    BOOL idle = p != nil && (_session == 0 || _view->_locked) && _setup == 0 && !_view->_busy && seen;
 
+    // ohne sichtbares Fenster gibt es nichts zu tun: erst watchScreen startet den Takt wieder
+    if (!seen) {
+        [_fpTimer invalidate];
+        _fpTimer = nil;
+    }
     if (_session == 0 && [_view checkUpdate])
         idle = NO;
     if (_fpRunning) {
@@ -1376,6 +1485,15 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
     NSArray *people = loadPeople();
     NSUInteger keep = 0;
 
+    if (_view->_locked) {   // gesperrt gibt es nur die Person der Sitzung
+        NSMutableArray *mine = [NSMutableArray array];
+
+        for (Person *p in people)
+            if (p->uid == _sessionUid)
+                [mine addObject:p];
+        people = mine;
+    }
+
     for (NSUInteger i = 0; i < [people count]; i++) {
         if ([((Person *)people[i])->account isEqualToString:was])
             keep = i;
@@ -1422,6 +1540,12 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
 {
     int token;
 
+    notify_register_dispatch(LOCK_NOTIFY, &token, dispatch_get_main_queue(), ^(int t) {
+        [self lock];
+    });
+    notify_register_dispatch(POWER_STATE_NOTIFY, &token, dispatch_get_main_queue(), ^(int t) {
+        [self watchScreen];
+    });
     notify_register_dispatch(POWER_RESTART_NOTIFY, &token, dispatch_get_main_queue(), ^(int t) {
         [self powerRequest:t flag:"-r" recovery:NO];
     });
@@ -1485,12 +1609,15 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
         [_window setContentView:_view];
         [_window makeFirstResponder:_view];
     }
+    // eine Sperre, die eine abgestürzte Anmeldung hinterlassen hat, gilt weiter, bis ihre Sitzung beendet ist
+    if (access(LOCK_FILE, F_OK) == 0)
+        [self writeLock];
     [_window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
     [self watchUsers];
     [self watchPowerRequests];
     _fpCancel[0] = _fpCancel[1] = -1;
-    [NSTimer scheduledTimerWithTimeInterval:1 target:self selector:@selector(fingerprintTick:) userInfo:nil repeats:YES];
+    [self watchScreen];
     [self endLeftoverSession];
 }
 
@@ -1512,8 +1639,10 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
         fprintf(stderr, "loginwindow: ending the session left by the last loginwindow\n");
     [self endSessionOf:(uid_t)uid sid:(pid_t)sid mark:mark then:^{
         unlink(SESSION_FILE);
+        [self removeLock];
         [_window makeKeyAndOrderFront:nil];
         [NSApp activateIgnoringOtherApps:YES];
+        [self watchScreen];
         [self autoLogin];
     }];
 }
@@ -1798,6 +1927,7 @@ int main(int argc, const char *argv[])
 
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     NSApplication *app = [NSApplication sharedApplication];
+    CLQuietAgent();
     LoginController *controller = [[LoginController alloc] init];
 
     sigaltstack(&altstack, NULL);

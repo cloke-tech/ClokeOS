@@ -22,6 +22,7 @@
  */
 
 #include "input.h"
+#include "shield.h"
 #include "compositor.h"
 #include "event.h"
 #include "surface.h"
@@ -139,6 +140,11 @@ void
 input_focus_set(struct input_focus *input_focus, struct compositor_view *view)
 {
 	struct input_focus_event_data data;
+
+	/* gesperrt bekommt nur die Anmeldung Tasten und Zeiger (shield.c), auch ein neues Fenster nimmt sie ihr nicht weg */
+	if (shield_hides(view)) {
+		return;
+	}
 
 	if (view == input_focus->view) {
 		return;

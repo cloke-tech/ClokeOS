@@ -747,7 +747,6 @@ static NSString *dockAppOfProcess(const struct kinfo_proc *p, NSDictionary *know
         [self updateRunning:nil];
         [self placeDock];
     }
-    if (ntMode) [_bar setNeedsDisplay:YES];   // Uhr
     if (tile != TILE) {
         TILE = tile;
         [_tip orderOut:nil];
@@ -810,14 +809,45 @@ static NSString *dockAppOfProcess(const struct kinfo_proc *p, NSDictionary *know
     [self checkPrefs];
 }
 
+// die Einstellungen im Sekundentakt nur lesen, wenn sich eine ihrer Dateien geändert hat
+static BOOL prefsTouched(void)
+{
+    static struct timespec seen[3];
+    static NSString *files[3];
+    BOOL touched = NO;
+
+    if (files[0] == nil) {
+        NSString *mine = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Preferences"];
+        files[0] = [mine stringByAppendingPathComponent:@"org.puredarwin.Dock.plist"];
+        files[1] = [mine stringByAppendingPathComponent:@".GlobalPreferences.plist"];
+        files[2] = @"/Library/Preferences/.GlobalPreferences.plist";
+    }
+    for (int i = 0; i < 3; i++) {
+        struct stat st = { 0 };
+
+        stat([files[i] fileSystemRepresentation], &st);
+        if (memcmp(&seen[i], &st.st_mtimespec, sizeof(seen[i])) == 0)
+            continue;
+        seen[i] = st.st_mtimespec;
+        touched = YES;
+    }
+    return touched;
+}
+
 // a tile shows its dot while a process with the bundle's executable name is alive
 - (void)updateRunning:(NSTimer *)timer
 {
+    static uint64_t lastProcesses;
+    static time_t lastMinute;
     int mib[3] = { CTL_KERN, KERN_PROC, KERN_PROC_ALL };
     struct kinfo_proc *procs = NULL;
 
-    if (timer != nil)
+    if (timer != nil && prefsTouched())
         [self checkPrefs];
+    if (ntMode && time(NULL) / 60 != lastMinute) {   // die Uhr in der Leiste
+        lastMinute = time(NULL) / 60;
+        [_bar setNeedsDisplay:YES];
+    }
     size_t len = 0;
     NSMutableDictionary *names = [NSMutableDictionary dictionary];
     NSMutableArray *apps = [NSMutableArray array];
@@ -827,6 +857,23 @@ static NSString *dockAppOfProcess(const struct kinfo_proc *p, NSDictionary *know
     if (sysctl(mib, 3, NULL, &len, NULL, 0) == 0 && (procs = malloc(len + 16 * sizeof(*procs))) != NULL) {
         len += 16 * sizeof(*procs);
         if (sysctl(mib, 3, procs, &len, NULL, 0) == 0) {
+            uint64_t sum = 14695981039346656037ull;
+
+            // dieselben Prozesse wie vor einer Sekunde: an den Kacheln ändert sich nichts
+            for (size_t i = 0; i < len / sizeof(*procs); i++) {
+                const struct extern_proc *p = &procs[i].kp_proc;
+
+                sum = (sum ^ (unsigned)p->p_pid ^ (p->p_stat == SZOMB ? 1u << 31 : 0)) * 1099511628211ull;
+                for (const char *c = p->p_comm; *c && c < p->p_comm + sizeof(p->p_comm); c++)
+                    sum = (sum ^ (unsigned char)*c) * 1099511628211ull;
+            }
+            if (timer != nil && sum == lastProcesses) {
+                free(procs);
+                if (changed)
+                    [_bar setNeedsDisplay:YES];
+                return;
+            }
+            lastProcesses = sum;
             for (size_t i = 0; i < len / sizeof(*procs); i++) {
                 // an exited app that nobody has reaped yet is not running
                 if (procs[i].kp_proc.p_stat == SZOMB)
@@ -1093,6 +1140,7 @@ int main(int argc, const char *argv[])
 
     @autoreleasepool {
         [NSApplication sharedApplication];
+        CLQuietAgent();
         // NSApp hält seinen Delegaten nur schwach: der Controller lebt so lange wie main
         DockController *controller = [[DockController alloc] init];
         [NSApp setDelegate:controller];

@@ -43,11 +43,11 @@ cc_mac() {   # <ausgabe> <quellen...>: Objective-C mit ARC für die Architektur 
 # PDs libSystem hat ___chkstk_darwin für arm64 nicht: große Stapelrahmen (WLAN-Listen, Einstellungen) würden ins Leere springen
 xcrun clang -arch $A -mmacosx-version-min=$MINV -c "$top/libcompat/chkstk.S" -o "$stage/chkstk.o"
 # Knöpfe, Felder und Flächen aus Liquid Glass, Zeichen und farbige Symbole (pd26/glass) für die selbst gezeichneten Programme, ohne ARC
-for g in CLGlass CLSymbols CLIcons; do
+for g in CLGlass CLSymbols CLIcons CLAgent; do
   xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -fno-objc-arc -Wno-deprecated-declarations -Wno-unguarded-availability-new \
     -I"$here/include" -include "$here/include/pdprivate.h" -c "$here/glass/$g.m" -o "$stage/glass-$g.o"
 done
-xcrun ld -r -arch $A "$stage"/glass-CL{Glass,Symbols,Icons}.o -o "$stage/CLGlass.o"
+xcrun ld -r -arch $A "$stage"/glass-CL{Glass,Symbols,Icons,Agent}.o -o "$stage/CLGlass.o"
 
 echo "Thema"
 # Liquid Glass für alle Programme mit PDs AppKit (pd26/theme). Als Default.theme gilt es ohne Voreinstellung, auch nach einem Update.
@@ -95,6 +95,11 @@ xcrun clang -arch $A -mmacosx-version-min=$MINV -fno-objc-arc -fblocks -Wno-depr
   -Wno-objc-method-access -I"$here/include" -I"$here/glass" -include "$here/include/pdprivate.h" "$here"/loginwindow/{main,setup,l10n}.m "$stage/CLGlass.o" "$stage/chkstk.o" "$stage/pdaccounts.o" "$stage/pdaccounts_client.o" "$stage/fp_client.o" \
   -framework AppKit -framework Foundation -framework SystemConfiguration -framework IOKit -o "$lw/MacOS/loginwindow"
 cp "$here/loginwindow/Info.plist" "$lw/"
+
+echo "Energie"
+# Deckel, Ein/Aus-Taste, Untätigkeit, Schlaf (pd26/power): ersetzt PDs pdpowerd
+xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -Wall -Wno-deprecated-declarations "$here/power/cloke-powerd.c" -framework IOKit -framework CoreFoundation -o "$stage/cloke-powerd"
+xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -Wall -I"$here/MenuBar/wifi" "$here/power/cloke-netwatch.c" "$here/MenuBar/wifi/pdwifi.c" -o "$stage/cloke-netwatch"
 
 echo "Einstellungen"
 # ClokeOS-Fassung von PureDarwins Settings (pd26/Settings, ohne ARC wie das Original): ersetzt /Applications/Settings.app
@@ -329,10 +334,12 @@ for t in mke2fs e2fsck tune2fs resize2fs; do args+=("$e2/$t=/sbin/$t"); done
 if [ -n "${CLOKEOS_INSTALL_MEDIA:-}" ]; then : > "$stage/install-media"; args+=("$stage/install-media=/.pd-install-media"); fi
 fi
 args+=("$stage/loginwindow.app=/System/Library/CoreServices/loginwindow.app" "$here/session/clokeos-update=/usr/bin/clokeos-update" "$here/session/sshd_config=/etc/ssh/sshd_config" "$here/session/org.clokeos.update-apply.plist=/System/Library/LaunchDaemons/org.clokeos.update-apply.plist"
+       "$stage/cloke-powerd=/usr/libexec/cloke-powerd" "$stage/cloke-netwatch=/usr/libexec/cloke-netwatch"
        "$here/session/argon-session=/usr/libexec/argon-session" "$here/session/pd-user-session=/usr/libexec/pd-user-session"
        "$here/session/pd-set-hostname=/usr/libexec/pd-set-hostname" "$here/session/hosts=/etc/hosts"
        "$stage/clokeos-release=/etc/clokeos-release" "$top/overlay/usr/bin/clokefetch=/usr/bin/clokefetch"
        "@/usr/share/zoneinfo=/var/db/timezone/zoneinfo" "@$stage/tzshare=/usr/share")
+for d in pdpowerd net-hotplug wifi-autojoin; do args+=("$here/power/org.puredarwin.$d.plist=/System/Library/LaunchDaemons/org.puredarwin.$d.plist"); done
 [ -n "${CLOKEOS_NO_TUX:-}" ] || while IFS= read -r a; do args+=("$a"); done < <(cat "$stage/tux/inject.args" "$stage/android/inject.args")
 while IFS= read -r a; do args+=("$a"); done < "$stage/drivers/inject.args"
 auxkc=/Library/KernelCollections/AuxiliaryKernelExtensions.kc

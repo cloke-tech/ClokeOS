@@ -22,6 +22,7 @@
  */
 
 #include "pointer.h"
+#include "shield.h"
 #include "pointer_constraints.h"
 #include "backend.h"
 #include "compositor.h"
@@ -334,6 +335,19 @@ move(struct view *view, int32_t x, int32_t y)
 #endif
 
 	return true;
+}
+
+// Bildschirm aus: der Zeiger verschwindet mit (shield.c)
+void
+pointer_show_cursor(struct pointer *pointer, bool show)
+{
+#if defined(PD_VIRTIO_CURSOR) || defined(ENABLE_DARWIN_FB)
+	const struct view *view = &pointer->cursor.view;
+
+	(void)fb_set_hardware_cursor(show && view->buffer ? pointer->cursor.buffer : NULL,
+	                            pointer->cursor.hotspot.x, pointer->cursor.hotspot.y);
+	fb_move_hardware_cursor(view->geometry.x, view->geometry.y, pointer->cursor.hotspot.x, pointer->cursor.hotspot.y);
+#endif
 }
 
 static const struct view_impl view_impl = {
@@ -795,6 +809,8 @@ pointer_handle_button(struct pointer *pointer, uint32_t time, uint32_t value,
 	struct button *button;
 	uint32_t serial;
 
+	if (state == WL_POINTER_BUTTON_STATE_PRESSED && shield_input(SHIELD_KEY))
+		return;
 	serial = wl_display_next_serial(swc.display);
 
 	if (state == WL_POINTER_BUTTON_STATE_RELEASED) {
@@ -843,6 +859,8 @@ pointer_handle_axis(struct pointer *pointer, uint32_t time,
 {
 	struct pointer_handler *handler;
 
+	if (shield_input(SHIELD_MOTION))
+		return;
 	wl_list_for_each(handler, &pointer->handlers, link)
 	{
 		if (handler->axis &&
@@ -1037,6 +1055,8 @@ pointer_handle_relative_motion(struct pointer *pointer, uint32_t time,
 {
 	wl_fixed_t ax, ay, x, y;
 
+	if (shield_input(SHIELD_MOTION))
+		return;
 	accel_apply(pointer, time, dx, dy, &ax, &ay);
 	x = pointer->x + ax;
 	y = pointer->y + ay;
@@ -1055,6 +1075,8 @@ pointer_handle_absolute_motion(struct pointer *pointer, uint32_t time,
 	pointer->device_x = x;
 	pointer->device_y = y;
 	pointer->device_valid = true;
+	if (shield_input(SHIELD_MOTION))
+		return;
 	if (pointer_constraints_motion(pointer, time, dx, dy, dx, dy, &x, &y))
 		move_to(pointer, time, x, y);
 }

@@ -302,6 +302,8 @@ static const struct wl_registry_listener registry_listener = { global, global_re
 
 @end
 
+void CLQuietAgent(void);    // glass/CLAgent.m
+
 int main(int argc, const char *argv[])
 {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
@@ -326,6 +328,7 @@ int main(int argc, const char *argv[])
     wl_display_roundtrip(display);
 
     NSApplication *app = [NSApplication sharedApplication];
+    CLQuietAgent();
     Decor *delegate = [[Decor alloc] init];
     // a helper with no windows, kept out of the Dock and the menu bar
     [app setActivationPolicy:NSApplicationActivationPolicyAccessory];

@@ -77,6 +77,10 @@ void CLLookObserve(void (^changed)(void));
 void CLLookPost(void);                    // Einstellungen: allen Programmen Bescheid sagen
 void CLLookRegister(void (*flush)(void)); // Bausteine mit eigenem Zwischenspeicher (CLIcons)
 
+// CLAgent.m: Hauptschleife ohne halbsekündliches Wecken, für Programme ohne Menü; gleich nach sharedApplication aufrufen
+void CLQuietAgent(void);
+
 #ifdef __cplusplus
 }
+
 #endif
