@@ -754,9 +754,6 @@ static NSAppearance *backdropAppearance(void)
         [_lookoutField setDrawsBackground:NO];
         [_lookoutField setFont:lookoutFont(@"Inter-Light", 24)];
         [_lookoutField setTextColor:ink()];
-        // the cell draws the placeholder where the field editor puts the text
-        [[_lookoutField cell] setPlaceholderAttributedString:[[NSAttributedString alloc] initWithString:NSLocalizedString(@"Lookout Search", @"")
-            attributes:@{ NSFontAttributeName: lookoutFont(@"Inter-Light", 24), NSForegroundColorAttributeName: lightDark(lookoutRGB(0x62, 0x62, 0x68, 1), lookoutRGB(0xa6, 0xa6, 0xac, 1)) }]];
         [_lookoutField setTarget:self];
         [_lookoutField setAction:@selector(searchLookout:)];
         [_lookoutField setDelegate:self];
@@ -770,8 +767,12 @@ static NSAppearance *backdropAppearance(void)
     _lookoutSelection = 0;
     [self layoutLookout];
     // the cell sets the field editor up from its colour when it takes focus, so the concrete ink goes in first
-    NSColor *text = darkNow() ? lookoutRGB(0xee, 0xee, 0xee, 1) : lookoutRGB(0x1b, 0x1b, 0x1b, 1);
+    // (darkNow gilt nur beim Zeichnen, hier zählt das Aussehen des Programms)
+    BOOL dark = [[NSApp effectiveAppearance] _isDark];
+    NSColor *text = dark ? lookoutRGB(0xee, 0xee, 0xee, 1) : lookoutRGB(0x1b, 0x1b, 0x1b, 1);
     [_lookoutField setTextColor:text];
+    [[_lookoutField cell] setPlaceholderAttributedString:[[NSAttributedString alloc] initWithString:NSLocalizedString(@"Lookout Search", @"")
+        attributes:@{ NSFontAttributeName: lookoutFont(@"Inter-Light", 24), NSForegroundColorAttributeName: dark ? lookoutRGB(0xa6, 0xa6, 0xac, 1) : lookoutRGB(0x62, 0x62, 0x68, 1) }]];
     [_lookoutWindow makeKeyAndOrderFront:nil];
     [_lookoutWindow makeFirstResponder:_lookoutField];
 
@@ -799,6 +800,8 @@ static NSAppearance *backdropAppearance(void)
 
             NSString *name = [[relative lastPathComponent] stringByDeletingPathExtension];
 
+            if ([name hasPrefix:@"."])   // Helfer des Systems, etwa .PDAppInstall
+                continue;
             // the rest of CoreServices is the desktop itself, not something to open
             // ClokeOS: Fundus ist der Finder, Launchpad gehört dazu
             if ([root hasSuffix:@"CoreServices"] && ![name isEqualToString:@"Fundus"])

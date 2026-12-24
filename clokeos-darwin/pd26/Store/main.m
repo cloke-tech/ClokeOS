@@ -13,7 +13,15 @@ static NSColor *rgb(int r, int g, int b, CGFloat a) { return [NSColor colorWithC
 static BOOL dark(void) { return [[[NSUserDefaults standardUserDefaults] stringForKey:@"AppleInterfaceStyle"] isEqualToString:@"Dark"]; }
 static NSColor *ink(void) { return dark() ? rgb(0xf6, 0xf3, 0xfa, 1) : rgb(0x16, 0x13, 0x1e, 1); }
 static NSColor *sub(void) { return dark() ? [NSColor colorWithCalibratedWhite:1 alpha:.62] : [NSColor colorWithCalibratedWhite:0 alpha:.55]; }
-static NSColor *accent(void) { return rgb(0x6e, 0x4b, 0xf2, 1); }
+static NSColor *accent(void) { return [NSColor controlAccentColor]; }
+// Akzentfarbe als Schrift: auf dunklem Grund heller, sonst ist sie kaum zu lesen
+static NSColor *accentInk(void)
+{
+    NSColor *a = [accent() colorUsingColorSpaceName:NSCalibratedRGBColorSpace];
+    CGFloat t = dark() ? .42 : 0;
+    return [NSColor colorWithCalibratedRed:[a redComponent] + (1 - [a redComponent]) * t green:[a greenComponent] + (1 - [a greenComponent]) * t
+                                      blue:[a blueComponent] + (1 - [a blueComponent]) * t alpha:1];
+}
 static NSFont *font(CGFloat s, BOOL bold)
 {
     return [NSFont fontWithName:bold ? @"Inter-SemiBold" : @"Inter-Regular" size:s] ?: (bold ? [NSFont boldSystemFontOfSize:s] : [NSFont systemFontOfSize:s]);
@@ -267,6 +275,8 @@ typedef enum { PageDiscover, PageInstalled, PageUpdates, PageSearch } Page;
 - (CGFloat)side { return _nt ? 76 : 228; }
 - (CGFloat)top { return _nt ? 56 : 64; }
 
+- (CGFloat)listTop { return _nt ? [self top] + 52 : 52; }   // darunter rollt der Inhalt
+
 - (NSRect)sideItem:(int)i
 {
     if (_nt) return NSMakeRect(8, 64 + i * 64, 60, 56);
@@ -425,7 +435,9 @@ static void glyph(int i, NSPoint c, NSColor *col)
     NSMutableParagraphStyle *pc = [ps mutableCopy];
     [pc setAlignment:NSTextAlignmentCenter];
     [NSGraphicsContext saveGraphicsState];
-    NSRectClip(NSMakeRect(side, top + (_nt ? 52 : 36), NSWidth(b) - side, NSHeight(b)));
+    NSRectClip(NSMakeRect(side, [self listTop], NSWidth(b) - side, NSHeight(b)));
+    if (!_nt)   // Mac: die große Überschrift rollt mit dem Inhalt weg, in der Leiste erscheint dann die kleine
+        [title drawAtPoint:NSMakePoint(side + 28, top - 2 - _scroll) withAttributes:attrs(22, YES, ink())];
     for (NSInteger i = 0; i < n; i++) {
         NSRect c = [self card:i];
         if (NSMaxY(c) < top || NSMinY(c) > NSHeight(b)) continue;
@@ -487,13 +499,15 @@ static void glyph(int i, NSPoint c, NSColor *col)
         [m drawAtPoint:NSMakePoint(side + (NSWidth(b) - side - ms.width) / 2, NSHeight(b) / 2 - ms.height / 2) withAttributes:ma];
     }
 
-    // Überschrift (Mac: klein und mittig in der Leiste wie die Referenz, darunter groß; NT: groß links)
+    // Überschrift: NT groß links; Mac klein in der Leiste, sobald die große weggerollt ist
     if (_nt) [title drawAtPoint:NSMakePoint(side + 24, top + 16) withAttributes:attrs(22, YES, ink())];
-    else {
-        NSDictionary *ta = attrs(13, YES, ink());
+    else if (_scroll > 12) {
+        CGFloat seen = MIN(1, (_scroll - 12) / 16);
+        NSDictionary *ta = attrs(13, YES, [ink() colorWithAlphaComponent:seen]);
         NSSize ts = [title sizeWithAttributes:ta];
         [title drawAtPoint:NSMakePoint(side + (NSWidth(b) - side - ts.width) / 2, 20) withAttributes:ta];
-        [title drawAtPoint:NSMakePoint(side + 28, 50) withAttributes:attrs(22, YES, ink())];
+        [[ink() colorWithAlphaComponent:.1 * seen] setFill];
+        NSRectFillUsingOperation(NSMakeRect(side, [self listTop] - 1, NSWidth(b) - side, 1), NSCompositeSourceOver);
     }
     if (_page == PageUpdates && [_installed count]) {
         NSString *u = NSLocalizedString(@"Update All", @"");
@@ -518,7 +532,7 @@ static void glyph(int i, NSPoint c, NSColor *col)
                 [accent() setFill];
                 [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(NSMinX(r), NSMidY(r) - 8, 3, 16) xRadius:1.5 yRadius:1.5] fill];
             }
-            glyph(i, NSMakePoint(NSMidX(r), NSMinY(r) + 20), on ? accent() : ink());
+            glyph(i, NSMakePoint(NSMidX(r), NSMinY(r) + 20), on ? accentInk() : ink());
             NSMutableDictionary *la = [attrs(10, NO, ink()) mutableCopy];
             la[NSParagraphStyleAttributeName] = pc;
             [names[i] drawInRect:NSMakeRect(NSMinX(r) - 4, NSMinY(r) + 34, NSWidth(r) + 8, 14) withAttributes:la];
@@ -539,8 +553,8 @@ static void glyph(int i, NSPoint c, NSColor *col)
                 [[ink() colorWithAlphaComponent:.08] setFill];
                 [[NSBezierPath bezierPathWithRoundedRect:r xRadius:8 yRadius:8] fill];
             }
-            glyph(i, NSMakePoint(NSMinX(r) + 18, NSMidY(r)), on ? accent() : ink());
-            [names[i] drawAtPoint:NSMakePoint(NSMinX(r) + 36, NSMidY(r) - 8.5) withAttributes:attrs(13, NO, on ? accent() : ink())];
+            glyph(i, NSMakePoint(NSMinX(r) + 18, NSMidY(r)), on ? accentInk() : ink());
+            [names[i] drawAtPoint:NSMakePoint(NSMinX(r) + 36, NSMidY(r) - 8.5) withAttributes:attrs(13, NO, on ? accentInk() : ink())];
         }
     }
 
@@ -568,7 +582,7 @@ static void glyph(int i, NSPoint c, NSColor *col)
 
 - (NSRect)updateAllRect
 {
-    return _nt ? NSMakeRect(NSMaxX([self bounds]) - 24 - 120, [self top] + 16, 120, 30) : NSMakeRect(NSMaxX([self bounds]) - 28 - 110, 52, 110, 26);
+    return _nt ? NSMakeRect(NSMaxX([self bounds]) - 24 - 120, [self top] + 16, 120, 30) : NSMakeRect(NSMaxX([self bounds]) - 28 - 110, 13, 110, 26);
 }
 
 // ---------------------------------------------------------------- Bedienung
@@ -799,6 +813,7 @@ static void centered(NSString *t, NSDictionary *a, NSRect r)
         runCloke(@[ @"update" ], ^(int st, NSData *d) { [self reload]; });
         return;
     }
+    if (p.y < [self listTop]) return;   // die Leiste verdeckt, was darunter gerollt ist
     NSInteger nn = [[self rows] count];
     for (NSInteger k = 0; k < nn; k++)
         if ([self hasSources:k] && NSPointInRect(p, [self source:k])) { [self chooseSource:k]; return; }

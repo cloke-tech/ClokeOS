@@ -258,6 +258,10 @@ void wld_blend_region(struct wld_renderer *renderer,
                       int32_t dst_x, int32_t dst_y,
                       pixman_region32_t *region);
 
+/* ClokeOS: damit Schrift auf Glas über jedem Hintergrund lesbar bleibt, dämpft dunkles Glas (2) helle Stellen unter sich und hebt
+ * helles Glas (1) dunkle an; 0 lässt den Hintergrund, wie er ist. Gilt für alle folgenden wld_blur_region */
+extern int wld_glass_tone;
+
 /* blurs what is already in the target inside region, radius is roughly the gaussian's sigma times two */
 void wld_blur_region(struct wld_renderer *renderer,
                      pixman_region32_t *region, uint32_t radius);

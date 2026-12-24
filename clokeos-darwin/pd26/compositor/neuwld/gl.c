@@ -230,7 +230,7 @@ struct gl_renderer {
 	GLint blur_dir;
 	// ClokeOS: Liquid-Glass-Programm, 0 wenn es nicht übersetzt werden konnte
 	GLuint glass_program;
-	GLint g_rect, g_map, g_target, g_radius, g_edge, g_sat;
+	GLint g_rect, g_map, g_target, g_radius, g_edge, g_sat, g_tone;
 	int blur_w, blur_h;
 	struct gl_target targets[4];
 	struct gl_target *target;
@@ -283,7 +283,7 @@ static const char blur_source[] =
 static const char glass_source[] =
     "#version 150\n"
     "in vec2 uv; out vec4 pixel; uniform sampler2D image; uniform vec4 rect; uniform vec4 map;"
-    " uniform vec2 target; uniform float radius; uniform float edge; uniform float sat;\n"
+    " uniform vec2 target; uniform float radius; uniform float edge; uniform float sat; uniform int tone;\n"
     "void main(){ vec2 p=vec2(gl_FragCoord.x,target.y-gl_FragCoord.y);"
     " vec2 c=clamp(p,rect.xy+vec2(radius),rect.zw-vec2(radius)); vec2 dv=c-p; float dc=length(dv); float d; vec2 n;"
     " if(dc>0.0 && dv.x!=0.0 && dv.y!=0.0){ d=radius-dc; n=dv/dc; } else {"
@@ -294,7 +294,10 @@ static const char glass_source[] =
     " vec4 col=texture(image,vec2((q.x-map.x)*map.z,1.0-(q.y-map.y)*map.w));"
     " col.r=texture(image,vec2((qr.x-map.x)*map.z,1.0-(qr.y-map.y)*map.w)).r;"
     " col.b=texture(image,vec2((qb.x-map.x)*map.z,1.0-(qb.y-map.y)*map.w)).b;"
-    " float y=dot(col.rgb,vec3(0.2126,0.7152,0.0722)); col.rgb=clamp(vec3(y)+(col.rgb-vec3(y))*sat,0.0,1.0);"
+    // dunkles Glas (tone 2) staucht helle Stellen, helles (1) hebt dunkle an, siehe lg_tone in renderer.c
+    " float y=dot(col.rgb,vec3(0.2126,0.7152,0.0722)); float m=y; float k=1.0;"
+    " if(tone==2 && y>0.302){ m=0.302+(y-0.302)*0.32; k=m/y; } else if(tone==1 && y<0.702) m=0.702-(0.702-y)*0.32;"
+    " col.rgb=clamp(vec3(m)+(col.rgb-vec3(y))*sat*k,0.0,1.0);"
     // Kantenlicht nach dem Vorbild der KWin-Glass-Effekte und Apples Material: n zeigt nach innen, das Licht kommt von
     // oben links (Hauptlicht) und schwächer von unten rechts. Breiter Saum exp(-d/w), darauf dünne Spiegellichter (Potenz).
     " vec2 L1=normalize(vec2(-0.6,-0.8)); vec2 L2=-L1; float l1=max(-dot(n,L1),0.0); float l2=max(-dot(n,L2),0.0);"
@@ -623,6 +626,7 @@ static bool initialize(struct gl_renderer *r, const char *gpu)
 			r->g_radius = glGetUniformLocation(g, "radius");
 			r->g_edge = glGetUniformLocation(g, "edge");
 			r->g_sat = glGetUniformLocation(g, "sat");
+			r->g_tone = glGetUniformLocation(g, "tone");
 			glUseProgram(g);
 			glUniform1i(glGetUniformLocation(g, "image"), 0);
 		} else {
@@ -1028,7 +1032,7 @@ static void blur_region(struct wld_renderer *base, pixman_region32_t *region, ui
 		if (rad > ew / 2) rad = ew / 2;
 		if (rad > eh / 2) rad = eh / 2;
 		glUseProgram(r->glass_program);
-		// füllt das Glas den ganzen Bildschirm, liegt seine Kante außerhalb
+		// füllt das Glas den ganzen Bildschirm (Launchpad), liegt seine Kante außerhalb, und die Schrift darauf ist immer weiß
 		float out = e->x1 <= 0 && e->y1 <= 0 && e->x2 >= (int)r->base.target->width && e->y2 >= (int)r->base.target->height ? 4096 : 0;
 		glUniform4f(r->g_rect, (float)e->x1 - out, (float)e->y1 - out, (float)e->x2 + out, (float)e->y2 + out);
 		glUniform4f(r->g_map, (float)x0, (float)y0, ((float)sw / r->blur_w) / w, ((float)sh / r->blur_h) / h);
@@ -1037,6 +1041,7 @@ static void blur_region(struct wld_renderer *base, pixman_region32_t *region, ui
 		float edge = (ew < eh ? ew : eh) / 6;
 		glUniform1f(r->g_edge, edge < 10 ? 10 : edge > 36 ? 36 : edge);
 		glUniform1f(r->g_sat, 1.45f);
+		glUniform1i(r->g_tone, out > 0 && wld_glass_tone ? 2 : wld_glass_tone);
 	}
 	for (int i = 0; i < count; i++) {
 		glScissor(boxes[i].x1, th - boxes[i].y2, boxes[i].x2 - boxes[i].x1, boxes[i].y2 - boxes[i].y1);

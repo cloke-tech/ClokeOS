@@ -80,12 +80,21 @@ uint32_t notify_cancel(int token);
     // ClokeOS: keine Unschärfe unter der Leiste, nur der Schleier (wie CloakServer)
 }
 
+// das Glas im Compositor richtet sich nach Hell oder Dunkel
+- (void)themeChanged:(NSNotification *)n
+{
+    CFPreferencesAppSynchronize(kCFPreferencesAnyApplication);
+    CLPushWindowStyle();
+}
+
 - (void)applicationDidFinishLaunching:(NSNotification *)note
 {
     NSRect frame = NSMakeRect(0, 0, 1024, MenuBarHeight);
 
     // the compositor starts with rounded, shadowed windows, a login applies the saved choice
     CLPushWindowStyle();
+    [[NSDistributedNotificationCenter defaultCenter] addObserver:self selector:@selector(themeChanged:)
+                                                            name:@"AppleInterfaceThemeChangedNotification" object:nil];
 
     // a display mode change moves the screen edges
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(placeBar:)

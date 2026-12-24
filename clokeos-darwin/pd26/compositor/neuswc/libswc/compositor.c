@@ -885,6 +885,7 @@ static void schedule_updates(uint32_t screens);
 #define WINDOW_STYLE_NOTIFICATION "org.puredarwin.WindowServer.windowstyle"
 #define WINDOW_STYLE_SQUARE 0x1
 #define WINDOW_STYLE_FLAT 0x2
+#define WINDOW_STYLE_GLASS(s) ((int)((s) >> 2) & 3) // ClokeOS: 1 helles, 2 dunkles Erscheinungsbild, wld_glass_tone
 static int window_style_token = -1;
 static uint64_t window_style;
 
@@ -945,6 +946,14 @@ handle_window_style(int fd, uint32_t mask, void *data)
 		// damage the old shadow, restyle, then damage the new extents
 		compositor_restyle_window(view);
 	}
+	// Glasflächen (Dock, Panels) haben ihr Bild vielleicht schon vor diesem Wechsel erneuert, ihr Hintergrund muss noch folgen
+	if (wld_glass_tone != WINDOW_STYLE_GLASS(window_style)) {
+		wld_glass_tone = WINDOW_STYLE_GLASS(window_style);
+		wl_list_for_each(view, &compositor.views, link) {
+			if (pixman_region32_not_empty(&view->surface->state.blur))
+				damage_view(view);
+		}
+	}
 	schedule_updates(-1);
 	return 0;
 }
@@ -959,6 +968,7 @@ watch_window_style(void)
 	// the handler drains every queued token, so a blocking read would stall the event loop on the last one
 	fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
 	notify_get_state(window_style_token, &window_style);
+	wld_glass_tone = WINDOW_STYLE_GLASS(window_style);
 	wl_event_loop_add_fd(swc.event_loop, fd, WL_EVENT_READABLE, &handle_window_style, NULL);
 }
 

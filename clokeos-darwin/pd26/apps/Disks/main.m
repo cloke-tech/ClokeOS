@@ -86,8 +86,11 @@ static unsigned colorFor(NSString *fs, BOOL boot, NSString *name)
         return 0x8e949c;
     if ([fs isEqualToString:@"APFS"])
         return 0x5f9e8f;
-    if (boot)
-        return 0x4a7fc1;
+    if (boot) {   // das Startvolume trägt die Akzentfarbe
+        NSColor *a = [[NSColor controlAccentColor] colorUsingColorSpaceName:NSCalibratedRGBColorSpace];
+
+        return (unsigned)([a redComponent] * 255 + .5) << 16 | (unsigned)([a greenComponent] * 255 + .5) << 8 | (unsigned)([a blueComponent] * 255 + .5);
+    }
     if ([[name lowercaseString] rangeOfString:@"recovery"].location != NSNotFound)
         return 0xb98a74;
     if ([[name lowercaseString] rangeOfString:@"install"].location != NSNotFound)

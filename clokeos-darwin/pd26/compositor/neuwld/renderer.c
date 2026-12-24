@@ -258,12 +258,27 @@ box_pass_v(uint32_t *px, uint32_t *tmp, uint32_t *col, int w, int h, int stride,
 static int lg_enabled = -1;
 static float lg_glow[LG_RIM * 4], lg_spec[LG_RIM * 4], lg_dark[LG_RIM * 4];
 
+EXPORT int wld_glass_tone = 0;
+static int lg_mode; /* wld_glass_tone für die Fläche, die gerade gerechnet wird */
+
+/* Helligkeit nach der Anpassung an die Glasart, wie im Shader (gl.c): bis zum Knie unverändert, dahinter auf ein Drittel gestaucht */
+static inline float
+lg_tone(float l)
+{
+	if (lg_mode == 2 && l > 77)
+		return 77 + (l - 77) * 0.32f;
+	if (lg_mode == 1 && l < 179)
+		return 179 - (179 - l) * 0.32f;
+	return l;
+}
+
 static inline uint32_t
 lg_saturate(uint32_t p)
 {
 	int a = p >> 24, r = (p >> 16) & 255, g = (p >> 8) & 255, b = p & 255;
 	float l = 0.2126f * r + 0.7152f * g + 0.0722f * b;
-	int nr = (int)(l + (r - l) * LG_SAT), ng = (int)(l + (g - l) * LG_SAT), nb = (int)(l + (b - l) * LG_SAT);
+	float t = lg_tone(l), k = t < l ? t / l : 1; /* dämpfen im Verhältnis (Farbton bleibt), anheben durch Zugabe */
+	int nr = (int)(t + (r - l) * LG_SAT * k), ng = (int)(t + (g - l) * LG_SAT * k), nb = (int)(t + (b - l) * LG_SAT * k);
 	nr = nr < 0 ? 0 : nr > 255 ? 255 : nr;
 	ng = ng < 0 ? 0 : ng > 255 ? 255 : ng;
 	nb = nb < 0 ? 0 : nb > 255 ? 255 : nb;
@@ -306,9 +321,10 @@ lg_apply(uint32_t *block, int w, int h, int x0, int y0, pixman_region32_t *regio
 		return;
 	pixman_box32_t *e = pixman_region32_extents(region);
 	float ex0 = e->x1, ey0 = e->y1, ex1 = e->x2, ey1 = e->y2;
-	/* füllt das Glas den ganzen Bildschirm, liegt seine Kante außerhalb */
+	lg_mode = wld_glass_tone;
+	/* füllt das Glas den ganzen Bildschirm (Launchpad), liegt seine Kante außerhalb, und die Schrift darauf ist immer weiß */
 	if (e->x1 <= 0 && e->y1 <= 0 && e->x2 >= tw && e->y2 >= th)
-		ex0 -= 4096, ey0 -= 4096, ex1 += 4096, ey1 += 4096;
+		ex0 -= 4096, ey0 -= 4096, ex1 += 4096, ey1 += 4096, lg_mode = lg_mode ? 2 : 0;
 	/* Eckradius: so hoch wie das Stück über der ersten Zeile, die bis an den linken Rand der Hülle reicht */
 	int n;
 	pixman_box32_t *b = pixman_region32_rectangles(region, &n);
@@ -729,10 +745,17 @@ draw_mask(struct wld_renderer *renderer, struct mask_cache *cache, pixman_region
 	if (!renderer->target || !pixman_region32_not_empty(region) || w == 0 || h == 0)
 		return;
 	if (renderer->impl->fill_region_mask) {
-		mask = cached_mask(cache, w, h, radius, blur, alpha, &generation);
+		int32_t left = x - (int32_t)margin, top = y - (int32_t)margin + offset_y;
+		pixman_region32_t inside;
+
+		// ClokeOS: nur innerhalb der Maske. Außerhalb wiederholt die Grafikkarte deren Randpunkte, und bei der Kontur liegt der Ring
+		// genau am Rand: um jedes Fenster stand ein grauer Balken
+		pixman_region32_init_rect(&inside, left, top, w + 2 * margin, h + 2 * margin);
+		pixman_region32_intersect(&inside, &inside, region);
+		mask = pixman_region32_not_empty(&inside) ? cached_mask(cache, w, h, radius, blur, alpha, &generation) : NULL;
 		if (mask)
-			renderer->impl->fill_region_mask(renderer, 0xff000000, region, mask, generation,
-			                                 x - (int32_t)margin, y - (int32_t)margin + offset_y);
+			renderer->impl->fill_region_mask(renderer, 0xff000000, &inside, mask, generation, left, top);
+		pixman_region32_fini(&inside);
 		return;
 	}
 	renderer->impl->flush(renderer);

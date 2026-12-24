@@ -872,6 +872,12 @@ static NSString *dockAppOfProcess(const struct kinfo_proc *p, NSDictionary *know
 
 - (void)dockBar:(DockBarView *)bar clickedItem:(DockItem *)item
 {
+    // Launchpad liegt über allen Fenstern: ein Klick ins Dock schließt es, der auf sein eigenes Symbol tut nur das (wie macOS)
+    for (DockItem *i in _items)
+        if (i->running && i->pid > 0 && [[i->path lastPathComponent] isEqualToString:@"Launchpad.app"]) {
+            kill(i->pid, SIGTERM);
+            if (i == item) return;
+        }
     if (item->start) {
         // Startmenü: Launchpad im Windows-11-Stil (--start); läuft es schon, schließt ein Klick es
         if (item->running && item->pid > 0) { kill(item->pid, SIGTERM); return; }

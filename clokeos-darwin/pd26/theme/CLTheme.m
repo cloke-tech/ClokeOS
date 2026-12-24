@@ -100,6 +100,13 @@ static void toggle(NSString *state, BOOL round)
         CLDrawGlass(b, r, CLGlassField, nil, f, nil);
     else
         CLDrawGlass(b, r, CLGlassProminent, nil, f, nil);
+    if (off && !dark) {   // auf fast weißem Grund wäre das leere Kästchen kaum zu sehen
+        CGFloat rr = round ? w / 2 - .5 : r - .5;
+        NSBezierPath *ring = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(b, .5, .5) xRadius:rr yRadius:rr];
+        [ink(has(state, @"disabled") ? .08 : .20, 0) setStroke];
+        [ring setLineWidth:1];
+        [ring stroke];
+    }
     if (off)
         return;
     if (dim)
@@ -259,6 +266,13 @@ static BOOL darkNow(void)
 static IMP swap(NSString *cls, NSString *sel, IMP to)
 {
     Method m = class_getInstanceMethod(NSClassFromString(cls), NSSelectorFromString(sel));
+
+    return m != NULL ? method_setImplementation(m, to) : NULL;
+}
+
+static IMP swapClass(NSString *cls, NSString *sel, IMP to)
+{
+    Method m = class_getClassMethod(NSClassFromString(cls), NSSelectorFromString(sel));
 
     return m != NULL ? method_setImplementation(m, to) : NULL;
 }
@@ -549,6 +563,118 @@ static void gradientInRect(id self, SEL cmd, NSRect r, CGFloat angle)
     gradientAngle(self, cmd, r, angle < 0 ? angle + 360 : angle);
 }
 
+#pragma mark Akzentfarbe und Schreibfarbe
+
+// PDs Systemfarben haben feste Blautöne, wo macOS der Akzentfarbe folgt, und ohne Wahl des Benutzers ist PDs Akzent blau statt lila
+static NSColor *(*systemColor)(id, SEL, NSString *, BOOL);
+
+static NSColor *accentColor(id cls, SEL cmd)
+{
+    static NSMutableSet *kept;   // Programme behalten Systemfarben, ohne sie festzuhalten
+    NSColor *c = CLAccent();
+
+    @synchronized (cls) {
+        if (kept == nil)
+            kept = [[NSMutableSet alloc] init];
+        [kept addObject:c];
+    }
+    return c;
+}
+
+static NSColor *namedColor(id cls, SEL cmd, NSString *name, BOOL darkMode)
+{
+    static NSDictionary *kinds;
+    static dispatch_once_t once;
+
+    dispatch_once(&once, ^{
+        kinds = [@{ @"selectedTextBackgroundColor": @1, @"selectedControlColor": @1, @"keyboardFocusIndicatorColor": @2,
+                    @"alternateSelectedControlColor": @3, @"selectedContentBackgroundColor": @3 } retain];
+    });
+    switch ([kinds[name] intValue]) {
+    case 1: {   // deckend, sonst stanzt NSRectFill ein Loch in das Fenster
+        NSColor *a = [CLAccent() colorUsingColorSpaceName:NSCalibratedRGBColorSpace];
+        CGFloat t = darkMode ? .56 : .30, r = darkMode ? .145 : 1, g = darkMode ? .14 : 1, b = darkMode ? .16 : 1;
+
+        return [NSColor colorWithCalibratedRed:r + ([a redComponent] - r) * t green:g + ([a greenComponent] - g) * t
+                                          blue:b + ([a blueComponent] - b) * t alpha:1];
+    }
+    case 2: return [CLAccent() colorWithAlphaComponent:.5];
+    case 3: return CLAccent();
+    }
+    return systemColor(cls, cmd, name, darkMode);
+}
+
+// Reiner Text hat die Farbe seiner Ansicht. PDs NSTextView (v2026.12) vergisst sie bei den Schreibattributen: Getipptes war immer schwarz,
+// auch auf dunklem Grund. Neuere Fassungen setzen sie selbst, dann ist hier nichts mehr zu tun
+static void (*typingUpdate)(id, SEL), (*textColorSet)(id, SEL, NSColor *);
+
+static void inkForTyping(NSTextView *v)
+{
+    NSDictionary *have = [v typingAttributes];
+    NSColor *c = [v textColor];
+
+    if (c == nil || ([v isRichText] && [[v textStorage] length] != 0) || [have[NSForegroundColorAttributeName] isEqual:c])
+        return;
+    NSMutableDictionary *want = have != nil ? [[have mutableCopy] autorelease] : [NSMutableDictionary dictionary];
+    want[NSForegroundColorAttributeName] = c;
+    [v setTypingAttributes:want];
+}
+
+static void updateTyping(id self, SEL cmd)
+{
+    typingUpdate(self, cmd);
+    inkForTyping(self);
+}
+
+static void setTextColor(id self, SEL cmd, NSColor *c)
+{
+    textColorSet(self, cmd, c);
+    inkForTyping(self);
+}
+
+#pragma mark Textfelder
+
+// Text in Feldern sitzt mittig. PD rechnet mit 22 Punkt hohen Feldern und setzt den Feldeditor einen Punkt höher als den gezeichneten Text
+static NSRect (*fieldValue)(id, SEL, NSRect, BOOL);
+static void (*fieldEdit)(id, SEL, NSRect, NSView *, NSText *, id, NSEvent *);
+static void (*fieldSelect)(id, SEL, NSRect, NSView *, NSText *, id, int, int);
+static NSView *forEditor;   // Feld, für dessen Editor gerade gefragt wird
+
+static NSRect centredValue(NSTextFieldCell *cell, SEL cmd, NSRect r, BOOL down)
+{
+    NSRect v = fieldValue(cell, cmd, r, down);
+    NSFont *f = [cell font] ?: [NSFont systemFontOfSize:13];
+    CGFloat line = [f ascender] - [f descender], top = floor((NSHeight(r) - line) / 2 + .5) - 1;
+    BOOL editor = forEditor != nil;
+
+    if (editor)
+        down = [forEditor isFlipped];   // vor dem ersten Zeichnen kennt die Zelle ihre Ansicht noch nicht
+    forEditor = nil;   // gilt nur für die erste Frage: danach läuft beim Anklicken die Mausverfolgung mitsamt Zeichnen
+    if ((![cell isBezeled] && ![cell isBordered]) || top < 1 || ([cell wraps] && NSHeight(r) >= 2 * line + 6))
+        return v;
+    if (editor)
+        top += 1;
+    v.size.height = NSHeight(r) - top - 1;
+    v.origin.y = NSMinY(r) + (down ? top : 1);
+    if (NSWidth(v) > 40)   // Luft zum Rand
+        v = NSInsetRect(v, 3, 0);
+    return v;
+}
+
+static void editField(id self, SEL cmd, NSRect r, NSView *v, NSText *editor, id delegate, NSEvent *e)
+{
+    forEditor = v;
+    fieldEdit(self, cmd, r, v, editor, delegate, e);
+    forEditor = nil;
+}
+
+static void selectField(id self, SEL cmd, NSRect r, NSView *v, NSText *editor, id delegate, int from, int count)
+{
+    forEditor = v;
+    fieldSelect(self, cmd, r, v, editor, delegate, from, count);
+    forEditor = nil;
+}
+
 @implementation CLThemeRenderer
 
 + (void)load
@@ -568,6 +694,13 @@ static void gradientInRect(id self, SEL cmd, NSRect r, CGFloat angle)
     labelDraw = (void *)swap(@"NSString", @"_clipAndDrawInRect:withAttributes:", (IMP)drawLabel);
     swap(@"O2Font_freetype", @"coveredCharacterSet", (IMP)coveredSet);
     gradientAngle = (void *)swap(@"NSGradient", @"drawInRect:angle:", (IMP)gradientInRect);
+    swapClass(@"NSColor", @"controlAccentColor", (IMP)accentColor);
+    systemColor = (void *)swapClass(@"NSColor", @"_systemColorNamed:dark:", (IMP)namedColor);
+    typingUpdate = (void *)swap(@"NSTextView", @"_updateTypingAttributes", (IMP)updateTyping);
+    textColorSet = (void *)swap(@"NSTextView", @"setTextColor:", (IMP)setTextColor);
+    fieldValue = (void *)swap(@"NSTextFieldCell", @"_valueRectForBounds:flipped:", (IMP)centredValue);
+    fieldEdit = (void *)swap(@"NSTextFieldCell", @"editWithFrame:inView:editor:delegate:event:", (IMP)editField);
+    fieldSelect = (void *)swap(@"NSTextFieldCell", @"selectWithFrame:inView:editor:delegate:start:length:", (IMP)selectField);
     themeIcon = (void *)swap(@"NSInterfaceTheme", @"iconNamed:", (IMP)iconNamed);
     swap(@"NSWorkspace", @"iconForFile:", (IMP)iconForFile);
     swap(@"NSWorkspace", @"iconForFileType:", (IMP)iconForType);
@@ -640,8 +773,13 @@ static void gradientInRect(id self, SEL cmd, NSRect r, CGFloat angle)
         return fill(from(0, h * .28, 1, h * .44), 0, ink(.10, .15)), YES;
 
     // Felder und Werte
-    if ([name isEqualToString:@"textField"] || [name isEqualToString:@"datePicker"])
+    static NSRect field;   // das zuletzt gezeichnete Textfeld, sein Ring kommt gleich danach
+    if ([name isEqualToString:@"textField"] || [name isEqualToString:@"datePicker"]) {
+        field = rect;
+        if ([name isEqualToString:@"datePicker"])   // PD meldet hier immer "hell"
+            dark = darkNow();
         return CLDrawGlass(rect, MIN(7, h / 2), CLGlassField, nil, flags(state) | CLFlat, nil), YES;
+    }
     if ([name isEqualToString:@"progressTrack"])
         return fill(rect, h, ink(.09, .13)), YES;
     if ([name isEqualToString:@"progressFill"] || [name isEqualToString:@"sliderFill"]) {
@@ -657,6 +795,16 @@ static void gradientInRect(id self, SEL cmd, NSRect r, CGFloat angle)
     // Flächen
     if ([name isEqualToString:@"box"])
         return fill(rect, 12, ink(.035, .055)), YES;
+    if ([name isEqualToString:@"focusRing"] && NSEqualRects(NSInsetRect(rect, 3, 3), field)) {
+        // innen am Rand: außen schneidet die Ansicht des Feldes den Ring ab
+        NSRect in = NSInsetRect(field, 1, 1);
+        CGFloat r = MIN(7, NSHeight(field) / 2) - 1;
+        NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:in xRadius:r yRadius:r];
+        [[CLAccent() colorWithAlphaComponent:.85] setStroke];
+        [p setLineWidth:2];
+        [p stroke];
+        return YES;
+    }
     if ([name isEqualToString:@"focusRing"]) {
         CGFloat r = h <= 44 ? MIN(10, h / 2) : 12;
         NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(rect, 1.5, 1.5) xRadius:r - 1.5 yRadius:r - 1.5];
@@ -675,8 +823,44 @@ static void gradientInRect(id self, SEL cmd, NSRect r, CGFloat angle)
         return YES;
     }
     if ([name isEqualToString:@"tableSelection"] || [name isEqualToString:@"sidebarSelection"]) {
-        BOOL wide = w > 80;
-        fill(wide ? NSInsetRect(rect, 5, 0) : rect, wide ? 8 : 0, has(state, @"inactive") ? ink(.10, .16) : CLAccent());
+        BOOL wide = w > 80, side = [name isEqualToString:@"sidebarSelection"];   // Tabellen beginnen ihren Text am Rand, Seitenleisten rücken ihn ein
+        fill(wide && side ? NSInsetRect(rect, 5, 0) : rect, wide ? (side ? 8 : 6) : 0, has(state, @"inactive") ? ink(.10, .16) : CLAccent());
+        return YES;
+    }
+
+    // Rollbalken: eine schlanke Kapsel, keine abgesetzte Bahn
+    if ([name isEqualToString:@"overlayScrollerKnob"] || [name isEqualToString:@"scrollBarKnob"]) {
+        BOOL over = [name isEqualToString:@"overlayScrollerKnob"], upright = [state hasPrefix:@"vertical"], bright = over ? has(state, @"light") : dark;
+        CGFloat a = [context[@"alpha"] doubleValue] * (has(state, @"pressed") ? .58 : .40), thick = over ? MIN(w, h) - 2 : 7;
+        NSRect r = upright ? NSMakeRect(NSMidX(rect) - thick / 2, NSMinY(rect) + 2, thick, h - 4) : NSMakeRect(NSMinX(rect) + 2, NSMidY(rect) - thick / 2, w - 4, thick);
+        fill(r, thick, [NSColor colorWithCalibratedWhite:bright ? 1 : 0 alpha:a]);
+        return YES;
+    }
+    if ([name isEqualToString:@"overlayScrollerTrack"])
+        return fill(NSInsetRect(rect, 1, 1), MIN(w, h), [ink(.05, .08) colorWithAlphaComponent:(dark ? .08 : .05) * [context[@"alpha"] doubleValue]]), YES;
+    if ([name isEqualToString:@"scrollBarTrack"]) {   // deckend, der Rollbalken steht hier neben dem Inhalt
+        [[NSColor controlBackgroundColor] setFill];
+        NSRectFill(rect);
+        return YES;
+    }
+    if ([name isEqualToString:@"disclosure"]) {
+        NSColor *c = ink(has(state, @"disabled") ? .25 : .6, has(state, @"disabled") ? .3 : .75);
+        if (has(state, @"open"))
+            chevron(w / 2, h / 2, 8, 4, NO, 1.7, c);
+        else {
+            CGFloat p[] = { w / 2 - 2, h / 2 - 4, w / 2 + 2, h / 2, w / 2 - 2, h / 2 + 4 };
+            line(p, 3, 1.7, c);
+        }
+        return YES;
+    }
+    if ([name isEqualToString:@"colorWell"]) {
+        CLDrawGlass(rect, MIN(9, h / 2), CLGlassRegular, nil, flags(state), nil);
+        if (has(state, @"active")) {
+            NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(rect, 1, 1) xRadius:MIN(8, h / 2 - 1) yRadius:MIN(8, h / 2 - 1)];
+            [CLAccent() setStroke];
+            [p setLineWidth:2];
+            [p stroke];
+        }
         return YES;
     }
 

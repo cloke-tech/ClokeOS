@@ -350,7 +350,7 @@ static void speakerGlyph(NSPoint c, NSColor *ink)
     // Panel: Tönung über der Unschärfe, Glanzkante
     [[NSColor clearColor] setFill];
     NSRectFill([self bounds]);
-    CLDrawPanel([self bounds], R, nil, dark ? .34 : .24, dark ? CLDark : 0);   // klar, kaum getönt
+    CLDrawPanel([self bounds], R, nil, dark ? .42 : .34, dark ? CLDark : 0);
 
     // WLAN + Bluetooth
     tile([self connectRect], dark);

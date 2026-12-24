@@ -137,6 +137,8 @@ void CLPushWindowStyle(void)
     // klar: nur 2 Pixel Unschärfe, Mitte (.4): 6 wie voreingestellt, ganz getönt: 12
     uint64_t blur = (uint64_t)(t < .4 ? 2 + t / .4 * 4 + .5 : 6 + (t - .4) / .6 * 6 + .5);
     uint64_t style = (round != nil && ![round boolValue] ? 1 : 0) | (shadow != nil && ![shadow boolValue] ? 2 : 0) | (blur == 6 ? 0 : blur << 32);
+    // dunkles Glas dämpft helle, helles hebt dunkle Hintergründe, sonst wäre die Schrift darauf nicht überall lesbar
+    style |= [[CLGlobalPref(@"AppleInterfaceStyle") description] isEqualToString:@"Dark"] ? 8 : 4;
     int token;
 
     if (notify_register_check("org.puredarwin.WindowServer.windowstyle", &token) != NOTIFY_STATUS_OK)
