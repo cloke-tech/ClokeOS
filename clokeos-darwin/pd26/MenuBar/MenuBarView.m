@@ -609,8 +609,10 @@ static NSAppearance *backdropAppearance(void);
         if (dayPattern != nil)
             [dayFormat setDateFormat:dayPattern];
         [timeFormat setDateFormat:timePattern];
-        [dayFormat setTimeZone:[NSTimeZone systemTimeZone]];
-        [timeFormat setTimeZone:[NSTimeZone systemTimeZone]];
+        if ([timeFormat respondsToSelector:@selector(setTimeZone:)]) {   // die Foundation der arm64-Basis kennt es nicht
+            [dayFormat setTimeZone:[NSTimeZone systemTimeZone]];
+            [timeFormat setTimeZone:[NSTimeZone systemTimeZone]];
+        }
     }
     now = [timeFormat stringFromDate:[NSDate date]];
     if (dayPattern == nil)
