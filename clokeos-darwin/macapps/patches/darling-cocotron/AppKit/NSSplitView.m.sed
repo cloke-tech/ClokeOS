@@ -121,7 +121,8 @@ s|^#import <AppKit/NSSplitView.h>$|#import <AppKit/NSSplitView.h>\n#import <objc
 }
 /^- \(void\) drawDividerInRect: \(NSRect\) rect \{$/a\
     if (_dividerStyle == 2) {   // NSSplitViewDividerStyleThin\
-        [[NSColor separatorColor] set];\
+        /* im Dunkeln fast schwarz (auf dem Mac gemessen: Logic Pros Projektauswahl), im Hellen die Trennfarbe */\
+        [([[[NSColor labelColor] colorUsingColorSpaceName: NSDeviceRGBColorSpace] redComponent] > 0.5 ? [NSColor colorWithDeviceWhite: 0.04 alpha: 1] : [NSColor separatorColor]) set];\
         NSRectFillUsingOperation(rect, NSCompositeSourceOver);\
         return;\
     }

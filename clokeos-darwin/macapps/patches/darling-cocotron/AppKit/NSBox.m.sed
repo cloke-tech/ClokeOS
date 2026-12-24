@@ -151,3 +151,9 @@ s/^\}$/    [self setNeedsDisplay: YES];\
 }
 /^- \((CGFloat|NSColor \*)\) (borderWidth|cornerRadius|borderColor|fillColor);? \{$/,/^\}$/s/\[_customData /[[self _clkCustom] /
 s/^#define TEXTGAP 4$//
+
+# ClokeOS: neuere Archive (macOS 27) führen Radius und Randbreite als Zahl statt als NSNumber
+s/^            obj = \[keyed decodeObjectForKey: @"NSCornerRadius2"\];$/            obj = [keyed decodeObjectForKey: @"NSCornerRadius2"];\
+            if (obj == nil \&\& [keyed containsValueForKey: @"NSCornerRadius2"]) obj = [NSNumber numberWithDouble: [keyed decodeDoubleForKey: @"NSCornerRadius2"]];/
+s/^            obj = \[keyed decodeObjectForKey: @"NSBorderWidth2"\];$/            obj = [keyed decodeObjectForKey: @"NSBorderWidth2"];\
+            if (obj == nil \&\& [keyed containsValueForKey: @"NSBorderWidth2"]) obj = [NSNumber numberWithDouble: [keyed decodeDoubleForKey: @"NSBorderWidth2"]];/

@@ -6,3 +6,9 @@ s/^        NSFrameRect\(_bounds\);$/        NSFrameRectWithWidthUsingOperation(_
 }
 s/^        NSDrawGrayBezel\(_bounds, rect\);$/        [[NSColor separatorColor] set];\
         NSFrameRectWithWidthUsingOperation(_bounds, 1, NSCompositeSourceOver);/
+
+# ClokeOS: mit durchscheinender Hintergrundfarbe (Quellenliste) nicht deckend, sonst zeichnet jedes Teilbild Rahmen und Farbe über das alte
+/^- \(BOOL\) isOpaque \{$/,/^\}$/s/^    return _drawsBackground;$/    return _drawsBackground \&\& [[self backgroundColor] alphaComponent] >= 1;/
+# Rahmen einer Quellenliste: dunkle Linie wie auf dem Mac (Logic Pros Projektauswahl), nicht die helle Trennfarbe
+/^- \(void\) drawRect: \(NSRect\) rect \{$/,/^\}$/s/^        \[\[NSColor separatorColor\] set\];/        [[[self documentView] respondsToSelector: @selector(effectiveStyle)] \&\& (NSInteger) [[self documentView] performSelector: @selector(effectiveStyle)] == 3\
+                ? [NSColor colorWithDeviceWhite: 0 alpha: [[[NSColor labelColor] colorUsingColorSpaceName: NSDeviceRGBColorSpace] redComponent] > 0.5 ? 0.45 : 0.1] : [NSColor separatorColor] set];/

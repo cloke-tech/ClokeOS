@@ -273,10 +273,17 @@ static char clk_style_key, clk_colauto_key, clk_hl_key;\
         return;\
     NSInteger row, column, count = [_tableColumns count];\
     NSInteger numberOfRows = [self numberOfRows];\
+    BOOL round = [self effectiveStyle] == 2 || [self effectiveStyle] == 3;\
 \
+    /* eingerückte Tabellen (macOS 11+): gewählte Zeilen abgerundet */\
+    for (row = 0; round && row < numberOfRows; ++row)\
+        if ([self isRowSelected: row] && row != _editedRow) {\
+            [[NSColor selectedControlColor] setFill];\
+            [[NSBezierPath bezierPathWithRoundedRect: NSInsetRect([self rectOfRow: row], 10, 0) xRadius: 6 yRadius: 6] fill];\
+        }\
     for (column = 0; column < count; ++column)\
         for (row = 0; row < numberOfRows; ++row)\
-            if (([self isColumnSelected: column] || [self isRowSelected: row]) && !(row == _editedRow && column == _editedColumn)) {\
+            if (([self isColumnSelected: column] || (!round && [self isRowSelected: row])) && !(row == _editedRow && column == _editedColumn)) {\
                 /* aneinanderstoßend über die ganze Zeile (Cocotron: nur die Zellen) */\
                 NSRect r = [self rectOfRow: row], c = [self rectOfColumn: column];\
                 CGFloat x0 = column == 0 ? 0 : c.origin.x, x1 = column == count - 1 ? NSMaxX(r) : NSMaxX(c);\
@@ -299,7 +306,9 @@ s/^    if \(numberOfRows > 0\) \{$/    if ([[self superview] isKindOfClass: [NSC
 &/
 s/^        _gridColor = \[\[keyed decodeObjectForKey: @"NSGridColor"\] retain\];$/&\
         if ([keyed containsValueForKey: @"NSTableViewStyle"])\
-            [self setStyle: [keyed decodeIntegerForKey: @"NSTableViewStyle"]];/
+            [self setStyle: [keyed decodeIntegerForKey: @"NSTableViewStyle"]];\
+        if ([keyed containsValueForKey: @"NSTableViewSelectionHighlightStyle"])\
+            _selectionHighlightStyle = [keyed decodeIntegerForKey: @"NSTableViewSelectionHighlightStyle"];/
 s/^            _gridStyleMask = NSTableViewGridNone;$/&\
         if ([keyed containsValueForKey: @"NSColumnAutoresizingStyle"])\
             [self setColumnAutoresizingStyle: [keyed decodeIntegerForKey: @"NSColumnAutoresizingStyle"]];/

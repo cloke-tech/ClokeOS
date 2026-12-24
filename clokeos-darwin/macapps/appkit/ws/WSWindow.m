@@ -330,7 +330,7 @@ static BOOL wsDark(NSWindow *w) {
         const uint32_t *px = (const uint32_t *) _pixels;
         CGFloat sc = _frame.size.width > 0 ? (CGFloat) _pixelsW / _frame.size.width : 1;
         CGFloat own = WSTitlebarHeightForStyle(_styleMask);
-        int row = (int) (own * sc / 2); if (row >= _pixelsH) row = _pixelsH - 1;
+        int row = (int) ((own > 0 ? own : [self buttonsAreaHeight]) * sc / 2); if (row >= _pixelsH) row = _pixelsH - 1;
         for (int i = 0; i < 3; i++) {
             NSPoint p = [self buttonCenter: i];
             int x = (int) (p.x * sc); if (x < 0) x = 0; if (x >= _pixelsW) x = _pixelsW - 1;
@@ -343,6 +343,24 @@ static BOOL wsDark(NSWindow *w) {
         sig[n++] = px[(size_t) (own * sc + 2 < _pixelsH ? own * sc + 2 : _pixelsH - 1) * _pixelsW + 4];
     }
     return n;
+}
+
+/* Breite der Seitenleiste: linke Spalte einer senkrecht geteilten Ansicht, die bis an die Oberkante reicht; sonst 0 */
+static NSSplitView *wsSplit(NSView *v, int depth) {
+    if ([v isKindOfClass: [NSSplitView class]] && [(NSSplitView *) v isVertical] && [[v subviews] count] > 1) return (NSSplitView *) v;
+    if (depth > 0)
+        for (NSView *s in [v subviews]) {
+            NSSplitView *r = wsSplit(s, depth - 1);
+            if (r) return r;
+        }
+    return nil;
+}
+- (CGFloat) sidebarWidth {
+    NSSplitView *sp = wsSplit([_delegate contentView], 3);
+    if (!sp) return 0;
+    NSRect all = [sp convertRect: [sp bounds] toView: nil], first = [sp convertRect: [[[sp subviews] objectAtIndex: 0] frame] toView: nil];
+    if (all.origin.x > 1 || NSMaxY(all) < _frame.size.height - 1 || first.size.width > _frame.size.width / 2) return 0;
+    return ceil(NSMaxX(first)) + [sp dividerThickness];
 }
 
 - (void) drawTitlebar {
@@ -395,6 +413,24 @@ static BOOL wsDark(NSWindow *w) {
             [title drawAtPoint: NSMakePoint(x, floor(H - own + (own - s.height) / 2)) withAttributes: attr];
             [NSGraphicsContext restoreGraphicsState];
         }
+    }
+    /* Inhalt bis an die Oberkante, aber sichtbarer Titel (Logic Pros "Choose a Project"): eine eigene Leiste rechts der Seitenleiste, der Titel in deren
+     * Mitte; über der Seitenleiste bleibt der Inhalt stehen */
+    if (own <= 0 && _hasTitlebarValues && (_titlebar[2] & 1) && !(_titlebar[2] & (2 | 4 | 8)) && [[_delegate title] length] && [self drawsButtons]) {
+        CGFloat h = [self buttonsAreaHeight], left = [self sidebarWidth];
+        wsSetRGB(c, dark ? 0x323232 : key ? 0xE8E8E8 : 0xF4F4F4, 1);
+        CGContextFillRect(c, CGRectMake(left, H - h, W - left, h));
+        wsSetRGB(c, dark ? 0x141414 : 0xC8C8C8, 1);
+        CGContextFillRect(c, CGRectMake(left, H - h, W - left, 1));
+        NSGraphicsContext *g = [NSGraphicsContext graphicsContextWithGraphicsPort: c flipped: NO];
+        [NSGraphicsContext saveGraphicsState];
+        [NSGraphicsContext setCurrentContext: g];
+        NSDictionary *attr = @{NSFontAttributeName: [NSFont boldSystemFontOfSize: 13],
+                               NSForegroundColorAttributeName: [NSColor colorWithCalibratedWhite: dark ? (key ? 0.88 : 0.55) : (key ? 0.15 : 0.55) alpha: 1]};
+        NSSize s = [[_delegate title] sizeWithAttributes: attr];
+        CGFloat x = floor(left + (W - left - s.width) / 2);
+        [[_delegate title] drawAtPoint: NSMakePoint(left > 0 ? x : MAX(x, 80), floor(H - h + (h - s.height) / 2)) withAttributes: attr];
+        [NSGraphicsContext restoreGraphicsState];
     }
     if ([self drawsButtons]) {
         static const int colors[3] = {0xFF5F57, 0xFEBC2E, 0x28C840}, rims[3] = {0xE14640, 0xDEA123, 0x1AAB29};
@@ -543,9 +579,24 @@ static void wsFlushTimer(CFRunLoopTimerRef timer, void *info) {
     }
     struct wsRPCWindow d;
     wsFill(&d, kWSWindowFlush, _windowID, _frame, _styleMask, NORMAL, nil, _level);
+    /* Hinter einem Blatt ist das Fenster wie auf dem Mac abgedunkelt. libWindowServer kopiert den Puffer beim Flush: für die Dauer des Aufrufs
+     * dunkel, danach steht das Original wieder da, und AppKit merkt nichts davon. */
+    uint32_t *bright = _pixels && [_delegate attachedSheet] ? malloc(_pixelsSize) : NULL;
+    if (bright) {
+        memcpy(bright, _pixels, _pixelsSize);
+        uint32_t *px = _pixels;
+        for (size_t i = 0, n = _pixelsSize / 4; i < n; i++) {
+            uint32_t v = px[i];
+            px[i] = (v & 0xff000000u) | ((((v & 0xff00ff) * 120) >> 8) & 0xff00ff) | ((((v & 0x00ff00) * 120) >> 8) & 0x00ff00);
+        }
+    }
     double rpc = wsNow();
     _windowServerRPC(&d, sizeof(d), NULL, NULL);
     _flushEnd = wsNow();
+    if (bright) {
+        memcpy(_pixels, bright, _pixelsSize);
+        free(bright);
+    }
     _flushGap = MIN(MAX(WS_FRAME_GAP, 2 * (_flushEnd - start)), WS_FRAME_GAP_MAX);
     if (_flushEnd - rpc >= WS_FRAME_DROPPED) [self scheduleFlushAfter: _flushGap];
 }

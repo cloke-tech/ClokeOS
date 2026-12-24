@@ -785,7 +785,17 @@ static NSInteger tfc_typesetter(id self, SEL s) { return 2; /* NSTypesetterBehav
 
 /* Vorlagenbilder (isTemplate) zeichnen Bedienelemente bei Apple in der Schriftfarbe des Elements (hell in der dunklen Darstellung). Hilfe für
  * die Zellen (NSGraphicsStyle-, NSImageCell-Patches): Kopie des Bildes, mit der Farbe über seinen Deckungsbereich gefüllt (source-atop) */
+/* contentTintColor von NSButton und NSImageView: färbt Vorlagenbilder des Elements, das gerade zeichnet */
+static char k_tint;
+static id ctl_tint(id self, SEL s) { return objc_getAssociatedObject(self, &k_tint); }
+static void ctl_settint(NSView *self, SEL s, NSColor *c) {
+    if (c == ctl_tint(self, s)) return;
+    objc_setAssociatedObject(self, &k_tint, c, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [self setNeedsDisplay: YES];
+}
 static id img_tinted(NSImage *self, SEL s, NSColor *color) {
+    NSColor *own = [NSView focusView] ? ctl_tint([NSView focusView], s) : nil;
+    if (own) color = own;
     NSSize sz = [self size];
     if (color == nil || sz.width <= 0 || sz.height <= 0 || sz.width > 2048 || sz.height > 2048) return self;
     NSImage *t = [[[NSImage alloc] initWithSize: sz] autorelease];
@@ -799,6 +809,11 @@ static id img_tinted(NSImage *self, SEL s, NSColor *color) {
 }
 
 __attribute__((constructor)) static void clk_modern_appkit(void) {
+    Class tinted[] = {objc_getClass("NSImageView"), objc_getClass("NSButton")};
+    for (int i = 0; i < 2; i++) {
+        class_addMethod(tinted[i], sel_registerName("contentTintColor"), (IMP)ctl_tint, "@@:");
+        class_addMethod(tinted[i], sel_registerName("setContentTintColor:"), (IMP)ctl_settint, "v@:@");
+    }
     class_addMethod([NSArray class], @selector(setValue:forKey:), (IMP)arr_setvalue, "v@:@@");
     Class im = object_getClass([NSImage class]);
     class_addMethod(im, sel_registerName("imageWithSystemSymbolName:accessibilityDescription:"), (IMP)img_symbol, "@@:@@");

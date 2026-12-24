@@ -108,6 +108,7 @@ enum { ClkStop = -1000 };
     }
     [self clkCenterSheet];
     [sheet makeKeyAndOrderFront: nil];
+    [self flushWindow];   /* jetzt abgedunkelt (WSWindow presentNow) */
 }
 - (void) clkCenterSheet {
     NSWindow *sheet = [self attachedSheet];
@@ -117,6 +118,7 @@ enum { ClkStop = -1000 };
 - (void) clkDetachSheet {
     [[self attachedSheet] orderOut: nil];
     [self _setSheetContext: nil];
+    [self flushWindow];
 }
 - (void) beginCriticalSheet: (NSWindow *) sheet completionHandler: (void (^)(ClkResponse)) handler { [self beginSheet: sheet completionHandler: handler]; }
 - (void) endSheet: (NSWindow *) sheet { [self endSheet: sheet returnCode: ClkStop]; }
