@@ -332,6 +332,8 @@ static CGFloat size_by_control(NSView *v, CGFloat regular, CGFloat small, CGFloa
     NSControlSize cs = NSRegularControlSize;
     if ([v respondsToSelector: @selector(cell)] && [[(NSControl *) v cell] respondsToSelector: @selector(controlSize)])
         cs = [[(NSControl *) v cell] controlSize];
+    if ((int) cs == 3 || (int) cs == 4)   /* large, extraLarge */
+        return ctl_kind(v) == K_FIELD ? regular : regular == 24 ? ((int) cs == 3 ? 28 : 36) : regular + 2;
     return cs == NSSmallControlSize ? small : cs == NSMiniControlSize ? mini : regular;
 }
 
@@ -409,7 +411,8 @@ NSEdgeInsets ClkButtonInsets(NSButtonCell *c);
     CGFloat w = 0;
     for (NSMenuItem *it in [self itemArray]) w = MAX(w, [[it title] sizeWithAttributes: a].width);
     if ([self pullsDown] && [self numberOfItems]) w = MAX(w, [[[self itemAtIndex: 0] title] sizeWithAttributes: a].width);
-    return NSMakeSize(half_up(w) + 47.5, size_by_control(self, 24, 20, 16));
+    int cs = (int) [[self cell] controlSize];
+    return NSMakeSize(half_up(w) + (cs == 3 ? 55.5 : cs == 4 ? 69.5 : 47.5), size_by_control(self, 24, 20, 16));
 }
 @end
 

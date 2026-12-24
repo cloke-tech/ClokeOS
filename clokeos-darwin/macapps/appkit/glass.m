@@ -76,9 +76,10 @@ NSColor *ClkAccentColor(void) { return CLAccent(); }   /* Farbtabelle in appeara
 
 /* Eigengröße eines Knopfs mit Rahmen je Stil und Größe, auf dem Mac gemessen (macOS 27: compat-Test bsz, 14 Stile × 3 Größen × 4 Inhalte) */
 BOOL ClkButtonSize(NSButtonCell *c, NSSize *out) {
-    static const CGFloat H[3] = {24, 20, 16}, pad[3] = {8, 6, 2}, wide[3] = {24, 20, 16}, pw8[3] = {8, 6, 6}, h8[3] = {25, 19, 16}, pw11[3] = {12, 10, 8}, h11[3] = {23, 19, 16};
+    static const CGFloat H[5] = {24, 20, 16, 28, 36}, pad[5] = {8, 6, 2, 12, 20}, wide[5] = {24, 20, 16, 28, 36}, pw8[5] = {8, 6, 6, 8, 8}, h8[5] = {25, 19, 16, 25, 25},
+                         pw11[5] = {12, 10, 8, 12, 12}, h11[5] = {23, 19, 16, 23, 23};
     if (![c isBordered] || [c isKindOfClass: [NSMenuItemCell class]] || [c isKindOfClass: [NSPopUpButtonCell class]]) return NO;
-    int z = [c controlSize] == NSSmallControlSize ? 1 : [c controlSize] == NSMiniControlSize ? 2 : 0, style = (int) [c bezelStyle], pos = [c imagePosition];
+    int z = (int) [c controlSize] >= 0 && (int) [c controlSize] < 5 ? (int) [c controlSize] : 0, style = (int) [c bezelStyle], pos = [c imagePosition];
     if (style == 9 || style == 14) { *out = NSMakeSize(H[z], H[z]); return YES; }
     NSAttributedString *t = pos == NSImageOnly || ![[c title] length] ? nil : style == 15
         ? [[[NSAttributedString alloc] initWithString: [c title] attributes: @{NSFontAttributeName: [NSFont boldSystemFontOfSize: 11]}] autorelease] : [c attributedTitle];
