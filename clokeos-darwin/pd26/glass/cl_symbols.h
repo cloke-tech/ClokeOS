@@ -1,6 +1,6 @@
 // erzeugt von pd26/icons/symbols.py, nicht von Hand ändern. Allgemeine Zeichen: Lucide 1.30 (ISC, siehe LUCIDE-LICENSE)
 static const struct { const char *name, *parts; } cl_symbols[] = {
-    { "accessibility", "fM15 4a1 1 0 1 1 2 0a1 1 0 1 1 -2 0z|om18 19 1-7-6 1|om5 8 3-3 5.5 3-2.36 3.5|oM4.24 14.5a5 5 0 0 0 6.88 6|oM13.76 17.5a5 5 0 0 0-6.88-6" },
+    { "accessibility", "fM12 2.200a9.800 9.800 0 1 1 0 19.600 9.800 9.800 0 0 1 0-19.600z|sM12 5.200a1.650 1.650 0 1 1 0 3.300 1.650 1.650 0 0 1 0-3.300z|oM7.100 9.800c1.700.6 3.200.85 4.900.85s3.200-.25 4.900-.85|sM10.300 10.300h3.400l-.300 3.900h-2.800z|oM9.700 17.800l1.300-3.700|oM14.300 17.800l-1.300-3.700" },
     { "activity", "oM22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2" },
     { "airplay", "oM5 17H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-1|fm12 15 5 6H7Z" },
     { "align-center", "oM21 5H3|oM17 12H7|oM19 19H5" },

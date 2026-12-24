@@ -15,7 +15,7 @@ import sys
 NAMES = '''wifi wifi-off wifi-low wifi-high wifi-zero battery battery-low battery-medium battery-full battery-charging battery-warning plug-zap
 volume volume-1 volume-2 volume-x mic mic-off search settings sliders-horizontal toggle-left house monitor laptop smartphone tablet tv headphones headset ear
 keyboard mouse touchpad gamepad-2 printer hard-drive usb disc-3 disc server network globe compass map map-pin lock lock-open shield shield-check key-round
-fingerprint-pattern hand accessibility eye eye-off user users circle-user log-out log-in power moon sun sun-moon cloud cloud-download download upload share trash trash-2
+fingerprint-pattern hand eye eye-off user users circle-user log-out log-in power moon sun sun-moon cloud cloud-download download upload share trash trash-2
 folder folder-open file file-text file-code files image images film camera scan crop music list-music mic-vocal play pause skip-forward skip-back square circle
 repeat repeat-1 shuffle heart star radio cast airplay bluetooth bluetooth-connected ethernet-port cable info triangle-alert octagon-alert circle-alert
 circle-question-mark circle-check check x plus minus chevron-left chevron-right chevron-up chevron-down chevrons-up-down arrow-left arrow-right arrow-up arrow-down
@@ -32,6 +32,8 @@ ALIAS = {'home': 'house', 'help': 'circle-question-mark', 'fingerprint': 'finger
 
 # eigene Zeichen, gleiche Strichart
 OWN = {
+    # Bedienungshilfen: Figur mit ausgestreckten Armen im Kreis
+    'accessibility': ['f:M12 2.200a9.800 9.800 0 1 1 0 19.600 9.800 9.800 0 0 1 0-19.600z', 's:M12 5.200a1.650 1.650 0 1 1 0 3.300 1.650 1.650 0 0 1 0-3.300z', 'o:M7.100 9.800c1.700.6 3.200.85 4.900.85s3.200-.25 4.900-.85', 's:M10.300 10.300h3.400l-.300 3.900h-2.800z', 'o:M9.700 17.800l1.300-3.700', 'o:M14.300 17.800l-1.300-3.700'],
     'eject': ['f:M12 4.5 20 14H4z', 'o:M4.5 19h15'],
     'display': ['f:M4 3.5h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2z', 'o:M12 16.5V21', 'o:M8 21h8'],
     # Kontrollzentrum: zwei Schalter
