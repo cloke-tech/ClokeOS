@@ -42,6 +42,7 @@ Metal.framework change, so the recommendation moves as soon as a layer starts wo
 - **apps**: `index.json` of `cloke-tech/ClokeOS-Apps` (cached 10 minutes, offline copy kept). Apps go to `~/Applications` (user) or `/Applications` (`--system`); apps of category `system` and packages such as `webkit` are system-wide only. The package is verified against the SHA-256 of the index before anything is unpacked and stays in the cache.
 - **brew**: found in `/opt/homebrew/bin` or `/usr/local/bin` even when PATH lacks it. Installs with `--force-bottle`. Versions come from `brew info --json=v2`; a formula without a Big Sur bottle (`arm64_big_sur` / `big_sur` / `all`) is marked "cannot be installed" because building from source needs a compiler. Versioned formulae (`python@3.13`, ...) are offered as extra choices. As root, brew runs as the owner of its prefix (Homebrew refuses root).
 - **apk**: `tux -r /TUX /sbin/apk ...`, Alpine v3.24, aarch64 or x86_64. On a system with `/TUX`, the dnf / apt / flatpak catalog entries are not offered (they cannot be installed in an Alpine).
+- **.ipa** files: `cloke install ./x.ipa` installs an unencrypted iOS app (`docs/ios-apps.md`).
 - **fdroid**, **android**: Android apps from F-Droid or from an `.apk` file, run by the Android Translation Layer under tux (`docs/android-apps.md`). Tests: `tools/test_android.py`.
 - Windows: Raven, installers from the winget-pkgs manifests. winget / choco only on a real Windows.
 
