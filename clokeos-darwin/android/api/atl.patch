@@ -478,6 +478,17 @@ index cefdfe0..3a2f52e 100644
  		return null;
  	}
  
+diff --git a/src/api-impl/android/app/ActivityManager.java b/src/api-impl/android/app/ActivityManager.java
+index 4fe0d85..4af87a7 100644
+--- a/src/api-impl/android/app/ActivityManager.java
++++ b/src/api-impl/android/app/ActivityManager.java
+@@ -284,4 +284,6 @@ public class ActivityManager {
+ 
+ 	public void moveTaskToFront(int taskId, int flags, Bundle options) {
+ 	}
++
++	public static boolean isRunningInTestHarness() { return false; }
+ }
 diff --git a/src/api-impl/android/app/Dialog.java b/src/api-impl/android/app/Dialog.java
 index 1f4c3c6..d360088 100644
 --- a/src/api-impl/android/app/Dialog.java
@@ -839,7 +850,7 @@ index 8061311..5719987 100644
  
  	public int update(Uri uri, ContentValues values, String selection, String[] selectionArgs) {
 diff --git a/src/api-impl/android/content/Context.java b/src/api-impl/android/content/Context.java
-index f8f2b39..5ca33f3 100644
+index f8f2b39..3216d10 100644
 --- a/src/api-impl/android/content/Context.java
 +++ b/src/api-impl/android/content/Context.java
 @@ -255,7 +255,12 @@ public abstract class Context {
@@ -856,6 +867,33 @@ index f8f2b39..5ca33f3 100644
  	}
  
  	public File[] getExternalFilesDirs(String type) {
+@@ -603,4 +608,26 @@ public abstract class Context {
+ 	public abstract int getThemeResId();
+ 
+ 	public abstract ATLLoadedApp get_atl_loaded_app();
++
++	public File getCodeCacheDir() {
++		File dir = new File(getCacheDir(), "code");
++		dir.mkdirs();
++		return dir;
++	}
++
++	public boolean deleteFile(String name) {
++		return new File(getFilesDir(), name).delete();
++	}
++
++	public String getOpPackageName() { return getPackageName(); }
++
++	public java.util.concurrent.Executor getMainExecutor() {
++		final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
++		return new java.util.concurrent.Executor() {
++			@Override
++			public void execute(Runnable command) { handler.post(command); }
++		};
++	}
++
++	public ComponentName startForegroundService(Intent intent) { return startService(intent); }
+ }
 diff --git a/src/api-impl/android/content/DialogInterface.java b/src/api-impl/android/content/DialogInterface.java
 index 67b41c0..0ca1397 100644
 --- a/src/api-impl/android/content/DialogInterface.java
@@ -1051,10 +1089,33 @@ index b968bc4..29e2b22 100644
 +	public long nanoTime;
  }
 diff --git a/src/api-impl/android/media/AudioTrack.java b/src/api-impl/android/media/AudioTrack.java
-index 615e65e..517462a 100644
+index 615e65e..7dbe96b 100644
 --- a/src/api-impl/android/media/AudioTrack.java
 +++ b/src/api-impl/android/media/AudioTrack.java
-@@ -219,4 +219,24 @@ public class AudioTrack {
+@@ -188,11 +188,21 @@ public class AudioTrack {
+ 		private AudioFormat mFormat;
+ 		private int mBufferSizeInBytes;
+ 		private int mTransferMode;
++		private int mSessionId;
++
++		public Builder setSessionId(int sessionId) {
++			mSessionId = sessionId;
++			return this;
++		}
++
++		public Builder setContext(android.content.Context context) { return this; }
++
++		public Builder setOffloadedPlayback(boolean offload) { return this; }
+ 
+ 		public Builder() {}
+ 
+ 		public AudioTrack build() {
+-			return new AudioTrack(mAttributes, mFormat, mBufferSizeInBytes, mTransferMode, 0);
++			return new AudioTrack(mAttributes, mFormat, mBufferSizeInBytes, mTransferMode, mSessionId);
+ 		}
+ 
+ 		public Builder setAudioAttributes(AudioAttributes attributes) {
+@@ -219,4 +229,24 @@ public class AudioTrack {
  			return this;
  		}
  	}
@@ -1077,6 +1138,49 @@ index 615e65e..517462a 100644
 +	public void setPlaybackParams(PlaybackParams params) {
 +		if (params.getSpeed() != 1 || params.getPitch() != 1)
 +			throw new IllegalArgumentException("only normal speed and pitch");
++	}
+ }
+diff --git a/src/api-impl/android/media/MediaCodec.java b/src/api-impl/android/media/MediaCodec.java
+index 901c566..2f9da3e 100644
+--- a/src/api-impl/android/media/MediaCodec.java
++++ b/src/api-impl/android/media/MediaCodec.java
+@@ -257,7 +257,38 @@ public class MediaCodec {
+ 		public int flags;
+ 		public int offset;
+ 		public long presentationTimeUs;
++
++		public void set(int offset, int size, long presentationTimeUs, int flags) {
++			this.offset = offset;
++			this.size = size;
++			this.presentationTimeUs = presentationTimeUs;
++			this.flags = flags;
++		}
+ 	}
+ 
+ 	public static interface OnFrameRenderedListener {}
++
++	public static class CodecException extends IllegalStateException {
++		public String getDiagnosticInfo() { return getMessage(); }
++
++		public boolean isRecoverable() { return false; }
++
++		public boolean isTransient() { return false; }
++
++		public int getErrorCode() { return 0; }
++	}
++
++	public static class CryptoException extends RuntimeException {
++		public int getErrorCode() { return 0; }
++	}
++
++	public static abstract class Callback {
++		public abstract void onInputBufferAvailable(MediaCodec codec, int index);
++
++		public abstract void onOutputBufferAvailable(MediaCodec codec, int index, BufferInfo info);
++
++		public abstract void onError(MediaCodec codec, CodecException e);
++
++		public abstract void onOutputFormatChanged(MediaCodec codec, MediaFormat format);
 +	}
  }
 diff --git a/src/api-impl/android/media/MediaDescription.java b/src/api-impl/android/media/MediaDescription.java
@@ -1280,6 +1384,20 @@ index ec75849..1866d2e 100644
  		}
  	}
  }
+diff --git a/src/api-impl/android/net/ConnectivityManager.java b/src/api-impl/android/net/ConnectivityManager.java
+index 405707a..1b9552e 100644
+--- a/src/api-impl/android/net/ConnectivityManager.java
++++ b/src/api-impl/android/net/ConnectivityManager.java
+@@ -6,7 +6,8 @@ class ProxyInfo {}
+ 
+ public class ConnectivityManager {
+ 
+-	public class NetworkCallback {
++	public static class NetworkCallback {
++		public void onCapabilitiesChanged(Network network, NetworkCapabilities capabilities) {}
+ 		public void onAvailable(Network network) {}
+ 		public void onLost(Network network) {}
+ 	}
 diff --git a/src/api-impl/android/os/Binder.java b/src/api-impl/android/os/Binder.java
 index 2b21dd2..07f4227 100644
 --- a/src/api-impl/android/os/Binder.java
