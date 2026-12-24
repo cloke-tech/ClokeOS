@@ -192,19 +192,35 @@ __attribute__((used)) void tux_tramp(int dsig, siginfo_t *si, void *uc)
 #ifdef TUX_LOW
 	// Registerstand im Aufbau von Linux: ART liest pc, sp und die Register und setzt sie um, um aus einem Zugriff auf null eine
 	// NullPointerException zu machen. Auf dem Stapel, weil Handler sich verschachteln.
+#ifdef TUX_ARM64
 	struct { uint64_t flags, link, ssp, ssfl, sssz, mask[17]; uint64_t fault, x[31], sp, pc, pstate, pad;
 		uint32_t magic, size, fpsr, fpcr; uint8_t v[512]; uint32_t end[4]; uint8_t rest[256]; } luc_s __attribute__((aligned(16)));
 	_Static_assert(offsetof(typeof(luc_s), fault) == 176 && offsetof(typeof(luc_s), magic) == 464, "ucontext wie in Linux");
+#else
+	struct { uint64_t flags, link, ssp, ssfl, sssz, r[23], fpregs, res[8], mask[16], fp[64]; } luc_s __attribute__((aligned(16)));
+	_Static_assert(offsetof(typeof(luc_s), r) == 40 && offsetof(typeof(luc_s), mask) == 296, "ucontext wie in Linux");
+#endif
 	void *luc = &luc_s;
 	memset(luc, 0, sizeof luc_s);
 	_STRUCT_MCONTEXT64 *mc = uc ? ((ucontext_t *)uc)->uc_mcontext : NULL;
 	if (mc) {
 		luc_s.mask[0] = host_to_guest_set(&((ucontext_t *)uc)->uc_sigmask) | (rt_t ? rt_old : tux_cur() ? tux_cur()->rt_mask : 0);
+#ifdef TUX_ARM64
 		luc_s.fault = si ? (uint64_t)si->si_addr : 0;
 		memcpy(luc_s.x, mc->__ss.__x, 29 * 8);
 		luc_s.x[29] = mc->__ss.__fp; luc_s.x[30] = mc->__ss.__lr; luc_s.sp = mc->__ss.__sp; luc_s.pc = mc->__ss.__pc; luc_s.pstate = mc->__ss.__cpsr;
 		luc_s.magic = 0x46508001; luc_s.size = 528; luc_s.fpsr = mc->__ns.__fpsr; luc_s.fpcr = mc->__ns.__fpcr;
 		memcpy(luc_s.v, mc->__ns.__v, 512);
+#else
+#define GREGS(X) X(0, r8) X(1, r9) X(2, r10) X(3, r11) X(4, r12) X(5, r13) X(6, r14) X(7, r15) X(8, rdi) X(9, rsi) X(10, rbp) \
+	X(11, rbx) X(12, rdx) X(13, rax) X(14, rcx) X(15, rsp) X(16, rip) X(17, rflags)
+#define X(i, n) luc_s.r[i] = mc->__ss.__##n;
+		GREGS(X)
+#undef X
+		luc_s.r[19] = mc->__es.__err; luc_s.r[20] = mc->__es.__trapno; luc_s.r[22] = si ? (uint64_t)si->si_addr : 0;   // err, trapno, cr2
+		luc_s.fpregs = (uint64_t)luc_s.fp;
+		memcpy(luc_s.fp, &mc->__fs.__fpu_fcw, sizeof luc_s.fp);   // beide im Aufbau von FXSAVE
+#endif
 	}
 #else
 	static __thread uint8_t luc[4096] __attribute__((aligned(16)));
@@ -252,12 +268,19 @@ __attribute__((used)) void tux_tramp(int dsig, siginfo_t *si, void *uc)
 		sigset_t ns;
 		tux_guest_to_host_sigset(luc_s.mask[0], &ns);
 		((ucontext_t *)uc)->uc_sigmask = ns;
+#ifdef TUX_ARM64
 		memcpy(mc->__ss.__x, luc_s.x, 29 * 8);
 		mc->__ss.__fp = luc_s.x[29]; mc->__ss.__lr = luc_s.x[30]; mc->__ss.__sp = luc_s.sp; mc->__ss.__pc = luc_s.pc;
 		mc->__ss.__cpsr = (uint32_t)luc_s.pstate;
 		mc->__ns.__fpsr = luc_s.fpsr; mc->__ns.__fpcr = luc_s.fpcr;
 		memcpy(mc->__ns.__v, luc_s.v, 512);
 		keep18 = mc->__ss.__x[18];
+#else
+#define X(i, n) mc->__ss.__##n = luc_s.r[i];
+		GREGS(X)
+#undef X
+		memcpy(&mc->__fs.__fpu_fcw, luc_s.fp, sizeof luc_s.fp);
+#endif
 	}
 	if (rt_t) { rt_t->rt_mask = mc ? luc_s.mask[0] & RT_BITS : rt_old; tux_rt_recheck(rt_t); }
 done:;
@@ -366,12 +389,22 @@ long tux_sigaction(long sig, const void *actp, void *oldp, size_t size)
 #ifdef TUX_LOW
 	if (sig > 31) {   // Echtzeitsignale kennt Darwin nicht; siehe tux_rt_carrier
 		const uint64_t *a = actp;
-		if (oldp) { ((uint64_t *)oldp)[0] = acts[sig].handler; ((uint64_t *)oldp)[1] = acts[sig].flags; ((uint64_t *)oldp)[2] = acts[sig].mask; }
+#ifdef TUX_ARM64
+		const int mi = 2;
+#else
+		const int mi = 3;   // vor der Maske steht hier der restorer
+#endif
+		if (oldp) { ((uint64_t *)oldp)[0] = acts[sig].handler; ((uint64_t *)oldp)[1] = acts[sig].flags; ((uint64_t *)oldp)[mi] = acts[sig].mask; }
 		if (a) {
-			acts[sig] = (struct gact){a[0], a[1], a[2]};
+			acts[sig] = (struct gact){a[0], a[1], a[mi]};
 			struct sigaction sa;
 			memset(&sa, 0, sizeof sa);
+#ifdef TUX_X86_64
+			extern void tux_gs_tramp(int, siginfo_t *, void *);
+			sa.sa_sigaction = tux_gs_tramp;
+#else
 			sa.sa_sigaction = tux_tramp;
+#endif
 			for (int k = 0; k < 2; k++) {
 				sa.sa_flags = SA_SIGINFO | (k ? 0 : SA_RESTART);
 				sigaction(k ? SIGINFO : SIGEMT, &sa, NULL);

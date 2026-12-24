@@ -28,7 +28,7 @@ check removal and no attempt to pass Play Integrity or similar device checks. Ap
 ## How it works
 
 ```
-Currency.app/Contents/MacOS/androidapp      a copy of tux-low (tux on x86_64), reads Resources/tux-command
+Currency.app/Contents/MacOS/androidapp      a copy of tux-low, reads Resources/tux-command
   └ /TUX-android                            Alpine edge: ATL, ART, GTK 4, Mesa (installed with the first app)
       └ android-run <package>.apk           options that hold for every app
           └ android-translation-layer       + libclokeos-atl.so (LD_PRELOAD): window look and fixes

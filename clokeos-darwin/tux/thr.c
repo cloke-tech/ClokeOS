@@ -79,7 +79,7 @@ long tux_pdeath_set(int sig)
 
 void tux_threads_after_fork(void)
 {
-#ifdef TUX_LOW
+#ifdef TUX_P4K
 	tux_p4k_after_fork();
 #endif
 	tux_forked = 1;
@@ -133,7 +133,7 @@ static void thread_finish(void *arg)
 		__atomic_store_n((uint32_t *)t->clear_tid, 0, __ATOMIC_SEQ_CST);
 		tux_futex((uint32_t *)t->clear_tid, 1, INT_MAX, NULL, NULL, 0);
 	}
-#ifdef TUX_LOW
+#ifdef TUX_P4K
 	if (t->defer_len) tux_p4k_munmap(t->defer_addr, t->defer_len);
 #else
 	if (t->defer_len) munmap((void *)t->defer_addr, t->defer_len);

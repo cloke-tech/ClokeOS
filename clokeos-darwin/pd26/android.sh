@@ -32,10 +32,8 @@ rm -rf "$st"; mkdir -p "$st/lib"
 cp "$top/android/android-run" "$top/android/apkfile.py" "$top/android/cloke_android.py" "$top/android/probe/clokeos-probe.jar" "$st/lib/"
 chmod 755 "$st/lib/android-run" "$st/lib/libclokeos-atl.so"
 echo "$st/lib=/usr/libexec/clokeos-android" > "$st/inject.args"
-if [ "$CLOKE_ARCH" = arm64 ]; then
-  low="$(dirname "$(TUX_PD_IMG="$img" "$top/tux/build.sh" arm64 | tail -1)")/tux-low"
-  [ -x "$low" ] || { echo "tux-low fehlt" >&2; exit 1; }
-  cp "$low" "$st/tux-low"
-  echo "$st/tux-low=/usr/bin/tux-low" >> "$st/inject.args"
-fi
+low="$(dirname "$(TUX_PD_IMG="$img" "$top/tux/build.sh" "$CLOKE_ARCH" | tail -1)")/tux-low"
+[ -x "$low" ] || { echo "tux-low fehlt" >&2; exit 1; }
+cp "$low" "$st/tux-low"
+echo "$st/tux-low=/usr/bin/tux-low" >> "$st/inject.args"
 echo "Android: $(du -sh "$st" | cut -f1), $(wc -l < "$st/inject.args") Einträge"

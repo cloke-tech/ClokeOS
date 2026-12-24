@@ -39,8 +39,8 @@ def arch():
 
 
 def tux():
-    """Das passende tux: ART braucht auf arm64 Speicher unter 4 GiB, den nur tux-low (und ein Kern, der es zulässt) bietet."""
-    return shutil.which("tux-low" if arch() == "arm64-v8a" else "tux")
+    """Das passende tux: ART braucht Echtzeitsignale und auf arm64 Speicher unter 4 GiB (dort muss der Kern es auch zulassen)."""
+    return shutil.which("tux-low")
 
 
 # ---------------------------------------------------------------- Katalog
@@ -211,7 +211,7 @@ def probe():
         return False, "no Linux layer (tux)"
     t = tux()
     if not t:
-        return False, "tux-low is missing (Android's ART needs memory below 4 GiB on arm64)"
+        return False, "tux-low is missing (it carries Android's ART)"
     if not installed():
         rc, out = _probe_kernel(t)
         if rc != 0:
