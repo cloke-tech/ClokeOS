@@ -117,12 +117,13 @@ while read -r f; do   # Korrekturen, die es nicht mehr gibt, zurücknehmen
 done < "$obj/patched.list"
 for d in "$P1" "$P2"; do
   [ -d "$d" ] && (cd "$d" && find . -name '*.sed' | sed -e 's|^\./||' -e 's|\.sed$||')
-done | sort -u > "$obj/patched.list"
+done | { cat; (cd "$COC" && ls CoreGraphics/CG*.m); } | sort -u > "$obj/patched.list"   # CoreGraphics geht ganz durch cgnull.py (NULL-Abfragen)
 while read -r f; do
-  p=()
+  p=(-e '') flt=(cat)
+  case "$f" in CoreGraphics/CG*.m) flt=(python3 -I "$M/cgnull.py") ;; esac
   [ -f "$P1/$f.sed" ] && p+=(-f "$P1/$f.sed")
   [ -f "$P2/$f.sed" ] && p+=(-f "$P2/$f.sed")
-  sed -E "${p[@]}" "$COC/$f" > "$src/$f.neu"
+  sed -E "${p[@]}" "$COC/$f" | "${flt[@]}" > "$src/$f.neu"
   if cmp -s "$src/$f.neu" "$src/$f"; then rm "$src/$f.neu"; else mv "$src/$f.neu" "$src/$f"; case "$f" in *.h) touch "$HSTAMP" ;; esac; fi
 done < "$obj/patched.list"
 

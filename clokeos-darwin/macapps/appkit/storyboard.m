@@ -257,7 +257,10 @@ id ClkControllerOfView(NSView *v) { return aget(v, &k_vc); }
     [self viewDidLoad];
 }
 - (void) _clkViewChangedFrom: (NSView *) old to: (NSView *) v {
-    if (old && aget(old, &k_vc) == self) objc_setAssociatedObject(old, &k_vc, nil, OBJC_ASSOCIATION_ASSIGN);
+    if (old && aget(old, &k_vc) == self) {
+        objc_setAssociatedObject(old, &k_vc, nil, OBJC_ASSOCIATION_ASSIGN);
+        if ([old nextResponder] == self) [old setNextResponder: [old superview]];
+    }
     if (v) objc_setAssociatedObject(v, &k_vc, self, OBJC_ASSOCIATION_ASSIGN);
 }
 - (BOOL) isViewLoaded { return _view != nil; }
@@ -307,16 +310,97 @@ id ClkControllerOfView(NSView *v) { return aget(v, &k_vc); }
 }
 @end
 
-/* erscheint/verschwindet: Controller des Fensters und alle Unter-Controller, deren Ansicht im Fenster liegt */
-static void tell(NSViewController *vc, SEL s, NSWindow *w) {
+/* viewWillAppear … viewDidDisappear (am Mac gemessen, compat-Test vca): jeder Controller, dessen Ansicht in einem sichtbaren Fenster liegt und nicht
+ * verdeckt ist, bekommt sie, nicht nur der des Fensters. Einhängen in ein sichtbares Fenster: Will sofort (vor viewWillMoveToWindow:), Did im nächsten
+ * Durchlauf der Ereignisschleife. Zeigen/Verstecken und Fenster vor/weg: beide sofort. */
+static char k_appear;
+static BOOL appears(NSViewController *vc) { return aget(vc, &k_appear) != nil; }
+static void setAppears(NSViewController *vc, BOOL f) { objc_setAssociatedObject(vc, &k_appear, f ? (id) kCFBooleanTrue : nil, OBJC_ASSOCIATION_ASSIGN); }
+@implementation NSViewController (ClkAppear)
+- (void) _clkDidAppear { if (appears(self)) [self viewDidAppear]; }
+@end
+static void didAppearSoon(NSViewController *vc) {
+    [vc performSelector: @selector(_clkDidAppear) withObject: nil afterDelay: 0
+                inModes: [NSArray arrayWithObjects: NSRunLoopCommonModes, NSModalPanelRunLoopMode, NSEventTrackingRunLoopMode, nil]];
+}
+static void appearNow(NSViewController *vc, SEL s) {
+    if (s == @selector(viewWillDisappear)) [NSObject cancelPreviousPerformRequestsWithTarget: vc selector: @selector(_clkDidAppear) object: nil];
     ((void (*)(id, SEL)) objc_msgSend)(vc, s);
-    for (NSViewController *c in [vc childViewControllers])
-        if ([c isViewLoaded] && [[c view] window] == w) tell(c, s, w);
+}
+/* alle Controller unter v, die noch nicht den Zustand in haben; versteckte Äste zählen nicht */
+static void collect(NSView *v, BOOL in, BOOL top, NSMutableArray *a) {
+    if (!top && [v isHidden]) return;
+    NSViewController *vc = aget(v, &k_vc);
+    if (vc && appears(vc) != in) [a addObject: vc];
+    for (NSView *s in [v subviews]) collect(s, in, NO, a);
+}
+static void turnAll(NSArray *a, BOOL in, BOOL after) {
+    if (!after) for (id vc in a) setAppears(vc, in);
+    SEL s = after ? (in ? @selector(viewDidAppear) : @selector(viewDidDisappear)) : (in ? @selector(viewWillAppear) : @selector(viewWillDisappear));
+    for (id vc in a) appearNow(vc, s);
+}
+static NSView *newSuper;   // Oberansicht, in die gerade eingehängt wird (_setWindow: kommt dort vor _setSuperview:)
+static BOOL covered(NSView *v) {
+    for (; v; v = [v superview]) if ([v isHidden]) return YES;
+    return NO;
+}
+static IMP o_setwin, o_hide, o_insert;
+static NSView *moving;     // wird innerhalb desselben Fensters umgehängt: verlässt es für niemanden
+static void hideTell(NSView *v, BOOL f) {
+    if ([v isHidden]) return;
+    if (f) [v viewDidHide]; else [v viewDidUnhide];
+    for (NSView *s in [v subviews]) hideTell(s, f);
+}
+static void turnNow(NSView *v, BOOL in) {
+    NSMutableArray *a = [NSMutableArray array];
+    collect(v, in, NO, a);
+    turnAll(a, in, NO); turnAll(a, in, YES);
+}
+static void v_insert(NSView *self, SEL c, NSView *v, NSInteger i) {
+    NSView *was = newSuper, *wasMoving = moving, *old = [v superview];
+    if (old != self) {
+        BOOL stay = old && [self window] && [v window] == [self window], c0 = old && covered(old), c1 = covered(self);
+        if (c1 && !c0) { if (stay && [[self window] isVisible]) turnNow(v, NO); hideTell(v, YES); }
+        newSuper = self; moving = stay ? v : nil;
+        ((void (*)(id, SEL, id, NSInteger)) o_insert)(self, c, v, i);
+        newSuper = was; moving = wasMoving;
+        if (stay && c0 && !c1) { if ([[self window] isVisible]) turnNow(v, YES); hideTell(v, NO); }
+        return;
+    }
+    ((void (*)(id, SEL, id, NSInteger)) o_insert)(self, c, v, i);
+}
+static void reenter(NSView *v, NSWindow *w) {
+    [v viewWillMoveToWindow: w];
+    for (NSView *s in [[[v subviews] copy] autorelease]) reenter(s, w);
+    [v viewDidMoveToWindow];
+}
+static void v_setwin(NSView *self, SEL c, NSWindow *w) {
+    if (self == moving) { if (w) { moving = nil; reenter(self, w); } return; }
+    NSViewController *vc = aget(self, &k_vc);
+    if (!vc || [self window] == w) { ((void (*)(id, SEL, id)) o_setwin)(self, c, w); return; }
+    [vc retain];
+    BOOL out = appears(vc), in = w && [w isVisible] && !covered(self) && !([self superview] == nil && covered(newSuper));
+    if (out) { setAppears(vc, NO); appearNow(vc, @selector(viewWillDisappear)); }
+    if (in) { setAppears(vc, YES); appearNow(vc, @selector(viewWillAppear)); }
+    ((void (*)(id, SEL, id)) o_setwin)(self, c, w);
+    if (out) appearNow(vc, @selector(viewDidDisappear));
+    if (in) didAppearSoon(vc);
+    [vc release];
+}
+static void v_hide(NSView *self, SEL c, BOOL f) {
+    BOOL turn = !!f != !![self isHidden] && !covered([self superview]);
+    if (turn && [[self window] isVisible]) {
+        NSMutableArray *a = [NSMutableArray array];
+        collect(self, !f, YES, a);
+        turnAll(a, !f, NO); turnAll(a, !f, YES);
+    }
+    ((void (*)(id, SEL, BOOL)) o_hide)(self, c, f);
+    if (turn) for (NSView *s in [[[self subviews] copy] autorelease]) hideTell(s, f);
 }
 
 // --- NSWindow, NSWindowController ----------------------------------------------------------------------
 
-static char k_cvc, k_shown, k_wsb;
+static char k_cvc, k_wsb;
 @implementation NSWindow (ClkStoryboard)
 + (instancetype) windowWithContentViewController: (NSViewController *) vc {
     NSWindow *w = [[[self alloc] initWithContentRect: [[vc view] frame]
@@ -346,14 +430,17 @@ static char k_cvc, k_shown, k_wsb;
 @end
 static IMP o_order;
 static void w_order(NSWindow *self, SEL c, NSInteger place, NSInteger rel) {
-    NSViewController *vc = aget(self, &k_cvc);
-    BOOL shown = aget(self, &k_shown) != nil, in = place != NSWindowOut, turn = vc && shown != in;
-    if (turn) tell(vc, in ? @selector(viewWillAppear) : @selector(viewWillDisappear), self);
-    ((void (*)(id, SEL, NSInteger, NSInteger)) o_order)(self, c, place, rel);
-    if (turn) {
-        aset(self, &k_shown, in ? (id) @YES : nil);
-        tell(vc, in ? @selector(viewDidAppear) : @selector(viewDidDisappear), self);
+    BOOL in = place != NSWindowOut;
+    NSMutableArray *a = nil;
+    if (in != !![self isVisible]) {
+        NSView *top = [self contentView];
+        while ([top superview]) top = [top superview];
+        a = [NSMutableArray array];
+        if (top) collect(top, in, NO, a);
+        turnAll(a, in, NO);
     }
+    ((void (*)(id, SEL, NSInteger, NSInteger)) o_order)(self, c, place, rel);
+    turnAll(a, in, YES);
 }
 @implementation NSWindowController (ClkStoryboard)
 - (instancetype) initWithCoder: (NSCoder *) c {
@@ -589,4 +676,7 @@ __attribute__((constructor)) static void clk_story_init(void) {
     if (m) o_order = method_setImplementation(m, (IMP) w_order);
     m = class_getInstanceMethod([NSView class], sel_registerName("_setSuperview:"));
     if (m) o_setsuper = method_setImplementation(m, (IMP) v_setsuper);
+    if ((m = class_getInstanceMethod([NSView class], sel_registerName("_setWindow:")))) o_setwin = method_setImplementation(m, (IMP) v_setwin);
+    if ((m = class_getInstanceMethod([NSView class], @selector(setHidden:)))) o_hide = method_setImplementation(m, (IMP) v_hide);
+    if ((m = class_getInstanceMethod([NSView class], sel_registerName("_insertSubview:atIndex:")))) o_insert = method_setImplementation(m, (IMP) v_insert);
 }

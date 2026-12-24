@@ -18,3 +18,8 @@ s/^    NSString \*name = \[self nibName\];$/    if ([self _clkLoadView]) return;
 &/
 /^- \(void\) setView: /,/^\}$/s/^    \[_view release\];$/    [self _clkViewChangedFrom: _view to: value];\
 &/
+# Der Controller gibt seine Ansicht beim Freigeben ab, sonst zeigt sie weiter auf ihn
+/^- \(void\) dealloc \{$/a\
+    [self _clkViewChangedFrom: _view to: nil];\
+    [_view release];\
+    _view = nil;
