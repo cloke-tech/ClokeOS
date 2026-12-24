@@ -9,6 +9,8 @@
 // Ohne ARCH_SET_GS (fast alle Programme) prüft der Vorbau nur eine Variable.
 #include "tux.h"
 #include <errno.h>
+#include <signal.h>
+#include <stddef.h>
 #include <pthread.h>
 #include <unistd.h>
 #include <stdio.h>
@@ -38,9 +40,14 @@ __asm__(".text\n.p2align 4\n.globl _tux_gs_find\n_tux_gs_find:\n"
 	"	ret\n");
 
 // Vorbau für einen Handler (sig, info, uc): GS auf Darwin, Handler, GS wieder auf den Gast. Threads mit LDT (tux setzt
-// FS so) bekommen von Darwin den vollen Registerzustand samt GS-Basis im Signal-Kontext (uc_mcsize 1064, __gsbase bei
-// Abstand 208 in uc_mcontext); sigreturn stellt sie wieder her. Darum steht die Basis des Gastes auch dort, nicht nur
+// FS so) bekommen von Darwin den vollen Registerzustand samt GS-Basis im Signal-Kontext: uc_mcsize 744 ohne AVX, 1064 mit
+// AVX, 2664 mit AVX-512, __gsbase immer bei Abstand 208 in uc_mcontext (in den kurzen Kontexten 712/1032/2632 liegt dort
+// schon der Fließkomma-Teil); sigreturn stellt sie wieder her. Darum steht die Basis des Gastes auch dort, nicht nur
 // in cthread_self (die gilt nach Threadwechseln).
+_Static_assert(sizeof(struct __darwin_mcontext64_full) == 744 && sizeof(struct __darwin_mcontext_avx64_full) == 1064 &&
+    sizeof(struct __darwin_mcontext_avx512_64_full) == 2664 && offsetof(struct __darwin_mcontext64_full, __ss.__gsbase) == 208 &&
+    offsetof(struct __darwin_mcontext_avx64_full, __ss.__gsbase) == 208 &&
+    offsetof(struct __darwin_mcontext_avx512_64_full, __ss.__gsbase) == 208, "Signal-Kontext");
 #define GSWRAP(w, t) __asm__(".text\n.p2align 4\n.globl _" w "\n_" w ":\n" \
 	"	push %rbp\n	mov %rsp, %rbp\n	push %r12\n	push %r13\n	push %rdi\n	push %rsi\n	push %rdx\n	sub $8, %rsp\n" \
 	"	xor %r12d, %r12d\n" \
@@ -57,7 +64,8 @@ __asm__(".text\n.p2align 4\n.globl _tux_gs_find\n_tux_gs_find:\n"
 	"5:	call _tux_gs_find\n	mov %rax, %r12\n	test %rax, %rax\n	je 9f\n" \
 	"6:	cmpq $0, 24(%r12)\n	jne 9f\n" \
 	"	mov 16(%r12), %rdi\n	test %rdi, %rdi\n	jne 7f\n	mov 8(%r12), %rdi\n" \
-	"7:	mov -40(%rbp), %rdx\n	cmpq $1064, 40(%rdx)\n	jne 8f\n	mov 48(%rdx), %rdx\n	mov %rdi, 208(%rdx)\n" \
+	"7:	mov -40(%rbp), %rdx\n	mov 40(%rdx), %rax\n	cmp $1064, %rax\n	je 3f\n	cmp $744, %rax\n	je 3f\n	cmp $2664, %rax\n	jne 8f\n" \
+	"3:	mov 48(%rdx), %rdx\n	mov %rdi, 208(%rdx)\n" \
 	"8:	mov $0x3000003, %eax\n	syscall\n" \
 	"9:	add $8, %rsp\n	pop %rdx\n	pop %rsi\n	pop %rdi\n	pop %r13\n	pop %r12\n	pop %rbp\n	ret\n")
 GSWRAP("tux_gs_on_trap", "tux_on_trap");

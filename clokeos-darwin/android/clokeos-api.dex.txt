@@ -1,0 +1,3 @@
+commit d658957d9fc45cabc2584eecdba1156dbb7ecc95
+sha256 von classes.dex in ATLs api-impl.jar (Alpine 0_git20261019-r1):
+b32f5057df2b8abfab832e0e5e6a222151c6f9197cecda927e4c5e7b24f76971

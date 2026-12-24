@@ -7,6 +7,7 @@ Unterzeichner jeder APK; die Signatur der APK selbst wird immer geprüft. Eine i
 Unterzeichners ersetzt.
 """
 import fcntl
+import hashlib
 import json
 import os
 import plistlib
@@ -223,7 +224,8 @@ def probe():
     rc, out = run_root(["/usr/bin/dalvikvm", "-Xnoimage-dex2oat", "-Xusejit:false", "-cp", "/usr/lib/clokeos/clokeos-probe.jar", "Probe"], timeout=60)
     if "clokeos-art-ok" in out:
         v = json.load(open(ROOT + "/etc/clokeos-android.json")).get("version", "")
-        return True, f"ART runs, Android Translation Layer {v}"
+        extra = "" if merge_api() else ", without ClokeOS's additions (made for another version)"
+        return True, f"ART runs, Android Translation Layer {v}{extra}"
     last = [x for x in out.strip().splitlines() if x.strip()]
     return False, f"ART does not run (exit {rc}): {last[-1][:120] if last else 'no output'}"
 
@@ -255,6 +257,37 @@ def _copy(src, dst, mode=0o644):
     return True
 
 
+API = "/usr/lib/java/dex/android_translation_layer/api-impl.jar"
+
+
+def merge_api():
+    """ClokeOS' Ergänzungen (clokeos-api.dex aus android/api: Aktionsleiste, Einstellungen, Dialoge ...) vor ATLs Klassen setzen: im
+    Archiv steht dann unsere Datei als classes.dex und die von ATL als classes2.dex. True, wenn sie aktiv sind; False, wenn dieses
+    ATL ein anderes ist als das, wofür sie gebaut wurden (dann bleibt alles, wie es ist)."""
+    jar, ours = ROOT + API, os.path.join(LIB, "clokeos-api.dex")
+    try:
+        with open(ours, "rb") as f, open(ours + ".txt") as t:
+            new, known = f.read(), t.read().split()
+        with zipfile.ZipFile(jar) as z:
+            names = z.namelist()
+            merged = "clokeos-api" in names
+            if merged and z.read("classes.dex") == new:
+                return True
+            atl = z.read("classes2.dex" if merged else "classes.dex")
+            if hashlib.sha256(atl).hexdigest() not in known or (not merged and "classes2.dex" in names):
+                return False
+        tmp = jar + f".neu{os.getpid()}"
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("clokeos-api", "docs/android-apps.md\n")
+            z.writestr("classes.dex", new)
+            z.writestr("classes2.dex", atl)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, jar)
+        return True
+    except (OSError, KeyError, zipfile.BadZipFile):
+        return False
+
+
 def sync():
     """Teile aus dem Image in Laufzeit und App-Bundles bringen (nach einem ClokeOS-Update veraltet)."""
     try:
@@ -263,6 +296,7 @@ def sync():
         for n, mode in (("android-run", 0o755), ("libclokeos-atl.so", 0o755), ("clokeos-probe.jar", 0o644)):
             if os.path.exists(os.path.join(LIB, n)):
                 _copy(os.path.join(LIB, n), os.path.join(d, n), mode)
+        merge_api()
         for a in bundles().values():
             _copy(tux(), os.path.join(a["path"], "Contents/MacOS/androidapp"), 0o755)
     except OSError:

@@ -1,0 +1,528 @@
+diff --git a/src/api-impl/android/app/Activity.java b/src/api-impl/android/app/Activity.java
+index cefdfe0..3df6860 100644
+--- a/src/api-impl/android/app/Activity.java
++++ b/src/api-impl/android/app/Activity.java
+@@ -1,7 +1,9 @@
+ package android.app;
+ 
++import android.R;
+ import android.app.ActionBar;
+ import android.atl.ATLLoadedApp;
++import android.atl.MenuImpl;
+ import android.content.BroadcastReceiver;
+ import android.content.ComponentName;
+ import android.content.Context;
+@@ -10,6 +12,7 @@ import android.content.SharedPreferences;
+ import android.content.pm.PackageParser;
+ import android.content.res.Configuration;
+ import android.content.res.Resources;
++import android.content.res.TypedArray;
+ import android.net.Uri;
+ import android.os.Build;
+ import android.os.Bundle;
+@@ -17,6 +20,8 @@ import android.os.Handler;
+ import android.os.Looper;
+ import android.util.AttributeSet;
+ import android.util.Slog;
++import android.view.ActionMode;
++import android.view.ContextMenu;
+ import android.view.ContextThemeWrapper;
+ import android.view.Display;
+ import android.view.KeyEvent;
+@@ -24,11 +29,15 @@ import android.view.LayoutInflater;
+ import android.view.Menu;
+ import android.view.MenuInflater;
+ import android.view.MenuItem;
++import android.view.MotionEvent;
+ import android.view.View;
+ import android.view.ViewGroup;
+ import android.view.Window;
+ import android.view.WindowManager;
+ import android.view.WindowManagerImpl;
++import android.widget.FrameLayout;
++import android.widget.LinearLayout;
++import android.widget.Toolbar;
+ import java.io.IOException;
+ import java.lang.reflect.Constructor;
+ import java.lang.reflect.InvocationTargetException;
+@@ -55,6 +64,94 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+ 	boolean destroyed = false;
+ 	private boolean finishing = false;
+ 
++	// ClokeOS: Aktionsleiste, Menü und Fragmente
++	public static Activity clokeosCurrent; // zuletzt sichtbare Activity (Toast)
++	private ActionBar actionBar;
++	private FrameLayout barContent; // Inhalt unter der Leiste
++	private boolean noTitle, barDecided, menuPending;
++	int fragmentState = Fragment.NEW;
++	final List<FragmentTransaction> pendingTransactions = new ArrayList<>(), backStack = new ArrayList<>();
++
++	private boolean themeFlag(int attr, boolean def) {
++		TypedArray a = obtainStyledAttributes(new int[] {attr});
++		boolean v = a.getBoolean(0, def);
++		a.recycle();
++		return v;
++	}
++
++	private void decideBar() {
++		if (barDecided || window == null)
++			return;
++		barDecided = true;
++		if (noTitle || !themeFlag(R.attr.windowActionBar, false) || themeFlag(R.attr.windowNoTitle, false) || themeFlag(R.attr.windowIsFloating, false))
++			return;
++		actionBar = new ActionBar(this, null);
++		LinearLayout all = new LinearLayout(this);
++		all.setOrientation(LinearLayout.VERTICAL);
++		all.addView(actionBar.view, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
++		barContent = new FrameLayout(this);
++		all.addView(barContent, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
++		window.setContentView(all);
++		connectBar();
++	}
++
++	private void connectBar() {
++		actionBar.setTitle(title != null ? title : label());
++		actionBar.toolbar.setNavigationOnClickListener(new View.OnClickListener() {
++			@Override
++			public void onClick(View v) {
++				MenuItem home = new MenuImpl(Activity.this).add(0, R.id.home, 0, "");
++				if (!onMenuItemSelected(Window.FEATURE_OPTIONS_PANEL, home) && !onNavigateUp())
++					finish();
++			}
++		});
++		actionBar.toolbar.setOnMenuItemClickListener(new Toolbar.OnMenuItemClickListener() {
++			@Override
++			public boolean onMenuItemClick(MenuItem item) {
++				if (onMenuItemSelected(Window.FEATURE_OPTIONS_PANEL, item))
++					return true;
++				if (item.getIntent() != null)
++					startActivity(item.getIntent());
++				return item.getIntent() != null;
++			}
++		});
++		actionBar.toolbar.prepare = new Toolbar.Prepare() {
++			@Override
++			public void prepareMenu(Menu menu) {
++				onPreparePanel(Window.FEATURE_OPTIONS_PANEL, null, menu);
++			}
++		};
++		invalidateOptionsMenu();
++	}
++
++	private CharSequence label() {
++		try {
++			for (PackageParser.Activity a : ATLLoadedApp.getPrimaryApplication().pkg.activities)
++				if (getClass().getName().equals(a.className) && a.info.labelRes != 0)
++					return getText(a.info.labelRes);
++			int res = getApplicationInfo().labelRes;
++			return res != 0 ? getText(res) : getPackageName();
++		} catch (RuntimeException e) {
++			return getPackageName();
++		}
++	}
++
++	private void show(View view) {
++		decideBar();
++		if (barContent == null) {
++			window.setContentView(view);
++			return;
++		}
++		barContent.removeAllViews();
++		barContent.addView(view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
++	}
++
++	private void moveFragments(int state) {
++		fragmentState = state;
++		for (Fragment fragment : new ArrayList<>(fragments))
++			fragment.moveTo(state);
++	}
++
+ 	public static Activity internalCreateActivity(String className, long native_window, Intent intent) throws ReflectiveOperationException {
+ 		Activity activity = ATLLoadedApp.getPrimaryApplication().createActivity(className, intent);
+ 		activity.window.set_native_window(native_window);
+@@ -139,6 +236,8 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+ 	}
+ 
+ 	public final boolean requestWindowFeature(int featureId) {
++		if (featureId == Window.FEATURE_NO_TITLE)
++			noTitle = true;
+ 		return false; // whatever feature it is, it's probably not supported
+ 	}
+ 
+@@ -147,9 +246,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+ 	protected void onCreate(Bundle savedInstanceState) {
+ 		Slog.i(TAG, "- onCreate - yay!");
+ 
+-		for (Fragment fragment : fragments) {
+-			fragment.onCreate(savedInstanceState);
+-		}
++		moveFragments(Fragment.CREATED);
+ 
+ 		return;
+ 	}
+@@ -163,9 +260,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+ 		Slog.i(TAG, "- onStart - yay!");
+ 		window.setTitle(title);
+ 
+-		for (Fragment fragment : fragments) {
+-			fragment.onStart();
+-		}
++		moveFragments(Fragment.STARTED);
+ 
+ 		return;
+ 	}
+@@ -179,11 +274,10 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+ 	protected void onResume() {
+ 		Slog.i(TAG, "- onResume - yay!");
+ 
+-		for (Fragment fragment : fragments) {
+-			fragment.onResume();
+-		}
++		moveFragments(Fragment.RESUMED);
+ 
+ 		paused = false;
++		clokeosCurrent = this;
+ 		return;
+ 	}
+ 
+@@ -195,9 +289,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+ 	protected void onPause() {
+ 		Slog.i(TAG, "- onPause - yay!");
+ 
+-		for (Fragment fragment : fragments) {
+-			fragment.onPause();
+-		}
++		moveFragments(Fragment.STARTED);
+ 
+ 		paused = true;
+ 		return;
+@@ -206,9 +298,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+ 	protected void onStop() {
+ 		Slog.i(TAG, "- onStop - yay!");
+ 
+-		for (Fragment fragment : fragments) {
+-			fragment.onStop();
+-		}
++		moveFragments(Fragment.CREATED);
+ 
+ 		return;
+ 	}
+@@ -216,9 +306,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+ 	protected void onDestroy() {
+ 		Slog.i(TAG, "- onDestroy - yay!");
+ 
+-		for (Fragment fragment : fragments) {
+-			fragment.onDestroy();
+-		}
++		moveFragments(Fragment.NEW);
+ 
+ 		destroyed = true;
+ 		return;
+@@ -246,7 +334,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+ 
+ 		root_view = getLayoutInflater().inflate(layoutResID, null, false);
+ 
+-		window.setContentView(root_view);
++		show(root_view);
+ 		onContentChanged();
+ 	}
+ 
+@@ -255,18 +343,52 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+ 	}
+ 
+ 	public void setContentView(View view) {
+-		window.setContentView(view);
++		show(view);
++		onContentChanged();
++	}
++
++	public void addContentView(View view, ViewGroup.LayoutParams params) {
++		decideBar();
++		(barContent != null ? barContent : (ViewGroup)window.getDecorView()).addView(view, params);
+ 		onContentChanged();
+ 	}
+ 
+ 	public <T extends android.view.View> T findViewById(int id) {
+-		View view = window.findViewById(id);
++		if (id == R.id.content)
++			decideBar();
++		if (id == R.id.content && barContent != null)
++			return (T)barContent;
++		View view = window.getDecorView().findViewById(id);
++		if (view == null)
++			view = window.findViewById(id);
+ 
+ 		return (T)view;
+ 	}
+ 
+ 	public void invalidateOptionsMenu() {
+-		Slog.i(TAG, "invalidateOptionsMenu() called, should we do something?");
++		// erst nach onCreate füllen: Apps benutzen im Menü Felder, die sie dort nach setContentView setzen
++		if (actionBar == null || menuPending)
++			return;
++		menuPending = true;
++		new Handler(Looper.getMainLooper()).post(new Runnable() {
++			@Override
++			public void run() {
++				menuPending = false;
++				if (destroyed)
++					return;
++				MenuImpl menu = new MenuImpl(Activity.this);
++				if (onCreatePanelMenu(Window.FEATURE_OPTIONS_PANEL, menu))
++					onPreparePanel(Window.FEATURE_OPTIONS_PANEL, null, menu);
++				else
++					menu.clear();
++				actionBar.toolbar.setMenu(menu);
++			}
++		});
++	}
++
++	public void openOptionsMenu() {
++		if (actionBar != null)
++			actionBar.toolbar.showOverflowMenu();
+ 	}
+ 
+ 	public Window getWindow() {
+@@ -426,7 +548,11 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+ 		if (featureId == Window.FEATURE_OPTIONS_PANEL) {
+ 			// HACK: catch non critical error occuring in Open Sudoku app
+ 			try {
+-				return onCreateOptionsMenu(menu);
++				boolean show = onCreateOptionsMenu(menu);
++				for (Fragment fragment : fragments)
++					if (fragment.hasMenu && !fragment.hidden)
++						fragment.onCreateOptionsMenu(menu, getMenuInflater());
++				return show;
+ 			} catch (Exception e) {
+ 				e.printStackTrace();
+ 				return false;
+@@ -451,7 +577,11 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+ 	@Override
+ 	public boolean onPreparePanel(int featureId, View view, Menu menu) {
+ 		if (featureId == Window.FEATURE_OPTIONS_PANEL && menu != null) {
+-			return onPrepareOptionsMenu(menu);
++			boolean show = onPrepareOptionsMenu(menu);
++			for (Fragment fragment : fragments)
++				if (fragment.hasMenu && !fragment.hidden)
++					fragment.onPrepareOptionsMenu(menu);
++			return show;
+ 		}
+ 		return true;
+ 	}
+@@ -459,7 +589,12 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+ 	@Override
+ 	public boolean onMenuItemSelected(int featureId, MenuItem item) {
+ 		if (featureId == Window.FEATURE_OPTIONS_PANEL) {
+-			return onOptionsItemSelected(item);
++			if (onOptionsItemSelected(item))
++				return true;
++			for (Fragment fragment : fragments)
++				if (fragment.hasMenu && !fragment.hidden && fragment.onOptionsItemSelected(item))
++					return true;
++			return false;
+ 		}
+ 		return false;
+ 	}
+@@ -479,10 +614,15 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+ 
+ 	public void setTitle(CharSequence title) {
+ 		this.title = title;
++		if (actionBar != null)
++			actionBar.setTitle(title);
++		if (window != null && window.native_window != 0)
++			window.setTitle(title);
++		onTitleChanged(title, 0);
+ 	}
+ 
+ 	public void setTitle(int titleId) {
+-		this.title = getText(titleId);
++		setTitle(getText(titleId));
+ 	}
+ 
+ 	public CharSequence getTitle() {
+@@ -491,6 +631,8 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+ 
+ 	public void onBackPressed() {
+ 		System.out.println("onBackPressed() called");
++		if (getFragmentManager().popBackStackImmediate())
++			return;
+ 		finish();
+ 	}
+ 
+@@ -652,6 +794,52 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+ 	}
+ 
+ 	public ActionBar getActionBar() {
++		decideBar();
++		return actionBar;
++	}
++
++	public void setActionBar(Toolbar toolbar) {
++		barDecided = true;
++		actionBar = toolbar != null ? new ActionBar(this, toolbar) : null;
++		if (toolbar != null)
++			connectBar();
++	}
++
++	// Methoden, die Apps überschreiben und dabei die der Oberklasse rufen
++	protected void onTitleChanged(CharSequence title, int color) {}
++	protected void onRestoreInstanceState(Bundle state) {}
++	protected void onUserLeaveHint() {}
++	public void onUserInteraction() {}
++	public void onTrimMemory(int level) {}
++	public void onAttachedToWindow() {}
++	public void onDetachedFromWindow() {}
++	public void onAttachFragment(Fragment fragment) {}
++	public void onActionModeStarted(ActionMode mode) {}
++	public void onActionModeFinished(ActionMode mode) {}
++	public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {}
++	public void onCreateContextMenu(ContextMenu menu, View view, ContextMenu.ContextMenuInfo info) {}
++
++	public boolean onContextItemSelected(MenuItem item) {
++		return false;
++	}
++
++	public boolean dispatchTouchEvent(MotionEvent event) {
++		return false;
++	}
++
++	public boolean onTouchEvent(MotionEvent event) {
++		return false;
++	}
++
++	public boolean onKeyDown(int code, KeyEvent event) {
++		return false;
++	}
++
++	public boolean onKeyUp(int code, KeyEvent event) {
++		return false;
++	}
++
++	public View onCreateView(String name, Context context, AttributeSet attrs) {
+ 		return null;
+ 	}
+ 
+diff --git a/src/api-impl/android/content/ContentResolver.java b/src/api-impl/android/content/ContentResolver.java
+index 8061311..89ac720 100644
+--- a/src/api-impl/android/content/ContentResolver.java
++++ b/src/api-impl/android/content/ContentResolver.java
+@@ -79,6 +79,11 @@ public class ContentResolver {
+ 		return fd != null ? new ParcelFileDescriptor.AutoCloseInputStream(fd) : null;
+ 	}
+ 
++	public OutputStream openOutputStream(Uri uri, String mode) throws FileNotFoundException {
++		ParcelFileDescriptor fd = openFileDescriptor(uri, mode);
++		return fd != null ? new ParcelFileDescriptor.AutoCloseOutputStream(fd) : null;
++	}
++
+ 	public OutputStream openOutputStream(Uri uri) throws FileNotFoundException {
+ 		ParcelFileDescriptor fd = openFileDescriptor(uri, "w");
+ 		return fd != null ? new ParcelFileDescriptor.AutoCloseOutputStream(fd) : null;
+diff --git a/src/api-impl/android/content/DialogInterface.java b/src/api-impl/android/content/DialogInterface.java
+index 67b41c0..0ca1397 100644
+--- a/src/api-impl/android/content/DialogInterface.java
++++ b/src/api-impl/android/content/DialogInterface.java
+@@ -1,5 +1,7 @@
+ package android.content;
+ 
++import android.view.KeyEvent;
++
+ public interface DialogInterface {
+ 	/** The identifier for the positive button. */
+ 	int BUTTON_POSITIVE = -1;
+@@ -22,9 +24,12 @@ public interface DialogInterface {
+ 		void onShow(DialogInterface dialog);
+ 	}
+ 	public interface OnCancelListener {
++		void onCancel(DialogInterface dialog);
+ 	}
+ 	public interface OnMultiChoiceClickListener {
++		void onClick(DialogInterface dialog, int which, boolean isChecked);
+ 	}
+ 	public interface OnKeyListener {
++		boolean onKey(DialogInterface dialog, int keyCode, KeyEvent event);
+ 	}
+ }
+diff --git a/src/api-impl/android/text/Editable.java b/src/api-impl/android/text/Editable.java
+index a0eb4ac..a878485 100644
+--- a/src/api-impl/android/text/Editable.java
++++ b/src/api-impl/android/text/Editable.java
+@@ -1,6 +1,6 @@
+ package android.text;
+ 
+-public interface Editable extends CharSequence {
++public interface Editable extends CharSequence, Spannable {
+ 
+ 	public class Factory {
+ 		public static Factory getInstance() {
+diff --git a/src/api-impl/android/view/MenuItem.java b/src/api-impl/android/view/MenuItem.java
+index e0e2b41..855bbfc 100644
+--- a/src/api-impl/android/view/MenuItem.java
++++ b/src/api-impl/android/view/MenuItem.java
+@@ -79,6 +79,14 @@ public interface MenuItem {
+ 
+ 	public boolean expandActionView();
+ 
++	public boolean collapseActionView();
++
++	public Intent getIntent();
++
++	public char getAlphabeticShortcut();
++
++	public char getNumericShortcut();
++
+ 	public boolean isActionViewExpanded();
+ 
+ 	public MenuItem setIntent(Intent intent);
+diff --git a/src/api-impl/android/view/ScaleGestureDetector.java b/src/api-impl/android/view/ScaleGestureDetector.java
+index 1d28b91..dcc9bb7 100644
+--- a/src/api-impl/android/view/ScaleGestureDetector.java
++++ b/src/api-impl/android/view/ScaleGestureDetector.java
+@@ -19,6 +19,18 @@ public class ScaleGestureDetector {
+ 		return false;
+ 	}
+ 
++	public float getScaleFactor() {
++		return 1;
++	}
++
++	public float getFocusX() {
++		return 0;
++	}
++
++	public float getFocusY() {
++		return 0;
++	}
++
+ 	public boolean isInProgress() {
+ 		return false;
+ 	}
+diff --git a/src/api-impl/android/widget/HorizontalScrollView.java b/src/api-impl/android/widget/HorizontalScrollView.java
+index aecddf8..6721e60 100644
+--- a/src/api-impl/android/widget/HorizontalScrollView.java
++++ b/src/api-impl/android/widget/HorizontalScrollView.java
+@@ -17,5 +17,9 @@ public class HorizontalScrollView extends FrameLayout {
+ 
+ 	public void smoothScrollTo(int x, int y) {}
+ 
++	public boolean fullScroll(int direction) {
++		return true;
++	}
++
+ 	public void setFillViewport(boolean fillViewport) {}
+ }
+diff --git a/src/api-impl/android/widget/ScrollView.java b/src/api-impl/android/widget/ScrollView.java
+index 990fe0b..edaa0c8 100644
+--- a/src/api-impl/android/widget/ScrollView.java
++++ b/src/api-impl/android/widget/ScrollView.java
+@@ -39,6 +39,10 @@ public class ScrollView extends FrameLayout {
+ 
+ 	public void setFillViewport(boolean fillViewport) {}
+ 
++	public final void smoothScrollTo(int x, int y) {}
++
++	public final void smoothScrollBy(int x, int y) {}
++
+ 	public boolean fullScroll(int direction) {
+ 		return true;
+ 	}

@@ -29,7 +29,8 @@ export CLOKEOS_ARCH="${CLOKEOS_ARCH:-x86_64}" CLOKEOS_FLAVOR=desktop
 source "$top/config.sh" >/dev/null
 rm -rf "$st"; mkdir -p "$st/lib"
 "$top/android/build.sh" "$CLOKE_ARCH" "$st/lib/libclokeos-atl.so"
-cp "$top/android/android-run" "$top/android/apkfile.py" "$top/android/cloke_android.py" "$top/android/probe/clokeos-probe.jar" "$st/lib/"
+cp "$top/android/android-run" "$top/android/apkfile.py" "$top/android/cloke_android.py" "$top/android/probe/clokeos-probe.jar" \
+   "$top/android/clokeos-api.dex" "$top/android/clokeos-api.dex.txt" "$st/lib/"
 chmod 755 "$st/lib/android-run" "$st/lib/libclokeos-atl.so"
 echo "$st/lib=/usr/libexec/clokeos-android" > "$st/inject.args"
 low="$(dirname "$(TUX_PD_IMG="$img" "$top/tux/build.sh" "$CLOKE_ARCH" | tail -1)")/tux-low"
