@@ -322,6 +322,7 @@ BOOL ClkGestureEvent(NSWindow *w, NSEvent *e, void (*deliver)(id, SEL, NSEvent *
 }
 
 #pragma mark NSSwitch
+void ClkDrawSwitch(NSRect r, BOOL on, BOOL enabled, NSView *v);   /* glass.m */
 
 @interface NSSwitch : NSControl {
     NSInteger _state;
@@ -371,13 +372,6 @@ BOOL ClkGestureEvent(NSWindow *w, NSEvent *e, void (*deliver)(id, SEL, NSEvent *
 - (void) moveRight: (id) sender { if (!_state) [self performClick: sender]; }
 - (void) drawRect: (NSRect) dirty {
     NSRect b = [self bounds], r = NSMakeRect(NSMidX(b) - MIN(54, b.size.width) / 2, NSMidY(b) - MIN(24, b.size.height) / 2, MIN(54, b.size.width), MIN(24, b.size.height));
-    CGFloat h = r.size.height, a = _swOff ? .4 : 1;
-    [(_state ? [[NSColor controlAccentColor] colorWithAlphaComponent: a] : [[NSColor labelColor] colorWithAlphaComponent: .2 * a]) setFill];
-    [[NSBezierPath bezierPathWithRoundedRect: r xRadius: h / 2 yRadius: h / 2] fill];
-    NSRect k = NSInsetRect(r, 2, 2);
-    k.size.width = k.size.height * 1.5;
-    if (_state) k.origin.x = NSMaxX(r) - 2 - k.size.width;
-    [[NSColor colorWithCalibratedWhite: 1 alpha: _swOff ? .6 : 1] setFill];
-    [[NSBezierPath bezierPathWithRoundedRect: k xRadius: k.size.height / 2 yRadius: k.size.height / 2] fill];
+    ClkDrawSwitch(r, _state != 0, !_swOff, self);
 }
 @end

@@ -17,16 +17,6 @@ static BOOL is_dark(void) {
     return [a respondsToSelector: s] && ((BOOL (*)(id, SEL)) objc_msgSend)(a, s);
 }
 
-// aus NSTextFieldCell drawWithFrame:inView: (patches/…/NSTextFieldCell.m.sed)
-void ClkDrawRoundBezel(NSRect f) {
-    BOOL d = is_dark();
-    NSRect r = NSInsetRect(f, .5, .5);
-    CGFloat rad = r.size.height / 2;
-    NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect: r xRadius: rad yRadius: rad];
-    [(d ? [NSColor colorWithCalibratedWhite: 1 alpha: .08] : [NSColor colorWithCalibratedWhite: 1 alpha: 1]) setFill]; [p fill];
-    [(d ? [NSColor colorWithCalibratedWhite: 1 alpha: .16] : [NSColor colorWithCalibratedWhite: 0 alpha: .18]) setStroke]; [p setLineWidth: 1]; [p stroke];
-}
-
 // aus NSToolTipWindow orderFront: (patches/…/NSToolTipWindow.m.sed)
 void ClkStyleToolTip(NSWindow *w, NSTextField *t) {
     BOOL d = is_dark();

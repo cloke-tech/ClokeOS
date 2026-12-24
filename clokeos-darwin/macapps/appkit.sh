@@ -322,7 +322,7 @@ sources AppKit AppKit_sources NSGridView.m NSLayoutGuide.m NSTableCellView.m NST
   NSPopover.m NSGestureRecognizer.m NSClickGestureRecognizer.m NSPanGestureRecognizer.m NSPressGestureRecognizer.m NSSwitch.m NSPasteboardItem.m NSDraggingItem.m \
   NSAnimation/NSAnimationContext.m NSCollectionViewLayout.m NSCollectionViewFlowLayout.m NSCollectionViewLayoutAttributes.m NSCollectionViewLayoutInvalidationContext.m > "$obj/ak.list"
 printf '%s\n' "$M/appkit/sysstubs.c" "$M/appkit/nibarchive.m" "$M/appkit/modern.m" "$M/appkit/autolayout.m" "$M/appkit/alsolver.c" \
-  "$M/appkit/gridview.m" "$M/appkit/viewcache.m" "$M/appkit/docicon.m" "$M/appkit/appearance.m" "$M/appkit/tableviews.m" "$M/appkit/storyboard.m" "$M/appkit/stackview.m" "$M/appkit/filetypes.m" "$M/appkit/collectionview.m" "$M/appkit/sheets.m" "$M/appkit/gestures.m" "$M/appkit/browser.m" "$M/appkit/searchfield.m" "$M/appkit/weakrefs.m" "$M/appkit/pasteitems.m" "$M/appkit/modernviews.m" \
+  "$M/appkit/gridview.m" "$M/appkit/viewcache.m" "$M/appkit/docicon.m" "$M/appkit/appearance.m" "$M/appkit/tableviews.m" "$M/appkit/storyboard.m" "$M/appkit/stackview.m" "$M/appkit/filetypes.m" "$M/appkit/collectionview.m" "$M/appkit/sheets.m" "$M/appkit/gestures.m" "$M/appkit/browser.m" "$M/appkit/searchfield.m" "$M/appkit/weakrefs.m" "$M/appkit/glass.m" "$M/appkit/pasteitems.m" "$M/appkit/modernviews.m" \
   "$M/appkit/akcompat.m" "$M/appkit/runningapp.m" "$M/appkit/customview.m" "$M/appkit/carreader.c" "$M/appkit/lzfsedec.c" >> "$obj/ak.list"
 compile_all "$obj/ak" "$src/AppKit" "$obj/ak.list" "${ak[@]}"
 framework AppKit C 45 1499.11 "$obj/ak" -Wl,-reexport_library,"$fnd" -Wl,-reexport_library,"$(fwlib ApplicationServices)" \
