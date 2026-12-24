@@ -1,3 +1,4 @@
+#include <dlfcn.h>
 /* Ein NSWindow ohne Titelleiste, dessen Pixel UIKit selbst malt (ios/QuartzCore). Die Ampel liegt über dem Statusleistenstreifen.
  * Der WS-Backend-Puffer ist BGRA vormultipliziert, oben zuerst: gemalt wird ohne Umweg hinein. */
 #import <AppKit/AppKit.h>
@@ -132,10 +133,24 @@ static void report(id self, SEL s, NSException *e) {
     fprintf(stderr, "*** Terminating app due to uncaught exception '%s', reason: '%s'\n", e.name.UTF8String, e.reason.UTF8String);
     for (NSString *l in e.callStackSymbols) fprintf(stderr, "    %s\n", l.UTF8String); abort();
 }
+/* AppKits Menüleiste nennt CFBundleName; iOS zeigt überall CFBundleDisplayName. Nur AppKit bekommt hier den Anzeigenamen,
+   die App selbst liest weiter ihren eigenen Wert. */
+static id (*bundle_info)(id, SEL, NSString *);
+static id shown_name(id self, SEL s, NSString *key) {
+    Dl_info i;
+    if ([key isEqual:@"CFBundleName"] && self == [NSBundle mainBundle] && dladdr(__builtin_return_address(0), &i) && i.dli_fname &&
+        strstr(i.dli_fname, "/AppKit.framework/")) {
+        id d = bundle_info(self, s, @"CFBundleDisplayName");
+        if ([d isKindOfClass:[NSString class]] && [d length]) return d;
+    }
+    return bundle_info(self, s, key);
+}
 int clkhost_run(const clkhost_callbacks *c, CFStringRef name) { catch_crashes();
     class_replaceMethod([NSApplication class], @selector(reportException:), (IMP)report, "v@:@");
     cb = *c;
     static CLKHostDelegate *d;
+    Method m = class_getInstanceMethod([NSBundle class], @selector(objectForInfoDictionaryKey:));
+    if (m) { bundle_info = (void *)method_getImplementation(m); method_setImplementation(m, (IMP)shown_name); }
     NSApplication *app = [NSApplication sharedApplication];
     d = [CLKHostDelegate new];
     [app setActivationPolicy:NSApplicationActivationPolicyRegular];
