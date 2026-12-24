@@ -1,5 +1,5 @@
 /*
- * SettingsView.h - the Settings window: home tiles, panes, breadcrumbs and search.
+ * SettingsView.h - the Settings window: sidebar with search, panes, their pages.
  *
  * Copyright (c) 2026 The PureDarwin Project
  *
@@ -8,15 +8,24 @@
 
 #import <AppKit/AppKit.h>
 
+// eine Fläche, die auf Klick und Ziehen antwortet, bei jedem Zeichnen neu angelegt
+@interface SettingsHit : NSObject {
+@public
+    NSRect rect;
+    void (^block)(NSPoint, BOOL);
+}
+@end
+
 @interface SettingsView : NSView {
     NSString *_pane;
-    NSMutableArray *_history;
+    NSMutableArray *_history, *_forward;
+    BOOL _shown;                 // die erste Seite ist geöffnet
     NSMutableString *_search;
     BOOL _searchActive;
-    CGFloat _scroll;
-    CGFloat _contentHeight;
-    NSMutableArray *_hits;
-    NSMutableArray *_sideHits;   // Seitenleiste: Fensterkoordinaten, die Fläche daneben hat eigene (um SIDE_W verschoben)
+    CGFloat _scroll, _sideScroll;
+    CGFloat _contentHeight, _sideHeight;
+    NSMutableArray *_hits;       // Fläche rechts, um SIDE_W verschoben
+    NSMutableArray *_sideHits;   // Seitenleiste und Kopfzeile, in Fensterkoordinaten
     id _drag;
     NSString *_message;
     NSArray *_daemons;
@@ -24,7 +33,6 @@
     NSMutableArray *_bootArgs;
     NSArray *_savedBootArgs;
     NSArray *_displayModes;
-    NSRect _dirty;
     BOOL _wifiDetails;
     NSTimer *_wifiScan;
     NSArray *_accounts;
@@ -33,6 +41,7 @@
 }
 - (void)showPane:(NSString *)pane;
 - (IBAction)goBack:(id)sender;
+- (IBAction)goForward:(id)sender;
 - (IBAction)goHome:(id)sender;
 - (IBAction)find:(id)sender;
 @end

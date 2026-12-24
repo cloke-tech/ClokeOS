@@ -107,26 +107,10 @@ echo "Einstellungen"
 se="$stage/Settings.app/Contents"; rm -rf "$stage/Settings.app"; mkdir -p "$se/MacOS" "$se/Resources"
 xcrun clang -arch $A -mmacosx-version-min=$MINV -fno-objc-arc -fblocks -Wno-deprecated-declarations -Wno-unguarded-availability-new \
   -Wno-objc-method-access -I"$here/Settings" -I"$here/include" -I"$here/glass" -I"$here/loginwindow" -I"$here/MenuBar/wifi" -include "$here/include/pdprivate.h" \
-  "$here"/Settings/{main,SettingsView,SettingsData,AccountSheet,SoundPane,GraphicsPane,RunTool}.m "$stage/CLGlass.o" "$stage/chkstk.o" "$stage/PDWiFiUI.o" "$stage/pdwifi.o" "$stage/pdaccounts_client.o" \
+  "$here"/Settings/{main,SettingsView,Kit,PowerPanes,LookPanes,InputPanes,GeneralPanes,SettingsData,AccountSheet,SoundPane,GraphicsPane,RunTool}.m "$stage/CLGlass.o" "$stage/chkstk.o" "$stage/PDWiFiUI.o" "$stage/pdwifi.o" "$stage/pdaccounts_client.o" "$stage/fp_client.o" \
   -framework AppKit -framework Foundation -framework IOKit -framework CoreAudio -framework SystemConfiguration -framework Carbon -Wl,-bind_at_load -o "$se/MacOS/Settings"
 cp "$here/Settings/Info.plist" "$se/"
 for l in "$here"/Settings/*.lproj; do mkdir -p "$se/Resources/$(basename "$l")"; cp "$l"/*.strings "$se/Resources/$(basename "$l")/"; done
-cp "$here/Settings/Resources/TRENTA-LICENSE" "$se/Resources/"
-# Kacheln: Farbsymbole 60 px, einfarbige weiß eingefärbt (wie PDs Nix-Rezept mit rsvg-convert)
-for svg in "$here"/Settings/Resources/colour/*.svg; do swift "$here/MenuBar/art/render.swift" "$svg" "$se/Resources/$(basename "$svg" .svg).png" 60; done
-wt="$stage/settings-white"; rm -rf "$wt"; mkdir -p "$wt"
-for svg in "$here"/Settings/Resources/symbolic/*.svg; do
-  n=$(basename "$svg" .svg); sz=48
-  case "$n" in
-    beak) sed -e 's/fill="black"/fill="#ffffff"/g' "$svg" > "$wt/$n.svg"; n=beak-white; sz=400 ;;
-    search) cp "$svg" "$wt/$n.svg" ;;
-    *) sed -e 's/<svg /<svg fill="#ffffff" /' "$svg" > "$wt/$n.svg" ;;
-  esac
-  swift "$here/MenuBar/art/render.swift" "$wt/$(basename "$svg")" "$se/Resources/$n.png" $sz 2>/dev/null || cp "$wt/$(basename "$svg")" /dev/null
-done
-# die Lupe der Suche zusätzlich in Weiß, für das dunkle Erscheinungsbild
-sed -e 's/#231F20/#ffffff/g' "$here/Settings/Resources/symbolic/search.svg" > "$wt/search-white.svg"
-swift "$here/MenuBar/art/render.swift" "$wt/search-white.svg" "$se/Resources/search-white.png" 48
 
 echo "Programme"
 # PDs Dienstprogramme in ClokeOS-Fassung (pd26/apps, ohne ARC wie das Original): Bündel, Symbole und Texte bleiben die aus dem
@@ -338,7 +322,7 @@ args+=("$stage/loginwindow.app=/System/Library/CoreServices/loginwindow.app" "$h
        "$stage/cloke-powerd=/usr/libexec/cloke-powerd" "$stage/cloke-netwatch=/usr/libexec/cloke-netwatch"
        "$stage/caffeinate=/usr/bin/caffeinate"
        "$here/session/argon-session=/usr/libexec/argon-session" "$here/session/pd-user-session=/usr/libexec/pd-user-session"
-       "$here/session/pd-set-hostname=/usr/libexec/pd-set-hostname" "$here/session/hosts=/etc/hosts"
+       "$here/session/pd-set-hostname=/usr/libexec/pd-set-hostname" "$here/session/pd-sshd=/usr/libexec/pd-sshd" "$here/session/org.puredarwin.sshd.plist=/System/Library/LaunchDaemons/org.puredarwin.sshd.plist" "$here/session/hosts=/etc/hosts"
        "$stage/clokeos-release=/etc/clokeos-release" "$top/overlay/usr/bin/clokefetch=/usr/bin/clokefetch"
        "@/usr/share/zoneinfo=/var/db/timezone/zoneinfo" "@$stage/tzshare=/usr/share")
 for d in pdpowerd net-hotplug wifi-autojoin; do args+=("$here/power/org.puredarwin.$d.plist=/System/Library/LaunchDaemons/org.puredarwin.$d.plist"); done

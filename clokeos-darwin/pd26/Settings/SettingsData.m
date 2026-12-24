@@ -28,12 +28,18 @@ uint32_t notify_cancel(int token);
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <sys/ioctl.h>
 #include <net/if.h>
+#include <net/if_dl.h>
+#include <net/if_media.h>
+#include <net/if_types.h>
+#include <net/route.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <ifaddrs.h>
 #include <pwd.h>
 #include <spawn.h>
+#include <errno.h>
 #include <unistd.h>
 #include <IOKit/IOKitLib.h>
 
@@ -419,24 +425,97 @@ NSArray *PDKernelExtensions(void)
     return list;
 }
 
+// ein Kabel oder ein Netz am Anschluss? -1: der Treiber sagt es nicht
+static int linkActive(int fd, const char *name)
+{
+    struct ifmediareq m;
+
+    memset(&m, 0, sizeof(m));
+    strlcpy(m.ifm_name, name, sizeof(m.ifm_name));
+    if (ioctl(fd, SIOCGIFMEDIA, &m) != 0 || !(m.ifm_status & IFM_AVALID))
+        return -1;
+    return (m.ifm_status & IFM_ACTIVE) != 0;
+}
+
 NSArray *PDNetworkInterfaces(void)
 {
     struct ifaddrs *all = NULL, *a;
+    NSMutableArray *names = [NSMutableArray array];
+    NSMutableDictionary *found = [NSMutableDictionary dictionary];
     NSMutableArray *rows = [NSMutableArray array];
+    int fd;
 
     if (getifaddrs(&all) != 0)
         return rows;
+    fd = socket(AF_INET, SOCK_DGRAM, 0);
     for (a = all; a != NULL; a = a->ifa_next) {
-        char text[INET_ADDRSTRLEN];
+        NSString *name = [NSString stringWithUTF8String:a->ifa_name];
+        NSMutableDictionary *d = found[name];
+        char text[INET6_ADDRSTRLEN];
 
-        if (a->ifa_addr == NULL || a->ifa_addr->sa_family != AF_INET || (a->ifa_flags & IFF_LOOPBACK))
+        if (a->ifa_addr == NULL || (a->ifa_flags & IFF_LOOPBACK))
             continue;
-        inet_ntop(AF_INET, &((struct sockaddr_in *)a->ifa_addr)->sin_addr, text, sizeof(text));
-        [rows addObject:@[ [NSString stringWithUTF8String:a->ifa_name],
-                           [NSString stringWithFormat:NSLocalizedString(@"%1$s · %2$@", @""), text, (a->ifa_flags & IFF_RUNNING) ? NSLocalizedString(@"connected", @"") : NSLocalizedString(@"no link", @"")] ]];
+        if (d == nil) {
+            int link = linkActive(fd, a->ifa_name);
+
+            d = found[name] = [NSMutableDictionary dictionaryWithDictionary:@{ @"name": name, @"up": @((a->ifa_flags & IFF_UP) != 0),
+                                                                             @"active": @(link < 0 ? (a->ifa_flags & IFF_RUNNING) != 0 : link) }];
+            [names addObject:name];
+        }
+        if (a->ifa_addr->sa_family == AF_INET && d[@"ip"] == nil) {
+            inet_ntop(AF_INET, &((struct sockaddr_in *)a->ifa_addr)->sin_addr, text, sizeof(text));
+            d[@"ip"] = [NSString stringWithUTF8String:text];
+            if (a->ifa_netmask != NULL)
+                d[@"mask"] = [NSString stringWithUTF8String:inet_ntop(AF_INET, &((struct sockaddr_in *)a->ifa_netmask)->sin_addr, text, sizeof(text)) ?: ""];
+        } else if (a->ifa_addr->sa_family == AF_INET6) {
+            struct in6_addr *v6 = &((struct sockaddr_in6 *)a->ifa_addr)->sin6_addr;
+
+            // die Adresse, die über den eigenen Anschluss hinaus gilt
+            if (!IN6_IS_ADDR_LINKLOCAL(v6) && d[@"ip6"] == nil && inet_ntop(AF_INET6, v6, text, sizeof(text)) != NULL)
+                d[@"ip6"] = [NSString stringWithUTF8String:text];
+        } else if (a->ifa_addr->sa_family == AF_LINK) {
+            struct sockaddr_dl *dl = (struct sockaddr_dl *)a->ifa_addr;
+            const unsigned char *m = (const unsigned char *)LLADDR(dl);
+
+            if (dl->sdl_type == IFT_ETHER && dl->sdl_alen == 6 && (m[0] | m[1] | m[2] | m[3] | m[4] | m[5])) {
+                d[@"ethernet"] = @YES;
+                d[@"mac"] = [NSString stringWithFormat:@"%02x:%02x:%02x:%02x:%02x:%02x", m[0], m[1], m[2], m[3], m[4], m[5]];
+            }
+        }
     }
     freeifaddrs(all);
+    close(fd);
+    for (NSString *n in names)
+        [rows addObject:found[n]];
     return rows;
+}
+
+// das Ziel der Standardroute
+NSString *PDRouter(void)
+{
+    int mib[6] = { CTL_NET, PF_ROUTE, 0, AF_INET, NET_RT_FLAGS, RTF_GATEWAY };
+    NSString *router = nil;
+    size_t len = 0;
+    char *all, text[INET_ADDRSTRLEN];
+
+    if (sysctl(mib, 6, NULL, &len, NULL, 0) != 0 || len == 0 || (all = malloc(len)) == NULL)
+        return nil;
+    if (sysctl(mib, 6, all, &len, NULL, 0) == 0) {
+        for (char *p = all; p + sizeof(struct rt_msghdr) <= all + len && router == nil; p += ((struct rt_msghdr *)p)->rtm_msglen) {
+            struct rt_msghdr *m = (struct rt_msghdr *)p;
+            struct sockaddr *to = (struct sockaddr *)(m + 1), *via;
+
+            if (m->rtm_msglen == 0)
+                break;
+            if (!(m->rtm_addrs & RTA_DST) || !(m->rtm_addrs & RTA_GATEWAY) || to->sa_family != AF_INET || ((struct sockaddr_in *)to)->sin_addr.s_addr != INADDR_ANY)
+                continue;
+            via = (struct sockaddr *)((char *)to + (to->sa_len > 0 ? 1 + ((to->sa_len - 1) | (sizeof(uint32_t) - 1)) : sizeof(uint32_t)));
+            if (via->sa_family == AF_INET && inet_ntop(AF_INET, &((struct sockaddr_in *)via)->sin_addr, text, sizeof(text)) != NULL)
+                router = [NSString stringWithUTF8String:text];
+        }
+    }
+    free(all);
+    return router;
 }
 
 NSArray *PDNameServers(void)
@@ -482,15 +561,63 @@ NSArray *PDInputDevices(void)
 
 NSDictionary *PDBattery(void)
 {
-    __block NSDictionary *battery = nil;
+    __block NSMutableDictionary *battery = nil;
 
     eachService("IOPMPowerSource", ^(io_service_t s) {
-        uint32_t cur = wordProperty(s, "CurrentCapacity"), max = wordProperty(s, "MaxCapacity");
+        uint32_t cur = wordProperty(s, "CurrentCapacity"), max = wordProperty(s, "MaxCapacity"), design = wordProperty(s, "DesignCapacity");
+        CFTypeRef charging = property(s, "IsCharging"), external = property(s, "ExternalConnected"), full = property(s, "FullyCharged");
+        uint32_t minutes = wordProperty(s, "TimeRemaining"), cycles = wordProperty(s, "CycleCount");
 
-        if (battery == nil && max > 0)
-            battery = @{ @"percent": @(cur * 100 / max), @"charging": @(wordProperty(s, "IsCharging") != 0) };
+        if (battery != nil || max == 0)
+            return;
+        battery = [NSMutableDictionary dictionaryWithDictionary:@{
+            @"percent": @(MIN(cur * 100 / max, 100)), @"charging": @(charging == kCFBooleanTrue), @"external": @(external == kCFBooleanTrue),
+            @"full": @(full == kCFBooleanTrue) }];
+        if (minutes > 0 && minutes < 6000)
+            battery[@"minutes"] = @(minutes);
+        if (design > 0)
+            battery[@"health"] = @(MIN(max * 100 / design, 100));
+        if (cycles > 0)
+            battery[@"cycles"] = @(cycles);
     });
     return battery;
+}
+
+// Der Bildschirmtreiber veröffentlicht { Value, Maximum }, gesetzt wird über seinen Verbindungstyp „pddm“ (Auswahl 3)
+static void eachBrightness(void (^visit)(io_service_t s, double value, double max))
+{
+    eachService("PDDRMFramebuffer", ^(io_service_t s) {
+        CFTypeRef d = property(s, "PDDisplayBrightness");
+        NSDictionary *info = (NSDictionary *)d;
+
+        if (d != NULL && CFGetTypeID(d) == CFDictionaryGetTypeID() && [info[@"Maximum"] doubleValue] > 0)
+            visit(s, [info[@"Value"] doubleValue], [info[@"Maximum"] doubleValue]);
+    });
+}
+
+double PDDisplayBrightness(void)
+{
+    __block double v = -1;
+
+    eachBrightness(^(io_service_t s, double value, double max) { v = value / max; });
+    return v;
+}
+
+BOOL PDSetDisplayBrightness(double value)
+{
+    __block BOOL ok = NO;
+
+    eachBrightness(^(io_service_t s, double old, double max) {
+        // ganz dunkel ist kein Bild mehr, darum bleibt ein Rest
+        uint64_t level = (uint64_t)(MAX(.02, MIN(value, 1)) * max + .5);
+        io_connect_t c;
+
+        if (IOServiceOpen(s, mach_task_self(), 0x7064646d, &c) != KERN_SUCCESS)
+            return;
+        ok |= IOConnectCallScalarMethod(c, 3, &level, 1, NULL, NULL) == KERN_SUCCESS;
+        IOServiceClose(c);
+    });
+    return ok;
 }
 
 NSDictionary *PDAccount(void)
@@ -520,7 +647,8 @@ static int run(NSArray *argv)
     for (i = 0; i < [argv count]; i++)
         args[i] = (char *)[argv[i] UTF8String];
     if (posix_spawn(&pid, args[0], NULL, NULL, args, environ) == 0)
-        waitpid(pid, &status, 0);
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
+            ;
     free(args);
     return status;
 }
@@ -591,6 +719,8 @@ NSArray *PDRenderChoices(void)
     return list;
 }
 
+NSString *PDArgonValue(NSString *key, NSString *fallback);
+
 static NSArray *argonLines(void)
 {
     NSString *conf = [NSString stringWithContentsOfFile:PDArgonConf encoding:NSUTF8StringEncoding error:NULL];
@@ -625,6 +755,22 @@ static BOOL setArgonKey(NSString *key, NSString *value, NSString *fallback)
     if (![value isEqualToString:fallback])
         [keep addObject:[prefix stringByAppendingString:value]];
     return run(asRoot(@[ @"/bin/sh", @"-c", script, @"sh", PDArgonConf, [keep componentsJoinedByString:@"\n"] ])) == 0;
+}
+
+NSString *PDArgonValue(NSString *key, NSString *fallback)
+{
+    NSString *prefix = [key stringByAppendingString:@"="], *value = fallback;
+
+    // the last line wins, as in neuswc
+    for (NSString *line in argonLines())
+        if ([line hasPrefix:prefix] && [line length] > [prefix length])
+            value = [line substringFromIndex:[prefix length]];
+    return value;
+}
+
+BOOL PDSetArgonValue(NSString *key, NSString *value, NSString *fallback)
+{
+    return setArgonKey(key, value, fallback);
 }
 
 BOOL PDSetRenderChoice(NSString *value)

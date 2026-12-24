@@ -45,12 +45,14 @@ BOOL PDSetDaemonDisabled(NSString *path, BOOL disabled);
 // @{ name, family, state }
 NSArray *PDKernelExtensions(void);
 
-// @[ name, detail ] pairs
+// @{ name, up, active, ethernet, ip, mask, ip6, mac }, was fehlt, ist nicht da
 NSArray *PDNetworkInterfaces(void);
+NSString *PDRouter(void);
+// @[ name, detail ] pairs
 NSArray *PDNameServers(void);
 NSArray *PDAudioDevices(void);
 NSArray *PDInputDevices(void);
-// nil when there is no battery
+// nil when there is no battery, sonst percent, charging, external, full und, wenn bekannt, minutes, health (Prozent), cycles
 NSDictionary *PDBattery(void);
 NSDictionary *PDAccount(void);
 
@@ -63,6 +65,12 @@ BOOL PDSetRenderChoice(NSString *value);
 // within a second, without a new session
 double PDPointerSpeed(void);
 BOOL PDSetPointerSpeed(double speed);
+// jede andere Zeile dieser Datei; steht nichts drin, gilt fallback, und fallback zu setzen entfernt die Zeile
+NSString *PDArgonValue(NSString *key, NSString *fallback);
+BOOL PDSetArgonValue(NSString *key, NSString *value, NSString *fallback);
+// Helligkeit des eingebauten Bildschirms 0 bis 1, -1: der Treiber regelt keine
+double PDDisplayBrightness(void);
+BOOL PDSetDisplayBrightness(double value);
 // ends the desktop session and has launchd start it again, from a process outside it
 BOOL PDRestartSession(void);
 

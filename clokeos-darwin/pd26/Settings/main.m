@@ -51,13 +51,18 @@ static NSMenu *addMenu(NSMenu *mainMenu, NSString *title)
     NSMenu *window = addMenu(mainMenu, NSLocalizedString(@"Window", @""));
     NSMenu *help = addMenu(mainMenu, NSLocalizedString(@"Help", @""));
 
-    [addItem(app, NSLocalizedString(@"About Settings", @""), NULL, @"") setEnabled:NO];
+    addItem(app, NSLocalizedString(@"About Settings", @""), @selector(orderFrontStandardAboutPanel:), @"");
+    [app addItem:[NSMenuItem separatorItem]];
+    addItem(app, NSLocalizedString(@"Hide Settings", @""), @selector(hide:), @"h");
+    [addItem(app, NSLocalizedString(@"Hide Others", @""), @selector(hideOtherApplications:), @"h") setKeyEquivalentModifierMask:NSCommandKeyMask | NSAlternateKeyMask];
+    addItem(app, NSLocalizedString(@"Show All", @""), @selector(unhideAllApplications:), @"");
     [app addItem:[NSMenuItem separatorItem]];
     addItem(app, NSLocalizedString(@"Quit Settings", @""), @selector(terminate:), @"q");
     [addItem(edit, NSLocalizedString(@"Copy", @""), NULL, @"c") setEnabled:NO];
     [addItem(edit, NSLocalizedString(@"Paste", @""), NULL, @"v") setEnabled:NO];
     addItem(view, NSLocalizedString(@"Back", @""), @selector(goBack:), @"[");
-    addItem(view, NSLocalizedString(@"Show All", @""), @selector(goHome:), @"l");
+    addItem(view, NSLocalizedString(@"Forward", @""), @selector(goForward:), @"]");
+    addItem(view, NSLocalizedString(@"General", @""), @selector(goHome:), @"l");
     [view addItem:[NSMenuItem separatorItem]];
     addItem(view, NSLocalizedString(@"Search", @""), @selector(find:), @"f");
     addItem(window, NSLocalizedString(@"Minimize", @""), @selector(performMiniaturize:), @"m");
@@ -88,16 +93,15 @@ static NSMenu *addMenu(NSMenu *mainMenu, NSString *title)
     [_window setTitlebarAppearsTransparent:YES];
     [_window setTitleVisibility:NSWindowTitleHidden];
     [_window setToolbarStyle:NSWindowToolbarStyleUnifiedCompact];
-    [_window setMinSize:NSMakeSize(560, 400)];
+    [_window setMinSize:NSMakeSize(720, 460)];
     [_window setDelegate:self];
     _view = [[SettingsView alloc] initWithFrame:frame];
     [_window setContentView:_view];
     [_window makeFirstResponder:_view];
     // another app can ask for a pane by leaving its name here before launching Settings
-    if ([open length] > 0) {
-        [_view showPane:open];
+    [_view showPane:[open length] > 0 ? open : @"appearance"];
+    if (PDPref(@"org.puredarwin.Settings", @"OpenPane") != nil)
         PDSetPref(@"org.puredarwin.Settings", @"OpenPane", nil);
-    }
     [_window center];   // ClokeOS: sonst öffnet es links unten hinter dem Dock
     [_window makeKeyAndOrderFront:nil];
 }

@@ -74,43 +74,33 @@
 "in use" = "in use";
 
 /* No comment provided by engineer. */
-"%1$s · %2$@" = "%1$s · %2$@";
 
 /* No comment provided by engineer. */
-"no link" = "no link";
 
 /* No comment provided by engineer. */
 "Audio device" = "Audio device";
 
 /* No comment provided by engineer. */
-"You" = "You";
 
 /* No comment provided by engineer. */
 "Appearance" = "Appearance";
 
 /* No comment provided by engineer. */
-"Theme, wallpaper and dock" = "Theme, wallpaper and dock";
 
 /* No comment provided by engineer. */
-"Account" = "Account";
 
 /* No comment provided by engineer. */
-"Name and picture" = "Name and picture";
 
 /* No comment provided by engineer. */
-"System" = "System";
 
 /* No comment provided by engineer. */
-"Startup & Boot" = "Startup & Boot";
 
 /* No comment provided by engineer. */
-"Boot args and disk" = "Boot args and disk";
 
 /* No comment provided by engineer. */
 "Services" = "Services";
 
 /* No comment provided by engineer. */
-"launchd daemons" = "launchd daemons";
 
 /* No comment provided by engineer. */
 "Kernel Extensions" = "Kernel Extensions";
@@ -119,13 +109,10 @@
 "Kernel collection" = "Kernel collection";
 
 /* No comment provided by engineer. */
-"Session" = "Session";
 
 /* No comment provided by engineer. */
-"Compositor and windows" = "Compositor and windows";
 
 /* No comment provided by engineer. */
-"Hardware" = "Hardware";
 
 /* No comment provided by engineer. */
 "Displays" = "Displays";
@@ -137,51 +124,40 @@
 "Network" = "Network";
 
 /* No comment provided by engineer. */
-"Wi-Fi and Ethernet" = "Wi-Fi and Ethernet";
 
 /* No comment provided by engineer. */
 "Sound" = "Sound";
 
 /* No comment provided by engineer. */
-"Output devices" = "Output devices";
 
 /* No comment provided by engineer. */
-"Power" = "Power";
 
 /* No comment provided by engineer. */
-"Battery and sleep" = "Battery and sleep";
 
 /* No comment provided by engineer. */
-"Mouse & Keyboard" = "Mouse & Keyboard";
 
 /* No comment provided by engineer. */
-"Pointer and keys" = "Pointer and keys";
 
 /* No comment provided by engineer. */
-"Region" = "Region";
 
 /* No comment provided by engineer. */
 "Date & Time" = "Date & Time";
 
 /* No comment provided by engineer. */
-"Clock and time zone" = "Clock and time zone";
 
 /* No comment provided by engineer. */
 "About" = "About";
 
 /* No comment provided by engineer. */
-"Darwin and xnu" = "Darwin and xnu";
 
 /* No comment provided by engineer. */
 
 /* No comment provided by engineer. */
-"%1$@ · %2$@ · %3$@ · build %4$@" = "%1$@ · %2$@ · %3$@ · build %4$@";
 
 /* No comment provided by engineer. */
 "No settings match “%@”." = "No settings match “%@”.";
 
 /* No comment provided by engineer. */
-"Theme" = "Theme";
 
 /* No comment provided by engineer. */
 "Light" = "Light";
@@ -196,22 +172,17 @@
 "Mode" = "Mode";
 
 /* No comment provided by engineer. */
-"Accent" = "Accent";
 
 /* No comment provided by engineer. */
 "Wallpaper" = "Wallpaper";
 
 /* No comment provided by engineer. */
-"Sunset" = "Sunset";
 
 /* No comment provided by engineer. */
-"Lagoon" = "Lagoon";
 
 /* No comment provided by engineer. */
-"Dusk" = "Dusk";
 
 /* No comment provided by engineer. */
-"Graphite" = "Graphite";
 
 /* No comment provided by engineer. */
 "Dock" = "Dock";
@@ -220,31 +191,23 @@
 "Size" = "Size";
 
 /* No comment provided by engineer. */
-"Magnify on hover" = "Magnify on hover";
 
 /* No comment provided by engineer. */
 "Dark mode is saved, apps draw it once AppKit has a dark appearance." = "Dark mode is saved, apps draw it once AppKit has a dark appearance.";
 
 /* No comment provided by engineer. */
-"Full name" = "Full name";
 
 /* No comment provided by engineer. */
-"Account name" = "Account name";
 
 /* No comment provided by engineer. */
-"Account" = "Account";
 
 /* No comment provided by engineer. */
-"Administrator, uid 0" = "Administrator, uid 0";
 
 /* No comment provided by engineer. */
-"Standard, uid %@" = "Standard, uid %@";
 
 /* No comment provided by engineer. */
-"Home" = "Home";
 
 /* No comment provided by engineer. */
-"Shell" = "Shell";
 
 /* No comment provided by engineer. */
 "Arguments passed to xnu at the next start, kept in boot-args.txt on the EFI partition." = "Arguments passed to xnu at the next start, kept in boot-args.txt on the EFI partition.";
@@ -463,13 +426,10 @@
 "Battery" = "Battery";
 
 /* No comment provided by engineer. */
-", charging" = ", charging";
 
 /* No comment provided by engineer. */
-"None, on AC power" = "None, on AC power";
 
 /* No comment provided by engineer. */
-"Sleep after" = "Sleep after";
 
 /* No comment provided by engineer. */
 "Never" = "Never";
@@ -497,16 +457,13 @@
 "24-hour clock" = "24-hour clock";
 
 /* No comment provided by engineer. */
-"Date in the menu bar" = "Date in the menu bar";
 
 /* No comment provided by engineer. */
 "Time zone" = "Time zone";
 
 /* No comment provided by engineer. */
-"Now" = "Now";
 
 /* No comment provided by engineer. */
-"Version" = "Version";
 
 /* No comment provided by engineer. */
 
@@ -526,10 +483,8 @@
 "System Report…" = "System Report…";
 
 /* No comment provided by engineer. */
-"Search settings" = "Search settings";
 
 /* No comment provided by engineer. */
-"connected" = "connected";
 
 /* No comment provided by engineer. */
 "Menu bar" = "Menu bar";
@@ -539,7 +494,6 @@
 
 /* No comment provided by engineer. */
 "Dock, %@" = "Dock, %@";
-
 
 /* No comment provided by engineer. */
 "Automatic" = "Automatic";
@@ -570,7 +524,6 @@
 "Users & Groups" = "Users & Groups";
 
 /* No comment provided by engineer. */
-"Accounts and passwords" = "Accounts and passwords";
 
 /* No comment provided by engineer. */
 "Cancel" = "Cancel";
@@ -807,7 +760,6 @@
 "Software Update" = "Software Update";
 
 /* No comment provided by engineer. */
-"ClokeOS releases on GitHub" = "ClokeOS releases on GitHub";
 
 /* No comment provided by engineer. */
 "Base" = "Base";
@@ -928,3 +880,237 @@
 "No input device" = "No input device";
 "%@, in use" = "%@, in use";
 "%.1f kHz" = "%.1f kHz";
+
+/* ClokeOS: Seiten nach dem Vorbild von macOS (Kit, PowerPanes, LookPanes, InputPanes, GeneralPanes) */
+"General" = "General";
+"Software updates, storage, date and time, login items and what this computer shares." = "Software updates, storage, date and time, login items and what this computer shares.";
+"%1$@ available of %2$@" = "%1$@ available of %2$@";
+"Version %@" = "Version %@";
+"Computer name" = "Computer name";
+"Change…" = "Change…";
+"Everything about the hardware and the drivers." = "Everything about the hardware and the drivers.";
+"Applications" = "Applications";
+"Your files" = "Your files";
+"Application data" = "Application data";
+"Trash" = "Trash";
+"Other" = "Other";
+"Calculating…" = "Calculating…";
+"Open Trash" = "Open Trash";
+"Set the date and time." = "Set the date and time.";
+"Date as 2026-12-31, time as 14:05." = "Date as 2026-12-31, time as 14:05.";
+"Date:" = "Date:";
+"Time:" = "Time:";
+"Set" = "Set";
+"Enter the date as 2026-12-31 and the time as 14:05." = "Enter the date as 2026-12-31 and the time as 14:05.";
+"Set date and time automatically" = "Set date and time automatically";
+"From time servers on the internet." = "From time servers on the internet.";
+"Date and time" = "Date and time";
+"Set…" = "Set…";
+"Clock in the Menu Bar" = "Clock in the Menu Bar";
+"Change the name of this computer." = "Change the name of this computer.";
+"Other devices on the network see this name. Letters, digits, dots and hyphens." = "Other devices on the network see this name. Letters, digits, dots and hyphens.";
+"Name:" = "Name:";
+"Change" = "Change";
+"Enter a name with up to 63 characters." = "Enter a name with up to 63 characters.";
+"Only letters, digits, dots and hyphens are possible, and a letter or digit comes first." = "Only letters, digits, dots and hyphens are possible, and a letter or digit comes first.";
+"Remote Login" = "Remote Login";
+"Other computers can log in over SSH, with a key from ~/.ssh/authorized_keys only. Passwords are never accepted." = "Other computers can log in over SSH, with a key from ~/.ssh/authorized_keys only. Passwords are never accepted.";
+"To log in, type" = "To log in, type";
+"Open at Login" = "Open at Login";
+"no longer installed" = "no longer installed";
+"These applications open by themselves when you log in. None is chosen yet." = "These applications open by themselves when you log in. None is chosen yet.";
+"Add an application" = "Add an application";
+"Choose…" = "Choose…";
+"Extensions" = "Extensions";
+"Africa" = "Africa";
+"America" = "America";
+"Antarctica" = "Antarctica";
+"Arctic" = "Arctic";
+"Asia" = "Asia";
+"Atlantic" = "Atlantic";
+"Australia" = "Australia";
+"Europe" = "Europe";
+"Indian" = "Indian";
+"Pacific" = "Pacific";
+"Lock Screen" = "Lock Screen";
+"Picture of the whole screen" = "Picture of the whole screen";
+"Screenshot options" = "Screenshot options";
+"Quit the application" = "Quit the application";
+"Close the window" = "Close the window";
+"Minimize the window" = "Minimize the window";
+"Key repeat rate" = "Key repeat rate";
+"Slow" = "Slow";
+"Fast" = "Fast";
+"Delay until repeat" = "Delay until repeat";
+"Long" = "Long";
+"Short" = "Short";
+"Text Input" = "Text Input";
+"Modifier Keys" = "Modifier Keys";
+"Swap Option and Command" = "Swap Option and Command";
+"For PC keyboards: the key next to the space bar becomes Command, as on a Mac keyboard." = "For PC keyboards: the key next to the space bar becomes Command, as on a Mac keyboard.";
+"Caps Lock key" = "Caps Lock key";
+"Caps Lock" = "Caps Lock";
+"Control" = "Control";
+"Escape" = "Escape";
+"No action" = "No action";
+"Shortcuts" = "Shortcuts";
+"Space" = "Space";
+"Pointer" = "Pointer";
+"Pointer acceleration" = "Pointer acceleration";
+"Fast movements carry the pointer further than slow ones." = "Fast movements carry the pointer further than slow ones.";
+"Primary button" = "Primary button";
+"Left" = "Left";
+"Right" = "Right";
+"Scrolling" = "Scrolling";
+"Natural scrolling" = "Natural scrolling";
+"The content follows the movement of your finger." = "The content follows the movement of your finger.";
+"Scrolling speed" = "Scrolling speed";
+"Devices" = "Devices";
+"Add a fingerprint." = "Add a fingerprint.";
+"Enter your password. It is stored encrypted, so that the finger can unlock your account." = "Enter your password. It is stored encrypted, so that the finger can unlock your account.";
+"Continue" = "Continue";
+"The fingerprint could not be added." = "The fingerprint could not be added.";
+"Fingerprints" = "Fingerprints";
+"Looking for a fingerprint reader…" = "Looking for a fingerprint reader…";
+"This computer has no fingerprint reader, or there is no driver for it yet." = "This computer has no fingerprint reader, or there is no driver for it yet.";
+"Use the same finger for every sample." = "Use the same finger for every sample.";
+"Touch the sensor." = "Touch the sensor.";
+"Your fingerprint" = "Your fingerprint";
+"Unlocks the lock screen and logs you in." = "Unlocks the lock screen and logs you in.";
+"Delete the fingerprint?" = "Delete the fingerprint?";
+"From then on only your password unlocks this account." = "From then on only your password unlocks this account.";
+"Delete" = "Delete";
+"Add Fingerprint…" = "Add Fingerprint…";
+"Unlock the lock screen and log in with your finger." = "Unlock the lock screen and log in with your finger.";
+"Password" = "Password";
+"A password protects your account on the login and lock screens." = "A password protects your account on the login and lock screens.";
+"Sample %1$d of %2$d." = "Sample %1$d of %2$d.";
+"Lightly swipe from the first finger joint toward the fingertip, stop, and lift. Do not apply pressure." = "Lightly swipe from the first finger joint toward the fingertip, stop, and lift. Do not apply pressure.";
+"That swipe could not be read. Swipe again." = "That swipe could not be read. Swipe again.";
+"The finger could not be read. Try again." = "The finger could not be read. Try again.";
+"The finger was read but the record could not be saved." = "The finger was read but the record could not be saved.";
+"The fingerprint reader failed." = "The fingerprint reader failed.";
+"The fingerprint reader is not available." = "The fingerprint reader is not available.";
+"The fingerprint record could not be removed." = "The fingerprint record could not be removed.";
+"The fingerprint service could not be reached." = "The fingerprint service could not be reached.";
+"The fingerprint service did not answer." = "The fingerprint service did not answer.";
+"The password is incorrect." = "The password is incorrect.";
+"The time for enrolling ran out." = "The time for enrolling ran out.";
+"Enrolling was cancelled." = "Enrolling was cancelled.";
+"This account already has a finger enrolled. Remove it first." = "This account already has a finger enrolled. Remove it first.";
+"This could not be changed. Settings for all users can only be changed by an administrator." = "This could not be changed. Settings for all users can only be changed by an administrator.";
+"Accent colour" = "Accent colour";
+"Icons" = "Icons";
+"Icon style" = "Icon style";
+"Default" = "Default";
+"Clear" = "Clear";
+"Tinted" = "Tinted";
+"Windows" = "Windows";
+"Liquid Glass" = "Liquid Glass";
+"Reduce transparency" = "Reduce transparency";
+"Solid surfaces instead of glass in the menu bar, the Dock and windows." = "Solid surfaces instead of glass in the menu bar, the Dock and windows.";
+"Reduce motion" = "Reduce motion";
+"Icons in the Dock don't bounce, and the Dock appears without sliding." = "Icons in the Dock don't bounce, and the Dock appears without sliding.";
+"Pointer size" = "Pointer size";
+"Normal" = "Normal";
+"Large" = "Large";
+"Show the date" = "Show the date";
+"Clock" = "Clock";
+"Menu Bar Controls" = "Menu Bar Controls";
+"Battery percentage" = "Battery percentage";
+"Search and Control Center always stay in the menu bar." = "Search and Control Center always stay in the menu bar.";
+"Small" = "Small";
+"Magnification" = "Magnification";
+"The icon under the pointer grows." = "The icon under the pointer grows.";
+"Automatically hide and show the Dock" = "Automatically hide and show the Dock";
+"Show indicators for open applications" = "Show indicators for open applications";
+"Desktop" = "Desktop";
+"Taskbar like on Windows" = "Taskbar like on Windows";
+"A taskbar with a Start button replaces the Dock, and windows get their buttons on the right." = "A taskbar with a Start button replaces the Dock, and windows get their buttons on the right.";
+"ClokeOS, follows light and dark" = "ClokeOS, follows light and dark";
+"ClokeOS, always dark" = "ClokeOS, always dark";
+"Picture by Pixel Makes Art" = "Picture by Pixel Makes Art";
+"Art" = "Art";
+"Your Pictures" = "Your Pictures";
+"Pictures in your Pictures and Desktop folders appear here." = "Pictures in your Pictures and Desktop folders appear here.";
+"For 1 minute" = "For 1 minute";
+"For 1 hour" = "For 1 hour";
+"For %d hours" = "For %d hours";
+"For %d minutes" = "For %d minutes";
+"%d min" = "%d min";
+"%d h %02d min" = "%d h %02d min";
+"Fully charged" = "Fully charged";
+"Charging, full in %@" = "Charging, full in %@";
+"Charging" = "Charging";
+"Power adapter connected, not charging" = "Power adapter connected, not charging";
+"%@ remaining" = "%@ remaining";
+"On battery power" = "On battery power";
+"Process %@" = "Process %@";
+"Battery health" = "Battery health";
+"Normal (%d %% of the original capacity)" = "Normal (%d %% of the original capacity)";
+"Service recommended (%d %% of the original capacity)" = "Service recommended (%d %% of the original capacity)";
+"Charge cycles" = "Charge cycles";
+"The power service is not running, so sleep and display settings are not available." = "The power service is not running, so sleep and display settings are not available.";
+"Low Power Mode" = "Low Power Mode";
+"The processor stays at lower speeds to save energy." = "The processor stays at lower speeds to save energy.";
+"Always" = "Always";
+"Only on battery" = "Only on battery";
+"Only on power adapter" = "Only on power adapter";
+"Sleep" = "Sleep";
+"Sleep on battery when inactive" = "Sleep on battery when inactive";
+"Sleep on power adapter when inactive" = "Sleep on power adapter when inactive";
+"Sleep when inactive" = "Sleep when inactive";
+"When the lid is closed" = "When the lid is closed";
+"Turn the display off" = "Turn the display off";
+"Do nothing" = "Do nothing";
+"Power button" = "Power button";
+"Shut Down" = "Shut Down";
+"Automatic (%@)" = "Automatic (%@)";
+"Keeping the Computer Awake" = "Keeping the Computer Awake";
+"Nothing" = "Nothing";
+"The computer can sleep" = "The computer can sleep";
+"Computer and display" = "Computer and display";
+"Computer" = "Computer";
+"Audio playback" = "Audio playback";
+"Video playback" = "Video playback";
+"Installing apps" = "Installing apps";
+"Removing apps" = "Removing apps";
+"Turn display off on battery when inactive" = "Turn display off on battery when inactive";
+"Turn display off on power adapter when inactive" = "Turn display off on power adapter when inactive";
+"Turn display off when inactive" = "Turn display off when inactive";
+"Immediately" = "Immediately";
+"After %d seconds" = "After %d seconds";
+"After 1 minute" = "After 1 minute";
+"After %d minutes" = "After %d minutes";
+"After 1 hour" = "After 1 hour";
+"After %d hours" = "After %d hours";
+"Require password after the display turns off" = "Require password after the display turns off";
+"“Lock Screen” in the ClokeOS menu and Control-Command-Q always ask for the password." = "“Lock Screen” in the ClokeOS menu and Control-Command-Q always ask for the password.";
+"Energy" = "Energy";
+"Accessibility" = "Accessibility";
+"Menu Bar" = "Menu Bar";
+"Desktop & Dock" = "Desktop & Dock";
+"Brightness" = "Brightness";
+"Fingerprint & Password" = "Fingerprint & Password";
+"Keyboard" = "Keyboard";
+"Mouse" = "Mouse";
+"Storage" = "Storage";
+"Login Items & Extensions" = "Login Items & Extensions";
+"Background Services" = "Background Services";
+"Sharing" = "Sharing";
+"Startup Disk" = "Startup Disk";
+"Restart in Recovery" = "Restart in Recovery";
+"Desktop Session" = "Desktop Session";
+"running" = "running";
+"Display server" = "Display server";
+"Connection" = "Connection";
+"Subnet mask" = "Subnet mask";
+"IPv6 address" = "IPv6 address";
+"Hardware address" = "Hardware address";
+"Internet" = "Internet";
+"Router" = "Router";
+"Hide Settings" = "Hide Settings";
+"Hide Others" = "Hide Others";
+"Forward" = "Forward";
+"Vision" = "Vision";
+"Restart in Recovery to repair or reinstall ClokeOS." = "Restart in Recovery to repair or reinstall ClokeOS.";

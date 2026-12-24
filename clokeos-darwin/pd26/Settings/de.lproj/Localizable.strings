@@ -74,43 +74,33 @@
 "in use" = "aktiv";
 
 /* No comment provided by engineer. */
-"%1$s · %2$@" = "%1$s · %2$@";
 
 /* No comment provided by engineer. */
-"no link" = "keine Verbindung";
 
 /* No comment provided by engineer. */
 "Audio device" = "Audiogerät";
 
 /* No comment provided by engineer. */
-"You" = "Du";
 
 /* No comment provided by engineer. */
 "Appearance" = "Erscheinungsbild";
 
 /* No comment provided by engineer. */
-"Theme, wallpaper and dock" = "Design, Hintergrundbild und Dock";
 
 /* No comment provided by engineer. */
-"Account" = "Account";
 
 /* No comment provided by engineer. */
-"Name and picture" = "Name und Bild";
 
 /* No comment provided by engineer. */
-"System" = "System";
 
 /* No comment provided by engineer. */
-"Startup & Boot" = "Start";
 
 /* No comment provided by engineer. */
-"Boot args and disk" = "Startargumente und Volume";
 
 /* No comment provided by engineer. */
 "Services" = "Dienste";
 
 /* No comment provided by engineer. */
-"launchd daemons" = "launchd-Daemons";
 
 /* No comment provided by engineer. */
 "Kernel Extensions" = "Kernel-Erweiterungen";
@@ -119,13 +109,10 @@
 "Kernel collection" = "Kernel-Collection";
 
 /* No comment provided by engineer. */
-"Session" = "Sitzung";
 
 /* No comment provided by engineer. */
-"Compositor and windows" = "Compositor und Fenster";
 
 /* No comment provided by engineer. */
-"Hardware" = "Hardware";
 
 /* No comment provided by engineer. */
 "Displays" = "Displays";
@@ -137,51 +124,40 @@
 "Network" = "Netzwerk";
 
 /* No comment provided by engineer. */
-"Wi-Fi and Ethernet" = "WLAN und Ethernet";
 
 /* No comment provided by engineer. */
 "Sound" = "Ton";
 
 /* No comment provided by engineer. */
-"Output devices" = "Ausgabegeräte";
 
 /* No comment provided by engineer. */
-"Power" = "Energie";
 
 /* No comment provided by engineer. */
-"Battery and sleep" = "Batterie und Ruhezustand";
 
 /* No comment provided by engineer. */
-"Mouse & Keyboard" = "Maus & Tastatur";
 
 /* No comment provided by engineer. */
-"Pointer and keys" = "Zeiger und Tasten";
 
 /* No comment provided by engineer. */
-"Region" = "Region";
 
 /* No comment provided by engineer. */
 "Date & Time" = "Datum & Uhrzeit";
 
 /* No comment provided by engineer. */
-"Clock and time zone" = "Uhr und Zeitzone";
 
 /* No comment provided by engineer. */
 "About" = "Info";
 
 /* No comment provided by engineer. */
-"Darwin and xnu" = "Darwin und xnu";
 
 /* No comment provided by engineer. */
 
 /* No comment provided by engineer. */
-"%1$@ · %2$@ · %3$@ · build %4$@" = "%1$@ · %2$@ · %3$@ · Build %4$@";
 
 /* No comment provided by engineer. */
 "No settings match “%@”." = "Keine Einstellungen für „%@“.";
 
 /* No comment provided by engineer. */
-"Theme" = "Design";
 
 /* No comment provided by engineer. */
 "Light" = "Hell";
@@ -196,22 +172,17 @@
 "Mode" = "Modus";
 
 /* No comment provided by engineer. */
-"Accent" = "Akzentfarbe";
 
 /* No comment provided by engineer. */
 "Wallpaper" = "Hintergrundbild";
 
 /* No comment provided by engineer. */
-"Sunset" = "Sonnenuntergang";
 
 /* No comment provided by engineer. */
-"Lagoon" = "Lagune";
 
 /* No comment provided by engineer. */
-"Dusk" = "Dämmerung";
 
 /* No comment provided by engineer. */
-"Graphite" = "Graphit";
 
 /* No comment provided by engineer. */
 "Dock" = "Dock";
@@ -220,31 +191,23 @@
 "Size" = "Größe";
 
 /* No comment provided by engineer. */
-"Magnify on hover" = "Vergrößern beim Darüberfahren";
 
 /* No comment provided by engineer. */
 "Dark mode is saved, apps draw it once AppKit has a dark appearance." = "Der dunkle Modus ist gesichert, Apps zeigen ihn, sobald AppKit ein dunkles Erscheinungsbild hat.";
 
 /* No comment provided by engineer. */
-"Full name" = "Vollständiger Name";
 
 /* No comment provided by engineer. */
-"Account name" = "Accountname";
 
 /* No comment provided by engineer. */
-"Account" = "Account";
 
 /* No comment provided by engineer. */
-"Administrator, uid 0" = "Administrator, uid 0";
 
 /* No comment provided by engineer. */
-"Standard, uid %@" = "Standard, uid %@";
 
 /* No comment provided by engineer. */
-"Home" = "Benutzerordner";
 
 /* No comment provided by engineer. */
-"Shell" = "Shell";
 
 /* No comment provided by engineer. */
 "Arguments passed to xnu at the next start, kept in boot-args.txt on the EFI partition." = "Argumente für xnu beim nächsten Start, gespeichert in boot-args.txt auf der EFI-Partition.";
@@ -463,13 +426,10 @@
 "Battery" = "Batterie";
 
 /* No comment provided by engineer. */
-", charging" = ", wird geladen";
 
 /* No comment provided by engineer. */
-"None, on AC power" = "Keine, am Netzteil";
 
 /* No comment provided by engineer. */
-"Sleep after" = "Ruhezustand nach";
 
 /* No comment provided by engineer. */
 "Never" = "Nie";
@@ -497,16 +457,13 @@
 "24-hour clock" = "24-Stunden-Uhr";
 
 /* No comment provided by engineer. */
-"Date in the menu bar" = "Datum in der Menüleiste";
 
 /* No comment provided by engineer. */
 "Time zone" = "Zeitzone";
 
 /* No comment provided by engineer. */
-"Now" = "Jetzt";
 
 /* No comment provided by engineer. */
-"Version" = "Version";
 
 /* No comment provided by engineer. */
 
@@ -526,10 +483,8 @@
 "System Report…" = "Systembericht …";
 
 /* No comment provided by engineer. */
-"Search settings" = "Einstellungen durchsuchen";
 
 /* No comment provided by engineer. */
-"connected" = "verbunden";
 
 /* No comment provided by engineer. */
 "Menu bar" = "Menüleiste";
@@ -539,7 +494,6 @@
 
 /* No comment provided by engineer. */
 "Dock, %@" = "Dock, %@";
-
 
 /* No comment provided by engineer. */
 "Automatic" = "Automatisch";
@@ -570,7 +524,6 @@
 "Users & Groups" = "Benutzer & Gruppen";
 
 /* No comment provided by engineer. */
-"Accounts and passwords" = "Accounts und Passwörter";
 
 /* No comment provided by engineer. */
 "Cancel" = "Abbrechen";
@@ -807,7 +760,6 @@
 "Software Update" = "Softwareupdate";
 
 /* No comment provided by engineer. */
-"ClokeOS releases on GitHub" = "ClokeOS-Releases auf GitHub";
 
 /* No comment provided by engineer. */
 "Base" = "Basis";
@@ -928,3 +880,237 @@
 "No input device" = "Kein Eingabegerät";
 "%@, in use" = "%@, in Benutzung";
 "%.1f kHz" = "%.1f kHz";
+
+/* ClokeOS: Seiten nach dem Vorbild von macOS (Kit, PowerPanes, LookPanes, InputPanes, GeneralPanes) */
+"General" = "Allgemein";
+"Software updates, storage, date and time, login items and what this computer shares." = "Softwareupdates, Speicher, Datum und Uhrzeit, Anmeldeobjekte und was dieser Computer teilt.";
+"%1$@ available of %2$@" = "%1$@ von %2$@ verfügbar";
+"Version %@" = "Version %@";
+"Computer name" = "Computername";
+"Change…" = "Ändern …";
+"Everything about the hardware and the drivers." = "Alles über die Hardware und die Treiber.";
+"Applications" = "Programme";
+"Your files" = "Deine Dateien";
+"Application data" = "Programmdaten";
+"Trash" = "Papierkorb";
+"Other" = "Sonstiges";
+"Calculating…" = "Wird berechnet …";
+"Open Trash" = "Papierkorb öffnen";
+"Set the date and time." = "Datum und Uhrzeit einstellen.";
+"Date as 2026-12-31, time as 14:05." = "Datum als 2026-12-31, Uhrzeit als 14:05.";
+"Date:" = "Datum:";
+"Time:" = "Uhrzeit:";
+"Set" = "Einstellen";
+"Enter the date as 2026-12-31 and the time as 14:05." = "Gib das Datum als 2026-12-31 und die Uhrzeit als 14:05 ein.";
+"Set date and time automatically" = "Datum und Uhrzeit automatisch einstellen";
+"From time servers on the internet." = "Über Zeitserver im Internet.";
+"Date and time" = "Datum und Uhrzeit";
+"Set…" = "Einstellen …";
+"Clock in the Menu Bar" = "Uhr in der Menüleiste";
+"Change the name of this computer." = "Den Namen dieses Computers ändern.";
+"Other devices on the network see this name. Letters, digits, dots and hyphens." = "Andere Geräte im Netzwerk sehen diesen Namen. Buchstaben, Ziffern, Punkte und Bindestriche.";
+"Name:" = "Name:";
+"Change" = "Ändern";
+"Enter a name with up to 63 characters." = "Gib einen Namen mit höchstens 63 Zeichen ein.";
+"Only letters, digits, dots and hyphens are possible, and a letter or digit comes first." = "Möglich sind nur Buchstaben, Ziffern, Punkte und Bindestriche, am Anfang steht ein Buchstabe oder eine Ziffer.";
+"Remote Login" = "Entfernte Anmeldung";
+"Other computers can log in over SSH, with a key from ~/.ssh/authorized_keys only. Passwords are never accepted." = "Andere Computer können sich über SSH anmelden, nur mit einem Schlüssel aus ~/.ssh/authorized_keys. Passwörter werden nie angenommen.";
+"To log in, type" = "Zum Anmelden eingeben";
+"Open at Login" = "Beim Anmelden öffnen";
+"no longer installed" = "nicht mehr installiert";
+"These applications open by themselves when you log in. None is chosen yet." = "Diese Programme öffnen sich von selbst, wenn du dich anmeldest. Noch ist keines ausgewählt.";
+"Add an application" = "Programm hinzufügen";
+"Choose…" = "Auswählen …";
+"Extensions" = "Erweiterungen";
+"Africa" = "Afrika";
+"America" = "Amerika";
+"Antarctica" = "Antarktis";
+"Arctic" = "Arktis";
+"Asia" = "Asien";
+"Atlantic" = "Atlantik";
+"Australia" = "Australien";
+"Europe" = "Europa";
+"Indian" = "Indischer Ozean";
+"Pacific" = "Pazifik";
+"Lock Screen" = "Sperrbildschirm";
+"Picture of the whole screen" = "Bild des ganzen Bildschirms";
+"Screenshot options" = "Optionen für Bildschirmfotos";
+"Quit the application" = "Programm beenden";
+"Close the window" = "Fenster schließen";
+"Minimize the window" = "Fenster im Dock ablegen";
+"Key repeat rate" = "Tastenwiederholung";
+"Slow" = "Langsam";
+"Fast" = "Schnell";
+"Delay until repeat" = "Ansprechverzögerung";
+"Long" = "Lang";
+"Short" = "Kurz";
+"Text Input" = "Texteingabe";
+"Modifier Keys" = "Sondertasten";
+"Swap Option and Command" = "Option und Command tauschen";
+"For PC keyboards: the key next to the space bar becomes Command, as on a Mac keyboard." = "Für PC-Tastaturen: Die Taste neben der Leertaste wird zu Command, wie auf einer Mac-Tastatur.";
+"Caps Lock key" = "Feststelltaste";
+"Caps Lock" = "Feststelltaste";
+"Control" = "Control";
+"Escape" = "Escape";
+"No action" = "Keine Aktion";
+"Shortcuts" = "Tastaturkurzbefehle";
+"Space" = "Leertaste";
+"Pointer" = "Zeiger";
+"Pointer acceleration" = "Zeigerbeschleunigung";
+"Fast movements carry the pointer further than slow ones." = "Schnelle Bewegungen tragen den Zeiger weiter als langsame.";
+"Primary button" = "Haupttaste";
+"Left" = "Links";
+"Right" = "Rechts";
+"Scrolling" = "Scrollen";
+"Natural scrolling" = "Natürliches Scrollen";
+"The content follows the movement of your finger." = "Der Inhalt folgt der Bewegung deines Fingers.";
+"Scrolling speed" = "Scrollgeschwindigkeit";
+"Devices" = "Geräte";
+"Add a fingerprint." = "Fingerabdruck hinzufügen.";
+"Enter your password. It is stored encrypted, so that the finger can unlock your account." = "Gib dein Passwort ein. Es wird verschlüsselt gespeichert, damit der Finger dein Konto entsperren kann.";
+"Continue" = "Weiter";
+"The fingerprint could not be added." = "Der Fingerabdruck konnte nicht hinzugefügt werden.";
+"Fingerprints" = "Fingerabdrücke";
+"Looking for a fingerprint reader…" = "Fingerabdruckleser wird gesucht …";
+"This computer has no fingerprint reader, or there is no driver for it yet." = "Dieser Computer hat keinen Fingerabdruckleser, oder es gibt noch keinen Treiber dafür.";
+"Use the same finger for every sample." = "Nimm für jede Abtastung denselben Finger.";
+"Touch the sensor." = "Berühre den Sensor.";
+"Your fingerprint" = "Dein Fingerabdruck";
+"Unlocks the lock screen and logs you in." = "Entsperrt den Sperrbildschirm und meldet dich an.";
+"Delete the fingerprint?" = "Fingerabdruck löschen?";
+"From then on only your password unlocks this account." = "Danach entsperrt nur noch dein Passwort dieses Konto.";
+"Delete" = "Löschen";
+"Add Fingerprint…" = "Fingerabdruck hinzufügen …";
+"Unlock the lock screen and log in with your finger." = "Mit dem Finger anmelden und den Sperrbildschirm entsperren.";
+"Password" = "Passwort";
+"A password protects your account on the login and lock screens." = "Ein Passwort schützt dein Konto beim Anmelden und im Sperrbildschirm.";
+"Sample %1$d of %2$d." = "Abtastung %1$d von %2$d.";
+"Lightly swipe from the first finger joint toward the fingertip, stop, and lift. Do not apply pressure." = "Streiche leicht vom ersten Fingerglied zur Fingerspitze, halte an und hebe den Finger ab. Drücke nicht.";
+"That swipe could not be read. Swipe again." = "Das Streichen war nicht lesbar. Streiche noch einmal.";
+"The finger could not be read. Try again." = "Der Finger war nicht lesbar. Versuche es noch einmal.";
+"The finger was read but the record could not be saved." = "Der Finger wurde gelesen, ließ sich aber nicht speichern.";
+"The fingerprint reader failed." = "Der Fingerabdruckleser hat versagt.";
+"The fingerprint reader is not available." = "Der Fingerabdruckleser ist nicht verfügbar.";
+"The fingerprint record could not be removed." = "Der Fingerabdruck konnte nicht entfernt werden.";
+"The fingerprint service could not be reached." = "Der Fingerabdruckdienst war nicht erreichbar.";
+"The fingerprint service did not answer." = "Der Fingerabdruckdienst hat nicht geantwortet.";
+"The password is incorrect." = "Das Passwort ist falsch.";
+"The time for enrolling ran out." = "Die Zeit zum Anlernen ist abgelaufen.";
+"Enrolling was cancelled." = "Das Anlernen wurde abgebrochen.";
+"This account already has a finger enrolled. Remove it first." = "Dieses Konto hat schon einen Fingerabdruck. Lösche ihn zuerst.";
+"This could not be changed. Settings for all users can only be changed by an administrator." = "Das ließ sich nicht ändern. Einstellungen für alle Benutzer kann nur ein Administrator ändern.";
+"Accent colour" = "Akzentfarbe";
+"Icons" = "Symbole";
+"Icon style" = "Symbolstil";
+"Default" = "Standard";
+"Clear" = "Durchsichtig";
+"Tinted" = "Eingefärbt";
+"Windows" = "Fenster";
+"Liquid Glass" = "Liquid Glass";
+"Reduce transparency" = "Transparenz reduzieren";
+"Solid surfaces instead of glass in the menu bar, the Dock and windows." = "Deckende Flächen statt Glas in Menüleiste, Dock und Fenstern.";
+"Reduce motion" = "Bewegung reduzieren";
+"Icons in the Dock don't bounce, and the Dock appears without sliding." = "Symbole im Dock hüpfen nicht, und das Dock erscheint ohne zu gleiten.";
+"Pointer size" = "Zeigergröße";
+"Normal" = "Normal";
+"Large" = "Groß";
+"Show the date" = "Datum anzeigen";
+"Clock" = "Uhr";
+"Menu Bar Controls" = "Symbole in der Menüleiste";
+"Battery percentage" = "Batterieladung in Prozent";
+"Search and Control Center always stay in the menu bar." = "Suche und Kontrollzentrum bleiben immer in der Menüleiste.";
+"Small" = "Klein";
+"Magnification" = "Vergrößerung";
+"The icon under the pointer grows." = "Das Symbol unter dem Zeiger wächst.";
+"Automatically hide and show the Dock" = "Dock automatisch ein- und ausblenden";
+"Show indicators for open applications" = "Geöffnete Programme anzeigen";
+"Desktop" = "Schreibtisch";
+"Taskbar like on Windows" = "Taskleiste wie bei Windows";
+"A taskbar with a Start button replaces the Dock, and windows get their buttons on the right." = "Eine Taskleiste mit Start-Taste ersetzt das Dock, und Fenster haben ihre Tasten rechts.";
+"ClokeOS, follows light and dark" = "ClokeOS, folgt Hell und Dunkel";
+"ClokeOS, always dark" = "ClokeOS, immer dunkel";
+"Picture by Pixel Makes Art" = "Bild von Pixel Makes Art";
+"Art" = "Kunst";
+"Your Pictures" = "Deine Bilder";
+"Pictures in your Pictures and Desktop folders appear here." = "Bilder aus deinen Ordnern Bilder und Schreibtisch erscheinen hier.";
+"For 1 minute" = "Nach 1 Minute";
+"For 1 hour" = "Nach 1 Stunde";
+"For %d hours" = "Nach %d Stunden";
+"For %d minutes" = "Nach %d Minuten";
+"%d min" = "%d Min.";
+"%d h %02d min" = "%d Std. %02d Min.";
+"Fully charged" = "Vollständig geladen";
+"Charging, full in %@" = "Wird geladen, voll in %@";
+"Charging" = "Wird geladen";
+"Power adapter connected, not charging" = "Netzteil angeschlossen, lädt nicht";
+"%@ remaining" = "Noch %@";
+"On battery power" = "Batteriebetrieb";
+"Process %@" = "Prozess %@";
+"Battery health" = "Batteriezustand";
+"Normal (%d %% of the original capacity)" = "Normal (%d %% der ursprünglichen Kapazität)";
+"Service recommended (%d %% of the original capacity)" = "Wartung empfohlen (%d %% der ursprünglichen Kapazität)";
+"Charge cycles" = "Ladezyklen";
+"The power service is not running, so sleep and display settings are not available." = "Der Energiedienst läuft nicht, deshalb gibt es hier keine Einstellungen für Ruhezustand und Bildschirm.";
+"Low Power Mode" = "Stromsparmodus";
+"The processor stays at lower speeds to save energy." = "Der Prozessor bleibt langsamer und spart so Energie.";
+"Always" = "Immer";
+"Only on battery" = "Nur im Batteriebetrieb";
+"Only on power adapter" = "Nur mit Netzteil";
+"Sleep" = "Ruhezustand";
+"Sleep on battery when inactive" = "Ruhezustand im Batteriebetrieb";
+"Sleep on power adapter when inactive" = "Ruhezustand mit Netzteil";
+"Sleep when inactive" = "Ruhezustand bei Inaktivität";
+"When the lid is closed" = "Beim Schließen des Deckels";
+"Turn the display off" = "Bildschirm ausschalten";
+"Do nothing" = "Nichts tun";
+"Power button" = "Ein/Aus-Taste";
+"Shut Down" = "Ausschalten";
+"Automatic (%@)" = "Automatisch (%@)";
+"Keeping the Computer Awake" = "Hält den Computer wach";
+"Nothing" = "Nichts";
+"The computer can sleep" = "Der Computer kann schlafen";
+"Computer and display" = "Computer und Bildschirm";
+"Computer" = "Computer";
+"Audio playback" = "Tonwiedergabe";
+"Video playback" = "Videowiedergabe";
+"Installing apps" = "Programme werden installiert";
+"Removing apps" = "Programme werden entfernt";
+"Turn display off on battery when inactive" = "Bildschirm im Batteriebetrieb ausschalten";
+"Turn display off on power adapter when inactive" = "Bildschirm mit Netzteil ausschalten";
+"Turn display off when inactive" = "Bildschirm bei Inaktivität ausschalten";
+"Immediately" = "Sofort";
+"After %d seconds" = "Nach %d Sekunden";
+"After 1 minute" = "Nach 1 Minute";
+"After %d minutes" = "Nach %d Minuten";
+"After 1 hour" = "Nach 1 Stunde";
+"After %d hours" = "Nach %d Stunden";
+"Require password after the display turns off" = "Passwort verlangen, wenn der Bildschirm ausgeht";
+"“Lock Screen” in the ClokeOS menu and Control-Command-Q always ask for the password." = "„Bildschirm sperren“ im ClokeOS-Menü und Control-Command-Q verlangen immer das Passwort.";
+"Energy" = "Energie";
+"Accessibility" = "Bedienungshilfen";
+"Menu Bar" = "Menüleiste";
+"Desktop & Dock" = "Schreibtisch & Dock";
+"Brightness" = "Helligkeit";
+"Fingerprint & Password" = "Fingerabdruck & Passwort";
+"Keyboard" = "Tastatur";
+"Mouse" = "Maus";
+"Storage" = "Speicher";
+"Login Items & Extensions" = "Anmeldeobjekte & Erweiterungen";
+"Background Services" = "Hintergrunddienste";
+"Sharing" = "Teilen";
+"Startup Disk" = "Startvolume";
+"Restart in Recovery" = "In Recovery neu starten";
+"Desktop Session" = "Schreibtischsitzung";
+"running" = "läuft";
+"Display server" = "Displayserver";
+"Connection" = "Verbindung";
+"Subnet mask" = "Teilnetzmaske";
+"IPv6 address" = "IPv6-Adresse";
+"Hardware address" = "Hardwareadresse";
+"Internet" = "Internet";
+"Router" = "Router";
+"Hide Settings" = "Einstellungen ausblenden";
+"Hide Others" = "Andere ausblenden";
+"Forward" = "Vorwärts";
+"Vision" = "Sehen";
+"Restart in Recovery to repair or reinstall ClokeOS." = "In Recovery neu starten, um ClokeOS zu reparieren oder neu zu installieren.";

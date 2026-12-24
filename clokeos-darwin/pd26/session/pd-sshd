@@ -1,0 +1,17 @@
+#!/bin/sh
+# ClokeOS: Fernanmeldung über SSH, nur wenn sie eingeschaltet ist (Einstellungen > Allgemein > Teilen). Eingeschaltet heißt, dass es
+# /etc/ssh/remote-login gibt; remote-login.off merkt, dass jemand sie ausgeschaltet hat. Sonst wie PureDarwins pd-sshd.
+ON=/etc/ssh/remote-login
+if [ ! -e "$ON" ] && [ ! -e "$ON.off" ]; then
+    # vor diesem Schalter lief SSH immer: wer schon einen Schlüssel hinterlegt hat, behält seinen Zugang
+    for key in /Users/*/.ssh/authorized_keys; do
+        [ -s "$key" ] && : > "$ON"
+    done
+fi
+# mit 0 beendet lässt launchd den Dienst in Ruhe, bis die Einstellungen ihn starten
+[ -e "$ON" ] || exit 0
+
+# launchctl's system bootstrap empties /var/run at boot, and sshd exits if its privilege separation directory is missing
+/bin/mkdir -p /var/run /var/empty
+[ -f /etc/ssh/ssh_host_ed25519_key ] || /bin/ssh-keygen -A
+exec /sbin/sshd -D -e
