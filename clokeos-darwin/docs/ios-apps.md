@@ -76,7 +76,8 @@ installer is included, and it says why an app cannot run.
 | touchHLE | open |
 | xtool | open |
 
-Checked in the VM (2026-12-24): install by double click and by `cloke install`, `cloke list`, `cloke remove`, Dock icon;
+Checked in the VM (2026-12-24), last on a fresh image from `pd26/build.sh` (built with `CLOKEOS_NO_TUX=1`) and logged in as a normal
+user (uid 501): install by double click and by `cloke install`, `cloke list`, `cloke remove`, icon in Launchpad and Dock, context menu;
 labels, buttons, lists, navigation, scrolling, text with selection and clipboard, alerts, action sheets, light and dark;
 collection views (flow, compositional, list, outline, swipe actions, animated changes), search controller, split view
 narrow and wide, page view controller; compiled storyboards with static tables and segues. Encrypted and 32-bit files are refused with
@@ -95,6 +96,5 @@ storyboards load and were used as a test.
 * UIKit: no on-screen keyboard (the Mac keyboard types), no printing, no drag and drop between apps, no `UIDynamicAnimator`,
   curl pages scroll instead. Classes that exist only as empty shells are logged when used.
 * Symbols (`systemImageNamed:`): own drawings for common names only; others show a circle and are logged.
-* The menu bar shows the executable's name instead of the display name.
 * x86_64: needs `a64run` (`xlat/`) to start a program whose frameworks come from `IOSFrameworks`/`IOSLibs` in its arm64
   guest root (`/Library/ClokeOS/arm64`), including `DYLD_FRAMEWORK_PATH`, and to reach the Wayland socket. Not started.
