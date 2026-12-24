@@ -224,8 +224,28 @@ void CLLookPost(void)
 
 #pragma mark Farben und Schrift
 
+// Jedes Programm hat neben der Kopie im Thema seine eigene Kopie des Baukastens. Wer damit zeichnet, muss selbst von einer neuen
+// Akzentfarbe erfahren, sonst färbt sich nur um, was das Thema malt
+static void watchLook(void)
+{
+    static BOOL watching;
+
+    if (watching || NSApp == nil)
+        return;
+    watching = YES;
+    CLLookObserve(^{
+        for (NSWindow *w in [NSApp windows]) {
+            NSView *v = [[w contentView] superview] ?: [w contentView];
+
+            if ([w isVisible])
+                [v setNeedsDisplay:YES];
+        }
+    });
+}
+
 NSColor *CLAccent(void)
 {
+    watchLook();
     if (accent == nil) {
         static const struct { int value, r, g, b; } known[] = {
             { 4, 0x2f, 0x6f, 0xdb }, { 5, 0x7c, 0x5c, 0xff }, { 6, 0xe0, 0x45, 0x7b }, { 0, 0xe5, 0x48, 0x3f },
