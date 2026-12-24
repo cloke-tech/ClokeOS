@@ -2,6 +2,7 @@
 // entsteht daraus über ATLs vorhandene native Funktionen ein GTK-Menü.
 package android.widget;
 
+import android.atl.ClokeNative;
 import android.atl.MenuImpl;
 import android.atl.MenuItemImpl;
 import android.content.Context;
@@ -76,16 +77,25 @@ public class PopupMenu {
 
 	private List<MenuItemImpl> inBar = new ArrayList<>();
 
-	/** Überlauf der Aktionsleiste: das Menü der Leiste ohne die Einträge, die dort schon als Knopf stehen */
+	private boolean atEnd;
+
+	/** Überlauf der Aktionsleiste: das Menü der Leiste ohne die Einträge, die dort schon als Knopf stehen; es hängt am rechten Rand der
+	 *  Leiste, denn ihre Knöpfe sind beim Öffnen gerade neu und haben noch keinen Platz */
 	void showOverflow(MenuImpl menu, List<MenuItemImpl> inBar) {
 		this.menu = menu;
 		this.inBar = inBar;
+		atEnd = true;
 		show();
 	}
 
 	public void show() {
 		shown.clear();
-		native_show(native_buildPopover(build(menu, true)), anchor.widget);
+		long popover = native_buildPopover(build(menu, true));
+		int knob = (int)(48 * context.getResources().getDisplayMetrics().density);
+		if (atEnd && ClokeNative.available())
+			ClokeNative.showPopover(popover, anchor.widget, anchor.getWidth() - knob, 0, knob, anchor.getHeight());
+		else
+			native_show(popover, anchor.widget);
 	}
 
 	public void dismiss() {}

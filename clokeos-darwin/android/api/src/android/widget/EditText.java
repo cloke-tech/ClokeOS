@@ -27,7 +27,7 @@ public class EditText extends TextView {
 	private String last;
 	private Live live;
 	private int size, color;
-	private boolean mono, hasColor;
+	private boolean mono, hasColor, underline, ownBackground;
 	private CharSequence hint;
 
 	public EditText(Context context) {
@@ -65,6 +65,7 @@ public class EditText extends TextView {
 			return native_constructor(context, (Object)attrs);
 		last = "";
 		TypedArray a = context.obtainStyledAttributes(attrs, R.styleable.TextView, 0, 0);
+		ownBackground = attrs.getAttributeValue("http://schemas.android.com/apk/res/android", "background") != null;
 		mono = a.getInt(R.styleable.TextView_typeface, 0) == 3;
 		a.recycle();
 		a = context.obtainStyledAttributes(new int[] {android.R.attr.textColorPrimary});
@@ -78,7 +79,7 @@ public class EditText extends TextView {
 			}
 		});
 		size = (int)TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 16, context.getResources().getDisplayMetrics());
-		ClokeNative.style(w, size, mono, color, hasColor);
+		ClokeNative.style(w, size, mono, color, hasColor, underline);
 		return w;
 	}
 
@@ -152,6 +153,17 @@ public class EditText extends TextView {
 		if (multi && MeasureSpec.getMode(widthSpec) != MeasureSpec.EXACTLY)
 			ClokeNative.wrap(widget, MeasureSpec.getMode(widthSpec) != MeasureSpec.UNSPECIFIED);
 		super.onMeasure(widthSpec, heightSpec);
+		if (!multi)
+			return;
+		boolean line = !ownBackground && MeasureSpec.getMode(heightSpec) != MeasureSpec.EXACTLY; // nicht bei einem Feld über die ganze Seite
+		if (line != underline) {
+			underline = line;
+			restyle();
+		}
+		if (MeasureSpec.getMode(heightSpec) == MeasureSpec.EXACTLY)
+			return;
+		int height = Math.max(getMeasuredHeight(), ClokeNative.textHeight(widget, MeasureSpec.getMode(widthSpec) == MeasureSpec.UNSPECIFIED ? -1 : getMeasuredWidth()) + 8);
+		setMeasuredDimension(getMeasuredWidth(), resolveSize(height, heightSpec));
 	}
 
 	/** Zeilen sind hier Absätze: umbrochene Zeilen zählen nicht einzeln */
@@ -318,7 +330,7 @@ public class EditText extends TextView {
 
 	private void restyle() {
 		if (multi && widget != 0)
-			ClokeNative.style(widget, size, mono, color, hasColor);
+			ClokeNative.style(widget, size, mono, color, hasColor, underline);
 	}
 
 	@Override

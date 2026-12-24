@@ -49,6 +49,9 @@ extern P gtk_scrolled_window_new(void), gtk_viewport_new(P, P), gtk_scrolled_win
 extern void gtk_scrolled_window_set_child(P, P), gtk_scrolled_window_set_policy(P, int, int), gtk_viewport_set_child(P, P),
 	gtk_adjustment_set_value(P, double);
 extern double gtk_adjustment_get_value(P);
+extern P gtk_widget_create_pango_layout(P, const char *), gtk_button_get_child(P);
+extern void pango_layout_set_width(P, int), pango_layout_set_wrap(P, int), pango_layout_get_pixel_size(P, int *, int *), gtk_widget_set_halign(P, int);
+extern void gtk_widget_insert_before(P, P, P), gtk_popover_set_pointing_to(P, const GdkRectangle *), gtk_popover_present(P), gtk_popover_popup(P);
 extern void gtk_label_set_text(P, const char *), gtk_widget_set_visible(P, gboolean), gtk_widget_set_opacity(P, double), gtk_widget_set_can_target(P, gboolean),
 	gtk_css_provider_load_from_string(P, const char *), gtk_style_context_add_provider(P, P, guint), gtk_style_context_remove_provider(P, P);
 
@@ -168,17 +171,42 @@ long Java_android_atl_ClokeNative_selection(JNI env, P cls, long w)
 	return (long)gtk_text_iter_get_offset(&a) << 32 | gtk_text_iter_get_offset(&b);
 }
 
-void Java_android_atl_ClokeNative_style(JNI env, P cls, long w, int px, unsigned char mono, int color, unsigned char has_color)
+void Java_android_atl_ClokeNative_style(JNI env, P cls, long w, int px, unsigned char mono, int color, unsigned char has_color, unsigned char underline)
 {
 	(void)env, (void)cls;
-	char col[64] = "", css[400];
+	char col[64] = "", css[500];
 	if (has_color) snprintf(col, sizeof col, "color:#%06x%02x;caret-color:#%06x;", color & 0xffffff, (unsigned)color >> 24, color & 0xffffff);
-	snprintf(css, sizeof css, "textview,textview text{background:none;%sfont-size:%dpx;%s}", col, px, mono ? "font-family:monospace;" : "");
+	snprintf(css, sizeof css, "textview,textview text{background:none;%sfont-size:%dpx;%s}textview{%s}", col, px, mono ? "font-family:monospace;" : "",
+		underline ? "padding:4px 0;box-shadow:inset 0 -1px alpha(currentColor,.45);" : "");
 	P ctx = gtk_widget_get_style_context((P)w), old = g_object_get_data((P)w, "clokeos-style"), css_new = gtk_css_provider_new();
 	if (old) { gtk_style_context_remove_provider(ctx, old); g_object_unref(old); }
 	gtk_css_provider_load_from_string(css_new, css);
 	gtk_style_context_add_provider(ctx, css_new, 700);
 	g_object_set_data((P)w, "clokeos-style", css_new);
+}
+
+int Java_android_atl_ClokeNative_textHeight(JNI env, P cls, long w, int width)
+{
+	(void)env, (void)cls;
+	GtkTextIter a, b;
+	int h;
+	P buf = gtk_text_view_get_buffer((P)w);
+	gtk_text_buffer_get_iter_at_offset(buf, &a, 0);
+	gtk_text_buffer_get_iter_at_offset(buf, &b, 4000);   // mehr füllt jedes Fenster
+	char *s = gtk_text_buffer_get_text(buf, &a, &b, 1);
+	P l = gtk_widget_create_pango_layout((P)w, s);
+	if (width > 0) { pango_layout_set_width(l, width * 1024); pango_layout_set_wrap(l, 2); }
+	pango_layout_get_pixel_size(l, NULL, &h);
+	g_object_unref(l);
+	g_free(s);
+	return h;
+}
+
+void Java_android_atl_ClokeNative_centerButton(JNI env, P cls, long w)
+{
+	(void)env, (void)cls;
+	P box = gtk_button_get_child((P)w);
+	if (box) gtk_widget_set_halign(box, 3);
 }
 
 void Java_android_atl_ClokeNative_editable(JNI env, P cls, long w, unsigned char on)
@@ -259,6 +287,17 @@ void Java_android_atl_ClokeNative_scrollTo(JNI env, P cls, long w, int x, int y)
 	(void)env, (void)cls;
 	gtk_adjustment_set_value(gtk_scrolled_window_get_hadjustment((P)w), x);
 	gtk_adjustment_set_value(gtk_scrolled_window_get_vadjustment((P)w), y);
+}
+
+// Menü an einem Ausschnitt der Ansicht zeigen, etwa rechts an der Aktionsleiste
+void Java_android_atl_ClokeNative_showPopover(JNI env, P cls, long popover, long anchor, int x, int y, int w, int h)
+{
+	(void)env, (void)cls;
+	GdkRectangle r = { x, y, w, h };
+	gtk_widget_insert_before((P)popover, gtk_widget_get_parent((P)anchor), NULL);
+	gtk_popover_set_pointing_to((P)popover, &r);
+	gtk_popover_present((P)popover);
+	gtk_popover_popup((P)popover);
 }
 
 // Ersatz für libcore.icu.NativeConverter.getAvailableCharsetNames (ClokeNative.fixCharsets)

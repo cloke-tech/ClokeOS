@@ -277,7 +277,7 @@ public class Toolbar extends LinearLayout implements MenuImpl.Listener {
 			preparing = false;
 			update();
 		}
-		PopupMenu popup = new PopupMenu(getContext(), actions);
+		PopupMenu popup = new PopupMenu(getContext(), this);
 		popup.setOnMenuItemClickListener(popupClick);
 		popup.showOverflow(menu, inBar);
 		return true;

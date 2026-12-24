@@ -615,12 +615,75 @@ grab(struct wl_client *client, struct wl_resource *resource,
 {
 }
 
+/* ClokeOS: a popup that would leave the screen its parent is on flips to the
+ * other side of its anchor or slides back in, as far as the client allows. */
+static void
+constrain_popup(const struct xdg_positioner *positioner, const struct swc_rectangle *parent, struct swc_rectangle *rect)
+{
+	struct swc_rectangle s = {0}, flipped;
+	struct xdg_positioner other = *positioner;
+	struct screen *screen;
+	int32_t px = parent->x + positioner->anchor_x, py = parent->y + positioner->anchor_y;
+
+	wl_list_for_each(screen, &swc.screens, link)
+	{
+		const struct swc_rectangle *g = &screen->base.geometry;
+
+		if (s.width == 0 || (px >= g->x && px < g->x + (int32_t)g->width && py >= g->y && py < g->y + (int32_t)g->height))
+			s = *g;
+	}
+	if (s.width == 0)
+		return;
+
+	/* seen from the parent, like rect */
+	int32_t left = s.x - parent->x, top = s.y - parent->y;
+	int32_t right = left + (int32_t)s.width, bottom = top + (int32_t)s.height;
+	int32_t w = (int32_t)rect->width, h = (int32_t)rect->height;
+
+	if ((positioner->constraint & XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_Y) && (rect->y < top || rect->y + h > bottom)) {
+		static const uint8_t flip[] = {0, 2, 1, 3, 4, 6, 5, 8, 7}; /* none, top, bottom, left, right, top_left, bottom_left, top_right, bottom_right */
+
+		other.anchor = flip[positioner->anchor];
+		other.gravity = flip[positioner->gravity];
+		other.offset_y = -positioner->offset_y;
+		flipped = calculate_position(&other);
+		if (flipped.y >= top && flipped.y + h <= bottom)
+			rect->y = flipped.y;
+	}
+	if ((positioner->constraint & XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_X) && (rect->x < left || rect->x + w > right)) {
+		static const uint8_t flip[] = {0, 1, 2, 4, 3, 7, 8, 5, 6};
+
+		other = *positioner;
+		other.anchor = flip[positioner->anchor];
+		other.gravity = flip[positioner->gravity];
+		other.offset_x = -positioner->offset_x;
+		flipped = calculate_position(&other);
+		if (flipped.x >= left && flipped.x + w <= right)
+			rect->x = flipped.x;
+	}
+	/* the left and upper edge win when the popup is larger than the screen */
+	if (positioner->constraint & XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X) {
+		if (rect->x + w > right)
+			rect->x = right - w;
+		if (rect->x < left)
+			rect->x = left;
+	}
+	if (positioner->constraint & XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y) {
+		if (rect->y + h > bottom)
+			rect->y = bottom - h;
+		if (rect->y < top)
+			rect->y = top;
+	}
+}
+
 static void
 popup_place(struct xdg_popup *popup)
 {
 	struct swc_rectangle rect = calculate_position(&popup->positioner);
 	struct compositor_view *parent = popup->view->parent;
 
+	if (parent)
+		constrain_popup(&popup->positioner, &parent->base.geometry, &rect);
 	if (parent)
 		view_move(&popup->view->base, parent->base.geometry.x + rect.x,
 		          parent->base.geometry.y + rect.y);

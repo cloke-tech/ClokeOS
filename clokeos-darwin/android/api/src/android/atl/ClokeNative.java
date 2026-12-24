@@ -40,12 +40,16 @@ public final class ClokeNative {
 	private static native void nativeHint(long widget, byte[] text);
 	public static native void select(long widget, int start, int end);
 	public static native long selection(long widget);
-	public static native void style(long widget, int px, boolean mono, int color, boolean hasColor);
+	public static native void style(long widget, int px, boolean mono, int color, boolean hasColor, boolean underline);
+	/** Höhe des Textes bei dieser Breite (-1: kein Umbruch), auch bevor GTK das Feld ausgelegt hat */
+	public static native int textHeight(long widget, int width);
+	public static native void centerButton(long widget);
 	public static native void wrap(long widget, boolean on);
 	public static native int offsetAt(long widget, int x, int y);
 	public static native long place(long widget, int offset);
 	public static native long horizontalScroller();
 	public static native void scrollerChild(long widget, long child);
+	public static native void showPopover(long popover, long anchor, int x, int y, int width, int height);
 	public static native void watchScroll(long widget, ScrollListener listener);
 	public static native void scrollTo(long widget, int x, int y);
 	public static native void editable(long widget, boolean on);

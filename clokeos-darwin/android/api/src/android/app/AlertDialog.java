@@ -28,7 +28,7 @@ public class AlertDialog extends Dialog implements DialogInterface {
 
 	private final Button[] buttons = new Button[3];
 	private final LinearLayout root, list, buttonRow;
-	private final TextView title, message;
+	private final TextView message;
 	private final FrameLayout custom;
 	private final ScrollView scroll;
 	private final int color;
@@ -43,14 +43,8 @@ public class AlertDialog extends Dialog implements DialogInterface {
 		color = a.getColor(0, 0xff202020);
 		a.recycle();
 		root = column(context);
-		root.setPadding(dp(20), dp(16), dp(20), dp(12));
+		root.setPadding(dp(20), dp(16), dp(20), dp(4));
 		root.addView(new View(context), new LinearLayout.LayoutParams(dp(280), 0)); // Mindestbreite
-		title = new TextView(context);
-		title.setTextSize(18);
-		title.setTextColor(color);
-		title.setPadding(0, 0, 0, dp(12));
-		title.setVisibility(View.GONE);
-		root.addView(title, new LinearLayout.LayoutParams(MATCH, WRAP));
 		message = new TextView(context);
 		message.setTextSize(15);
 		message.setTextColor(color);
@@ -68,12 +62,14 @@ public class AlertDialog extends Dialog implements DialogInterface {
 		buttonRow = new LinearLayout(context);
 		buttonRow.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
 		buttonRow.setVisibility(View.GONE);
+		buttonRow.setBaselineAligned(false);
+		buttonRow.setPadding(0, 0, 0, dp(8)); // GTK gibt der Zeile oft ein paar Pixel weniger, als sie gemessen hat
 		root.addView(buttonRow, new LinearLayout.LayoutParams(MATCH, WRAP));
 		Context themeless = ATLLoadedApp.getSystemApplication().createContext(null, null, 0);
 		for (int i : new int[] {2, 1, 0}) { // Neutral, Abbrechen, OK
 			buttons[i] = new Button(themeless);
 			buttons[i].setVisibility(View.GONE);
-			LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(WRAP, WRAP);
+			LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(WRAP, dp(34));
 			lp.setMargins(dp(8), dp(8), 0, 0);
 			buttonRow.addView(buttons[i], lp);
 		}
@@ -90,17 +86,10 @@ public class AlertDialog extends Dialog implements DialogInterface {
 		return (int)(v * getContext().getResources().getDisplayMetrics().density + .5f);
 	}
 
-	// das Fenster eines Dialogs hat unter ClokeOS keine Titelleiste
+	// der Titel steht in der Fensterleiste
 	@Override
 	public void setTitle(CharSequence text) {
 		super.setTitle(text == null ? "" : text);
-		title.setText(text == null ? "" : text);
-		title.setVisibility(text == null || text.length() == 0 ? View.GONE : View.VISIBLE);
-	}
-
-	@Override
-	public void setTitle(int res) {
-		setTitle(getContext().getText(res));
 	}
 
 	public void setMessage(CharSequence text) {

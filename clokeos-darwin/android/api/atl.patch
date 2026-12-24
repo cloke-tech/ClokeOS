@@ -1,5 +1,5 @@
 diff --git a/src/api-impl/android/app/Activity.java b/src/api-impl/android/app/Activity.java
-index cefdfe0..127b7f4 100644
+index cefdfe0..be3704a 100644
 --- a/src/api-impl/android/app/Activity.java
 +++ b/src/api-impl/android/app/Activity.java
 @@ -1,7 +1,9 @@
@@ -46,7 +46,7 @@ index cefdfe0..127b7f4 100644
  import java.io.IOException;
  import java.lang.reflect.Constructor;
  import java.lang.reflect.InvocationTargetException;
-@@ -55,6 +65,94 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -55,6 +65,97 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  	boolean destroyed = false;
  	private boolean finishing = false;
  
@@ -129,7 +129,10 @@ index cefdfe0..127b7f4 100644
 +			return;
 +		}
 +		barContent.removeAllViews();
-+		barContent.addView(view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
++		if (view.getLayoutParams() instanceof FrameLayout.LayoutParams)
++			barContent.addView(view, view.getLayoutParams());
++		else
++			barContent.addView(view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 +	}
 +
 +	private void moveFragments(int state) {
@@ -141,7 +144,7 @@ index cefdfe0..127b7f4 100644
  	public static Activity internalCreateActivity(String className, long native_window, Intent intent) throws ReflectiveOperationException {
  		Activity activity = ATLLoadedApp.getPrimaryApplication().createActivity(className, intent);
  		activity.window.set_native_window(native_window);
-@@ -69,6 +167,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -69,6 +170,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  	 * @throws Exception
  	 */
  	private static Activity createMainActivity(String className, long native_window, String uriString) throws ReflectiveOperationException {
@@ -149,7 +152,7 @@ index cefdfe0..127b7f4 100644
  		Uri uri = uriString != null ? Uri.parse(uriString) : null;
  		if (className == null) {
  			for (PackageParser.Activity activity : ATLLoadedApp.getPrimaryApplication().pkg.activities) {
-@@ -97,7 +196,9 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -97,7 +199,9 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  				System.err.println("Failed to find main Activity");
  			System.exit(1);
  		}
@@ -160,7 +163,7 @@ index cefdfe0..127b7f4 100644
  	}
  
  	public Activity() {
-@@ -139,6 +240,8 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -139,6 +243,8 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  	}
  
  	public final boolean requestWindowFeature(int featureId) {
@@ -169,7 +172,7 @@ index cefdfe0..127b7f4 100644
  		return false; // whatever feature it is, it's probably not supported
  	}
  
-@@ -147,9 +250,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -147,9 +253,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  	protected void onCreate(Bundle savedInstanceState) {
  		Slog.i(TAG, "- onCreate - yay!");
  
@@ -180,7 +183,7 @@ index cefdfe0..127b7f4 100644
  
  		return;
  	}
-@@ -163,8 +264,13 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -163,8 +267,13 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  		Slog.i(TAG, "- onStart - yay!");
  		window.setTitle(title);
  
@@ -196,7 +199,7 @@ index cefdfe0..127b7f4 100644
  		}
  
  		return;
-@@ -179,11 +285,10 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -179,11 +288,10 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  	protected void onResume() {
  		Slog.i(TAG, "- onResume - yay!");
  
@@ -210,7 +213,7 @@ index cefdfe0..127b7f4 100644
  		return;
  	}
  
-@@ -195,9 +300,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -195,9 +303,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  	protected void onPause() {
  		Slog.i(TAG, "- onPause - yay!");
  
@@ -221,7 +224,7 @@ index cefdfe0..127b7f4 100644
  
  		paused = true;
  		return;
-@@ -206,9 +309,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -206,9 +312,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  	protected void onStop() {
  		Slog.i(TAG, "- onStop - yay!");
  
@@ -232,7 +235,7 @@ index cefdfe0..127b7f4 100644
  
  		return;
  	}
-@@ -216,9 +317,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -216,9 +320,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  	protected void onDestroy() {
  		Slog.i(TAG, "- onDestroy - yay!");
  
@@ -243,16 +246,19 @@ index cefdfe0..127b7f4 100644
  
  		destroyed = true;
  		return;
-@@ -246,7 +345,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -244,9 +346,9 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+ 	public void setContentView(int layoutResID) throws Exception {
+ 		Slog.i(TAG, "- setContentView - yay!");
  
- 		root_view = getLayoutInflater().inflate(layoutResID, null, false);
+-		root_view = getLayoutInflater().inflate(layoutResID, null, false);
++		root_view = getLayoutInflater().inflate(layoutResID, (ViewGroup)window.getDecorView(), false); // samt Rändern
  
 -		window.setContentView(root_view);
 +		show(root_view);
  		onContentChanged();
  	}
  
-@@ -255,18 +354,52 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -255,18 +357,52 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  	}
  
  	public void setContentView(View view) {
@@ -308,7 +314,7 @@ index cefdfe0..127b7f4 100644
  	}
  
  	public Window getWindow() {
-@@ -426,7 +559,11 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -426,7 +562,11 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  		if (featureId == Window.FEATURE_OPTIONS_PANEL) {
  			// HACK: catch non critical error occuring in Open Sudoku app
  			try {
@@ -321,7 +327,7 @@ index cefdfe0..127b7f4 100644
  			} catch (Exception e) {
  				e.printStackTrace();
  				return false;
-@@ -451,7 +588,11 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -451,7 +591,11 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  	@Override
  	public boolean onPreparePanel(int featureId, View view, Menu menu) {
  		if (featureId == Window.FEATURE_OPTIONS_PANEL && menu != null) {
@@ -334,7 +340,7 @@ index cefdfe0..127b7f4 100644
  		}
  		return true;
  	}
-@@ -459,7 +600,12 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -459,7 +603,12 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  	@Override
  	public boolean onMenuItemSelected(int featureId, MenuItem item) {
  		if (featureId == Window.FEATURE_OPTIONS_PANEL) {
@@ -348,7 +354,7 @@ index cefdfe0..127b7f4 100644
  		}
  		return false;
  	}
-@@ -479,10 +625,15 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -479,10 +628,15 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  
  	public void setTitle(CharSequence title) {
  		this.title = title;
@@ -365,7 +371,7 @@ index cefdfe0..127b7f4 100644
  	}
  
  	public CharSequence getTitle() {
-@@ -491,6 +642,8 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -491,6 +645,8 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  
  	public void onBackPressed() {
  		System.out.println("onBackPressed() called");
@@ -374,7 +380,7 @@ index cefdfe0..127b7f4 100644
  		finish();
  	}
  
-@@ -508,6 +661,26 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -508,6 +664,26 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  		return false;
  	}
  
@@ -401,7 +407,7 @@ index cefdfe0..127b7f4 100644
  	public void recreate() {
  		finishing = true;
  		try {
-@@ -516,8 +689,15 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -516,8 +692,15 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  			new Handler().post(new Runnable() {
  				@Override
  				public void run() {
@@ -418,7 +424,7 @@ index cefdfe0..127b7f4 100644
  				}
  			});
  		} catch (ReflectiveOperationException e) {
-@@ -652,6 +832,52 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -652,6 +835,52 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  	}
  
  	public ActionBar getActionBar() {
@@ -566,6 +572,32 @@ index 1d28b91..dcc9bb7 100644
  	public boolean isInProgress() {
  		return false;
  	}
+diff --git a/src/api-impl/android/widget/Button.java b/src/api-impl/android/widget/Button.java
+index 830736b..3d754e9 100644
+--- a/src/api-impl/android/widget/Button.java
++++ b/src/api-impl/android/widget/Button.java
+@@ -1,9 +1,11 @@
+ package android.widget;
+ 
++import android.atl.ClokeNative;
+ import android.content.Context;
+ import android.content.res.TypedArray;
+ import android.graphics.drawable.Drawable;
+ import android.util.AttributeSet;
++import android.view.Gravity;
+ 
+ public class Button extends TextView {
+ 
+@@ -32,6 +34,9 @@ public class Button extends TextView {
+ 		if (getBackground() != null) {
+ 			native_addClass(widget, "ATL-no-border");
+ 		}
++		int gravity = a.getInt(com.android.internal.R.styleable.TextView_gravity, Gravity.CENTER);
++		if ((gravity & Gravity.HORIZONTAL_GRAVITY_MASK) == Gravity.CENTER_HORIZONTAL && ClokeNative.available())
++			ClokeNative.centerButton(widget);
+ 		a.recycle();
+ 	}
+ 
 diff --git a/src/api-impl/android/widget/HorizontalScrollView.java b/src/api-impl/android/widget/HorizontalScrollView.java
 index aecddf8..5b697db 100644
 --- a/src/api-impl/android/widget/HorizontalScrollView.java
