@@ -1,0 +1,25 @@
+#!/bin/sh
+# Ersatz für xtools llvm-lib (Apples libtool -static) auf arm64: xtools Fassung ist fest auf Adresse 0x400000 gebunden, und Darwin lässt
+# auf arm64 Programme erst ab 4 GiB zu. Baut dasselbe Archiv mit llvm-ar aus dem Swift-Paket.
+set -eu
+out= dep= l=$(mktemp); trap 'rm -f "$l"' EXIT
+quote() { sed 's/[\\"]/\\&/g; s/.*/"&"/'; }   # Antwortdatei von LLVM: Pfade mit Leerzeichen in Anführungszeichen
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) out="$2"; shift ;;
+    -dependency_info) dep="$2"; shift ;;
+    -filelist) quote < "${2%%,*}" >> "$l"; shift ;;
+    -arch_only|-syslibroot|-L|-framework) shift ;;
+    -static|-D|-no_warning_for_no_symbols|-warnings_as_errors|-L*|-l*) ;;
+    -*) echo "llvm-lib: unknown option $1" >&2; exit 2 ;;
+    *) printf '%s\n' "$1" | quote >> "$l" ;;
+  esac
+  shift
+done
+[ -n "$out" ] || { echo "llvm-lib: no -o" >&2; exit 2; }
+rm -f "$out"
+/opt/swift/usr/bin/llvm-ar --format=darwin qcs "$out" "@$l"
+# ld64s Abhängigkeitsdatei: 0x00 Fassung, 0x10 Eingabe, 0x40 Ausgabe, jeweils mit 0 am Ende
+if [ -n "$dep" ]; then
+  { printf '\000llvm-ar\000'; sed 's/^"//; s/"$//; s/\\\([\\"]\)/\1/g' "$l" | while IFS= read -r f; do printf '\020%s\000' "$f"; done; printf '\100%s\000' "$out"; } > "$dep"
+fi

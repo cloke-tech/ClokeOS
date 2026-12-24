@@ -2,9 +2,11 @@
 # xtool auf ClokeOS (docs/ios-apps.md): baut SwiftPM-Projekte zu iOS-Programmen. xtool und Swift sind Linux-Programme für glibc,
 # darum laufen sie unter tux in einem eigenen Ubuntu-Grundsystem. Nichts davon liegt im Image:
 #   sudo xtool clokeos-setup     lädt Grundsystem und xtool (etwa 85 MB), Prüfsummen stehen hier
+#   sudo xtool clokeos-swift     lädt zusätzlich Swift 6.4.4 mit Ubuntu-Paketen und Linker (1,3 GB, entpackt rund 4 GB)
 set -e
 R=/Library/ClokeOS/xtool
-VER=1.26.0 UB=24.04.5
+L=/usr/libexec/clokeos-xtool
+VER=1.26.0 UB=24.04.5 SW=6.4.4
 case "$(uname -m)" in
   arm64|aarch64) a=arm64 xa=aarch64
     us=a91d5a93010193712d346d761372b7c9db6dfcf093893161c64ca107f05914f2 xs=81075219339d1dc766dee6f1317bfd2713db6c2ea1642bf6e26943491a0f7616 ;;
@@ -26,9 +28,36 @@ if [ "$1" = clokeos-setup ]; then
   mv "$t/opt/squashfs-root" "$t/opt/xtool"; rm "$t/opt/xtool.AppImage"; chmod -R a+rX "$t/opt/xtool"
   printf 'nameserver 10.0.2.3\nnameserver 1.1.1.1\n' > "$t/etc/resolv.conf"
   rm -rf "$R"; mv "$t" "$R"
-  echo "xtool $VER is ready. It also needs a Swift toolchain and the iOS SDK from your own Xcode.xip, see docs/ios-apps.md."
+  echo "xtool $VER is ready. Next: sudo xtool clokeos-swift, then the iOS SDK from your own Xcode, see docs/ios-apps.md."
   exit
 fi
 [ -x "$R/opt/xtool/usr/bin/xtool" ] || { echo "xtool is not set up yet. An administrator runs: sudo xtool clokeos-setup" >&2; exit 1; }
-# Swift legt der Benutzer (oder ein späterer Schritt) nach $R/opt/swift
+if [ "$1" = clokeos-swift ]; then
+  [ "$(id -u)" = 0 ] || { echo "xtool: run sudo xtool clokeos-swift" >&2; exit 1; }
+  [ $a = arm64 ] || { echo "xtool: Swift is only set up on arm64 so far" >&2; exit 1; }
+  t="$R/opt/neu"; rm -rf "$t"; mkdir -p "$t/debs" "$t/swift" "$t/lld"
+  # Ubuntu-Pakete für Swift: dpkg und apt laufen unter tux noch nicht, darum feste Summen (debs.py) und undeb.py
+  grep -v '^#' "$L/debs-$a.txt" | while read -r sum url; do hol "$url" "$sum" "$t/debs/${url##*/}"; done
+  python3 "$L/undeb.py" "$R" "$t"/debs/*.deb
+  tux -r "$R" -C / /sbin/ldconfig
+  # Linker: Swifts eigener lehnt iOS ab, xtools liegt fest unter 4 GiB, wo Darwin auf arm64 nichts zulässt. LLVMs aus Alpine
+  # (apk prüft die Signatur) kann beides; er bekommt seine musl-Bibliotheken nach /opt/lld
+  m=/private/tmp/xtool-lld.$$; mkdir "$m"
+  tux -r /TUX -C / /sbin/apk --root "$m" --initdb --arch $xa --keys-dir /etc/apk/keys --repositories-file /etc/apk/repositories --no-scripts add lld21
+  (cd "$m" && tar cf - lib usr/bin usr/lib) | (cd "$t/lld" && tar xpf -); rm -rf "$m"
+  hol "https://download.swift.org/swift-$SW-release/ubuntu2404-$xa/swift-$SW-RELEASE/swift-$SW-RELEASE-ubuntu24.04-$xa.tar.gz" \
+    7c3c966b31d94e26f526cf47d930b2915f7c1019e1090a84051b02eae689c211 "$t/swift.tgz"
+  tar xzpf "$t/swift.tgz" -C "$t/swift" --strip-components 1; rm "$t/swift.tgz"
+  for d in swift lld; do rm -rf "$R/opt/$d"; mv "$t/$d" "$R/opt/$d"; done
+  rm -rf "$t"
+  PATH=/opt/swift/usr/bin:/usr/bin:/bin tux -r "$R" -C / /opt/swift/usr/bin/swift --version
+  exit
+fi
+# Zwei Werkzeuge aus xtools SDK liegen fest unter 4 GiB: auf arm64 durch laufende ersetzen (nach jedem "xtool sdk install" neu)
+T="$HOME/.swiftpm/swift-sdks/darwin.artifactbundle/toolset/bin"
+if [ $a = arm64 ] && [ -d "$T/orig" ] && ! cmp -s "$L/llvm-lib" "$T/llvm-lib"; then
+  rm -f "$T/llvm-lib" "$T/orig/ld64.lld"; cp "$L/llvm-lib" "$T/llvm-lib"; cp "$L/ld64.lld" "$T/orig/ld64.lld"
+  chmod 755 "$T/llvm-lib" "$T/orig/ld64.lld"
+fi
+export SWIFT_BACKTRACE="${SWIFT_BACKTRACE:-enable=no}"
 PATH=/opt/swift/usr/bin:/usr/bin:/bin exec /usr/bin/tux -r "$R" -C "$PWD" /opt/xtool/usr/bin/xtool "$@"
