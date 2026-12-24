@@ -6,6 +6,7 @@
 // - .dmg: /usr/libexec/clokeos-dmg packt das Image nach /Volumes/<Name> aus, danach öffnet sich der Ordner
 // - .pkg: Rückfrage, dann /usr/sbin/clokeos-pkginstall; das Ergebnis kommt als Meldung
 // - .ipa: Rückfrage, dann /usr/libexec/clokeos-ipa install (ios/install); danach startet das Programm
+// - Dokumente und Dokumentpakete (.logicx), die ein Mac-Programm in CFBundleDocumentTypes als seine angibt, bekommt dieses
 // - alles andere über NSWorkspace (PDs LaunchServices)
 #import <AppKit/AppKit.h>
 #import "clokemacapp.h"
@@ -201,6 +202,38 @@ static NSString *appByName(NSString *name)
     return [[NSWorkspace sharedWorkspace] fullPathForApplication:name];
 }
 
+// Programm, das die Endung in CFBundleDocumentTypes führt (PDs LaunchServices kennt die Dokumenttypen der Mac-Programme nicht).
+// owner: nur Einträge mit LSHandlerRank Owner; sonst auch Default (fehlender Rang), nie Alternate oder None
+static NSString *appForDocument(NSString *ext, BOOL owner)
+{
+    if (!ext.length) return nil;
+    NSString *found = nil;
+    for (NSString *dir in @[ @"/Applications", @"/Applications/Utilities", [NSHomeDirectory() stringByAppendingPathComponent:@"Applications"] ]) {
+        for (NSString *n in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:dir error:NULL]) {
+            if ([n hasPrefix:@"."] || ![n.pathExtension isEqualToString:@"app"]) continue;
+            NSString *a = [dir stringByAppendingPathComponent:n];
+            NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:[a stringByAppendingPathComponent:@"Contents/Info.plist"]];
+            NSArray *types = info[@"CFBundleDocumentTypes"];
+            if (![types isKindOfClass:[NSArray class]]) continue;
+            for (NSDictionary *t in types) {
+                BOOL has = NO;
+                for (NSString *e in t[@"CFBundleTypeExtensions"]) has |= [e.lowercaseString isEqualToString:ext];
+                if (!has || [t[@"CFBundleTypeRole"] isEqual:@"None"]) continue;
+                NSString *rank = t[@"LSHandlerRank"] ?: @"Default";
+                if ([rank isEqualToString:@"Owner"]) return a;
+                if (!owner && !found && [rank isEqualToString:@"Default"]) found = a;
+            }
+        }
+    }
+    return found;
+}
+
+// Absoluter Pfad: das gestartete Programm hat ein anderes Arbeitsverzeichnis
+static NSString *absolute(NSString *f)
+{
+    return [f hasPrefix:@"/"] ? f : [NSFileManager.defaultManager.currentDirectoryPath stringByAppendingPathComponent:f];
+}
+
 static int openFiles(NSString *app, NSArray *files)
 {
     NSWorkspace *ws = [NSWorkspace sharedWorkspace];
@@ -222,10 +255,15 @@ static int openFiles(NSString *app, NSArray *files)
         } else if ([ext isEqualToString:@"ipa"]) {
             ok &= openIPA(f);
         } else {
-            BOOL dir = NO;
-            if ([[NSFileManager defaultManager] fileExistsAtPath:f isDirectory:&dir] && dir) ok &= openFolder(f);
-            else if (isArm64Program(f)) ok &= openInTerminal([f hasPrefix:@"/"] ? f : [NSFileManager.defaultManager.currentDirectoryPath stringByAppendingPathComponent:f]);
-            else ok &= [ws openFile:f];
+            BOOL dir = NO, exists = [[NSFileManager defaultManager] fileExistsAtPath:f isDirectory:&dir];
+            NSString *a = exists ? appForDocument(ext, !dir) : nil;   // ein Paket ohne Programm bleibt ein Ordner
+            if (a && ClokeOpenMacApp(a, @[ absolute(f) ])) continue;
+            if (dir) ok &= openFolder(f);
+            else if (isArm64Program(f)) ok &= openInTerminal(absolute(f));
+            else if (![ws openFile:f]) {
+                a = exists ? appForDocument(ext, NO) : nil;
+                ok &= a && ClokeOpenMacApp(a, @[ absolute(f) ]);
+            }
         }
     }
     return ok ? 0 : 1;
