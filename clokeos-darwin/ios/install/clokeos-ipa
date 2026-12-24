@@ -5,6 +5,7 @@
     clokeos-ipa check   <Datei.ipa|Programm.app>                   prüft nur und nennt, was fehlt
     clokeos-ipa run     <Programm.app> [Datei|URL ...]             startet (kehrt sofort zurück)
     clokeos-ipa exec    <Programm.app> [Datei|URL ...]             startet anstelle dieses Prozesses
+    clokeos-ipa setup                                              lädt, was touchHLE für 32-Bit-Programme braucht (als root)
 
 Rückgabe: 0 gut, 1 Fehler, 3 läuft hier nicht (Meldung für den Benutzer auf stdout), 64 falscher Aufruf.
 
@@ -14,12 +15,20 @@ In der Kopie werden die Mach-O-Dateien angepasst: Plattform iOS -> macOS (der Ke
 libSystem über ClokeOS' Zusatzbibliotheken (IOSLibs), fehlende Bibliotheken und Symbole schwach gebunden.
 
 Mit FairPlay verschlüsselte Programme aus dem App Store werden abgelehnt, nicht entschlüsselt."""
-import json, os, plistlib, re, shutil, stat, struct, sys, tempfile, zipfile, zlib
+import json, os, plistlib, re, shutil, stat, struct, subprocess, sys, tempfile, zipfile, zlib
 
 ROOT = os.environ.get("CLOKEOS_IOS_ROOT", "")            # nur für Prüfungen auf dem Mac: Wurzel eines ausgepackten Images
 IOSFW, MACFW = "/Library/ClokeOS/IOSFrameworks", "/Library/ClokeOS/MacFrameworks"
 IOSLIBS, MACLIBS = "/Library/ClokeOS/IOSLibs", "/Library/ClokeOS/MacLibs"
-TOUCHHLE = "/usr/libexec/touchhle/touchHLE"
+# touchHLE (ios/touchhle) führt 32-Bit-Programme aus; es ist ein Linux-Programm und läuft unter tux in /TUX
+TUX, TUXROOT = "/usr/bin/tux", os.environ.get("TUX_ROOT", "/TUX")
+TOUCHHLE = "/usr/lib/touchhle"
+TOUCHLIBS = {"sdl2": "usr/lib/libSDL2-2.0.so.0", "openal-soft-libs": "usr/lib/libopenal.so.1", "mesa-egl": "usr/lib/libEGL.so.1",
+             "mesa-gl": "usr/lib/libGL.so.1", "mesa-gles": "usr/lib/libGLESv1_CM.so.1",
+             "mesa-dri-gallium": "usr/lib/dri",
+             # lädt SDL bzw. OpenAL erst zur Laufzeit, Alpine nennt sie nicht als Abhängigkeit
+             "wayland-libs-cursor": "usr/lib/libwayland-cursor.so.0", "wayland-libs-egl": "usr/lib/libwayland-egl.so.1",
+             "libxkbcommon": "usr/lib/libxkbcommon.so.0", "libpulse": "usr/lib/libpulse.so.0"}
 SELF = "/usr/libexec/clokeos-ipa"
 DE = os.environ.get("LANG", "").startswith("de")
 
@@ -584,6 +593,51 @@ def as_json(rep):
     return {k: sorted(v) if isinstance(v, set) else {a: sorted(b) for a, b in v.items()} if isinstance(v, dict) else v for k, v in rep.items()}
 
 
+def touchhle_missing():
+    return [p for p, f in TOUCHLIBS.items() if not os.path.lexists(os.path.join(TUXROOT, f))]
+
+
+def touchhle_setup():
+    """Linux-Bibliotheken für touchHLE aus Alpine laden; root, sonst sudo, wenn es ohne Rückfrage geht oder jemand tippen kann"""
+    cmd = [TUX, "-r", TUXROOT, "/sbin/apk", "add", "--no-interactive"] + touchhle_missing()
+    if os.geteuid() != 0:
+        if not shutil.which("sudo") or (not sys.stdin.isatty() and
+                subprocess.run(["sudo", "-n", "true"], stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode):
+            return False
+        cmd = ["sudo"] + cmd
+    print(T("Loading the graphics and sound libraries for old iOS apps (once, about 90 MB) ...",
+            "Lade die Grafik- und Tonbibliotheken für alte iOS-Programme (einmalig, etwa 90 MB) ..."), flush=True)
+    subprocess.run(cmd, stdout=subprocess.DEVNULL)
+    return not touchhle_missing()
+
+
+def touchhle_ready(name, info):
+    if not os.access(TUX, os.X_OK) or not os.path.exists(TUXROOT + TOUCHHLE + "/touchHLE"):
+        raise Refuse(T("“%s” is for 32-bit iPhones (iOS 10 or older). ClokeOS runs those with touchHLE, which is not installed.",
+                       "„%s“ ist für 32-Bit-iPhones (iOS 10 oder älter). Solche Programme führt ClokeOS mit touchHLE aus, das nicht installiert ist.") % name)
+    if touchhle_missing() and not touchhle_setup():
+        raise Refuse(T("Old 32-bit iOS apps need graphics and sound libraries that are not installed yet. An administrator loads them once in Terminal: "
+                       "sudo /usr/libexec/clokeos-ipa setup",
+                       "Alte 32-Bit-iOS-Programme brauchen Grafik- und Tonbibliotheken, die noch fehlen. Ein Administrator lädt sie einmal im Terminal: "
+                       "sudo /usr/libexec/clokeos-ipa setup"))
+    try:
+        major = int(str(info.get("MinimumOSVersion", "0")).split(".")[0])
+    except ValueError:
+        major = 0
+    if major > 4:
+        print(T("Note: touchHLE knows iPhone OS 2 to 4; “%s” asks for iOS %d and may not start.",
+                "Hinweis: touchHLE kennt iPhone OS 2 bis 4; „%s“ verlangt iOS %d und startet vielleicht nicht.") % (name, major))
+
+
+def tux_starter(hull, exe):
+    """Programmdatei der Hülle: eine Kopie von tux (am Prozesspfad erkennt der Dock die App), der Befehl steht in tux-command"""
+    prog = os.path.join(hull, "Contents", "MacOS", exe)
+    shutil.copyfile(TUX, prog + ".neu")
+    os.chmod(prog + ".neu", 0o755)
+    os.replace(prog + ".neu", prog)
+    return prog
+
+
 def install(src, to=None):
     target = to or ("/Applications" if os.access("/Applications", os.W_OK) else os.path.expanduser("~/Applications"))
     os.makedirs(target, exist_ok=True)
@@ -592,9 +646,8 @@ def install(src, to=None):
         app = load(src, tmp)
         info = info_of(app)
         rep = process(app, info, True)
-        if rep["kind"] == "touchhle" and not os.access(TOUCHHLE, os.X_OK):
-            raise Refuse(T("“%s” is for 32-bit iPhones (iOS 10 or older). ClokeOS runs those with touchHLE, which is not installed.",
-                           "„%s“ ist für 32-Bit-iPhones (iOS 10 oder älter). Solche Programme führt ClokeOS mit touchHLE aus, das nicht installiert ist.") % rep["name"])
+        if rep["kind"] == "touchhle":
+            touchhle_ready(rep["name"], info)
         bid = str(info.get("CFBundleIdentifier") or "ios." + rep["exe"])
         fname = re.sub(r"[/:\0]", "-", rep["name"]).strip(". ") or rep["exe"]
         final = os.path.join(target, fname + ".app")
@@ -610,9 +663,14 @@ def install(src, to=None):
         os.makedirs(macos); os.makedirs(res)
         os.rename(app, os.path.join(macos, exe + ".app"))
         inner = os.path.join(macos, exe + ".app")
-        with open(os.path.join(macos, exe), "w") as f:      # für Aufrufer, die das Programm direkt starten
-            f.write('#!/bin/sh\nd=$(cd "$(dirname "$0")/../.." && pwd)\nexec %s exec "$d" "$@"\n' % SELF)
-        os.chmod(os.path.join(macos, exe), 0o755)
+        if rep["kind"] == "touchhle":
+            tux_starter(hull, exe)
+            with open(os.path.join(res, "tux-command"), "w") as f:
+                f.write("\n".join([TOUCHHLE + "/run", os.path.join(os.path.realpath(target), os.path.basename(final), "Contents", "MacOS", exe + ".app"), bid]) + "\n")
+        else:
+            with open(os.path.join(macos, exe), "w") as f:      # für Aufrufer, die das Programm direkt starten
+                f.write('#!/bin/sh\nd=$(cd "$(dirname "$0")/../.." && pwd)\nexec %s exec "$d" "$@"\n' % SELF)
+            os.chmod(os.path.join(macos, exe), 0o755)
         os.chmod(os.path.join(inner, rep["exe"]), 0o755)
         plist = {k: info[k] for k in ("CFBundleShortVersionString", "CFBundleVersion", "CFBundleURLTypes", "CFBundleDocumentTypes",
                                        "CFBundleDevelopmentRegion", "LSApplicationCategoryType", "UIDeviceFamily") if k in info}
@@ -660,7 +718,10 @@ def start(app, args, wait):
     if not os.path.exists(os.path.join(own, disp)) and os.path.exists(os.path.join("/var/run/user/0", disp)):
         env["XDG_RUNTIME_DIR"] = "/var/run/user/0"
     if p["ClokeOSiOS"] == "touchhle":
-        prog, argv = TOUCHHLE, [TOUCHHLE, inner]
+        prog = os.path.join(macos, p["CFBundleExecutable"])
+        if os.stat(TUX).st_size != os.stat(prog).st_size and os.access(macos, os.W_OK):    # nach einem Update das neue tux
+            tux_starter(app, p["CFBundleExecutable"])
+        argv = [prog]
     else:
         if os.uname().machine not in ("arm64", "aarch64"):
             print(T("iOS apps need an ARM processor.", "iOS-Programme brauchen einen ARM-Prozessor."))
@@ -693,6 +754,10 @@ def start(app, args, wait):
 
 
 def main(argv):
+    if argv[1:] == ["setup"]:
+        ok = not touchhle_missing() or touchhle_setup()
+        print(T("Ready.", "Bereit.") if ok else T("The libraries could not be loaded; run this as root.", "Die Bibliotheken ließen sich nicht laden; bitte als root ausführen."))
+        return 0 if ok else 1
     if len(argv) < 3 or argv[1] not in ("install", "check", "run", "exec"):
         print(__doc__.split("\n\n")[1])
         return 64

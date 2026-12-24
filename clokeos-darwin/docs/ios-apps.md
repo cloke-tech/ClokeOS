@@ -35,7 +35,7 @@ No Apple binaries are shipped: neither the iOS SDK nor any framework from it is 
   `UIKit.framework` and `QuartzCore.framework` in `/Library/ClokeOS/IOSFrameworks`, written for ClokeOS (`ios/`), on top
   of the Mac frameworks it already has (Foundation, CoreGraphics, CoreText; AppKit only for the window). Chameleon and
   WinObjC were read for the approach; no code of theirs is in there.
-* **32-bit apps (armv6/armv7)** go to touchHLE.
+* **32-bit apps (armv6/armv7)** go to touchHLE, which runs under `tux`. See "Old 32-bit apps".
 * **One door:** one installer reads the `.ipa`, checks encryption and architecture and picks the way. It wraps the
   untouched iOS bundle in a Mac-style bundle, so Dock, Launchpad and Fundus need no special case.
 * **Windows** have no separate title bar; the traffic lights sit in the status bar strip, which is part of the top safe
@@ -59,6 +59,25 @@ call chain there.
 Windows open at 375x667 (iPhone) or 1024x768 (iPad only); `CLOKEOS_IOS_SIZE=1000x640` overrides that. Right click opens a context
 menu, Option-drag is a second, mirrored finger. `CLOKEOS_IOS_TRACE=1` logs touches.
 
+## Old 32-bit apps (touchHLE)
+
+touchHLE is built from its own release, unmodified (`ios/touchhle/build.sh`), and sits in the Linux tree at
+`/usr/lib/touchhle`. The wrapper in `/Applications` holds a copy of `tux` as its program, so the Dock recognises the app, and calls
+`ios/touchhle/run`, which gives every app its own touchHLE folder in its data container. Options for one app go into
+`touchHLE_options.txt` there (`OPTIONS_HELP.txt` next to it lists them).
+
+* SDL, OpenAL, Mesa and what they load at run time come from Alpine and are not in the image. The first install of an old app
+  loads them if it may use `sudo`; otherwise an administrator runs `sudo /usr/libexec/clokeos-ipa setup` once.
+* **No Apple libraries.** touchHLE's own download contains `libgcc_s` and `libstdc++` from Apple's iPhoneOS SDK. ClokeOS ships
+  neither: `libgcc.sh` builds the first from LLVM (compiler-rt, libunwind), `libstdcxx.sh` the second from GCC 4.2.1 with the
+  patches Apple published for it. The headers and the linker come from touchHLE's open-source SDK. Compared with the originals,
+  only instantiations are missing that a program brings along itself. Libraries in
+  `~/Library/Application Support/touchHLE/dylibs` replace the ones shipped.
+* The window keeps the compositor's title bar: the games draw on the whole surface, and traffic lights on top would hide part of it.
+* touchHLE knows iPhone OS 2 to 4 and a limited list of games (<https://appdb.touchhle.org/>). An app for iOS 5 to 10 is installed with
+  a note and will often not start.
+* touchHLE does not accept contributions written by AI. Nothing from this work may be sent there, neither patches nor reports.
+
 ## Building
 
 `ios/build.sh` compiles against UIKit's headers from the Command Line Tools (Mac Catalyst part, `ios/testsdk.py` builds the
@@ -73,15 +92,18 @@ installer is included, and it says why an app cannot run.
 | Projects and design | done |
 | UIKit test app from an `.ipa` (`ios/demo`) | runs, checked in the arm64 VM (HVF) |
 | Real open-source app | runs: Puzzles for iOS |
-| touchHLE | open |
+| touchHLE | runs its own test app from an `.ipa` on arm64; no real game tried yet |
 | xtool | open |
 
 Checked in the VM (2026-12-24), last on a fresh image from `pd26/build.sh` (built with `CLOKEOS_NO_TUX=1`) and logged in as a normal
 user (uid 501): install by double click and by `cloke install`, `cloke list`, `cloke remove`, icon in Launchpad and Dock, context menu;
 labels, buttons, lists, navigation, scrolling, text with selection and clipboard, alerts, action sheets, light and dark;
 collection views (flow, compositional, list, outline, swipe actions, animated changes), search controller, split view
-narrow and wide, page view controller; compiled storyboards with static tables and segues. Encrypted and 32-bit files are refused with
-the reason.
+narrow and wide, page view controller; compiled storyboards with static tables and segues. Encrypted files are refused with the reason.
+
+**touchHLE** (2026-12-24, arm64, normal user): touchHLE's `TestApp` as an `.ipa`, installed by double click and by `cloke`, started from
+Launchpad; window with OpenGL ES 1.1 (Mesa, in software), clicks, Dock icon, quit, removal. Its command-line tests pass, 105 of 105, and
+`ios/touchhle/cxxtest.cpp` (exceptions, streams, strings, RTTI, 64-bit arithmetic, threads) passes 26 of 26 with the libraries built here.
 
 **Puzzles** ([ghewgill/puzzles](https://github.com/ghewgill/puzzles), unmodified): list, playing, undo, game and type menus,
 seed entry, saved game. Missing: WebKit (`WKWebView`, the help page stays empty) and `AudioServicesPlaySystemSound` (no sound).
@@ -92,6 +114,8 @@ storyboards load and were used as a test.
 
 ## Known gaps
 
+* touchHLE: no commercial game tested (none is free), sound not tested, no graphics acceleration. Its window opens in the top left corner;
+  there the compositor does not react to the traffic lights until the window is moved away from the screen edge.
 * No WebKit, NSURLSession, CoreLocation, CoreData, AVFoundation, Metal, OpenGL ES, GameKit, StoreKit, SwiftUI.
 * UIKit: no on-screen keyboard (the Mac keyboard types), no printing, no drag and drop between apps, no `UIDynamicAnimator`,
   curl pages scroll instead. Classes that exist only as empty shells are logged when used.
