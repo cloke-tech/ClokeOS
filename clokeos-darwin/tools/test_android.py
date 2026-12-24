@@ -483,6 +483,27 @@ class Runtime(unittest.TestCase):
             ok, why = A.probe()
             self.assertTrue(ok and "incomplete" in why, why)
 
+    def test_update_never_accepts_an_incomplete_runtime(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        for heals in (True, False):
+            calls = []
+
+            def run(args, tool=None, timeout=None, quiet=True):
+                calls.extend([args[1]] if "--simulate" not in args else [])
+                missing = "upgrade" in calls and not (heals and "add" in calls)
+                if "--simulate" in args:
+                    return (1, "ERROR: unable to select packages:") if missing else (0, "OK")
+                return (1 if missing else 0), "clokeos-art-ok"
+            with mock.patch.multiple(A, ROOT=d, run_root=run, installed=lambda: True, writable=lambda: True, _finish=lambda: None, probe=lambda: (True, "")):
+                if heals:
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        self.assertRaisesRegex(RuntimeError, "still run", A.update_runtime)
+                else:
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        self.assertRaisesRegex(RuntimeError, "could not install", A.update_runtime)
+            self.assertIn("add", calls)
+
     def test_a_probe_that_took_too_long_is_not_remembered_for_a_day(self):
         saved = {}
         slow = {"android": {"ok": False, "why": "ART does not run (exit -1): timed out"}}

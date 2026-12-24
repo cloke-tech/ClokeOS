@@ -389,6 +389,8 @@ def update_runtime():
         fcntl.flock(lock, fcntl.LOCK_EX)
         print("Updating the Android runtime")
         rc, _ = run_root(["/sbin/apk", "upgrade", "--no-interactive", "--no-cache"], shutil.which("tux"), quiet=False)
+        if broken():
+            _apk_add(PACKAGES)   # holt Fehlendes nach oder bricht mit einer Meldung ab
         _finish()
     ok, why = probe()
     if not ok:
