@@ -701,6 +701,40 @@ static void reopen(NSApplication *app, SEL cmd)
         [last deminiaturize:nil];
 }
 
+// Verlässt der Zeiger ein Fenster, reicht PDs Fenster das nur an die View unter dem letzten Punkt weiter. Die verfolgten Bereiche
+// gelten danach weiter als betreten, und beim nächsten Mal kommt kein mouseEntered: mehr (das ausgeblendete Dock blieb weg).
+// Bereiche für die Zeigerform und Hinweise bleiben, wie sie sind: dort stellt die nächste Bewegung den Pfeil wieder her
+@interface NSTrackingArea (CLInside)
+- (BOOL)_mouseInside;
+- (void)_setMouseInside:(BOOL)inside;
+- (BOOL)_isToolTip;
+@end
+
+static void (*sendToWindow)(id, SEL, NSEvent *);
+
+static void windowEvent(NSWindow *self, SEL cmd, NSEvent *event)
+{
+    NSMutableArray *list = nil;
+    NSArray *areas;
+    id hit;
+
+    if ([event type] != NSMouseExited) {
+        sendToWindow(self, cmd, event);
+        return;
+    }
+    object_getInstanceVariable(self, "_trackingAreas", (void **)&list);
+    areas = [NSArray arrayWithArray:list];
+    hit = [[[self contentView] superview] hitTest:[event locationInWindow]];
+    sendToWindow(self, cmd, event);
+    for (NSTrackingArea *area in areas) {
+        if ([area _isToolTip] || ([area options] & NSTrackingCursorUpdate) || ![area _mouseInside])
+            continue;
+        [area _setMouseInside:NO];
+        if (([area options] & NSTrackingMouseEnteredAndExited) && [area owner] != hit && [[area owner] respondsToSelector:@selector(mouseExited:)])
+            [[area owner] mouseExited:event];
+    }
+}
+
 @implementation CLThemeRenderer
 
 + (void)load
@@ -710,6 +744,7 @@ static void reopen(NSApplication *app, SEL cmd)
     itemDraw = (void *)drawMenuItem;
     menuDraw = (void *)swap(@"NSMenuView", @"drawRect:", (IMP)drawMenu);
     swap(@"NSMenuView", @"_drawMenuItem:inRect:selected:", (IMP)drawMenuItem);
+    sendToWindow = (void *)swap(@"NSWindow", @"sendEvent:", (IMP)windowEvent);
     blurSet = (void *)swap(@"NSWindow", @"_setBackgroundBlurInset:radius:", (IMP)setBlur);
     partDraw = (void *)swap(@"NSInterfaceTheme", @"drawPartNamed:inRect:", (IMP)drawNamedPart);
     swap(@"NSSwitch", @"drawRect:", (IMP)drawSwitch);

@@ -446,6 +446,7 @@ static void ntStartGlyph(NSRect r)
 
 - (void)mouseMoved:(NSEvent *)event
 {
+    [_delegate dockBar:self pointer:YES];   // auch wenn sich das Dock unter den ruhenden Zeiger geschoben hat
     [self setHover:[self itemAtPoint:[self convertPoint:[event locationInWindow] fromView:nil]]];
 }
 
@@ -711,6 +712,11 @@ static NSString *dockAppOfProcess(const struct kinfo_proc *p, NSDictionary *know
     // ausgeblendet bleibt ein Streifen von 3 Punkten im Bild: er bemerkt den Zeiger am unteren Rand
     if (_autohide)
         frame.origin.y -= round(_away * (NSMaxY(frame) - NSMinY(screen) - 3));
+    // beim Gleiten nur verschieben: alles neu zu zeichnen kostet bei jedem Schritt ein Vielfaches
+    if (_slide != nil && [_dock isVisible]) {
+        [_dock setFrameOrigin:frame.origin];
+        return;
+    }
     [_dock setFrame:frame display:YES];
     [_dock orderFront:nil];
 }
@@ -743,6 +749,8 @@ static NSString *dockAppOfProcess(const struct kinfo_proc *p, NSDictionary *know
 
 - (void)dockBar:(DockBarView *)bar pointer:(BOOL)inside
 {
+    if (_inside == inside)
+        return;
     _inside = inside;
     if (!_autohide)
         return;
