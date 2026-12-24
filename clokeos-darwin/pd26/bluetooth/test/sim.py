@@ -260,6 +260,20 @@ class Headphones(Peer):
             b = bytearray(72); b[:12] = bytes.fromhex('040004001700000010004500'); struct.pack_into('<hhh', b, 43, 120, int(500 + v + w), int(-300 + v - w))
             self.say(bytes(b)); await asyncio.sleep(0.02)
 
+class Realtek:
+    """was ein Baustein wie der im RTL8821CE vor dem Zurücksetzen annimmt: Firmware in Stücken, gezählt 0 bis 127 und dann ab 1"""
+    def __init__(self, rom=1, loaded=False, refuse=None): self.rom, self.loaded, self.refuse, self.got, self.next, self.drops = rom, loaded, refuse, bytearray(), 0, 0
+    def version(self): return b'\x08' + le16(0xf098 if self.loaded else 0x0c) + b'\x08\x5d\0' + le16(0x75b8 if self.loaded else 0x8821)
+    def command(self, sim, op, p):
+        if op == 0xfc6d: sim.done(op, b'\0' + bytes([self.rom]))
+        elif op == 0xfc66: self.loaded = False; self.drops += 1; self.got.clear(); self.next = 0; sim.busy = None      # darauf antwortet er nicht
+        elif op == 0xfc20:
+            if p[0] & 0x7f != self.next: sim.fault('Firmware-Stück %d statt %d' % (p[0] & 0x7f, self.next))
+            if len(p) != 253 and not p[0] & 0x80: sim.fault('kurzes Firmware-Stück mittendrin')
+            if self.refuse is not None and len(self.got) // 252 == self.refuse: sim.done(op, b'\x12' + p[:1]); return
+            self.got += p[1:]; self.next = 1 if self.next == 0x7f else self.next + 1; self.loaded = bool(p[0] & 0x80); sim.done(op, b'\0' + p[:1])
+        else: sim.done(op, b'\x01')
+
 class Sim:
     def __init__(self, port, shared=False):
         self.port, self.shared = port, shared; self.peers = []; self.faults = []; self.w = None; self.busy = None; self.count = {}; self.out = 0; self.maxout = 0
@@ -317,7 +331,7 @@ class Sim:
     def rejected(self, p, why): p.log.append(('rejected', why))
     def secure(self, p, st=0): p.handle is not None and self.event(6, bytes([st]) + le16(p.handle))
     def authenticate(self, p): p.want = 'auth'; self.event(0x17, p.addr)
-    log = ''
+    log = ''; rtl = None
     def command(self, op, p):
         ok = b'\0'
         if op == 0x0c03:
@@ -326,7 +340,8 @@ class Sim:
             for t in ('lescan', 'inq'):
                 if getattr(self, t): getattr(self, t).cancel(); setattr(self, t, None)
             self.done(op)
-        elif op == 0x1001: self.done(op, ok + b'\x0a\0\0\x0a\x5d\0\0\0')
+        elif op == 0x1001: self.done(op, ok + (self.rtl.version() if self.rtl else b'\x0a\0\0\x0a\x0f\0\0\0'))
+        elif op >> 10 == 0x3f and self.rtl: self.rtl.command(self, op, p)
         elif op == 0x1002: self.done(op, ok + b'\xff' * 64)
         elif op == 0x1003: self.done(op, ok + bytes([0xff, 0xff, 0x8f, 0xfe, 0xdb, 0xff, 0x5b, 0x87]))
         elif op == 0x1005: self.done(op, ok + le16(1021) + b'\x40' + le16(8) + le16(8))

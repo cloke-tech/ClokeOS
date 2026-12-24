@@ -310,13 +310,16 @@
      void releaseEndpoint(BulkEndpoint *be);
 --- a/src/Kernel/xnu/bsd/kern/kern_mib.c
 +++ b/src/Kernel/xnu/bsd/kern/kern_mib.c
-@@ -205,6 +205,9 @@
+@@ -205,6 +205,12 @@
  SYSCTL_NODE(, CTL_USER, user, CTLFLAG_RW | CTLFLAG_LOCKED, 0,
      "user-level");
  
 +/* ClokeOS: 1 while the computer sleeps, set by cloke-powerd. Polling that only serves a user at the machine rests then */
 +extern int pd_asleep;
 +SYSCTL_INT(_kern, OID_AUTO, pd_asleep, CTLFLAG_RW | CTLFLAG_KERN | CTLFLAG_LOCKED, &pd_asleep, 0, "the computer sleeps");
++/* ClokeOS: 1 while Bluetooth runs on the Wi-Fi card, set by pdbluetoothd: rtw88 shares the antenna then */
++int pd_btcoex = 0;
++SYSCTL_INT(_kern, OID_AUTO, pd_btcoex, CTLFLAG_RW | CTLFLAG_KERN | CTLFLAG_LOCKED, &pd_btcoex, 0, "Bluetooth shares the Wi-Fi antenna");
  SYSCTL_NODE(_kern, OID_AUTO, bridge, CTLFLAG_RW | CTLFLAG_LOCKED, 0,
      "bridge");
  

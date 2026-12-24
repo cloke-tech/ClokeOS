@@ -225,6 +225,7 @@ page_scan(void)
 	uint8_t on = bt_power && !asleep && any_bond() ? 2 : 0;
 
 	mux_cmd(0x0c1a, &on, 1, NULL, NULL);
+	realtek_antenna(bt_power && !asleep);
 }
 
 static void

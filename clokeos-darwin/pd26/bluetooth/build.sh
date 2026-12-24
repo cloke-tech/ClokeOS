@@ -13,7 +13,7 @@ for d in porting/nimble/src nimble/host/src nimble/host/util/src nimble/host/ser
     for f in "$N/$d"/*.c; do case $f in */hal_timer.c|*/os_cputime.c|*/os_cputime_pwr2.c) ;; *) third+=("$f") ;; esac; done
 done
 own=()
-for f in main hci_dev vendor store gap bondgate hogp bthid ctl hci_mux snoop cgap l2cap sdp avdtp avrcp aap sbc spatial audio api; do own+=("$H/$f.c"); done
+for f in main hci_dev vendor realtek store gap bondgate hogp bthid ctl hci_mux snoop cgap l2cap sdp avdtp avrcp aap sbc spatial audio api; do own+=("$H/$f.c"); done
 own+=("$H/npl/npl_darwin.c")
 mkdir -p "$O/o"
 key=$( (echo "$CC $*"; cat "$H/pdbt_mbedtls_config.h" "$H"/npl/include/*/*.h) | shasum | cut -c1-12)

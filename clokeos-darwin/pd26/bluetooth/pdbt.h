@@ -34,6 +34,12 @@ extern void (*hci_raw_event_hook)(const uint8_t *evt, int len);
 // vendor.c: firmware and setup before the host takes the controller
 int vendor_setup(const struct pdbt_info *info);
 
+// realtek.c (ClokeOS)
+extern const char *bt_firmware_dir;
+extern char bt_firmware_missing[64];
+int realtek_setup(uint8_t *version);
+void realtek_antenna(bool on);
+
 // store.c: bonds and their CCCDs in PDBT_STATE_DIR/keys
 void store_init(void);
 

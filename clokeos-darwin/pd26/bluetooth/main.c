@@ -241,8 +241,8 @@ main(int argc, char **argv)
 
 	// -t: HCI and key-store trace, headers only, never key material
 	// ClokeOS: -b FILE: btsnoop capture without keys; for tests -H ADDRESS: a controller on a socket, -S PATH: the
-	// socket for Settings, -T FILE: this sound instead of coreaudiod's
-	while ((ch = getopt(argc, argv, "dvtb:H:S:T:")) != -1) {
+	// socket for Settings, -T FILE: this sound instead of coreaudiod's, -F DIR: firmware from there
+	while ((ch = getopt(argc, argv, "dvtb:H:S:T:F:")) != -1) {
 		if (ch == 'd')
 			pd_npl_log_level = PD_NPL_LOG_DEBUG;
 		else if (ch == 'v')
@@ -257,6 +257,8 @@ main(int argc, char **argv)
 			api = optarg;
 		else if (ch == 'T')
 			audio_test_file = optarg;
+		else if (ch == 'F')
+			bt_firmware_dir = optarg;
 	}
 	if (pd_npl_trace)
 		pd_npl_log_level = PD_NPL_LOG_DEBUG;
@@ -266,6 +268,7 @@ main(int argc, char **argv)
 
 	if (capture != NULL && snoop_open(capture) != 0)
 		pdbt_log("no capture to %s: %s\n", capture, strerror(errno));
+	realtek_antenna(false);                // until a chip that shares it is ready
 	classic_start();
 	api_start(api);
 	// btutil gets an answer while we wait for a controller too

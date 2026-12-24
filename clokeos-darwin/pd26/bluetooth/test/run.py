@@ -36,6 +36,7 @@ class Daemon:
     def start(self):
         a = [BIN + '/pdbluetoothd', '-H', 'tcp:127.0.0.1:%d' % self.port, '-S', O + '/api', '-b', O + '/%s.btsnoop' % self.name]
         if self.sound: a += ['-T', self.sound]
+        if os.path.isdir(O + '/fw'): a += ['-F', O + '/fw']
         self.log = open(O + '/%s.log' % self.name, 'a'); self.p = subprocess.Popen(a, stdout=self.log, stderr=self.log, cwd=O); return self
     def stop(self):
         self.p.terminate(); self.p.wait(); self.log.close()
@@ -61,9 +62,9 @@ def snr(raw, sbc, rate=48000):
     e2 = sum((a[2 * (s + i) + 1] - b[2 * (off + i) + 1]) ** 2 for i in range(n)); p2 = sum(a[2 * (s + i) + 1] ** 2 for i in range(n))
     return 10 * math.log10(p / max(e, 1e-20)), 10 * math.log10(p2 / max(e2, 1e-20)), len(b) / 2 / rate, (s - off) / rate
 
-async def world(port, shared=False, sound=None, name='d', fresh=True, peers=()):
+async def world(port, shared=False, sound=None, name='d', fresh=True, peers=(), rtl=None):
     if fresh: shutil.rmtree(O + '/state', ignore_errors=True)
-    sim = Sim(port, shared); await sim.serve(); sim.peers = [f(sim) for f in peers]
+    sim = Sim(port, shared); sim.rtl = rtl; await sim.serve(); sim.peers = [f(sim) for f in peers]
     d = Daemon(port, sound, name).start(); api = await Api().open(O + '/api'); return sim, d, api
 
 PODS = lambda s: Headphones(s, 'aa:bb:cc:00:00:01', "Test’s AirPods", 0x2014)
@@ -235,6 +236,27 @@ async def t_garbage():
             if n % 40 == 0: await asyncio.sleep(.01)
         await asyncio.sleep(.1)
     await asyncio.sleep(.5); check(d.alive(), 'übersteht %d sinnlose Pakete' % n); t = d.text(); check('ERROR: AddressSanitizer' not in t and 'runtime error' not in t, 'keine Speicherfehler', [l for l in t.split('\n') if 'ERROR' in l or 'runtime error' in l][:2]); sim.linkdown(p, 0x13); d.stop(); sim.server.close()
+
+def epatch(project, roms, version=0x75b8f098):
+    # Aufbau wie Realteks Dateien, Inhalt erfunden: roms = {Fassung des Bausteins: Länge}
+    d = [bytes(random.randrange(256) for _ in range(n)) for n in roms.values()]; at = 14 + 8 * len(d); w = []
+    for b in d: w.append(at); at += len(b)
+    return b'Realtech' + struct.pack('<IH', version, len(d)) + b''.join(map(le16, roms)) + b''.join(le16(len(b)) for b in d) + b''.join(struct.pack('<I', x) for x in w) + b''.join(d) + \
+        bytes([project, 1, 0]) + b'\xaa\xbb\x02\x01' + b'\x51\x04\xfd\x77', dict(zip(roms, d))
+
+async def t_firmware():
+    print('Firmware für Realtek'); random.seed(3); F = O + '/fw/rtl_bt/'; shutil.rmtree(O + '/fw', ignore_errors=True); os.makedirs(F); tail = struct.pack('<I', 0x75b8f098)
+    async def run(rtl, port, name):
+        sim, d, api = await world(port, name=name, rtl=rtl); ok = await api.until(lambda s: s['classic'] and s['ready']); s = api.s; await end(sim, d, api, name); return ok, s, d.text()
+    r = Realtek(); ok, s, t = await run(r, 9330, 'ohne Datei'); check(ok and s.get('missing') == 'rtl_bt/rtl8821c_fw.bin' and not r.got, 'läuft ohne Datei und nennt sie', s.get('missing'))
+    f, d = epatch(10, {1: 5000, 2: 40000, 3: 6000}); open(F + 'rtl8821c_fw.bin', 'wb').write(f); open(F + 'rtl8821c_config.bin', 'wb').write(b'\x55\xab\x23\x87\0\0')
+    r = Realtek(rom=1); ok, s, t = await run(r, 9331, 'geladen'); check(ok and 'missing' not in s and bytes(r.got) == d[2][:-4] + tail + b'\x55\xab\x23\x87\0\0', 'richtige Verbesserung mit Einstellungen übertragen', len(r.got))
+    r = Realtek(rom=1, loaded=True); ok, s, t = await run(r, 9332, 'schon geladen'); check(ok and r.drops == 1 and bytes(r.got[:-10]) == d[2][:-4], 'nach einem Neustart des Dienstes noch einmal')
+    r = Realtek(rom=6); ok, s, t = await run(r, 9333, 'fremdes ROM'); check(ok and not r.got and 'nothing for ROM' in t, 'unbekannte ROM-Fassung: läuft ohne')
+    r = Realtek(rom=1, refuse=20); ok, s, t = await run(r, 9334, 'abgelehnt'); check(ok and 'refused' in t, 'abgelehntes Stück: läuft ohne')
+    os.remove(F + 'rtl8821c_config.bin'); f, d = epatch(10, {2: 252 * 9}); open(F + 'rtl8821c_fw.bin', 'wb').write(f)
+    r = Realtek(rom=1); ok, s, t = await run(r, 9335, 'glatte Länge'); check(ok and r.loaded and bytes(r.got) == d[2][:-4] + tail, 'Länge ein Vielfaches von 252: leeres letztes Stück')
+    open(F + 'rtl8821c_fw.bin', 'wb').write(epatch(14, {2: 900})[0]); r = Realtek(rom=1); ok, s, t = await run(r, 9336, 'andere Baureihe'); check(ok and not r.got, 'Datei einer anderen Baureihe abgewiesen')
 
 async def main():
     tests = {k[2:]: v for k, v in globals().items() if k.startswith('t_')}

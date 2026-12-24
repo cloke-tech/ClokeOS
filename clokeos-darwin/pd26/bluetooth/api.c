@@ -150,6 +150,8 @@ state(struct text *t)
 	put(t, "{\"controller\":%s,\"ready\":%s,\"classic\":%s,\"power\":%s,\"scanning\":%s,\"address\":\"%s\",\"name\":", flag(controller), flag(bt_ready),
 	    flag(bt_classic), flag(bt_power), flag(bt_scanning), addr_text(bt_addr, s));
 	quote(t, host);
+	if (bt_firmware_missing[0] != 0)
+		put(t, ",\"missing\":\"%s\"", bt_firmware_missing);
 	if (bt_ask.kind != 0)
 		put(t, ",\"ask\":{\"id\":\"%s\",\"kind\":\"%s\",\"code\":\"%06u\"}", addr_text(bt_ask.d->addr, s), bt_ask.kind == 1 ? "compare" : "type",
 		    bt_ask.code);

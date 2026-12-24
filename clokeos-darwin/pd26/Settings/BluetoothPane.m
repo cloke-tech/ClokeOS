@@ -176,6 +176,8 @@ static void drawBattery(NSRect r, int level, BOOL charging)
     y = [self card:@[ [self switchRow:@"Bluetooth" sub:T(@"For headphones, speakers, keyboards and mice nearby.") on:CLBluetoothPower() toggle:^(BOOL on) {
         CLBluetoothSend(on ? @"power on" : @"power off");
     }] ] at:y];
+    if ([CLBluetoothState()[@"missing"] length] > 0)
+        y = [self lead:[NSString stringWithFormat:T(@"The Bluetooth part of this computer needs the firmware file “%@”, which is not installed. Without it, connections may fail."), CLBluetoothState()[@"missing"]] at:y];
     if (!CLBluetoothPower())
         return y;
 

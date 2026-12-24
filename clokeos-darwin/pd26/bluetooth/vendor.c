@@ -26,6 +26,13 @@ vendor_setup(const struct pdbt_info *info)
 	else
 		pdbt_log("vendor: %04x:%04x: no version (%d)\n", info->vendor, info->product, n);
 
+	// ClokeOS: Realtek's chips take their firmware now, before the host resets them
+	if (n >= 9 && r[0] == 0 && (r[5] | r[6] << 8) == 0x005d) {
+		n = realtek_setup(r);
+		if (n == -ENXIO || n == -EOVERFLOW)
+			return n;
+	}
+
 	// The host starts with a reset and the LE commands. A controller that refuses them is BR/EDR only, or
 	// waits for firmware PureDarwin does not have (Intel's start in a boot loader): nothing can use it, and
 	// the host would retry its start every 100 ms. A failure can also pass (a reply lost, a controller still
