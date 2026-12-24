@@ -54,6 +54,7 @@ enum {
 - (void) setPriority: (float) p;
 - (BOOL) isActive;
 - (BOOL) _clkStandardSpacing;
+- (BOOL) _clkNibSpacing;
 - (double) _clkSpacingFactor;
 - (id) _clkContainer;
 - (void) _clkSetContainer: (id) v;
@@ -257,6 +258,7 @@ static void mark_dirty(NSView *v) {
 
 /* Prioritäten: 0 im Ivar = Vorgabe der Klasse (Cocotron initialisiert sie nicht) */
 static float default_hug(NSView *v, int o);
+static int box_line(NSView *v);
 static float default_comp(NSView *v, int o);
 static IMP o_gethug, o_getcomp;
 static float v_gethug(NSView *self, SEL c, NSInteger o) {
@@ -302,8 +304,18 @@ static int ctl_kind(NSView *v) {
 /* Vorgaben wie macOS (auf dem Mac abgefragt): Steuerelemente 250/750, NSGridView 249/249 (Kompression 1000), sonst 250/250;
  * Beschriftungen aus +labelWithString: setzen 251 selbst (aus Nibs ohne gespeicherten Wert: 250) */
 static float default_hug(NSView *v, int o) {
+    if ([v isKindOfClass: [NSBox class]]) return box_line(v) == (o ? 1 : 2) ? 750 : 250;
     if ([v isKindOfClass: NSClassFromString(@"NSGridView")]) return 249;
-    if (o == 1 && [v isKindOfClass: [NSControl class]]) return 750;
+    int k = ctl_kind(v);
+    if (k == K_CHECK || k == K_RADIO || [v isKindOfClass: [NSImageView class]] || [v isKindOfClass: [NSColorWell class]]) k = -1;
+    if ([v isKindOfClass: [NSStepper class]] || [v isKindOfClass: NSClassFromString(@"NSSwitch")]) return 750;
+    if ([v isKindOfClass: [NSProgressIndicator class]])
+        return o || [(NSProgressIndicator *) v style] == NSProgressIndicatorSpinningStyle ? 750 : 250;
+    if ([v isKindOfClass: [NSSlider class]]) {
+        NSSize s = [v intrinsicContentSize];
+        return (o ? s.height : s.width) >= 0 ? 750 : 250;
+    }
+    if (o == 1 && k != -1 && [v isKindOfClass: [NSControl class]]) return 750;
     return 250;
 }
 static float default_comp(NSView *v, int o) {
@@ -356,7 +368,7 @@ static CGFloat size_by_control(NSView *v, CGFloat regular, CGFloat small, CGFloa
     NSEdgeInsets in = [self alignmentRectInsets];
     CGFloat h = ics.height > 0 ? ics.height : [self frame].size.height - in.top - in.bottom;
     CGFloat lh = line_height(f);
-    return (h - lh) / 2 + [f ascender];
+    return ceil((h - lh) / 2 + [f ascender] - .001);         /* volle Punkte wie auf dem Mac */
 }
 - (CGFloat) lastBaselineOffsetFromBottom {
     NSFont *f = ctl_font(self);
@@ -424,6 +436,84 @@ NSEdgeInsets ClkButtonInsets(NSButtonCell *c);
 }
 @end
 
+/* Maße am Mac gemessen (Test icv), Reihenfolge der Größen: regular, small, mini, large */
+static int ctl_size(NSView *v) {
+    NSUInteger s = [v respondsToSelector: @selector(controlSize)] ? ((NSUInteger (*)(id, SEL)) objc_msgSend)(v, @selector(controlSize)) :
+                   [v isKindOfClass: [NSControl class]] && [[(NSControl *) v cell] respondsToSelector: @selector(controlSize)] ? [[(NSControl *) v cell] controlSize] : 0;
+    return s > 3 ? 3 : (int) s;
+}
+@implementation NSSlider (CLKAutoLayout)
+- (BOOL) clkUpright { NSSize s = [self frame].size; return s.width > 0 && s.height > s.width; }
+- (NSSize) intrinsicContentSize {
+    static const float plain[] = {16, 14, 12, 20}, ticks[] = {16, 18, 16, 20}, dial[] = {24, 20, 16, 28};
+    NSSliderCell *c = [self cell];
+    int z = ctl_size(self);
+    if (![c isKindOfClass: [NSSliderCell class]]) return [super intrinsicContentSize];
+    if ([c methodForSelector: @selector(cellSize)] != [NSSliderCell instanceMethodForSelector: @selector(cellSize)]) return [super intrinsicContentSize];
+    if ([c sliderType] == NSCircularSlider) return NSMakeSize(dial[z], dial[z]);
+    float t = [c numberOfTickMarks] > 0 ? ticks[z] : plain[z];
+    return [self clkUpright] ? NSMakeSize(t, NSViewNoIntrinsicMetric) : NSMakeSize(NSViewNoIntrinsicMetric, t);
+}
+- (CGFloat) firstBaselineOffsetFromTop {
+    static const float plain[] = {14, 11, 10, 16}, ticks[] = {14, 13, 12, 16};
+    NSSliderCell *c = [self cell];
+    if (![c isKindOfClass: [NSSliderCell class]] || [self clkUpright]) return 0;
+    if ([c sliderType] == NSCircularSlider) return [self intrinsicContentSize].height;
+    return [c numberOfTickMarks] > 0 ? ticks[ctl_size(self)] : plain[ctl_size(self)];
+}
+- (CGFloat) lastBaselineOffsetFromBottom {
+    if ([self clkUpright]) return 0;
+    CGFloat h = [self intrinsicContentSize].height;
+    return h > 0 ? h - [self firstBaselineOffsetFromTop] : 0;
+}
+@end
+@implementation NSStepper (CLKAutoLayout)
+- (NSSize) intrinsicContentSize {
+    static const float w[] = {20, 17, 13, 23}, h[] = {24, 20, 16, 28};
+    int z = ctl_size(self);
+    return NSMakeSize(w[z], h[z]);
+}
+@end
+@implementation NSColorWell (CLKAutoLayout)
+- (NSSize) intrinsicContentSize {
+    static const float h[] = {24, 20, 16, 28};
+    int z = ctl_size(self);
+    return NSMakeSize(2 * h[z], h[z]);
+}
+- (CGFloat) firstBaselineOffsetFromTop { return 0; }
+- (CGFloat) lastBaselineOffsetFromBottom { return 0; }
+@end
+@implementation NSProgressIndicator (CLKAutoLayout)
+- (NSSize) intrinsicContentSize {
+    int z = ctl_size(self);
+    if ([self style] == NSProgressIndicatorSpinningStyle) { CGFloat s = z == 1 ? 16 : z == 2 ? 10 : 32; return NSMakeSize(s, s); }
+    return NSMakeSize(NSViewNoIntrinsicMetric, z == 1 || z == 2 ? 12 : 20);
+}
+- (CGFloat) firstBaselineOffsetFromTop { return [self intrinsicContentSize].height; }
+@end
+@implementation NSLevelIndicator (CLKAutoLayout)
+- (NSSize) intrinsicContentSize { return NSMakeSize(NSViewNoIntrinsicMetric, 16); }
+- (NSEdgeInsets) alignmentRectInsets { return NSEdgeInsetsMake(0, 0, 2, 0); }
+- (CGFloat) firstBaselineOffsetFromTop { return 16; }
+@end
+
+/* Trennlinie: 1 Punkt stark mit 2 Punkten Luft auf beiden Seiten (am Mac gemessen); hochkant, wenn sie höher als breit ist */
+static int box_line(NSView *v) {                             /* 0 = keine, 1 = waagerecht, 2 = senkrecht */
+    if ([(NSBox *) v boxType] != NSBoxSeparator) return 0;
+    NSSize s = [v frame].size;
+    return s.height > s.width ? 2 : 1;
+}
+@implementation NSBox (CLKAutoLayout)
+- (NSSize) intrinsicContentSize {
+    int l = box_line(self);
+    return l ? NSMakeSize(l == 1 ? NSViewNoIntrinsicMetric : 1, l == 1 ? 1 : NSViewNoIntrinsicMetric) : [super intrinsicContentSize];
+}
+- (NSEdgeInsets) alignmentRectInsets {
+    int l = box_line(self);
+    return l == 1 ? NSEdgeInsetsMake(2, 0, 2, 0) : l ? NSEdgeInsetsMake(0, 2, 0, 2) : NSEdgeInsetsMake(0, 0, 0, 0);
+}
+@end
+
 @implementation NSTextField (CLKAutoLayout)
 - (NSSize) intrinsicContentSize {
     NSTextFieldCell *c = [self cell];
@@ -454,8 +544,9 @@ NSEdgeInsets ClkButtonInsets(NSButtonCell *c);
 @implementation NSImageView (CLKAutoLayout)
 - (NSSize) intrinsicContentSize {
     NSImage *i = [self image];
-    return i ? [i size] : NSMakeSize(NSViewNoIntrinsicMetric, NSViewNoIntrinsicMetric);
+    return i ? [i size] : NSZeroSize;
 }
+- (CGFloat) firstBaselineOffsetFromTop { return [self intrinsicContentSize].height; }
 @end
 
 /* ---- Fabrikmethoden aus macOS 10.12 (fehlten bei Cocotron); Rahmen = intrinsische Größe wie bei Apple ---- */
@@ -708,6 +799,11 @@ static BOOL attr_expr(engine *e, int i, NSInteger attr, aexpr *a) {
 static int add_safe(al_solver *s, int n, const int *vars, const double *cs, double k, int op, double prio) {
     BOOL ok = isfinite(k) && isfinite(prio);
     for (int i = 0; ok && i < n; i++) ok = isfinite(cs[i]);
+    if (ok && trace() == 5) {                                /* Gleichungen mitschneiden, nachrechnen mit macapps/tests/al-replay.c */
+        fprintf(stderr, "AL %d %d %.17g %.17g", n, op, k, prio);
+        for (int i = 0; i < n; i++) fprintf(stderr, " %d %.17g", vars[i], cs[i]);
+        fprintf(stderr, "\n");
+    }
     if (ok) return al_add(s, n, vars, cs, k, op, prio);
     static int told;
     if (told++ < 8) fprintf(stderr, "[clokeos-al] Bedingung mit ungültigem Wert ausgelassen (k=%g, Rang %g)\n", k, prio);
@@ -737,16 +833,18 @@ static void add_var_rel(engine *e, int var, double c, double k, NSInteger rel, d
 }
 
 /* Standardabstand für ein Paar */
-static double standard_space(engine *e, int fi, NSInteger fa, int si) {
+/* nib: Abstand NSSpace aus einem Nib (AppKit rechnet Druckknöpfe dort anders als in der Formatsprache; über Logics Nibs am Mac gezählt) */
+static double standard_space(engine *e, int fi, NSInteger fa, int si, BOOL nib) {
     if (si < 0) return 8;
     alnode *f = &e->n[fi], *s = &e->n[si];
     if (!f->view || !s->view) return 8;
     if (f->parent == si || s->parent == fi) return 20;
     BOOL horiz = fa == LA_Leading || fa == LA_Trailing || fa == LA_Left || fa == LA_Right || fa == LA_CenterX;
-    if (horiz) return (f->kind == K_PUSH && s->kind == K_PUSH) ? 12 : 8;
+    if (horiz) return (nib && f->kind == K_PUSH && s->kind == K_PUSH) ? 12 : 8;
     /* senkrecht: obere und untere Ansicht */
     alnode *up = fa == LA_Top || fa == LA_FirstBaseline || fa == LA_CenterY ? s : f, *lo = up == s ? f : s;
     if (lo->kind == K_POPUP) return up->kind == K_LABEL ? 8 : up->kind == K_POPUP ? 10 : 20;
+    if (nib && lo->kind == K_PUSH) return up->kind == K_PUSH ? 12 : 20;
     if (up->kind == K_CHECK && lo->kind == K_CHECK) return 6;
     if (up->kind == K_FIELD && lo->kind == K_FIELD) return 10;
     return 8;
@@ -766,7 +864,7 @@ static void add_constraint(engine *e, NSLayoutConstraint *c, BOOL internal) {
     if (!attr_expr(e, ai, [c firstAttribute], &ea)) return;
     BOOL hasb = b && attr_expr(e, bi, [c secondAttribute], &eb);
     double k = [c constant];
-    if ([c _clkStandardSpacing]) k = standard_space(e, ai, [c firstAttribute], bi) * [c _clkSpacingFactor];
+    if ([c _clkStandardSpacing]) k = standard_space(e, ai, [c firstAttribute], bi, [c _clkNibSpacing]) * [c _clkSpacingFactor];
     double prio = [c priority];
     add_rel(e, &ea, hasb ? &eb : NULL, [c multiplier], k, [c relation], prio < 1 ? 1 : prio, c);
 }
@@ -902,8 +1000,11 @@ static NSSize solve_tree(NSView *root, int mode, BOOL *any) {
     for (int i = 0; i < nviews; i++) {
         alnode *n = &e->n[i];
         if (!n->view || n->root) continue;
-        if (n->tamic) add_autoresizing(e, i);
-        else add_intrinsic(e, i);
+        if (n->tamic) { add_autoresizing(e, i); continue; }
+        /* Größen sind nie negativ. Knapp unter Pflicht: bei Widersprüchen soll keine Bedingung der App brechen */
+        add_var_rel(e, n->W, 1, 0, 1, 999.9);
+        add_var_rel(e, n->H, 1, 0, 1, 999.9);
+        add_intrinsic(e, i);
     }
     if (trace() > 3) {
         for (int i = 0; i < nviews; i++)

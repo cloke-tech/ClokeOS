@@ -6,6 +6,7 @@
 #import <QuartzCore/CALayer.h>
 #import <AppKit/NSStringDrawer.h>
 #import <objc/runtime.h>
+#import <objc/message.h>
 
 #define ASSOC_OBJ(G, S)                                                                                          \
     static char k_##G;                                                                                           \
@@ -343,4 +344,34 @@ ASSOC_NUM(float, speed, setSpeed, 1, floatValue)
 ASSOC_NUM(CFTimeInterval, timeOffset, setTimeOffset, 0, doubleValue)
 ASSOC_NUM(CFTimeInterval, beginTime, setBeginTime, 0, doubleValue)
 ASSOC_NUM(CFTimeInterval, duration, setDuration, 0, doubleValue)
+@end
+
+/* ---- Segmentleisten aus Beschriftungen oder Bildern (macOS 10.12) ---- */
+@interface NSSegmentedControl (ClkMakers)
+- (void) setTrackingMode: (NSUInteger) m;
+@end
+@implementation NSSegmentedControl (ClkCompat)
+static id seg_make(Class k, NSUInteger n, NSUInteger mode, id target, SEL action) {
+    NSSegmentedControl *s = [[[k alloc] initWithFrame: NSMakeRect(0, 0, 100, 24)] autorelease];
+    [s setSegmentCount: n];
+    id c = [s cell];
+    if ([c respondsToSelector: @selector(setTrackingMode:)]) ((void (*)(id, SEL, NSUInteger)) objc_msgSend)(c, @selector(setTrackingMode:), mode);
+    [s setTarget: target];
+    [s setAction: action];
+    return s;
+}
++ (id) segmentedControlWithLabels: (NSArray *) l trackingMode: (NSUInteger) m target: (id) t action: (SEL) a {
+    NSSegmentedControl *s = seg_make(self, [l count], m, t, a);
+    NSUInteger i = 0;
+    for (NSString *x in l) [s setLabel: x forSegment: i++];
+    [s sizeToFit];
+    return s;
+}
++ (id) segmentedControlWithImages: (NSArray *) l trackingMode: (NSUInteger) m target: (id) t action: (SEL) a {
+    NSSegmentedControl *s = seg_make(self, [l count], m, t, a);
+    NSUInteger i = 0;
+    for (NSImage *x in l) [s setImage: x forSegment: i++];
+    [s sizeToFit];
+    return s;
+}
 @end

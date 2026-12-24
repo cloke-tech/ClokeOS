@@ -74,3 +74,12 @@ static NSString *clk_system_name(NSString *name) {\
 /^\+ \(NSFont \*\) fontWithName: \(NSString \*\) name size: \(CGFloat\) size \{$/,/^\}$/s/^    result = \[self cachedFontWithName: name size: size\];$/    name = clk_system_name(name);\
 &/
 s/^    NSLog\(@"NSFont decoding done\\n"\);$//
+# Vorgabegrößen wie macOS (am Mac abgefragt, Test fst): System 13, klein 11, Beschriftung 10, Tooltip und Palette 11, feste Breite 11
+/^\+ \(CGFloat\) systemFontSize \{$/,/^\}/s/12\.0/13.0/
+/^\+ \(CGFloat\) smallSystemFontSize \{$/,/^\}/s/10\.0/11.0/
+/^\+ \(CGFloat\) labelFontSize \{$/,/^\}/s/12\.0/10.0/
+/^\+ \(NSFont \*\) labelFontOfSize:/,/^\}/s/12\.0 : size/10.0 : size/
+/^\+ \(NSFont \*\) messageFontOfSize:/,/^\}/s/12\.0 : size/13.0 : size/
+/^\+ \(NSFont \*\) paletteFontOfSize:/,/^\}/s/12\.0 : size/11.0 : size/
+/^\+ \(NSFont \*\) toolTipsFontOfSize:/,/^\}/s/10\. : size/11.0 : size/
+/^\+ \(NSFont \*\) userFixedPitchFontOfSize:/,/^\}/s/12\.0 : size/11.0 : size/
