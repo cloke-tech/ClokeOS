@@ -169,14 +169,7 @@ static void light(NSString *part, NSString *state)
 // Körper eines Menüs: der Compositor macht das Bild dahinter unscharf, hier liegen Schleier, Glanzkante und Umriss
 static void panel(NSRect r, CGFloat radius, CGFloat veil)
 {
-    NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r, .5, .5) xRadius:radius - .5 yRadius:radius - .5];
-    NSBezierPath *q = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r, 1.5, 1.5) xRadius:radius - 1.5 yRadius:radius - 1.5];
-
-    fill(r, radius, dark ? [NSColor colorWithCalibratedRed:.135 green:.13 blue:.155 alpha:veil] : [NSColor colorWithCalibratedRed:.975 green:.97 blue:.985 alpha:veil]);
-    [[NSColor colorWithCalibratedWhite:0 alpha:dark ? .55 : .16] setStroke];
-    [p stroke];
-    [[NSColor colorWithCalibratedWhite:1 alpha:dark ? .16 : .75] setStroke];
-    [q stroke];
+    CLDrawPanel(r, radius, nil, veil, dark ? CLDark : 0);
 }
 
 // Zeichen für ein Tastenkürzel: Control, Wahl, Umschalt, Befehl, dann die Taste
@@ -292,7 +285,7 @@ static void drawMenu(NSView *v, SEL cmd, NSRect dirty)
     // weicher Schatten: dichter am Menü ein schmaler, darunter ein weiter
     for (int k = 10; k >= 1; k--)
         fill(NSOffsetRect(NSInsetRect(b, -k * 1.2, -k * 1.2), 0, 4), MENU_RADIUS + k * 1.2, [NSColor colorWithCalibratedWhite:0 alpha:dark ? .030 : .016]);
-    panel(b, MENU_RADIUS, dark ? .80 : .80);
+    panel(b, MENU_RADIUS, .80);
     items = [menu presentedItems];
     for (NSInteger i = 0; i < (NSInteger)[items count]; i++) {
         NSRect r = [menu rectOfItemAtIndex:i];

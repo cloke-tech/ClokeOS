@@ -146,17 +146,12 @@ static NSArray *allApps(void)
     [[NSColor clearColor] setFill];
     NSRectFill(b);
     // Tönung über dem unscharfen Bild wie ClokeOS 3 (20, 12, 36)
-    [[NSColor colorWithCalibratedRed:20 / 255.0 green:12 / 255.0 blue:36 / 255.0 alpha:dark ? .35 : .22] setFill];
+    [[NSColor colorWithCalibratedRed:20 / 255.0 green:12 / 255.0 blue:36 / 255.0 alpha:CLVeilAlpha(dark ? .35 : .22)] setFill];
     NSRectFillUsingOperation(b, NSCompositingOperationSourceOver);
 
     // Suchfeld: Glasfeld 240 x 28
     NSRect field = NSMakeRect(floor((NSWidth(b) - 240) / 2), 48, 240, 28);
-    NSBezierPath *fp = [NSBezierPath bezierPathWithRoundedRect:field xRadius:8 yRadius:8];
-    [[NSColor colorWithCalibratedWhite:1 alpha:.2] setFill];
-    [fp fill];
-    [[NSColor colorWithCalibratedWhite:1 alpha:.35] setStroke];
-    [fp setLineWidth:1];
-    [fp stroke];
+    CLDrawPanel(field, -1, [NSColor whiteColor], .18, CLDark | CLFlat);
 
     CGFloat gw = MIN(NSWidth(b) - 32, GRID_MAX);
     NSInteger cols = MAX(1, (NSInteger)((gw + GAP) / (CELL_MIN + GAP)));
@@ -349,14 +344,7 @@ static NSArray *recentFiles(NSUInteger max)
 
     [[NSColor clearColor] setFill];
     NSRectFill(b);
-    // Glasfläche, Ecken 8 wie Windows 11, darüber feine Kante
-    NSBezierPath *panel = [NSBezierPath bezierPathWithRoundedRect:b xRadius:8 yRadius:8];
-    [(dark ? rgba(0x20, 0x1c, 0x28, .62) : rgba(0xf6, 0xf4, 0xfa, .58)) setFill];
-    [panel fill];
-    [(dark ? [NSColor colorWithCalibratedWhite:1 alpha:.14] : [NSColor colorWithCalibratedWhite:1 alpha:.75]) setStroke];
-    NSBezierPath *rim = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(b, .5, .5) xRadius:7.5 yRadius:7.5];
-    [rim setLineWidth:1];
-    [rim stroke];
+    CLDrawPanel(b, 8, nil, dark ? .64 : .60, dark ? CLDark : 0);   // Ecken 8 wie Windows 11
 
     // Suchfeld als Pille, Lupe links
     NSRect sr = [self searchRect];

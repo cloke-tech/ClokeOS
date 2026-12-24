@@ -472,6 +472,114 @@ void CLDrawGlass(NSRect r, CGFloat radius, CLGlassStyle style, NSColor *tint, un
         CLDrawFocusRing(NSMakeRect(ox, oy, w, h), radius, nil);
 }
 
+// Farbe über o legen, o ist vormultipliziert
+static void lay(float *o, float r, float g, float b, float a)
+{
+    o[0] = r * a + o[0] * (1 - a), o[1] = g * a + o[1] * (1 - a), o[2] = b * a + o[2] * (1 - a), o[3] = a + o[3] * (1 - a);
+}
+
+#define PANEL_DEPTH 9   // so weit reicht der Lichtsaum nach innen
+
+// ein Punkt der Fläche: in = Tiefe unter dem Rand, (nx, ny) = Richtung nach außen, y nach unten; das Licht kommt von links oben
+static void panelPoint(float *o, float in, float nx, float ny, const CGFloat *tint, float veil, BOOL dark)
+{
+    float up = -.45f * nx - .89f * ny, lit = MAX(up, 0), back = MAX(-up, 0), line = cg_clamp(1 - fabsf(in - 1.5f), 0, 1);
+
+    o[0] = o[1] = o[2] = o[3] = 0;
+    lay(o, tint[0], tint[1], tint[2], veil);
+    lay(o, 1, 1, 1, line * (dark ? .09f + .38f * lit + .12f * back : .30f + .58f * lit + .20f * back));
+    if (in > 1)
+        lay(o, 1, 1, 1, expf(-(in - 1) / 2.2f) * lit * (dark ? .08f : .20f));
+    lay(o, 0, 0, 0, cg_clamp(1 - fabsf(in - .5f), 0, 1) * (dark ? .55f : .17f));
+    for (int k = 0; k < 4; k++)
+        o[k] *= cg_clamp(in + .5f, 0, 1);
+}
+
+static NSColor *unpremult(const float *o)
+{
+    return o[3] <= 0 ? nil : [NSColor colorWithDeviceRed:o[0] / o[3] green:o[1] / o[3] blue:o[2] / o[3] alpha:o[3]];
+}
+
+void CLDrawPanel(NSRect r, CGFloat radius, NSColor *tint, CGFloat veil, unsigned state)
+{
+    BOOL dark = (state & CLDark) != 0, flipped = [[NSGraphicsContext currentContext] isFlipped];
+    int x = (int)floor(NSMinX(r)), y = (int)floor(NSMinY(r)), w = (int)round(NSWidth(r)), h = (int)round(NSHeight(r)), c;
+    CGFloat t[4] = { dark ? .135 : .975, dark ? .13 : .97, dark ? .155 : .985, 1 };
+    NSString *key;
+    float o[4];
+    BOOL whole;
+
+    if (w < 2 || h < 2)
+        return;
+    if (!(state & CLFlat))
+        veil = CLVeilAlpha(veil);
+    if (radius < 0 || radius > MIN(w, h) / 2.0)
+        radius = MIN(w, h) / 2.0;
+    if (tint != nil)
+        [[tint colorUsingColorSpaceName:NSDeviceRGBColorSpace] getRed:&t[0] green:&t[1] blue:&t[2] alpha:&t[3]];
+    c = MAX((int)ceil(radius), PANEL_DEPTH) + 1;
+    whole = w < 2 * c || h < 2 * c;
+    // Ecken als Bild (kleine Flächen ganz), Kanten und Mitte als Rechtecke: so kostet die Größe nichts
+    key = [NSString stringWithFormat:@"p%.1f %.2f %d %.3f,%.3f,%.3f %dx%d", radius, veil, dark, t[0], t[1], t[2], whole ? w : 0, whole ? h : 0];
+    for (int part = 0; part < (whole ? 1 : 4); part++) {
+        int iw = whole ? w : c, ih = whole ? h : c;                       // part: 0 links oben, 1 rechts oben, 2 links unten, 3 rechts unten
+        NSString *k = [key stringByAppendingFormat:@" %d", part];
+        NSImage *image = cache[k];
+
+        if (image == nil) {
+            NSBitmapImageRep *rep = bitmap(iw, ih);
+            unsigned char *px = [rep bitmapData];
+            float hw = whole ? w / 2.f : c + 64, hh = whole ? h / 2.f : c + 64;   // halbe Größe der gedachten Fläche
+
+            if (px == NULL)
+                return;
+            for (int j = 0; j < ih; j++)
+                for (int i = 0; i < iw; i++) {
+                    float ax = (part & 1 ? 2 * hw - iw : 0) + i + .5f - hw, ay = (part & 2 ? 2 * hh - ih : 0) + j + .5f - hh;
+                    float qx = fabsf(ax) - (hw - (float)radius), qy = fabsf(ay) - (hh - (float)radius), nx = 0, ny = 0, d;
+
+                    if (qx > 0 && qy > 0) {
+                        float l = sqrtf(qx * qx + qy * qy);
+                        d = l - (float)radius, nx = qx / l, ny = qy / l;
+                    } else if (qx > qy)
+                        d = qx - (float)radius, nx = 1;
+                    else
+                        d = qy - (float)radius, ny = 1;
+                    panelPoint(o, -d, ax < 0 ? -nx : nx, ay < 0 ? -ny : ny, t, veil, dark);
+                    for (int n = 0; n < 4; n++)
+                        px[(j * iw + i) * 4 + n] = (unsigned char)(cg_clamp(o[n], 0, 1) * 255 + .5f);
+                }
+            image = [[[NSImage alloc] initWithSize:NSMakeSize(iw, ih)] autorelease];
+            [image addRepresentation:rep];
+            keep(image, k);
+        }
+        BOOL low = (part & 2) != 0;   // untere Hälfte auf dem Bildschirm
+        [image drawInRect:NSMakeRect(part & 1 ? x + w - iw : x, low == flipped ? y + h - ih : y, iw, ih) fromRect:NSZeroRect
+                operation:NSCompositeSourceOver fraction:1 respectFlipped:YES hints:nil];
+    }
+    if (whole)
+        return;
+    for (int side = 0; side < 4; side++)       // oben, unten, links, rechts
+        for (int k = 0; k < PANEL_DEPTH; k++) {
+            int top = flipped ? y + k : y + h - 1 - k, bottom = flipped ? y + h - 1 - k : y + k;
+            NSColor *color;
+
+            panelPoint(o, k + .5f, side == 2 ? -1 : side == 3 ? 1 : 0, side == 0 ? -1 : side == 1 ? 1 : 0, t, veil, dark);
+            if ((color = unpremult(o)) == nil)
+                continue;
+            [color setFill];
+            NSRectFillUsingOperation(side == 0 ? NSMakeRect(x + c, top, w - 2 * c, 1) : side == 1 ? NSMakeRect(x + c, bottom, w - 2 * c, 1)
+                                     : NSMakeRect(side == 2 ? x + k : x + w - 1 - k, y + c, 1, h - 2 * c), NSCompositeSourceOver);
+        }
+    panelPoint(o, 99, 0, 0, t, veil, dark);
+    if (unpremult(o) == nil)
+        return;
+    [unpremult(o) setFill];
+    NSRectFillUsingOperation(NSMakeRect(x + c, y + PANEL_DEPTH, w - 2 * c, h - 2 * PANEL_DEPTH), NSCompositeSourceOver);
+    NSRectFillUsingOperation(NSMakeRect(x + PANEL_DEPTH, y + c, c - PANEL_DEPTH, h - 2 * c), NSCompositeSourceOver);
+    NSRectFillUsingOperation(NSMakeRect(x + w - c, y + c, c - PANEL_DEPTH, h - 2 * c), NSCompositeSourceOver);
+}
+
 void CLDrawFocusRing(NSRect r, CGFloat radius, NSColor *color)
 {
     NSBezierPath *ring = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r, -3, -3) xRadius:radius + 3 yRadius:radius + 3];

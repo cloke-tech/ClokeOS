@@ -44,6 +44,10 @@ NSFont *CLFont(CGFloat size, int weight); // 400, 500, 600, 700
 
 // Glaskörper; radius < 0: Kapsel. tint nil: Akzentfarbe bei CLGlassProminent, sonst ungetönt
 void CLDrawGlass(NSRect r, CGFloat radius, CLGlassStyle style, NSColor *tint, unsigned state, CLBackdrop *backdrop);
+// Schwebende Fläche eines durchsichtigen Fensters (Menü, Dock, Suche, Kontrollzentrum): das Unscharfe dahinter macht der
+// Compositor, hier kommen Tönung, dunkle Haarlinie und Lichtkante. veil: Deckkraft in der Mittelstellung des Glasreglers;
+// mit CLFlat gilt sie fest (Auswahl auf anderem Glas). tint nil: Weiß oder Dunkelgrau des Erscheinungsbilds
+void CLDrawPanel(NSRect r, CGFloat radius, NSColor *tint, CGFloat veil, unsigned state);
 // Knopf mit Text in der Mitte
 void CLDrawButton(NSRect r, NSString *title, CLGlassStyle style, unsigned state, CLBackdrop *backdrop);
 CGFloat CLButtonWidth(NSString *title, CGFloat height);

@@ -174,43 +174,8 @@ static BOOL ntModeWanted(void)
 // ClokeOS-Thema (Werte aus CloakServer, cloakserver.c LIGHT/DARK): Glas, Lichtkante, Rand, Linien
 static NSColor *ck(CGFloat r, CGFloat g, CGFloat b, CGFloat a) { return [NSColor colorWithCalibratedRed:r / 255 green:g / 255 blue:b / 255 alpha:a]; }
 static NSColor *ckGlass(BOOL dark) { return dark ? ck(78, 74, 96, .26) : ck(248, 247, 252, .20); }
-static NSColor *ckRim(BOOL dark) { return [NSColor colorWithCalibratedWhite:1 alpha:dark ? .34 : .9]; }
-static NSColor *ckRimLow(BOOL dark) { return [NSColor colorWithCalibratedWhite:1 alpha:dark ? .1 : .35]; }
-static NSColor *ckEdge(BOOL dark) { return dark ? ck(0, 0, 0, .5) : ck(30, 20, 60, .14); }
 static NSColor *ckLineStrong(BOOL dark) { return dark ? [NSColor colorWithCalibratedWhite:1 alpha:.2] : ck(40, 25, 70, .22); }
 static NSColor *ckFg(BOOL dark) { return dark ? ck(0xf1, 0xee, 0xf6, 1) : ck(0x1e, 0x1a, 0x27, 1); }
-
-// Glas mit Lichtkante wie CloakServers paint_dock(): Tönung, oben innen eine helle Linie, unten eine schwache, außen ein
-// Verlauf von hell (oben links) über klar zu schwach (unten rechts) und eine feine dunkle Kante. Die Unschärfe dahinter
-// macht der Compositor (_setBackgroundBlurInset:radius:).
-static void ckDrawGlass(NSRect bar, CGFloat r, BOOL dark, NSColor *tint)
-{
-    NSBezierPath *shape = [NSBezierPath bezierPathWithRoundedRect:bar xRadius:r yRadius:r];
-    [tint setFill];
-    [shape fill];
-    [NSGraphicsContext saveGraphicsState];
-    [shape addClip];
-    [ckRim(dark) setFill];
-    NSRectFill(NSMakeRect(NSMinX(bar) + r * .6, NSMaxY(bar) - 1, NSWidth(bar) - 1.2 * r, 1));
-    [ckRimLow(dark) setFill];
-    NSRectFill(NSMakeRect(NSMinX(bar) + r * .6, NSMinY(bar), NSWidth(bar) - 1.2 * r, 1));
-    [NSGraphicsContext restoreGraphicsState];
-    NSGradient *g = [[NSGradient alloc] initWithColorsAndLocations:ckRim(dark), 0.0, [NSColor colorWithCalibratedWhite:1 alpha:0], 0.32,
-                                                                   [NSColor colorWithCalibratedWhite:1 alpha:0], 0.68, ckRimLow(dark), 1.0, nil];
-    NSBezierPath *rimPath = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(bar, .5, .5) xRadius:r - .5 yRadius:r - .5];
-    [rimPath setLineWidth:1];
-    // Verlauf auf die Linie: als Füllung der Kontur innerhalb einer Clip-Fläche
-    [NSGraphicsContext saveGraphicsState];
-    NSBezierPath *ring = [NSBezierPath bezierPathWithRoundedRect:bar xRadius:r yRadius:r];
-    [ring appendBezierPath:[[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(bar, 1, 1) xRadius:r - 1 yRadius:r - 1] bezierPathByReversingPath]];
-    [ring addClip];
-    [g drawInRect:bar angle:-50];
-    [NSGraphicsContext restoreGraphicsState];
-    NSBezierPath *edge = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(bar, .25, .25) xRadius:r yRadius:r];
-    [edge setLineWidth:.5];
-    [ckEdge(dark) setStroke];
-    [edge stroke];
-}
 
 @class DockBarView;
 
@@ -326,7 +291,7 @@ static void ntStartGlyph(NSRect r)
     [[NSColor clearColor] setFill];
     NSRectFill(b);
     // Glas über die ganze Breite, oben eine Haarlinie wie bei Windows 11
-    [ckGlass(dark) setFill];
+    [[ckGlass(dark) colorWithAlphaComponent:CLVeilAlpha(dark ? .40 : .36)] setFill];
     NSRectFillUsingOperation(b, NSCompositeSourceOver);
     [(dark ? [NSColor colorWithCalibratedWhite:1 alpha:.12] : [NSColor colorWithCalibratedWhite:0 alpha:.10]) setFill];
     NSRectFillUsingOperation(NSMakeRect(0, NSMaxY(b) - 1, NSWidth(b), 1), NSCompositeSourceOver);
@@ -425,16 +390,8 @@ static void ntStartGlyph(NSRect r)
     }
 
     BOOL dark = [[NSAppearance currentDrawingAppearance] _isDark];
-    {
-        // Tönung und feine Außenkante; Lichtsaum und Brechung am Rand kommen vom Compositor (Liquid Glass)
-        NSBezierPath *shape = [NSBezierPath bezierPathWithRoundedRect:bar xRadius:BAR_R yRadius:BAR_R];
-        [ckGlass(dark) setFill];
-        [shape fill];
-        NSBezierPath *edge = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(bar, .25, .25) xRadius:BAR_R yRadius:BAR_R];
-        [edge setLineWidth:.5];
-        [ckEdge(dark) setStroke];
-        [edge stroke];
-    }
+    // Tönung und Kanten; die Brechung am Rand und das Unscharfe dahinter kommen vom Compositor (Liquid Glass)
+    CLDrawPanel(bar, BAR_R, nil, dark ? .28 : .22, dark ? CLDark : 0);
 
     for (DockItem *item in _items) {
         NSRect r = item->frame;
@@ -552,7 +509,7 @@ static void ntStartGlyph(NSRect r)
     NSRectFill([self bounds]);
     // ClokeOS: Namensschild als Glaskapsel (CloakServers paint_tip), etwas deckender, weil es keine Unschärfe dahinter hat
     BOOL dark = [[NSAppearance currentDrawingAppearance] _isDark];
-    ckDrawGlass(b, NSHeight(b) / 2, dark, [ckGlass(dark) colorWithAlphaComponent:dark ? .86 : .8]);
+    CLDrawPanel(b, -1, nil, dark ? .86 : .82, dark ? CLDark : 0);
     [_text drawAtPoint:NSMakePoint(floor(NSMidX(b) - size.width / 2), floor(NSMidY(b) - size.height / 2))
         withAttributes:[DockTipView attributes]];
 }

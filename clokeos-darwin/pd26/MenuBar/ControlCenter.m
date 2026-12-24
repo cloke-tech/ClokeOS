@@ -8,6 +8,7 @@
 // Dunkelmodus über AppleInterfaceStyle und AppleInterfaceThemeChangedNotification (wie PDs Einstellungen).
 
 #import "ControlCenter.h"
+#import "CLGlass.h"
 #import "MenuBarView.h"
 #import "PDWiFiUI.h"
 #import <CoreAudio/CoreAudio.h>
@@ -248,12 +249,7 @@ static void speakerGlyph(NSPoint c, NSColor *ink)
     [[NSColor clearColor] setFill];
     NSRectFill(b);
     // Fläche mit Ecken 8 wie Windows 11, im ClokeOS-Glas
-    NSBezierPath *bg = [NSBezierPath bezierPathWithRoundedRect:b xRadius:8 yRadius:8];
-    [(dark ? rgba(0x20, 0x1c, 0x28, .62) : rgba(0xf6, 0xf4, 0xfa, .58)) setFill];
-    [bg fill];
-    [[NSColor colorWithCalibratedWhite:1 alpha:dark ? .14 : .75] setStroke];
-    NSBezierPath *rim = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(b, .5, .5) xRadius:7.5 yRadius:7.5];
-    [rim stroke];
+    CLDrawPanel(b, 8, nil, dark ? .64 : .60, dark ? CLDark : 0);
 
     BOOL wifiOn = wifi.hardware && wifi.powered;
     BOOL muted = output() != kAudioObjectUnknown && volume() < 0.005;
@@ -354,13 +350,7 @@ static void speakerGlyph(NSPoint c, NSColor *ink)
     // Panel: Tönung über der Unschärfe, Glanzkante
     [[NSColor clearColor] setFill];
     NSRectFill([self bounds]);
-    NSBezierPath *bg = [NSBezierPath bezierPathWithRoundedRect:[self bounds] xRadius:R yRadius:R];
-    [(dark ? rgba(0x1c, 0x18, 0x24, .30) : rgba(0xfa, 0xf8, 0xfd, .18)) setFill];   // Liquid Glass: klar, kaum getönt
-    [bg fill];
-    NSBezierPath *rim = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect([self bounds], .5, .5) xRadius:R - .5 yRadius:R - .5];
-    [rim setLineWidth:1];
-    [[NSColor colorWithCalibratedWhite:1 alpha:dark ? .18 : .65] setStroke];
-    [rim stroke];
+    CLDrawPanel([self bounds], R, nil, dark ? .34 : .24, dark ? CLDark : 0);   // klar, kaum getönt
 
     // WLAN + Bluetooth
     tile([self connectRect], dark);

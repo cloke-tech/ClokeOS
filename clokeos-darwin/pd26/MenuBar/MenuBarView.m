@@ -211,7 +211,6 @@ static void ckPowerRequest(const char *name)
 - (void)drawRect:(NSRect)dirty
 {
     NSRect b = [self bounds];
-    NSBezierPath *panel = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(b, 0.25, 0.25) xRadius:LookoutRadius yRadius:LookoutRadius];
     NSDictionary *row = @{ NSFontAttributeName: lookoutFont(@"Inter-Regular", 13), NSForegroundColorAttributeName: ink() };
     NSDictionary *rowOn = @{ NSFontAttributeName: lookoutFont(@"Inter-Regular", 13), NSForegroundColorAttributeName: [NSColor whiteColor] };
     NSDictionary *head = @{ NSFontAttributeName: lookoutFont(@"Inter-SemiBold", 11), NSForegroundColorAttributeName: lightDark(lookoutRGB(0x1e, 0x1a, 0x27, 0.72), lookoutRGB(0xf6, 0xf3, 0xfa, 0.78)) };
@@ -221,21 +220,7 @@ static void ckPowerRequest(const char *name)
 
     [[NSColor clearColor] set];
     NSRectFill(b);
-    // ClokeOS: Glas mit Tönung aus dem Thema (Tint 0xfaf8fd / 0x1c1824) und Lichtkante, oben heller als unten
-    [(darkNow() ? lookoutRGB(0x1c, 0x18, 0x24, 0.58) : lookoutRGB(0xfa, 0xf8, 0xfd, 0.55)) setFill];   // Liquid Glass: klarer als Milchglas
-    [panel fill];
-    NSBezierPath *ring = [NSBezierPath bezierPathWithRoundedRect:b xRadius:LookoutRadius yRadius:LookoutRadius];
-    [ring appendBezierPath:[[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(b, 1, 1) xRadius:LookoutRadius - 1 yRadius:LookoutRadius - 1] bezierPathByReversingPath]];
-    NSGradient *rim = [[NSGradient alloc] initWithColorsAndLocations:[NSColor colorWithCalibratedWhite:1 alpha:darkNow() ? .30 : .95], 0.0,
-                                                                     [NSColor colorWithCalibratedWhite:1 alpha:darkNow() ? .06 : .35], 0.5,
-                                                                     [NSColor colorWithCalibratedWhite:1 alpha:darkNow() ? .14 : .6], 1.0, nil];
-    [NSGraphicsContext saveGraphicsState];
-    [ring addClip];
-    [rim drawInRect:b angle:90];
-    [NSGraphicsContext restoreGraphicsState];
-    [(darkNow() ? lookoutRGB(0, 0, 0, 0.35) : lookoutRGB(0, 0, 0, 0.12)) setStroke];
-    [panel setLineWidth:0.5];
-    [panel stroke];
+    CLDrawPanel(b, LookoutRadius, nil, darkNow() ? .60 : .56, darkNow() ? CLDark : 0);
 
     CLDrawSymbol(@"search", NSMakeRect(16, (LookoutBarH - 22) / 2, 22, 22), [ink() colorWithAlphaComponent:.6], CLSymbolLine, 2.1);
     if (selected[@"icon"] != nil)
@@ -534,22 +519,9 @@ static NSImage *loadImage(NSString *name)
 
 - (void)drawHighlight:(NSRect)rect
 {
-    // ClokeOS: Glaskapsel 22 hoch mit Lichtkante oben, wie CloakServers geöffnetes Menü
-    NSRect r = NSMakeRect(NSMinX(rect), floor((MenuBarHeight - 22) / 2), NSWidth(rect), 22);
-    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:r xRadius:11 yRadius:11];
-    BOOL dark = darkNow();
-
-    [[NSColor colorWithCalibratedWhite:1 alpha:dark ? 0.16 : 0.63] setFill];
-    [path fill];
-    NSGradient *rim = [[NSGradient alloc] initWithColorsAndLocations:[NSColor colorWithCalibratedWhite:1 alpha:dark ? .34 : .9], 0.0,
-                                                                     [NSColor colorWithCalibratedWhite:1 alpha:0], 0.4,
-                                                                     [NSColor colorWithCalibratedWhite:1 alpha:dark ? .1 : .35], 1.0, nil];
-    NSBezierPath *ring = [NSBezierPath bezierPathWithRoundedRect:r xRadius:11 yRadius:11];
-    [ring appendBezierPath:[[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r, 1, 1) xRadius:10 yRadius:10] bezierPathByReversingPath]];
-    [NSGraphicsContext saveGraphicsState];
-    [ring addClip];
-    [rim drawInRect:r angle:-90];
-    [NSGraphicsContext restoreGraphicsState];
+    // Kapsel, 22 hoch, wie beim geöffneten Menü in macOS
+    CLDrawPanel(NSMakeRect(floor(NSMinX(rect)), floor((MenuBarHeight - 22) / 2), ceil(NSWidth(rect)), 22), -1, [NSColor whiteColor],
+                darkNow() ? .18 : .55, (darkNow() ? CLDark : 0) | CLFlat);
 }
 
 // Settings' Date & Time switches, read on every tick so a change shows within the minute
@@ -694,8 +666,8 @@ static NSAppearance *backdropAppearance(void)
     // ClokeOS: die Leiste ist durchsichtig, nur ein leichter Schleier hält die Schrift lesbar (CloakServers paint_menubar)
     [[NSColor clearColor] setFill];
     NSRectFill(bounds);
-    NSGradient *veil = darkNow() ? [[NSGradient alloc] initWithStartingColor:[NSColor colorWithCalibratedWhite:0 alpha:.10] endingColor:[NSColor colorWithCalibratedWhite:0 alpha:.28]]
-                                 : [[NSGradient alloc] initWithStartingColor:[NSColor colorWithCalibratedWhite:1 alpha:.12] endingColor:[NSColor colorWithCalibratedWhite:1 alpha:.32]];
+    NSGradient *veil = darkNow() ? [[NSGradient alloc] initWithStartingColor:[NSColor colorWithCalibratedWhite:0 alpha:CLVeilAlpha(.10)] endingColor:[NSColor colorWithCalibratedWhite:0 alpha:CLVeilAlpha(.28)]]
+                                 : [[NSGradient alloc] initWithStartingColor:[NSColor colorWithCalibratedWhite:1 alpha:CLVeilAlpha(.12)] endingColor:[NSColor colorWithCalibratedWhite:1 alpha:CLVeilAlpha(.32)]];
     [veil drawInRect:bounds angle:90];
 
     [_titleRects removeAllObjects];
