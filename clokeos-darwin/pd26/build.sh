@@ -200,6 +200,8 @@ echo "Linux (tux)"
 [ -n "${CLOKEOS_NO_TUX:-}" ] || "$here/tux.sh" "$base" "$stage/tux" | tail -1
 # Android-Apps (docs/android-apps.md) laufen im Android Translation Layer unter tux
 [ -n "${CLOKEOS_NO_TUX:-}" ] || "$here/android.sh" "$base" "$stage/android" | tail -1
+# iOS-Programme (docs/ios-apps.md): UIKit auf Darlings Frameworks, Werkzeug für .ipa; CLOKEOS_NO_IOS=1 lässt es weg
+[ -n "${CLOKEOS_NO_IOS:-}" ] || "$here/ios.sh" "$stage/ios" | tail -1
 
 echo "Treiber"
 # Treiberwächter, cloke-graphics, NVIDIA auf Wunsch und die Firmware, die dem Basis-Image fehlt; CLOKEOS_NO_PARTS=1 kommt ohne Linux-VM aus
@@ -335,6 +337,7 @@ args+=("$stage/loginwindow.app=/System/Library/CoreServices/loginwindow.app" "$h
 while IFS= read -r a; do args+=("$a"); done < "$stage/drivers/inject.args"
 auxkc=/Library/KernelCollections/AuxiliaryKernelExtensions.kc
 [ -z "${CLOKEOS_KERNEL:-}" ] || args+=("$CLOKEOS_KERNEL.aux.kc=$auxkc")
+[ -n "${CLOKEOS_NO_IOS:-}" ] || while IFS= read -r a; do args+=("$a"); done < "$stage/ios/inject.args"
 # arm64: PDs Swift-Laufzeit maskiert den isa wie macOS, PDs libobjc packt ihn wie iOS (pd26/arm64/isamask.py)
 if [ "$A" = arm64 ]; then
   rm -rf "$stage/swiftrt"; mkdir -p "$stage/swiftrt"

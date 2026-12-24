@@ -28,7 +28,7 @@ check removal and no attempt to pass Play Integrity or similar device checks. Ap
 ## How it works
 
 ```
-Currency.app/Contents/MacOS/androidapp      a copy of tux-low (tux on x86_64), reads Resources/tux-command
+Currency.app/Contents/MacOS/androidapp      a copy of tux-low, reads Resources/tux-command
   └ /TUX-android                            Alpine edge: ATL, ART, GTK 4, Mesa (installed with the first app)
       └ android-run <package>.apk           options that hold for every app
           └ android-translation-layer       + libclokeos-atl.so (LD_PRELOAD): window look and fixes
@@ -40,6 +40,8 @@ Currency.app/Contents/MacOS/androidapp      a copy of tux-low (tux on x86_64), r
   image's kernel to 4 KiB (the same change is in `pd26/arm64/pd.patch` for the next source build). A page zero stays
   mandatory and every program not linked for low addresses keeps its 4 GiB. The program that uses it is `tux-low`,
   separate from `tux`, so no other Linux program loses the guard. x86_64 XNU has no such rule.
+* **Signals.** ART needs real-time signals, the register state in Linux's layout inside a signal handler, and
+  `MADV_DONTNEED` that really returns zeroed memory. `tux-low` has these on both processors.
 * **4 KiB pages (arm64).** ART and Android libraries assume 4 KiB pages, arm64 XNU maps 16 KiB. `tux/page4k.c` (only in
   `tux-low`) emulates the difference. `android/test_page4k.py` checks it.
 * **Interpreter only.** ART runs without its JIT and without a precompiled boot image. Both need work of their own;
@@ -111,5 +113,8 @@ Known gaps on ClokeOS's side: no JIT (slow Java code), no sandbox, the menu bar 
 light/dark switch reaches an app when it starts (switching while it runs is not proven), camera, location, Bluetooth and
 notifications are untested, one window per app.
 
-**x86_64** (VM without hardware acceleration): `tux` with the shared changes, apk, file locks, a Linux window and the new compositor work.
-ART and Android apps: see the note at the end of this section once tested; apps with arm64-only native code are refused with a clear message.
+**x86_64** (2026-12-24, VM without hardware acceleration, uid 501 in the installer's desktop session; not on a real PC): `cloke doctor`
+says that ART runs; an installation cut off by a power loss was completed by running `cloke install` again; Currency shows live rates
+and takes mouse and keyboard; Apple Flinger with its x86_64 library reaches its menu, with the same wrong letters as on arm64. Starting takes one to
+three minutes under emulation. Not tested on x86_64: sound, NewPipe, clipboard, the App Store card, and an image built by `pd26/build.sh`
+(the parts were put into a finished image). `cloke` refuses apps that only have arm64 native code and says why; running them would need an arm64 translator.

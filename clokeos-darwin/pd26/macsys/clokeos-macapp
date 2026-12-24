@@ -237,6 +237,10 @@ def main(argv):
         print(__doc__.strip().splitlines()[0])
         return 64
     app, files = rest[0], rest[1:]
+    if plist(app).get("ClokeOSiOS") and os.access("/usr/libexec/clokeos-ipa", os.X_OK):   # installiertes iOS-Programm (ios/install)
+        if only_check:
+            return 0
+        os.execv("/usr/libexec/clokeos-ipa", ["clokeos-ipa", "run", app] + files)
     kind, msg, exe = check(app)
     if kind == "other":
         return 2

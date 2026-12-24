@@ -24,8 +24,13 @@
 // Seitengröße, die dem Linux-Programm gemeldet wird (AT_PAGESZ): die des Darwin-Kerns,
 // 16 KiB auf arm64 und 4 KiB auf x86_64
 extern size_t tux_page;
+// tux-low (docs/android-apps.md) gibt es für beide Prozessoren: TUX_LOW steht für das, was ART immer braucht (Echtzeitsignale,
+// Registerstand für Signal-Handler), TUX_P4K für die 4-KiB-Seiten, die nur auf arm64 nachgebildet werden müssen
+#if defined(TUX_LOW) && defined(TUX_ARM64)
+#define TUX_P4K
+#endif
 // Seitengröße aus Sicht des Linux-Programms: wie tux_page, außer in tux-low (page4k.c), das immer 4 KiB meldet
-#ifdef TUX_LOW
+#ifdef TUX_P4K
 #define TUX_GPAGE 4096UL
 long tux_host_mmap(uint64_t addr, uint64_t len, int prot, int flags, int fd, int64_t off);   // sys.c: Darwin-Seiten
 long tux_p4k_mmap(uint64_t addr, uint64_t len, int prot, int flags, int fd, int64_t off);

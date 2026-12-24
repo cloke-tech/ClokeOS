@@ -1,0 +1,726 @@
+#!/usr/bin/env python3
+"""iOS-Programme (.ipa) auf ClokeOS installieren und starten.
+
+    clokeos-ipa install <Datei.ipa|Programm.app> [--to <Ordner>]   installiert, letzte Zeile: "Installed <Pfad>"
+    clokeos-ipa check   <Datei.ipa|Programm.app>                   prüft nur und nennt, was fehlt
+    clokeos-ipa run     <Programm.app> [Datei|URL ...]             startet (kehrt sofort zurück)
+    clokeos-ipa exec    <Programm.app> [Datei|URL ...]             startet anstelle dieses Prozesses
+
+Rückgabe: 0 gut, 1 Fehler, 3 läuft hier nicht (Meldung für den Benutzer auf stdout), 64 falscher Aufruf.
+
+Das iOS-Paket kommt unverändert in eine Hülle, die wie ein Mac-Programm aussieht (Dock, Launchpad und Fundus kennen sie):
+    X.app/Contents/Info.plist, Contents/MacOS/<Prog> (Starter), Contents/MacOS/<Prog>.app (iOS-Paket), Resources/AppIcon.icns
+In der Kopie werden die Mach-O-Dateien angepasst: Plattform iOS -> macOS (der Kern beendet iOS-Programme sonst), libobjc und
+libSystem über ClokeOS' Zusatzbibliotheken (IOSLibs), fehlende Bibliotheken und Symbole schwach gebunden.
+
+Mit FairPlay verschlüsselte Programme aus dem App Store werden abgelehnt, nicht entschlüsselt."""
+import json, os, plistlib, re, shutil, stat, struct, sys, tempfile, zipfile, zlib
+
+ROOT = os.environ.get("CLOKEOS_IOS_ROOT", "")            # nur für Prüfungen auf dem Mac: Wurzel eines ausgepackten Images
+IOSFW, MACFW = "/Library/ClokeOS/IOSFrameworks", "/Library/ClokeOS/MacFrameworks"
+IOSLIBS, MACLIBS = "/Library/ClokeOS/IOSLibs", "/Library/ClokeOS/MacLibs"
+TOUCHHLE = "/usr/libexec/touchhle/touchHLE"
+SELF = "/usr/libexec/clokeos-ipa"
+DE = os.environ.get("LANG", "").startswith("de")
+
+ARM64, ARM = 0x0100000C, 0x0000000C
+REQ = 0x80000000
+LOADS = {0xC, 0x18 | REQ, 0x1F | REQ, 0x23 | REQ, 0x20}    # LOAD, WEAK, REEXPORT, UPWARD, LAZY
+WEAK, REEXPORT = 0x18 | REQ, 0x1F | REQ
+SHIMS = {"/usr/lib/libobjc.A.dylib": "/usr/lib/libobjc.I.dylib", "/usr/lib/libSystem.B.dylib": "/usr/lib/libSystem.I.dylib"}
+
+
+def T(en, de):
+    return de if DE else en
+
+
+class Refuse(Exception):
+    """Programm läuft hier nicht; Text ist für den Benutzer"""
+
+
+# --- Mach-O ---------------------------------------------------------------------------------------------------------
+
+def slices(data):
+    """[(CPU, Offset, Größe)]; [] wenn kein Mach-O"""
+    if len(data) < 32:
+        return []
+    m = struct.unpack_from(">I", data)[0]
+    if m in (0xCAFEBABE, 0xCAFEBABF):
+        n = struct.unpack_from(">I", data, 4)[0]
+        if n > 40:                                          # Java-Klasse
+            return []
+        f, z = (">IIQQ", 32) if m == 0xCAFEBABF else (">IIII", 20)
+        return [(c, o, s) for c, _, o, s in (struct.unpack_from(f, data, 8 + i * z) for i in range(n)) if o + s <= len(data)]
+    if struct.unpack_from("<I", data)[0] in (0xFEEDFACF, 0xFEEDFACE):
+        return [(struct.unpack_from("<I", data, 4)[0], 0, len(data))]
+    return []
+
+
+def commands(m):
+    wide = struct.unpack_from("<I", m)[0] == 0xFEEDFACF
+    n, size = struct.unpack_from("<II", m, 16)
+    p = 32 if wide else 28
+    end = p + size
+    for _ in range(n):
+        if p + 8 > min(end, len(m)):
+            raise ValueError("Ladebefehle beschädigt")
+        c, s = struct.unpack_from("<II", m, p)
+        if s < 8 or p + s > end:
+            raise ValueError("Ladebefehle beschädigt")
+        yield c, p, s
+        p += s
+
+
+def cstr(m, p, end=None):
+    e = m.find(b"\0", p, end if end is not None else len(m))
+    return bytes(m[p:e if e >= 0 else end]).decode("utf-8", "replace")
+
+
+def encrypted(m):
+    return any(c in (0x21, 0x2C) and struct.unpack_from("<I", m, p + 16)[0] for c, p, s in commands(m))
+
+
+def dylibs(m):
+    return [(cstr(m, p + struct.unpack_from("<I", m, p + 8)[0], p + s), c, p, s) for c, p, s in commands(m) if c in LOADS]
+
+
+def uleb(b, p):
+    r = sh = 0
+    while True:
+        x = b[p]; p += 1
+        r |= (x & 127) << sh; sh += 7
+        if not x & 128:
+            return r, p
+
+
+class Lib:
+    """Exportierte Symbole einer Bibliothek auf dem System (samt Wiederexporten)"""
+    cache = {}
+
+    def __init__(self, path):
+        self.names, self.re, self.deps = set(), [], []
+        with open(path, "rb") as f:
+            data = f.read()
+        s = next((x for x in slices(data) if x[0] == ARM64), None) or (slices(data) or [None])[0]
+        if not s:
+            return
+        m = data[s[1]:s[1] + s[2]]
+        for c, p, z in commands(m):
+            if c in LOADS:
+                self.deps.append(cstr(m, p + struct.unpack_from("<I", m, p + 8)[0], p + z))
+            if c == REEXPORT:
+                self.re.append(cstr(m, p + struct.unpack_from("<I", m, p + 8)[0], p + z))
+            elif c in (0x22, 0x22 | REQ):
+                self.trie(m, *struct.unpack_from("<II", m, p + 40))
+            elif c == (0x33 | REQ):
+                self.trie(m, *struct.unpack_from("<II", m, p + 8))
+
+    def trie(self, m, off, size):
+        if not size:
+            return
+        t = m[off:off + size]
+        todo = [(0, b"")]
+        while todo:
+            p, name = todo.pop()
+            n, q = uleb(t, p)
+            if n:
+                self.names.add(name.decode("utf-8", "replace"))
+            q += n
+            kids = t[q]; q += 1
+            for _ in range(kids):
+                e = t.index(b"\0", q)
+                o, r = uleb(t, e + 1)
+                todo.append((o, name + t[q:e]))
+                q = r
+
+    @classmethod
+    def load(cls, path):
+        if path not in cls.cache:
+            try:
+                cls.cache[path] = cls(path)
+            except (OSError, ValueError, IndexError, struct.error):
+                cls.cache[path] = None
+        return cls.cache[path]
+
+
+def locate(name):
+    """Wo dyld eine Bibliothek auf ClokeOS findet (DYLD_FRAMEWORK_PATH, DYLD_LIBRARY_PATH, dann der Pfad selbst)"""
+    i = name.find(".framework/")
+    if i >= 0:
+        fw = name[name.rfind("/", 0, i) + 1:]
+        cand = [os.path.join(ROOT + d, fw) for d in (IOSFW, MACFW)]
+    else:
+        cand = [os.path.join(ROOT + d, os.path.basename(name)) for d in (IOSLIBS, MACLIBS)]
+    for c in cand + [ROOT + name]:
+        if os.path.exists(c):
+            return c
+    return None
+
+
+def foreign(path, seen=None):
+    """Zieht die Bibliothek PureDarwins eigenes AppKit nach? Es verträgt sich nicht mit Darlings (WebKit.framework von PureDarwin)."""
+    seen = seen if seen is not None else set()
+    if path in seen or path.startswith((ROOT + IOSFW, ROOT + MACFW, ROOT + IOSLIBS, ROOT + MACLIBS)):
+        return False
+    seen.add(path)
+    if "/AppKit.framework/" in path:
+        return True
+    l = Lib.load(path)
+    return bool(l) and any(foreign(q, seen) for q in (locate(d) for d in l.deps) if q)
+
+
+def has(lib, sym, seen=None):
+    """True/False, None wenn die Bibliothek nicht lesbar ist (z. B. nur im gemeinsamen Cache)"""
+    seen = seen if seen is not None else set()
+    if lib in seen:
+        return False
+    seen.add(lib)
+    l = Lib.load(lib)
+    if l is None:
+        return None
+    if sym in l.names:
+        return True
+    unknown = False
+    for r in l.re:
+        q = locate(r) or ROOT + r
+        h = has(q, sym, seen)
+        if h:
+            return True
+        unknown |= h is None
+    return None if unknown else False
+
+
+def imports(m):
+    """Importierte Symbole: [(Name, Nummer der Bibliothek, Ort der Schwach-Kennung)], Ort = Funktion, die sie setzt"""
+    out = []
+    for c, p, s in commands(m):
+        if c == (0x34 | REQ):                               # LC_DYLD_CHAINED_FIXUPS
+            off, _ = struct.unpack_from("<II", m, p + 8)
+            _, _, imp, names, n, fmt, _ = struct.unpack_from("<7I", m, off)
+            for i in range(n):
+                if fmt == 3:
+                    a = off + imp + i * 16
+                    v = struct.unpack_from("<Q", m, a)[0]
+                    lib, name = v & 0xFFFF, v >> 32
+                    lib = lib - 0x10000 if lib > 0xFFF0 else lib
+                    bit = (a + 2, 1)
+                else:
+                    a = off + imp + i * (8 if fmt == 2 else 4)
+                    v = struct.unpack_from("<I", m, a)[0]
+                    lib, name = v & 0xFF, v >> 9
+                    lib = lib - 0x100 if lib > 0xF0 else lib
+                    bit = (a + 1, 1)
+                out.append((cstr(m, off + names + name), lib, bit))
+        elif c in (0x22, 0x22 | REQ):                       # LC_DYLD_INFO: bind und lazy_bind
+            f = struct.unpack_from("<10I", m, p + 8)
+            for o, z in ((f[2], f[3]), (f[6], f[7])):
+                q, end, lib, name, bit = o, o + z, 0, None, None
+                while q < end:
+                    b = m[q]; op, im = b & 0xF0, b & 15; at = q; q += 1
+                    if op == 0x10:
+                        lib = im
+                    elif op == 0x20:
+                        lib, q = uleb(m, q)
+                    elif op == 0x30:
+                        lib = im - 16 if im else 0
+                    elif op == 0x40:
+                        name = cstr(m, q); q += len(name.encode()) + 1; bit = (at, 1)
+                    elif op in (0x60, 0x90, 0xB0):          # ADDEND (SLEB), BIND, BIND_ADD_IMM
+                        if op == 0x60:
+                            _, q = uleb(m, q)
+                    elif op in (0x70, 0x80, 0xA0):          # SET_SEGMENT, ADD_ADDR, BIND_ADD_ULEB
+                        _, q = uleb(m, q)
+                    elif op == 0xC0:
+                        _, q = uleb(m, q); _, q = uleb(m, q)
+                    if op in (0x90, 0xA0, 0xB0, 0xC0) and name:
+                        out.append((name, lib, bit)); name = name if op == 0xC0 else name
+    seen, res = set(), []
+    for x in out:
+        if x[2] not in seen:
+            seen.add(x[2]); res.append(x)
+    return res
+
+
+def adapt(m, where, report, inside):
+    """Ein arm64-Mach-O für ClokeOS anpassen; m ist ein bytearray, inside: Namen der Bibliotheken im Paket"""
+    if encrypted(m):
+        raise Refuse(T("“%s” is encrypted (FairPlay). ClokeOS runs only apps you built yourself or whose authors publish them unencrypted; apps from the App Store cannot be installed.",
+                       "„%s“ ist verschlüsselt (FairPlay). ClokeOS führt nur Programme aus, die du selbst gebaut hast oder deren Autoren sie unverschlüsselt anbieten; Programme aus dem App Store lassen sich nicht installieren.") % report["name"])
+    libs = []
+    for c, p, s in list(commands(m)):
+        if c == 0x32:                                       # LC_BUILD_VERSION: 1 = macOS
+            plat = struct.unpack_from("<I", m, p + 8)[0]
+            if plat in (2, 6, 7):
+                struct.pack_into("<III", m, p + 8, 1, 0xB0000, 0xE0000)
+        elif c == 0x25:                                     # LC_VERSION_MIN_IPHONEOS -> MACOSX
+            struct.pack_into("<IIII", m, p, 0x24, s, 0xB0000, 0xE0000)
+        elif c in LOADS:
+            o = struct.unpack_from("<I", m, p + 8)[0]
+            name = cstr(m, p + o, p + s)
+            if name in SHIMS:
+                new = SHIMS[name].encode()
+                m[p + o:p + o + len(new)] = new
+                name = SHIMS[name]
+            path = None
+            if not name.startswith("@") and os.path.basename(name) not in inside:
+                path = locate(name)
+                if path and foreign(path):                  # dyld lädt auch schwache Bibliotheken, wenn es sie gibt: Dateinamen ungültig machen
+                    e = p + o + len(name.encode()) - 1      # (der Ordner genügt nicht, dyld sucht X.framework/X auch in /System)
+                    m[e:e + 1] = b"-"
+                    path = None
+                if path is None:
+                    report["libs"].add(name)
+                    if c in (0xC, 0x23 | REQ, 0x20):
+                        struct.pack_into("<I", m, p, WEAK)
+                    elif c == REEXPORT:
+                        report["fatal"].add(name)
+            libs.append((name, path))
+    for sym, lib, bit in imports(m):
+        if not 1 <= lib <= len(libs):
+            continue
+        name, path = libs[lib - 1]
+        if name.startswith("@") or (path is None and name not in report["libs"]):
+            continue
+        if path is None or has(path, sym) is False:
+            m[bit[0]] |= bit[1]
+            fw = re.sub(r".*/([^/]+)\.framework/.*", r"\1", name)
+            report["symbols"].setdefault(os.path.basename(fw), set()).add(sym)
+    return m
+
+
+# --- Paket ----------------------------------------------------------------------------------------------------------
+
+def unpack(ipa, dst):
+    """Payload/X.app aus einem .ipa nach dst; liefert den Pfad von X.app. Erweiterungen, Watch-Teile und DRM-Ordner bleiben weg."""
+    with zipfile.ZipFile(ipa) as z:
+        top = {n.split("/")[1] for n in z.namelist() if n.startswith("Payload/") and n.count("/") >= 2 and n.split("/")[1].endswith(".app")}
+        if len(top) != 1:
+            raise Refuse(T("This .ipa contains no app (Payload/*.app is missing).", "Dieses .ipa enthält kein Programm (Payload/*.app fehlt)."))
+        app = top.pop()
+        pre = "Payload/" + app + "/"
+        items = [i for i in z.infolist() if i.filename.startswith(pre)]
+        need = sum(i.file_size for i in items)
+        if need > shutil.disk_usage(dst).free * 0.9:
+            raise Refuse(T("Not enough free space on the disk.", "Auf dem Volume ist nicht genug Platz frei."))
+        base = os.path.join(dst, app)
+        os.makedirs(base)
+        links = []
+        for i in items:
+            rel = i.filename[len(pre):]
+            parts = [x for x in rel.split("/") if x]
+            if not parts or ".." in parts or parts[0] in ("PlugIns", "Watch", "SC_Info", "Extensions"):
+                continue
+            out = os.path.join(base, *parts)
+            mode = i.external_attr >> 16
+            if i.is_dir():
+                os.makedirs(out, exist_ok=True)
+                continue
+            if stat.S_ISLNK(mode):
+                links.append((z.read(i).decode("utf-8", "replace"), out))
+                continue
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            with z.open(i) as src, open(out, "wb") as f:
+                shutil.copyfileobj(src, f, 1 << 20)
+            os.chmod(out, 0o755 if mode & 0o111 else 0o644)
+        for to, out in links:                               # Links zuletzt und nur, wenn sie im Paket bleiben
+            t = os.path.normpath(os.path.join(os.path.dirname(out), to))
+            if not os.path.isabs(to) and (t + "/").startswith(base + "/") and not os.path.lexists(out):
+                os.makedirs(os.path.dirname(out), exist_ok=True)
+                os.symlink(to, out)
+        return base
+
+
+def info_of(app):
+    try:
+        with open(os.path.join(app, "Info.plist"), "rb") as f:
+            d = plistlib.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError, plistlib.InvalidFileException):
+        raise Refuse(T("The app's Info.plist cannot be read.", "Die Info.plist des Programms ist nicht lesbar."))
+
+
+def macho_files(app):
+    for d, dirs, files in os.walk(app):
+        for f in files:
+            p = os.path.join(d, f)
+            if os.path.islink(p) or os.path.getsize(p) < 4096:
+                continue
+            with open(p, "rb") as h:
+                if h.read(4) in (b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf", b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe"):
+                    yield p
+
+
+def process(app, info, write):
+    """Prüft (und bei write: ändert) alle Mach-O-Dateien; liefert den Bericht. kind: 'uikit' oder 'touchhle'"""
+    exe = info.get("CFBundleExecutable") or os.path.splitext(os.path.basename(app))[0]
+    main = os.path.join(app, exe)
+    name = str(info.get("CFBundleDisplayName") or info.get("CFBundleName") or exe).strip() or exe
+    rep = {"name": name, "exe": exe, "kind": "uikit", "libs": set(), "fatal": set(), "symbols": {}, "engine": ""}
+    try:
+        with open(main, "rb") as f:
+            data = f.read()
+    except OSError:
+        raise Refuse(T("The app's program file is missing.", "Die Programmdatei fehlt."))
+    archs = [s[0] for s in slices(data)]
+    if not archs:
+        raise Refuse(T("The app's program file is damaged.", "Die Programmdatei ist beschädigt."))
+    if ARM64 not in archs:
+        for c, o, s in slices(data):
+            if c == ARM and encrypted(data[o:o + s]):
+                adapt(bytearray(data[o:o + s]), main, rep, set())   # meldet die Verschlüsselung
+        if ARM not in archs:
+            raise Refuse(T("“%s” is not for ARM processors.", "„%s“ ist nicht für ARM-Prozessoren gebaut.") % name)
+        rep["kind"] = "touchhle"
+        return rep
+    files = [main] + [p for p in macho_files(app) if os.path.realpath(p) != os.path.realpath(main)]
+    inside = {os.path.basename(p) for p in files if p.endswith(".dylib")}
+    for p in files:
+        with open(p, "rb") as f:
+            data = f.read()
+        s = next((x for x in slices(data) if x[0] == ARM64), None)
+        if not s:
+            continue
+        m = adapt(bytearray(data[s[1]:s[1] + s[2]]), p, rep, inside)
+        if write:
+            mode = os.stat(p).st_mode
+            with open(p + ".neu", "wb") as f:
+                f.write(m)
+            os.chmod(p + ".neu", mode | 0o755)
+            os.replace(p + ".neu", p)
+    return rep
+
+
+# --- Symbol ---------------------------------------------------------------------------------------------------------
+
+def png_read(path):
+    """(Breite, Höhe, RGBA-bytearray) aus einem PNG, auch Apples CgBI-Fassung; None wenn die Art nicht gelesen wird"""
+    with open(path, "rb") as f:
+        d = f.read()
+    if d[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    p, cg, idat, plte, trns, w = 8, False, b"", b"", b"", 0
+    while p + 8 <= len(d):
+        n, t = struct.unpack_from(">I4s", d, p)
+        c = d[p + 8:p + 8 + n]; p += 12 + n
+        if t == b"CgBI":
+            cg = True
+        elif t == b"IHDR":
+            w, h, depth, ct, _, _, il = struct.unpack(">IIBBBBB", c)
+        elif t == b"IDAT":
+            idat += c
+        elif t == b"PLTE":
+            plte = c
+        elif t == b"tRNS":
+            trns = c
+    ch = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}.get(ct)
+    if not w or il or depth not in (8, 16) or not ch or w * h > 4194304:
+        return None
+    raw = zlib.decompressobj(-15 if cg else 15).decompress(idat)
+    bpp = ch * depth // 8
+    row = w * bpp
+    out, prev = bytearray(), bytearray(row)
+    for y in range(h):
+        f = raw[y * (row + 1)]
+        cur = bytearray(raw[y * (row + 1) + 1:(y + 1) * (row + 1)])
+        if f == 1:
+            for i in range(bpp, row):
+                cur[i] = (cur[i] + cur[i - bpp]) & 255
+        elif f == 2:
+            for i in range(row):
+                cur[i] = (cur[i] + prev[i]) & 255
+        elif f == 3:
+            for i in range(row):
+                cur[i] = (cur[i] + ((cur[i - bpp] if i >= bpp else 0) + prev[i] >> 1)) & 255
+        elif f == 4:
+            for i in range(row):
+                a = cur[i - bpp] if i >= bpp else 0
+                b = prev[i]
+                c = prev[i - bpp] if i >= bpp else 0
+                pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
+                cur[i] = (cur[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        out += cur
+        prev = cur
+    if depth == 16:
+        out = out[::2]
+    px = bytearray(b"\xff" * (w * h * 4))
+    if ct in (2, 6):
+        for k in range(3):
+            px[(2 - k if cg else k)::4] = out[k::ch]
+        if ct == 6:
+            px[3::4] = out[3::4]
+            if cg:                                          # vormultipliziert
+                for i in range(0, len(px), 4):
+                    a = px[i + 3]
+                    if 0 < a < 255:
+                        for k in range(3):
+                            px[i + k] = min(255, px[i + k] * 255 // a)
+    elif ct in (0, 4):
+        for k in range(3):
+            px[k::4] = out[0::ch]
+        if ct == 4:
+            px[3::4] = out[1::2]
+    else:
+        for k in range(3):
+            px[k::4] = out.translate(bytes((plte[i * 3 + k] if i * 3 + k < len(plte) else 0) for i in range(256)))
+        px[3::4] = out.translate(bytes((trns[i] if i < len(trns) else 255) for i in range(256)))
+    return w, h, px
+
+
+def png_write(w, h, px):
+    def chunk(t, c):
+        return struct.pack(">I", len(c)) + t + c + struct.pack(">I", zlib.crc32(t + c))
+    raw = b"".join(b"\0" + bytes(px[y * w * 4:(y + 1) * w * 4]) for y in range(h))
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b"")
+
+
+def icon_png(w, h, px, n=256, edge=26, bow=5.0):
+    """Quadratisches iOS-Symbol auf Mac-Art: abgerundet (Superellipse) mit Rand"""
+    out = bytearray(n * n * 4)
+    side = n - 2 * edge
+    r = side / 2
+    k = w / side
+    xs = []
+    for x in range(edge, n - edge):
+        fx = min(max((x - edge + .5) * k - .5, 0), w - 1)
+        i = min(int(fx), w - 2) if w > 1 else 0
+        xs.append((x, i * 4, fx - i))
+    for y in range(edge, n - edge):
+        fy = min(max((y - edge + .5) * h / side - .5, 0), h - 1)
+        j = min(int(fy), h - 2) if h > 1 else 0
+        v = fy - j
+        a, b = j * w * 4, min(j + 1, h - 1) * w * 4
+        dy = abs(y - edge + .5 - r) / r
+        half = r * max(0.0, 1 - dy ** bow) ** (1 / bow)     # halbe Breite der Superellipse in dieser Zeile
+        for x, i, u in xs:
+            cover = half - abs(x - edge + .5 - r) + .5
+            if cover <= 0:
+                continue
+            q = (y * n + x) * 4
+            i2 = i + 4 if w > 1 else i
+            for c in range(4):
+                t = px[a + i + c] * (1 - u) + px[a + i2 + c] * u
+                g = px[b + i + c] * (1 - u) + px[b + i2 + c] * u
+                out[q + c] = int(t * (1 - v) + g * v + .5)
+            if cover < 1:
+                out[q + 3] = int(out[q + 3] * cover)
+    return png_write(n, n, out)
+
+
+def icon_files(app, info):
+    names = []
+    for key in ("CFBundleIcons", "CFBundleIcons~ipad"):
+        d = info.get(key)
+        d = d.get("CFBundlePrimaryIcon") if isinstance(d, dict) else None
+        if isinstance(d, dict):
+            names += d.get("CFBundleIconFiles") or []
+    names += info.get("CFBundleIconFiles") or []
+    if info.get("CFBundleIconFile"):
+        names.append(info["CFBundleIconFile"])
+    names += ["AppIcon", "Icon", "iTunesArtwork"]
+    hits = {}
+    files = [f for f in os.listdir(app) if f.lower().endswith(".png") or f.startswith("iTunesArtwork")]
+    for n in names:
+        stem = os.path.splitext(str(n))[0].lower()
+        for f in files:
+            if f.lower().startswith(stem):
+                p = os.path.join(app, f)
+                with open(p, "rb") as h:
+                    i = h.read(64).find(b"IHDR")
+                    h.seek(max(0, i) + 4)
+                    dim = h.read(8)
+                if i > 0 and len(dim) == 8:
+                    hits[p] = struct.unpack(">I", dim[:4])[0]
+    return sorted(hits, key=lambda p: (abs(hits[p] - 180), p))
+
+
+def make_icon(app, info, res):
+    for f in icon_files(app, info):
+        try:
+            img = png_read(f)
+        except (OSError, ValueError, IndexError, zlib.error, struct.error, UnboundLocalError):
+            img = None
+        if img:
+            png = icon_png(*img)
+            with open(os.path.join(res, "AppIcon.png"), "wb") as h:
+                h.write(png)
+            with open(os.path.join(res, "AppIcon.icns"), "wb") as h:
+                h.write(b"icns" + struct.pack(">I", len(png) + 16) + b"ic08" + struct.pack(">I", len(png) + 8) + png)
+            return True
+    return False
+
+
+# --- Befehle --------------------------------------------------------------------------------------------------------
+
+def outer_info(path):
+    try:
+        with open(os.path.join(path, "Contents", "Info.plist"), "rb") as f:
+            return plistlib.load(f)
+    except Exception:
+        return {}
+
+
+def load(src, tmp):
+    """.ipa oder .app nach tmp; liefert den Pfad der (änderbaren) Kopie"""
+    if os.path.isdir(src):
+        dst = os.path.join(tmp, os.path.basename(src.rstrip("/")))
+        shutil.copytree(src, dst, symlinks=True, ignore=lambda d, n: [x for x in n if os.path.samefile(d, src) and x in ("PlugIns", "Watch", "SC_Info")])
+        return dst
+    if not zipfile.is_zipfile(src):
+        raise Refuse(T("“%s” is not an .ipa file.", "„%s“ ist keine .ipa-Datei.") % os.path.basename(src))
+    return unpack(src, tmp)
+
+
+def summary(rep):
+    lines = []
+    if rep["libs"]:
+        lines.append(T("missing frameworks: ", "fehlende Frameworks: ") + ", ".join(sorted(os.path.basename(x) for x in rep["libs"])))
+    for fw, syms in sorted(rep["symbols"].items()):
+        s = sorted(syms)
+        lines.append(f"{fw}: {len(s)} " + T("missing symbols: ", "fehlende Symbole: ") + ", ".join(x.lstrip("_") for x in s[:12]) + (" …" if len(s) > 12 else ""))
+    return lines
+
+
+def as_json(rep):
+    return {k: sorted(v) if isinstance(v, set) else {a: sorted(b) for a, b in v.items()} if isinstance(v, dict) else v for k, v in rep.items()}
+
+
+def install(src, to=None):
+    target = to or ("/Applications" if os.access("/Applications", os.W_OK) else os.path.expanduser("~/Applications"))
+    os.makedirs(target, exist_ok=True)
+    tmp = tempfile.mkdtemp(prefix=".ipa-", dir=target)      # gleiches Volume: am Ende nur umbenennen
+    try:
+        app = load(src, tmp)
+        info = info_of(app)
+        rep = process(app, info, True)
+        if rep["kind"] == "touchhle" and not os.access(TOUCHHLE, os.X_OK):
+            raise Refuse(T("“%s” is for 32-bit iPhones (iOS 10 or older). ClokeOS runs those with touchHLE, which is not installed.",
+                           "„%s“ ist für 32-Bit-iPhones (iOS 10 oder älter). Solche Programme führt ClokeOS mit touchHLE aus, das nicht installiert ist.") % rep["name"])
+        bid = str(info.get("CFBundleIdentifier") or "ios." + rep["exe"])
+        fname = re.sub(r"[/:\0]", "-", rep["name"]).strip(". ") or rep["exe"]
+        final = os.path.join(target, fname + ".app")
+        old = outer_info(final)
+        if os.path.exists(final) and not (old.get("ClokeOSiOS") and old.get("CFBundleIdentifier") == bid):
+            final = os.path.join(target, fname + " (iOS).app")
+            old = outer_info(final)
+            if os.path.exists(final) and old.get("CFBundleIdentifier") != bid:
+                raise Refuse(T("Another app named “%s” is already installed.", "Ein anderes Programm namens „%s“ ist schon installiert.") % fname)
+        exe = re.sub(r"[/:\0]", "-", rep["exe"])
+        hull = os.path.join(tmp, "hull.app")
+        macos, res = os.path.join(hull, "Contents", "MacOS"), os.path.join(hull, "Contents", "Resources")
+        os.makedirs(macos); os.makedirs(res)
+        os.rename(app, os.path.join(macos, exe + ".app"))
+        inner = os.path.join(macos, exe + ".app")
+        with open(os.path.join(macos, exe), "w") as f:      # für Aufrufer, die das Programm direkt starten
+            f.write('#!/bin/sh\nd=$(cd "$(dirname "$0")/../.." && pwd)\nexec %s exec "$d" "$@"\n' % SELF)
+        os.chmod(os.path.join(macos, exe), 0o755)
+        os.chmod(os.path.join(inner, rep["exe"]), 0o755)
+        plist = {k: info[k] for k in ("CFBundleShortVersionString", "CFBundleVersion", "CFBundleURLTypes", "CFBundleDocumentTypes",
+                                       "CFBundleDevelopmentRegion", "LSApplicationCategoryType", "UIDeviceFamily") if k in info}
+        plist.update(CFBundleIdentifier=bid, CFBundleName=rep["name"], CFBundleDisplayName=rep["name"], CFBundleExecutable=exe,
+                     CFBundlePackageType="APPL", NSHighResolutionCapable=True, ClokeOSiOS=rep["kind"])
+        if make_icon(inner, info, res):
+            plist["CFBundleIconFile"] = "AppIcon"
+        with open(os.path.join(hull, "Contents", "Info.plist"), "wb") as f:
+            plistlib.dump(plist, f)
+        with open(os.path.join(res, "ios-report.json"), "w") as f:
+            json.dump(as_json(rep), f, indent=1, ensure_ascii=False)
+        if os.path.exists(final):
+            os.rename(final, os.path.join(tmp, "alt.app"))
+        os.rename(hull, final)
+        return final, rep
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def container(bid):
+    """Datenordner des Programms wie auf dem Mac (~/Library/Containers/<ID>/Data): dort sieht es sein Documents, Library, tmp"""
+    home = os.path.expanduser("~")
+    data = os.path.join(home, "Library", "Containers", re.sub(r"[/\0]", "-", bid), "Data")
+    for d in ("Documents", "Library/Caches", "Library/Preferences", "Library/Application Support", "tmp"):
+        os.makedirs(os.path.join(data, d), exist_ok=True)
+    link = os.path.join(data, "Library", "Preferences", ".GlobalPreferences.plist")     # Sprache und Aussehen des Benutzers
+    if not os.path.lexists(link):
+        os.symlink(os.path.join(home, "Library", "Preferences", ".GlobalPreferences.plist"), link)
+    return home, data
+
+
+def start(app, args, wait):
+    app = os.path.realpath(app)
+    p = outer_info(app)
+    if not p.get("ClokeOSiOS"):
+        print(T("This is not an iOS app installed by ClokeOS.", "Das ist kein von ClokeOS installiertes iOS-Programm."))
+        return 3
+    macos = os.path.join(app, "Contents", "MacOS")
+    inner = os.path.join(macos, p["CFBundleExecutable"] + ".app")
+    exe = os.path.join(inner, info_of(inner).get("CFBundleExecutable") or p["CFBundleExecutable"])
+    home, data = container(p["CFBundleIdentifier"])
+    env = dict(os.environ)
+    disp = env.setdefault("WAYLAND_DISPLAY", "wayland-0")   # Socket des Compositors: siehe clokeos-macapp
+    own = env.setdefault("XDG_RUNTIME_DIR", "/var/run/user/%d" % os.getuid())
+    if not os.path.exists(os.path.join(own, disp)) and os.path.exists(os.path.join("/var/run/user/0", disp)):
+        env["XDG_RUNTIME_DIR"] = "/var/run/user/0"
+    if p["ClokeOSiOS"] == "touchhle":
+        prog, argv = TOUCHHLE, [TOUCHHLE, inner]
+    else:
+        if os.uname().machine not in ("arm64", "aarch64"):
+            print(T("iOS apps need an ARM processor.", "iOS-Programme brauchen einen ARM-Prozessor."))
+            return 3
+        if not os.path.isdir(os.path.join(IOSFW, "UIKit.framework")):
+            print(T("ClokeOS' iOS frameworks (%s) are not installed.", "ClokeOS' iOS-Frameworks (%s) fehlen.") % IOSFW)
+            return 3
+        env.update(CLOKEOS_HOME=home, HOME=data, CFFIXED_USER_HOME=data, TMPDIR=os.path.join(data, "tmp") + "/",
+                   DYLD_FRAMEWORK_PATH=IOSFW + ":" + MACFW, DYLD_LIBRARY_PATH=IOSLIBS + ":" + MACLIBS,
+                   DYLD_FALLBACK_LIBRARY_PATH=":".join([MACFW, "/usr/local/lib", "/usr/lib"]))
+        if args:
+            env["CLOKEOS_IOS_OPEN"] = "\n".join(a if "://" in a else os.path.abspath(a) for a in args)
+        prog, argv = exe, [exe]
+    if wait:
+        os.execve(prog, argv, env)
+    logs = os.path.join(home, "Library", "Logs", "ClokeOS")
+    os.makedirs(logs, exist_ok=True)
+    if os.fork() == 0:
+        os.setsid()
+        try:
+            fd = os.open(os.path.join(logs, p["CFBundleExecutable"] + ".log"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+            os.dup2(fd, 1); os.dup2(fd, 2)
+            os.dup2(os.open(os.devnull, os.O_RDONLY), 0)
+            os.closerange(3, 65536)                         # sonst wartet der Aufrufer auf das Ende seiner Pipe
+            os.chdir(data)
+            os.execve(prog, argv, env)
+        finally:
+            os._exit(127)
+    return 0
+
+
+def main(argv):
+    if len(argv) < 3 or argv[1] not in ("install", "check", "run", "exec"):
+        print(__doc__.split("\n\n")[1])
+        return 64
+    cmd, path, rest = argv[1], argv[2], argv[3:]
+    if cmd in ("run", "exec"):
+        return start(path, rest, cmd == "exec")
+    if not os.path.exists(path):
+        print(T("“%s” does not exist.", "„%s“ gibt es nicht.") % path)
+        return 1
+    try:
+        if cmd == "check":
+            with tempfile.TemporaryDirectory() as tmp:
+                app = load(path, tmp)
+                rep = process(app, info_of(app), False)
+                print(f"{rep['name']}: {rep['kind']}")
+                print("\n".join(summary(rep)) or T("nothing missing", "nichts fehlt"))
+            return 0
+        final, rep = install(path, rest[1] if len(rest) == 2 and rest[0] == "--to" else None)
+    except Refuse as e:
+        print(e)
+        return 3
+    except (OSError, ValueError, zipfile.BadZipFile, struct.error, IndexError) as e:
+        print(T("The app could not be installed: %s", "Das Programm ließ sich nicht installieren: %s") % e)
+        return 1
+    print("\n".join(summary(rep)))
+    print("Installed " + final)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

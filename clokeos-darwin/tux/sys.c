@@ -1,5 +1,7 @@
 // Übersetzung der Linux-Systemaufrufe in Darwin-Aufrufe und Pfade in den Linux-Baum (/TUX).
 #include "tux.h"
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
 #include <sys/xattr.h>
 #include <sys/socket.h>
 #include "nr.h"
@@ -778,7 +780,7 @@ void tux_touch(void *addr, size_t len, int prot)
 #endif
 }
 
-#ifdef TUX_LOW
+#ifdef TUX_P4K
 #define sys_mmap tux_p4k_mmap
 long tux_host_mmap(uint64_t addr, uint64_t len, int prot, int flags, int fd, int64_t off)
 #else
@@ -837,9 +839,32 @@ static long sys_mmap(uint64_t addr, uint64_t len, int prot, int flags, int fd, i
 	return (long)p;
 }
 
+#if defined(TUX_LOW) && !defined(TUX_P4K)
+// MADV_DONTNEED: Linux liefert danach Nullen, und ART verlässt sich darauf (Halden und Markierungslisten). Darwins madvise
+// verspricht das nicht, darum neuer Speicher an derselben Stelle. Code und Lücken bleiben, wie sie sind.
+static long tux_dontneed(uint64_t a, uint64_t len)
+{
+	if (a & (tux_page - 1)) return -tux_errno(EINVAL);
+	uint64_t end = (a + len + tux_page - 1) & ~(tux_page - 1);
+	while (a < end) {
+		mach_vm_address_t r = a;
+		mach_vm_size_t sz = 0;
+		vm_region_basic_info_data_64_t in;
+		mach_msg_type_number_t c = VM_REGION_BASIC_INFO_COUNT_64;
+		mach_port_t o = MACH_PORT_NULL;
+		if (mach_vm_region(mach_task_self(), &r, &sz, VM_REGION_BASIC_INFO_64, (vm_region_info_t)&in, &c, &o) != KERN_SUCCESS || r >= end) break;
+		uint64_t from = r > a ? r : a, to = r + sz < end ? r + sz : end;
+		if (!in.shared && !(in.protection & VM_PROT_EXECUTE) && in.protection != VM_PROT_NONE
+		    && mmap((void *)from, to - from, in.protection & 7, MAP_ANON | MAP_PRIVATE | MAP_FIXED, -1, 0) == MAP_FAILED) return ERR();
+		a = to;
+	}
+	return 0;
+}
+#endif
+
 static long sys_mprotect(uint64_t addr, uint64_t len, int prot)
 {
-#ifdef TUX_LOW
+#ifdef TUX_P4K
 	return tux_p4k_mprotect(addr, len, prot);
 #endif
 	if (addr & (tux_page - 1)) return -tux_errno(EINVAL);
@@ -1372,13 +1397,13 @@ static long syscall_inner(tux_regs *r)
 			tux_cur()->defer_len = (a1 + TUX_GPAGE - 1) & ~(TUX_GPAGE - 1);
 			return 0;
 		}
-#ifdef TUX_LOW
+#ifdef TUX_P4K
 		return tux_p4k_munmap(a0, a1);
 #endif
 		return E(munmap((void *)a0, (a1 + tux_page - 1) & ~(tux_page - 1)));
 	case N_mprotect: return sys_mprotect(a0, a1, (int)a2);
 	case N_mremap: {
-#ifdef TUX_LOW
+#ifdef TUX_P4K
 		if (!(a3 & 1) && tux_stack_lo && a0 < tux_stack_lo && a0 + 64 * tux_page >= tux_stack_lo) return -tux_errno(EFAULT);
 		return tux_p4k_mremap(a0, a1, a2, (int)a3, a4);
 #endif
@@ -1403,7 +1428,7 @@ static long syscall_inner(tux_regs *r)
 		munmap((void *)a0, os);
 		return (long)p;
 	}
-#ifdef TUX_LOW
+#ifdef TUX_P4K
 	case N_msync:   // ART sucht damit freien Platz unter 4 GiB
 		if (!tux_p4k_mapped(a0, a1)) return -tux_errno(ENOMEM);
 		msync((void *)(a0 & ~(tux_page - 1)), (a1 + (a0 & (tux_page - 1)) + tux_page - 1) & ~(tux_page - 1), a2 ? (int)a2 : MS_ASYNC);
@@ -1411,7 +1436,11 @@ static long syscall_inner(tux_regs *r)
 	case N_madvise: return a2 == 4 ? tux_p4k_dontneed(a0, a1) : 0;   // MADV_DONTNEED
 #else
 	case N_msync: return E(msync((void *)a0, a1, (int)a2));
+#ifdef TUX_LOW
+	case N_madvise: return a2 == 4 ? tux_dontneed(a0, a1) : 0;   // MADV_DONTNEED
+#else
 	case N_madvise: return 0;
+#endif
 #endif
 	case N_mincore: {   // Darwin: gleiche Bedeutung von Bit 0 (Seite im Speicher), unbelegt -> ENOMEM wie Linux
 		// __PAGEZERO ist unter Darwin ein Mapping ohne Rechte: mincore meldet dort Erfolg, Linux ENOMEM. Mesas EGL prüft so,
@@ -1421,7 +1450,7 @@ static long syscall_inner(tux_regs *r)
 #else
 		if (a0 < 0x1000UL) return -tux_errno(ENOMEM);
 #endif
-#ifdef TUX_LOW
+#ifdef TUX_P4K
 		if (!tux_p4k_mapped(a0, a1)) return -tux_errno(ENOMEM);
 		memset((void *)a2, 1, (a1 + TUX_GPAGE - 1) / TUX_GPAGE);
 		return 0;

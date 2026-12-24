@@ -8,7 +8,7 @@
 // Grenzen: Eine Schutzseite von 4 KiB neben beschreibbaren Daten in derselben Darwin-Seite löst keinen Fehler aus; geteilte
 // beschreibbare Dateiabbildungen gehen nur auf 16 KiB ausgerichtet.
 #include "tux.h"
-#ifdef TUX_LOW
+#ifdef TUX_P4K
 #include <errno.h>
 #include <fcntl.h>
 #include <mach/mach.h>

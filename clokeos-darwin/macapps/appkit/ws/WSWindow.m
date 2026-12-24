@@ -334,7 +334,9 @@ static BOOL wsDark(NSWindow *w) {
         for (int i = 0; i < 3; i++) {
             NSPoint p = [self buttonCenter: i];
             int x = (int) (p.x * sc); if (x < 0) x = 0; if (x >= _pixelsW) x = _pixelsW - 1;
-            sig[n++] = px[(size_t) row * _pixelsW + x];
+            /* Höhe der Knopfmitte: ohne eigene Leiste (Inhalt bis oben) läge die Probe sonst in Zeile 0, übermalte Knöpfe fielen nicht auf */
+            int y = (int) ((_frame.size.height - p.y) * sc); if (y < 0) y = 0; if (y >= _pixelsH) y = _pixelsH - 1;
+            sig[n++] = px[(size_t) y * _pixelsW + x];
         }
         sig[n++] = px[(size_t) row * _pixelsW + _pixelsW / 2];
         sig[n++] = px[(size_t) row * _pixelsW + _pixelsW / 3];
