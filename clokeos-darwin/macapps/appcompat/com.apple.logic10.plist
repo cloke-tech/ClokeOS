@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Environment</key>
+	<dict>
+		<key>CLOKE_LENIENT</key><string>1</string>
+		<key>CLOKE_AWAKE_APP</key><string>1</string>
+		<key>CLOKE_NO_UNTITLED</key><string>1</string>
+	</dict>
+	<key>InsertLibraries</key>
+	<array>
+		<string>/Library/ClokeOS/AppCompat/libclokeos-appcompat.dylib</string>
+	</array>
+</dict>
+</plist>

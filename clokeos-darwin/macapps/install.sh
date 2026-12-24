@@ -127,6 +127,14 @@ mkdir -p "$stage/Library/ClokeOS/MacLibs"
 ln -sf ../MacFrameworks/CoreFoundation.framework/CoreFoundation "$stage/Library/ClokeOS/MacLibs/libCoreFoundation.dylib"
 ln -sf ../MacFrameworks/Foundation.framework/Foundation "$stage/Library/ClokeOS/MacLibs/libFoundation.dylib"
 
+# AppCompat: Einstellungen und Einschub-Bibliothek für einzelne Mac-Programme (macapps/appcompat.m), von clokeos-macapp gelesen
+mkdir -p "$stage/Library/ClokeOS/AppCompat"
+cp "$M"/appcompat/*.plist "$stage/Library/ClokeOS/AppCompat/"
+clang -arch "$CLOKE_ARCH_CC" -mmacosx-version-min=11.0 -dynamiclib -fobjc-arc -O2 -w -install_name /Library/ClokeOS/AppCompat/libclokeos-appcompat.dylib \
+  -undefined dynamic_lookup -Wl,-not_for_dyld_shared_cache -framework Foundation -framework CoreFoundation -framework CoreText -framework CoreServices \
+  -o "$stage/Library/ClokeOS/AppCompat/libclokeos-appcompat.dylib" "$M/appcompat.m" "$M/availfix.c"
+codesign -f -s - "$stage/Library/ClokeOS/AppCompat/libclokeos-appcompat.dylib" 2>/dev/null
+
 # Hallo.app, aufgebaut wie ein Programm aus Xcode (Info.plist, PkgInfo, MacOS, Resources)
 app="$stage/Applications/Hallo.app/Contents"
 rm -rf "$stage/Applications/Hallo.app"

@@ -47,3 +47,6 @@ static NSPoint clkTopOrigin(NSLayoutManager *lm, NSTextContainer *tc, NSRect rec
     return NSMakePoint(rect.origin.x, rect.origin.y + rect.size.height - NSMaxY(used));\
 }/
 s/atPoint: rect\.origin\]/atPoint: clkTopOrigin(_layoutManager, _textContainer, rect)]/g
+# ClokeOS: Zuschnitt nur grob auf die Zeile: Unterlängen von Inter reichen etwas unter die Zeilenhöhe von Apples Systemschrift und waren in
+# Knöpfen gekappt ("g"). Passt der Text in das Rechteck, bleiben oben und unten 2 pt Luft; die Ansicht begrenzt weiter selbst.
+/^- \(void\) _clipAndDrawInRect: \(NSRect\) rect truncatingTail: \(BOOL\) truncateTail \{$/,/^\}$/s/^    CGContextClipToRect\(graphicsPort, rect\);$/    CGContextClipToRect(graphicsPort, [self size].height <= rect.size.height + 1.5 ? NSInsetRect(rect, 0, -2) : rect);/

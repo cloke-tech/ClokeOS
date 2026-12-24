@@ -41,7 +41,8 @@ Currency.app/Contents/MacOS/androidapp      a copy of tux-low, reads Resources/t
   mandatory and every program not linked for low addresses keeps its 4 GiB. The program that uses it is `tux-low`,
   separate from `tux`, so no other Linux program loses the guard. x86_64 XNU has no such rule.
 * **Signals.** ART needs real-time signals, the register state in Linux's layout inside a signal handler, and
-  `MADV_DONTNEED` that really returns zeroed memory. `tux-low` has these on both processors.
+  `MADV_DONTNEED` that really returns zeroed memory. `tux-low` has these on both processors. `android/test_sigctx.py` checks
+  the register state on x86_64.
 * **4 KiB pages (arm64).** ART and Android libraries assume 4 KiB pages, arm64 XNU maps 16 KiB. `tux/page4k.c` (only in
   `tux-low`) emulates the difference. `android/test_page4k.py` checks it.
 * **Interpreter only.** ART runs without its JIT and without a precompiled boot image. Both need work of their own;
@@ -118,3 +119,5 @@ says that ART runs; an installation cut off by a power loss was completed by run
 and takes mouse and keyboard; Apple Flinger with its x86_64 library reaches its menu, with the same wrong letters as on arm64. Starting takes one to
 three minutes under emulation. Not tested on x86_64: sound, NewPipe, clipboard, the App Store card, and an image built by `pd26/build.sh`
 (the parts were put into a finished image). `cloke` refuses apps that only have arm64 native code and says why; running them would need an arm64 translator.
+Open on real hardware: `tux/gs.c` restores the program's GS base after a signal only for the AVX context size; processors without AVX and
+threads that use AVX-512 are untested.

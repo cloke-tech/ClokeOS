@@ -163,6 +163,16 @@ static void guest_handler(void *p)
 extern uint64_t tux_x18_stub(uint64_t target, uint64_t v);
 #endif
 void tux_crash(int sig, siginfo_t *si, void *uc);
+#if defined(TUX_LOW) && defined(TUX_X86_64)
+// FXSAVE-Bereich im Darwin-Kontext. Threads mit LDT (tux setzt FS so) bekommen den "vollen" Aufbau: zwischen den Registern und
+// dem Fließkomma-Teil stehen dort noch ds, es, ss und gsbase, erkennbar nur an der Größe.
+static void *host_fxsave(ucontext_t *uc)
+{
+	size_t n = uc->uc_mcsize;
+	int full = n == sizeof(struct __darwin_mcontext64_full) || n == sizeof(struct __darwin_mcontext_avx64_full) || n == sizeof(struct __darwin_mcontext_avx512_64_full);
+	return full ? (void *)&((struct __darwin_mcontext64_full *)uc->uc_mcontext)->__fs.__fpu_fcw : (void *)&uc->uc_mcontext->__fs.__fpu_fcw;
+}
+#endif
 __attribute__((used)) void tux_tramp(int dsig, siginfo_t *si, void *uc)
 {
 #ifdef TUX_ARM64
@@ -219,7 +229,7 @@ __attribute__((used)) void tux_tramp(int dsig, siginfo_t *si, void *uc)
 #undef X
 		luc_s.r[19] = mc->__es.__err; luc_s.r[20] = mc->__es.__trapno; luc_s.r[22] = si ? (uint64_t)si->si_addr : 0;   // err, trapno, cr2
 		luc_s.fpregs = (uint64_t)luc_s.fp;
-		memcpy(luc_s.fp, &mc->__fs.__fpu_fcw, sizeof luc_s.fp);   // beide im Aufbau von FXSAVE
+		memcpy(luc_s.fp, host_fxsave(uc), sizeof luc_s.fp);   // beide im Aufbau von FXSAVE
 #endif
 	}
 #else
@@ -279,7 +289,7 @@ __attribute__((used)) void tux_tramp(int dsig, siginfo_t *si, void *uc)
 #define X(i, n) mc->__ss.__##n = luc_s.r[i];
 		GREGS(X)
 #undef X
-		memcpy(&mc->__fs.__fpu_fcw, luc_s.fp, sizeof luc_s.fp);
+		memcpy(host_fxsave(uc), luc_s.fp, sizeof luc_s.fp);
 #endif
 	}
 	if (rt_t) { rt_t->rt_mask = mc ? luc_s.mask[0] & RT_BITS : rt_old; tux_rt_recheck(rt_t); }
