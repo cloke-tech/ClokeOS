@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>org.ntp.ntpd</string>
+	<!-- ClokeOS: PD's launchd does not act on PathState, only RunAtLoad starts the job at boot. So the job looks itself whether network
+	     time is on; PD's own one runs ntpd without the file, with network time off -->
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/sh</string>
+		<string>-c</string>
+		<string>if [ -e /etc/ntp.conf ]; then exec /usr/libexec/ntpd-wrapper; fi</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<dict>
+		<key>PathState</key>
+		<dict>
+			<key>/etc/ntp.conf</key>
+			<true/>
+		</dict>
+	</dict>
+	<key>StandardErrorPath</key>
+	<string>/var/log/ntpd.log</string>
+</dict>
+</plist>

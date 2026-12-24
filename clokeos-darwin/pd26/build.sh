@@ -323,6 +323,7 @@ args+=("$stage/loginwindow.app=/System/Library/CoreServices/loginwindow.app" "$h
        "$stage/caffeinate=/usr/bin/caffeinate"
        "$here/session/argon-session=/usr/libexec/argon-session" "$here/session/pd-user-session=/usr/libexec/pd-user-session"
        "$here/session/pd-set-hostname=/usr/libexec/pd-set-hostname" "$here/session/pd-sshd=/usr/libexec/pd-sshd" "$here/session/org.puredarwin.sshd.plist=/System/Library/LaunchDaemons/org.puredarwin.sshd.plist" "$here/session/hosts=/etc/hosts"
+       "$here/session/org.ntp.ntpd.plist=/System/Library/LaunchDaemons/org.ntp.ntpd.plist"
        "$stage/clokeos-release=/etc/clokeos-release" "$top/overlay/usr/bin/clokefetch=/usr/bin/clokefetch"
        "@/usr/share/zoneinfo=/var/db/timezone/zoneinfo" "@$stage/tzshare=/usr/share")
 for d in pdpowerd net-hotplug wifi-autojoin; do args+=("$here/power/org.puredarwin.$d.plist=/System/Library/LaunchDaemons/org.puredarwin.$d.plist"); done
