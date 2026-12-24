@@ -51,7 +51,8 @@ Currency.app/Contents/MacOS/androidapp      a copy of tux-low, reads Resources/t
   lights, title and back arrow, with rounded corners. Esc and the arrow are Android's Back.
 * **Sound** goes through ALSA's PulseAudio plug-in to the PulseAudio server that `tux-session` starts (from `/TUX`, else from
   `/TUX-android`). Its output has the same limit as for all Linux programs: today it only reaches a Mac that hosts the VM. Short game sounds (SoundPool) are opened when they are
-  first played. GStreamer's code generator (orc) crashes under tux, so it uses its C functions (`ORC_CODE=backup`).
+  first played. On arm64 GStreamer's code generator (orc) runs under tux and gives
+  the same samples as its C functions; on x86_64 that is untested, so there it keeps to the C functions (`ORC_CODE=backup`).
 
 Fixes in tux that came out of this and help all Linux programs: real file locks (SQLite's WAL mode), `sigaltstack`
 reporting the previous stack, CPU clocks of a single thread, and `/Applications` visible to Linux programs.
