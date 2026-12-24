@@ -519,6 +519,9 @@ static void drawSpeaker(NSRect r, Float32 level, BOOL muted, NSColor *ink)
     h = [_view rebuild];
     [_panel setFrame:NSMakeRect(MIN(_x, NSMaxX(screen) - MenuW - 6), NSMaxY(screen) - MenuBarHeight - 2 - h, MenuW, h) display:NO];
     [_view setFrame:NSMakeRect(0, 0, MenuW, h)];
+    // ClokeOS: the compositor keeps the blurred area it was told, so it has to hear about the new height
+    if ([_panel respondsToSelector:@selector(_setBackgroundBlurInset:radius:)])
+        [(id)_panel _setBackgroundBlurInset:0 radius:GlassR];
     [_view setNeedsDisplay:YES];
 }
 
@@ -546,8 +549,6 @@ static void drawSpeaker(NSRect r, Float32 level, BOOL muted, NSColor *ink)
         [_panel setLevel:NSModalPanelWindowLevel];
         [_panel setOpaque:NO];
         [_panel setBackgroundColor:[NSColor clearColor]];
-        if ([_panel respondsToSelector:@selector(_setBackgroundBlurInset:radius:)])
-            [(id)_panel _setBackgroundBlurInset:0 radius:GlassR];
         [_panel setAcceptsMouseMovedEvents:YES];
         _view = [[SoundMenuView alloc] initWithFrame:NSMakeRect(0, 0, MenuW, 100)];
         _view->_owner = self;

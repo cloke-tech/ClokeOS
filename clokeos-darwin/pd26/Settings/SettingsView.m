@@ -1774,16 +1774,20 @@ static BOOL matches(NSString *text, NSString *filter)
     return [text rangeOfString:filter options:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch].location != NSNotFound;
 }
 
+// eine Unterseite gehört zu ihrer Zeile in der Leiste
+static NSString *sideRowOf(NSString *pane)
+{
+    while ([paneInfo(pane)[4] length] > 0)
+        pane = paneInfo(pane)[4];
+    return pane;
+}
+
 - (void)drawSidebar
 {
     NSRect b = [self bounds], search = [self searchRect], list = [self listRect];
-    NSString *parent = paneInfo(_pane)[4], *open = _pane;
+    NSString *open = sideRowOf(_pane);
     CGFloat y = NSMinY(list) - _sideScroll;
 
-    while ([parent length] > 0) {       // eine Unterseite gehört zu ihrer Zeile in der Leiste
-        open = parent;
-        parent = paneInfo(open)[4];
-    }
     [side() setFill];
     NSRectFill(NSMakeRect(0, 0, SIDE_W - 1, NSHeight(b)));
     [content() setFill];
@@ -1999,7 +2003,7 @@ static NSWindow *dialogFirst(void)
 
     for (NSArray *group in sidebar())
         [all addObjectsFromArray:group];
-    at = [all indexOfObject:_pane];
+    at = [all indexOfObject:sideRowOf(_pane)];
     if (at == NSNotFound)
         at = [all indexOfObject:@"general"];
     if ((by < 0 && at == 0) || (by > 0 && at + 1 >= [all count]))
