@@ -43,7 +43,10 @@ public final class ClokeNative {
 	public static native void style(long widget, int px, boolean mono, int color, boolean hasColor, boolean underline);
 	/** Höhe des Textes bei dieser Breite (-1: kein Umbruch), auch bevor GTK das Feld ausgelegt hat */
 	public static native int textHeight(long widget, int width);
+	/** Farben im Text, je vier Zahlen: Anfang, Ende, Art (0 Schrift, 1 Hintergrund), Farbe */
+	public static native void colors(long widget, int[] marks, int count);
 	public static native void centerButton(long widget);
+	public static native void focus(long widget);
 	public static native void wrap(long widget, boolean on);
 	public static native int offsetAt(long widget, int x, int y);
 	public static native long place(long widget, int offset);

@@ -32,6 +32,7 @@ public class Toolbar extends LinearLayout implements MenuImpl.Listener {
 	private ImageView nav;
 	private LinearLayout texts, actions;
 	private TextView title, subtitle;
+	private final ArrayList<View> covered = new ArrayList<>(); // von einer offenen Aktionsansicht verdeckt
 	private MenuImpl menu;
 	private OnMenuItemClickListener click;
 	private OnClickListener navClick;
@@ -264,6 +265,9 @@ public class Toolbar extends LinearLayout implements MenuImpl.Listener {
 	private final PopupMenu.OnMenuItemClickListener popupClick = new PopupMenu.OnMenuItemClickListener() {
 		@Override
 		public boolean onMenuItemClick(MenuItem item) {
+			MenuItemImpl i = (MenuItemImpl)item;
+			if (i.actionView != null && (i.showAs & MenuItemImpl.COLLAPSE) != 0)
+				return i.expandActionView();
 			return click != null && click.onMenuItemClick(item);
 		}
 	};
@@ -293,6 +297,9 @@ public class Toolbar extends LinearLayout implements MenuImpl.Listener {
 		}
 		actions.removeAllViews();
 		inBar.clear();
+		for (View v : covered)
+			v.setVisibility(View.VISIBLE);
+		covered.clear();
 		MenuItemImpl expanded = null;
 		int room = ROOM;
 		boolean overflow = false;
@@ -303,7 +310,16 @@ public class Toolbar extends LinearLayout implements MenuImpl.Listener {
 				room--;
 		}
 		if (expanded != null) {
-			put(expanded.actionView, new LayoutParams(dp(220), LayoutParams.WRAP_CONTENT));
+			// solange sie offen ist, hat die Aktionsansicht die Leiste für sich
+			for (int i = 0; i < getChildCount(); i++)
+				if (getChildAt(i) != actions && getChildAt(i).getVisibility() == View.VISIBLE)
+					covered.add(getChildAt(i));
+			for (View v : covered)
+				v.setVisibility(View.GONE);
+			actions.setLayoutParams(new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
+			put(expanded.actionView, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
+			if (expanded.actionView instanceof SearchView)
+				((SearchView)expanded.actionView).open(color, dp(16));
 			// Aktionsansicht schließen
 			final MenuItemImpl open = expanded;
 			icon(new ImageView(getContext()), new BarIcon(BarIcon.CLOSE, color), new OnClickListener() {
@@ -314,6 +330,7 @@ public class Toolbar extends LinearLayout implements MenuImpl.Listener {
 			});
 			return;
 		}
+		actions.setLayoutParams(new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
 		for (final MenuItemImpl item : menu.items) {
 			if (!item.visible)
 				continue;

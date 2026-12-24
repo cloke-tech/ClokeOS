@@ -14,6 +14,9 @@ import android.text.Layout;
 import android.text.SpannableStringBuilder;
 import android.text.TextPaint;
 import android.text.TextWatcher;
+import android.text.style.BackgroundColorSpan;
+import android.text.style.CharacterStyle;
+import android.text.style.ForegroundColorSpan;
 import android.util.AttributeSet;
 import android.util.TypedValue;
 import com.android.internal.R;
@@ -99,11 +102,38 @@ public class EditText extends TextView {
 
 	/** Text des Feldes, der Änderungen zurückschreibt */
 	private final class Live extends SpannableStringBuilder {
-		private boolean ready;
+		private boolean ready, colorsPending;
 
 		Live(CharSequence s) {
 			super(s);
 			ready = true;
+		}
+
+		@Override
+		public void setSpan(Object what, int start, int end, int flags) {
+			super.setSpan(what, start, end, flags);
+			colorsChanged(what);
+		}
+
+		@Override
+		public void removeSpan(Object what) {
+			super.removeSpan(what);
+			colorsChanged(what);
+		}
+
+		// viele Änderungen hintereinander nur einmal zeigen
+		private void colorsChanged(Object what) {
+			if (!ready || !multi || colorsPending || !(what instanceof BackgroundColorSpan || what instanceof ForegroundColorSpan))
+				return;
+			colorsPending = true;
+			post(new Runnable() {
+				@Override
+				public void run() {
+					colorsPending = false;
+					if (Live.this == live && live.toString().equals(current()))
+						showColors(live);
+				}
+			});
 		}
 
 		@Override
@@ -117,6 +147,31 @@ public class EditText extends TextView {
 			}
 			return this;
 		}
+	}
+
+	/** Farben an Textstellen: Treffer einer Suche, Syntaxfarben */
+	private void showColors(Live text) {
+		String s = text.toString();
+		CharacterStyle[] spans = text.getSpans(0, s.length(), CharacterStyle.class);
+		int[] marks = new int[spans.length * 4]; // Anfang, Ende, Art, Farbe
+		int n = 0, at = 0, cp = 0;
+		for (CharacterStyle span : spans) {
+			boolean back = span instanceof BackgroundColorSpan;
+			if (!back && !(span instanceof ForegroundColorSpan))
+				continue;
+			int start = text.getSpanStart(span), end = text.getSpanEnd(span);
+			if (start < at) {
+				at = 0;
+				cp = 0;
+			}
+			cp += s.codePointCount(at, start);
+			at = start;
+			marks[n++] = cp;
+			marks[n++] = cp + s.codePointCount(start, end);
+			marks[n++] = back ? 1 : 0;
+			marks[n++] = back ? ((BackgroundColorSpan)span).getBackgroundColor() : ((ForegroundColorSpan)span).getForegroundColor();
+		}
+		ClokeNative.colors(widget, marks, n / 4);
 	}
 
 	private void write(String text) {

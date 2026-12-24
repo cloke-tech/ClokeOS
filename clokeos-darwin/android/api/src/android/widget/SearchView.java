@@ -2,6 +2,7 @@
 package android.widget;
 
 import android.app.SearchableInfo;
+import android.atl.ClokeNative;
 import android.content.Context;
 import android.text.Editable;
 import android.text.TextWatcher;
@@ -53,6 +54,19 @@ public class SearchView extends LinearLayout {
 			}
 		});
 		addView(field, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+	}
+
+	/** in der Aktionsleiste aufgeklappt: Farbe der Leiste, Eingabe geht ins Feld */
+	void open(int color, int margin) {
+		field.setTextColor(color);
+		setPadding(margin, 0, 0, 0);
+		post(new Runnable() {
+			@Override
+			public void run() {
+				if (ClokeNative.available())
+					ClokeNative.focus(field.widget);
+			}
+		});
 	}
 
 	public void setOnQueryTextListener(OnQueryTextListener listener) {

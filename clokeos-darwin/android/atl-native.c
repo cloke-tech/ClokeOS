@@ -23,6 +23,7 @@ typedef const P *const *JNI;               // Zeiger auf die Tabelle der JNI-Fun
 #define GetByteArrayRegion J(200, void, P, int, int, char *)
 #define NewLocalRef J(25, P, P)
 #define RegisterNatives J(215, int, P, const struct native *, int)
+#define GetIntArrayRegion J(203, void, P, int, int, int *)
 #define SetByteArrayRegion J(208, void, P, int, int, const char *)
 
 extern P dlsym(P, const char *);
@@ -51,6 +52,9 @@ extern void gtk_scrolled_window_set_child(P, P), gtk_scrolled_window_set_policy(
 extern double gtk_adjustment_get_value(P);
 extern P gtk_widget_create_pango_layout(P, const char *), gtk_button_get_child(P);
 extern void pango_layout_set_width(P, int), pango_layout_set_wrap(P, int), pango_layout_get_pixel_size(P, int *, int *), gtk_widget_set_halign(P, int);
+extern gboolean gtk_widget_grab_focus(P);
+extern P gtk_text_buffer_get_tag_table(P), gtk_text_tag_table_lookup(P, const char *), gtk_text_buffer_create_tag(P, const char *, const char *, ...);
+extern void gtk_text_buffer_remove_all_tags(P, P, P), gtk_text_buffer_apply_tag(P, P, P, P);
 extern void gtk_widget_insert_before(P, P, P), gtk_popover_set_pointing_to(P, const GdkRectangle *), gtk_popover_present(P), gtk_popover_popup(P);
 extern void gtk_label_set_text(P, const char *), gtk_widget_set_visible(P, gboolean), gtk_widget_set_opacity(P, double), gtk_widget_set_can_target(P, gboolean),
 	gtk_css_provider_load_from_string(P, const char *), gtk_style_context_add_provider(P, P, guint), gtk_style_context_remove_provider(P, P);
@@ -200,6 +204,36 @@ int Java_android_atl_ClokeNative_textHeight(JNI env, P cls, long w, int width)
 	g_object_unref(l);
 	g_free(s);
 	return h;
+}
+
+void Java_android_atl_ClokeNative_focus(JNI env, P cls, long w)
+{
+	(void)env, (void)cls;
+	gtk_widget_grab_focus((P)w);
+}
+
+void Java_android_atl_ClokeNative_colors(JNI env, P cls, long w, P marks, int count)
+{
+	(void)cls;
+	GtkTextIter a, b;
+	P buf = gtk_text_view_get_buffer((P)w), table = gtk_text_buffer_get_tag_table(buf);
+	gtk_text_buffer_get_bounds(buf, &a, &b);
+	gtk_text_buffer_remove_all_tags(buf, &a, &b);
+	for (int i = 0; i < count; i++) {
+		int m[4];
+		char name[16];
+		GetIntArrayRegion(env, marks, i * 4, 4, m);
+		snprintf(name, sizeof name, "%c%08x", m[2] ? 'b' : 'f', (unsigned)m[3]);
+		P tag = gtk_text_tag_table_lookup(table, name);
+		if (!tag) {
+			unsigned c = (unsigned)m[3];
+			float rgba[4] = { (float)(c >> 16 & 255) / 255, (float)(c >> 8 & 255) / 255, (float)(c & 255) / 255, (float)(c >> 24) / 255 };   // GdkRGBA
+			tag = gtk_text_buffer_create_tag(buf, name, m[2] ? "background-rgba" : "foreground-rgba", rgba, NULL);
+		}
+		gtk_text_buffer_get_iter_at_offset(buf, &a, m[0]);
+		gtk_text_buffer_get_iter_at_offset(buf, &b, m[1]);
+		gtk_text_buffer_apply_tag(buf, tag, &a, &b);
+	}
 }
 
 void Java_android_atl_ClokeNative_centerButton(JNI env, P cls, long w)
