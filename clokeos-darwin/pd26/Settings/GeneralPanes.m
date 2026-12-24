@@ -262,7 +262,7 @@ static double sizeOf(NSString *path, NSString *skip)
 {
     NSMenu *menu = [[[NSMenu alloc] initWithTitle:region] autorelease];
     NSArray *cities = zones[region];
-    NSUInteger most = 22, n = [cities count];
+    NSUInteger n = [cities count], parts = (n + 21) / 22, most = parts > 1 ? (n + parts - 1) / parts : 22;   // gleich lange Stücke, kein einzelner Rest
 
     for (NSUInteger at = 0; at < n; at += most) {
         NSArray *part = [cities subarrayWithRange:NSMakeRange(at, MIN(most, n - at))];

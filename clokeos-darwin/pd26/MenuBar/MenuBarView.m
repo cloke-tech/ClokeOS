@@ -426,6 +426,9 @@ static NSImage *loadImage(NSString *name)
     // die Einstellungen haben Uhr oder Zeichen geändert
     [[NSDistributedNotificationCenter defaultCenter] addObserver:self selector:@selector(optionsChanged:)
                                                             name:@"org.clokeos.MenuBarChanged" object:nil];
+    // eine neue Zeitzone gilt sofort, woher sie auch kommt
+    static int zoneToken;
+    notify_register_dispatch("com.apple.system.timezone", &zoneToken, dispatch_get_main_queue(), ^(int token) { [me optionsChanged:nil]; });
     // ClokeOS: die Suche öffnet sich auch über eine verteilte Mitteilung (Tastenkürzel, andere Programme);
     // CLOKEOS_LOOKOUT_QUERY=<text> öffnet sie nach dem Start mit diesem Text (Test in der VM)
     [[NSDistributedNotificationCenter defaultCenter] addObserver:self selector:@selector(openLookout:)
@@ -596,7 +599,7 @@ static NSAppearance *backdropAppearance(void);
     }
     if (date != nil && ![date boolValue])
         dayPattern = nil;
-    wanted = [NSString stringWithFormat:@"%@|%@", dayPattern ?: @"", timePattern];
+    wanted = [NSString stringWithFormat:@"%@|%@|%@", dayPattern ?: @"", timePattern, [[NSTimeZone systemTimeZone] name]];
     if (dayFormat == nil) {
         dayFormat = [[NSDateFormatter alloc] init];
         timeFormat = [[NSDateFormatter alloc] init];
@@ -606,6 +609,8 @@ static NSAppearance *backdropAppearance(void);
         if (dayPattern != nil)
             [dayFormat setDateFormat:dayPattern];
         [timeFormat setDateFormat:timePattern];
+        [dayFormat setTimeZone:[NSTimeZone systemTimeZone]];
+        [timeFormat setTimeZone:[NSTimeZone systemTimeZone]];
     }
     now = [timeFormat stringFromDate:[NSDate date]];
     if (dayPattern == nil)
@@ -685,6 +690,8 @@ static NSAppearance *backdropAppearance(void)
 
 - (void)optionsChanged:(NSNotification *)n
 {
+    [NSTimeZone resetSystemTimeZone];
+    tzset();
     _shown = nil;
     [self tick:nil];
 }
