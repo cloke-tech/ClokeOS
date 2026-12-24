@@ -332,6 +332,8 @@ static CGFloat size_by_control(NSView *v, CGFloat regular, CGFloat small, CGFloa
     NSControlSize cs = NSRegularControlSize;
     if ([v respondsToSelector: @selector(cell)] && [[(NSControl *) v cell] respondsToSelector: @selector(controlSize)])
         cs = [[(NSControl *) v cell] controlSize];
+    if ((int) cs == 3 || (int) cs == 4)   /* large, extraLarge */
+        return ctl_kind(v) == K_FIELD ? regular : regular == 24 ? ((int) cs == 3 ? 28 : 36) : regular + 2;
     return cs == NSSmallControlSize ? small : cs == NSMiniControlSize ? mini : regular;
 }
 
@@ -366,9 +368,21 @@ static CGFloat size_by_control(NSView *v, CGFloat regular, CGFloat small, CGFloa
 }
 @end
 
+BOOL ClkButtonSize(NSButtonCell *c, NSSize *out);   /* glass.m */
+NSEdgeInsets ClkButtonInsets(NSButtonCell *c);
 @implementation NSButton (CLKAutoLayout)
+- (NSEdgeInsets) alignmentRectInsets {
+    id c = [self cell];
+    return [c isKindOfClass: [NSButtonCell class]] ? ClkButtonInsets(c) : NSEdgeInsetsMake(0, 0, 0, 0);
+}
 - (NSSize) intrinsicContentSize {
     NSButtonCell *c = [self cell];
+    NSSize known;
+    if ([c isKindOfClass: [NSButtonCell class]] && [c methodForSelector: @selector(cellSize)] == [NSButtonCell instanceMethodForSelector: @selector(cellSize)] &&
+        ClkButtonSize(c, &known)) {
+        NSEdgeInsets in = ClkButtonInsets(c);
+        return NSMakeSize(MAX(0, known.width - in.left - in.right), MAX(0, known.height - in.top - in.bottom));
+    }
     int k = ctl_kind(self);
     NSString *t = [c title];
     CGFloat tw = [t length] ? half_up([[c attributedTitle] size].width) : 0;
@@ -397,7 +411,8 @@ static CGFloat size_by_control(NSView *v, CGFloat regular, CGFloat small, CGFloa
     CGFloat w = 0;
     for (NSMenuItem *it in [self itemArray]) w = MAX(w, [[it title] sizeWithAttributes: a].width);
     if ([self pullsDown] && [self numberOfItems]) w = MAX(w, [[[self itemAtIndex: 0] title] sizeWithAttributes: a].width);
-    return NSMakeSize(half_up(w) + 47.5, size_by_control(self, 24, 20, 16));
+    int cs = (int) [[self cell] controlSize];
+    return NSMakeSize(half_up(w) + (cs == 3 ? 55.5 : cs == 4 ? 69.5 : 47.5), size_by_control(self, 24, 20, 16));
 }
 @end
 
@@ -681,6 +696,16 @@ static BOOL attr_expr(engine *e, int i, NSInteger attr, aexpr *a) {
     return YES;
 }
 
+/* Werte, die keine Zahl sind (App übergibt nan/inf als Abstand oder Eigengröße), würden das ganze Fenster unbrauchbar machen: auslassen und melden */
+static int add_safe(al_solver *s, int n, const int *vars, const double *cs, double k, int op, double prio) {
+    BOOL ok = isfinite(k) && isfinite(prio);
+    for (int i = 0; ok && i < n; i++) ok = isfinite(cs[i]);
+    if (ok) return al_add(s, n, vars, cs, k, op, prio);
+    static int told;
+    if (told++ < 8) fprintf(stderr, "[clokeos-al] Bedingung mit ungültigem Wert ausgelassen (k=%g, Rang %g)\n", k, prio);
+    return 0;
+}
+
 /* Bedingung  a  rel  m * b + k  eintragen */
 static void add_rel(engine *e, aexpr *a, aexpr *b, double m, double k, NSInteger rel, double prio, id why) {
     int vars[8]; double cs[8]; int n = 0;
@@ -690,9 +715,10 @@ static void add_rel(engine *e, aexpr *a, aexpr *b, double m, double k, NSInteger
         for (int i = 0; i < b->n; i++) { vars[n] = b->var[i]; cs[n] = -m * b->c[i]; n++; }
         kk -= m * b->k;
     }
+    if (!isfinite(kk) && why) fprintf(stderr, "[clokeos-al] ungültig: %s\n", [[why description] UTF8String]);
     if (prio > 1000) prio = 1000;
     int op = rel < 0 ? AL_LE : rel > 0 ? AL_GE : AL_EQ;
-    if (al_add(e->s, n, vars, cs, kk, op, prio) < 0) {
+    if (add_safe(e->s, n, vars, cs, kk, op, prio) < 0) {
         e->broken++;
         if (trace() && why) fprintf(stderr, "[clokeos-al] Pflichtbedingung nicht erfüllbar, gebrochen: %s\n", [[why description] UTF8String]);
     }
@@ -772,10 +798,10 @@ static void add_autoresizing(engine *e, int i) {
         /* c.pos = p.pos + off + ka * (p.len - plen);   c.len = len + kl * (p.len - plen) */
         int vs[3] = { cv, pv, pl };
         double cs[3] = { 1, -1, -ka };
-        if (al_add(e->s, ka ? 3 : 2, vs, cs, -(off - ka * plen), AL_EQ, 1000) < 0) e->broken++;
+        if (add_safe(e->s, ka ? 3 : 2, vs, cs, -(off - ka * plen), AL_EQ, 1000) < 0) e->broken++;
         int vl[2] = { cl, pl };
         double cl2[2] = { 1, -kl };
-        if (al_add(e->s, kl ? 2 : 1, vl, cl2, -(len - kl * plen), AL_EQ, 1000) < 0) e->broken++;
+        if (add_safe(e->s, kl ? 2 : 1, vl, cl2, -(len - kl * plen), AL_EQ, 1000) < 0) e->broken++;
     }
 }
 
@@ -783,6 +809,7 @@ static void add_intrinsic(engine *e, int i) {
     alnode *n = &e->n[i];
     NSView *v = n->obj;
     NSSize s = [v intrinsicContentSize];
+    if (!isfinite(s.width) || !isfinite(s.height)) fprintf(stderr, "[clokeos-al] Eigengröße ungültig: %s %gx%g\n", object_getClassName(v), s.width, s.height);
     if (trace() > 2) fprintf(stderr, "[clokeos-al]   ics %s %p: %gx%g Grundlinie %g/%g Hugging %g/%g\n", object_getClassName(v), v, s.width, s.height,
                              n->b1, n->b2, [v contentHuggingPriorityForOrientation: 0], [v contentHuggingPriorityForOrientation: 1]);
     for (int o = 0; o < 2; o++) {
@@ -894,10 +921,10 @@ static NSSize solve_tree(NSView *root, int mode, BOOL *any) {
         alnode *p = &e->n[n->parent];
         int vh[2] = { n->L, p->L }, vv[4] = { p->T, p->H, n->T, n->H }, vf[2] = { n->T, p->T };
         double ch[2] = { 1, -1 }, cv[4] = { 1, 1, -1, -1 };
-        if (al_is_free(e->s, 2, vh, ch)) al_add(e->s, 2, vh, ch, 0, AL_EQ, 0.5);
+        if (al_is_free(e->s, 2, vh, ch)) add_safe(e->s, 2, vh, ch, 0, AL_EQ, 0.5);
         if ([(NSView *) p->obj isFlipped]) {
-            if (al_is_free(e->s, 2, vf, ch)) al_add(e->s, 2, vf, ch, 0, AL_EQ, 0.5);
-        } else if (al_is_free(e->s, 4, vv, cv)) al_add(e->s, 4, vv, cv, 0, AL_EQ, 0.5);   /* Abstand von unten */
+            if (al_is_free(e->s, 2, vf, ch)) add_safe(e->s, 2, vf, ch, 0, AL_EQ, 0.5);
+        } else if (al_is_free(e->s, 4, vv, cv)) add_safe(e->s, 4, vv, cv, 0, AL_EQ, 0.5);   /* Abstand von unten */
     }
     /* Ergebnis: Kanten runden; Wurzel bei (0, 0) */
     for (int i = 0; i < e->nn; i++) {

@@ -37,3 +37,20 @@ s/^    NSUnimplementedMethod\(\);$/    if ([_representedFilename length])\
 /^- \(void\) setRepresentedFilename: /,/^\}$/s/^    _representedFilename = value;$/&\
     if ([self isVisible])\
         [self display];/
+# ClokeOS: schwache Verweise, die beim Freigeben des Ziels nil werden (appkit/weakrefs.m)
+s/(^|\n)(@implementation NSWindow)$/\1void ClkWeakStore(id owner, id *slot, id value);\
+\2/
+s/(^|\n)( *)_(delegate|dataSource|target|windowController) = ([^;]+);/\1\2ClkWeakStore(self, (id *) \&_\3, \4);/
+# ClokeOS: ein Blatt hat keine Titelleiste und nimmt trotzdem Tasten entgegen
+/^- \(BOOL\) canBecomeKeyWindow \{$/,/^\}$/s/\(NSTitledWindowMask \| NSResizableWindowMask\)/(NSTitledWindowMask | NSResizableWindowMask | NSDocModalWindowMask)/
+# ClokeOS: nach der öffentlichen Benachrichtigung die Fenstersteuerung (NSWindowController.m.sed); beim zweiten Schließen aus dem Dokument heraus
+# kommt windowWillClose: nicht noch einmal
+s/^    \[self postNotificationName: NSWindowWillCloseNotification\];$/    static char closing;\
+    if (objc_getAssociatedObject(self, \&closing)) return;\
+    objc_setAssociatedObject(self, \&closing, (id) kCFBooleanTrue, OBJC_ASSOCIATION_ASSIGN);\
+    [[self retain] autorelease];\
+&\
+    [self postNotificationName: @"_ClkWindowClosed"];\
+    objc_setAssociatedObject(self, \&closing, nil, OBJC_ASSOCIATION_ASSIGN);/
+# ClokeOS: neue Größe heißt neuer Bildpuffer (WSWindow, X11Window): auch mit display: NO ganz neu zeichnen, sonst bleibt der Rest durchsichtig
+/^- \(void\) setFrame: \(NSRect\) newFrame$/,/^\}$/s/^    if \(display\) \{$/    if (display || didSize) {/

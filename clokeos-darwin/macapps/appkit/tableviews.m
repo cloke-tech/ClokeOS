@@ -43,6 +43,7 @@
 @end
 @interface NSTableRowView (CLKTableDecl)
 - (void) _clkUpdateInterior;
+- (BOOL) _clkInset;
 - (void) setSelected: (BOOL) f;
 - (void) setPreviousRowSelected: (BOOL) f;
 - (void) setNextRowSelected: (BOOL) f;
@@ -167,10 +168,38 @@ static void row_init(NSTableRowView *self) {
 - (NSBackgroundStyle) interiorBackgroundStyle {
     return (_selected && _emphasized && _highlight != -1) ? (NSBackgroundStyle) BS_Emphasized : (NSBackgroundStyle) BS_Normal;
 }
+/* Stil 2 (eingerückt) oder 3 (Quellenliste) der Tabelle, in der die Zeile steht */
+- (BOOL) _clkInset {
+    NSTableView *t = (NSTableView *) [self superview];
+    if (![t isKindOfClass: [NSTableView class]]) return _highlight == 1;
+    NSInteger s = ((NSInteger (*)(id, SEL)) objc_msgSend)(t, @selector(effectiveStyle));
+    return s == 2 || s == 3;
+}
+/* Seitenleiste wie macOS 26: gewählte Zeile halbfett, Vorlagensymbole in der Akzentfarbe (auf der Akzentfläche weiß) */
+static void sidebar_cell(NSTableCellView *c, BOOL sel, BOOL onAccent) {
+    static char plain;
+    NSTextField *f = [c textField];
+    if (f) {
+        NSFont *was = objc_getAssociatedObject(f, &plain);
+        if (sel && !was && [f font]) {
+            objc_setAssociatedObject(f, &plain, [f font], OBJC_ASSOCIATION_RETAIN);
+            [f setFont: [[NSFontManager sharedFontManager] convertFont: [f font] toHaveTrait: NSBoldFontMask] ?: [f font]];
+        } else if (!sel && was) {
+            [f setFont: was];
+            objc_setAssociatedObject(f, &plain, nil, OBJC_ASSOCIATION_RETAIN);
+        }
+    }
+    NSImageView *iv = [c imageView];
+    if ([iv respondsToSelector: @selector(setContentTintColor:)] && [[iv image] isTemplate])
+        [(id) iv setContentTintColor: onAccent ? [NSColor whiteColor] : [NSColor controlAccentColor]];
+}
 - (void) _clkUpdateInterior {
     NSBackgroundStyle s = [self interiorBackgroundStyle];
-    for (NSView *v in [self subviews])
+    BOOL side = [self _clkInset];
+    for (NSView *v in [self subviews]) {
         if ([v respondsToSelector: @selector(setBackgroundStyle:)]) [(id) v setBackgroundStyle: s];
+        if (side && [v isKindOfClass: [NSTableCellView class]]) sidebar_cell((NSTableCellView *) v, _selected, _emphasized && _selected);
+    }
 }
 - (BOOL) isSelected { return _selected; }
 - (void) setSelected: (BOOL) f {
@@ -229,6 +258,12 @@ static void row_init(NSTableRowView *self) {
 }
 - (void) drawSelectionInRect: (NSRect) r {
     if (_highlight == -1) return;
+    if ([self _clkInset]) {   /* Seitenleiste und eingerückte Tabelle (macOS 11+): abgerundet, ohne Fokus grau */
+        NSRect b = [self bounds];
+        [(_emphasized ? [NSColor selectedControlColor] : [[NSColor labelColor] colorWithAlphaComponent: .13]) setFill];
+        [[NSBezierPath bezierPathWithRoundedRect: NSInsetRect(b, MIN(10, b.size.width / 8), 0) xRadius: 6 yRadius: 6] fill];
+        return;
+    }
     [(_emphasized ? [NSColor selectedControlColor] : [NSColor secondarySelectedControlColor]) setFill];
     NSRectFill([self bounds]);
 }
@@ -305,6 +340,8 @@ __attribute__((visibility("hidden"))) BOOL ClkTableIsViewBased(NSTableView *t) {
 /* aus -[NSTableView initWithCoder:]: Vorlagen der Nib (Kennung -> NSNib) */
 __attribute__((visibility("hidden"))) void ClkTableDecode(NSTableView *t, NSCoder *c) {
     @try {
+        if ([c allowsKeyedCoding])   /* fehlt der Schlüssel, ist die Zeilengröße frei (Custom) */
+            [t setRowSizeStyle: [c containsValueForKey: @"NSTableViewRowSizeStyle"] ? [c decodeIntegerForKey: @"NSTableViewRowSizeStyle"] : 0];
         if (![c allowsKeyedCoding] || ![c containsValueForKey: @"NSTableViewArchivedReusableViewsKey"]) return;
         NSDictionary *d = [c decodeObjectForKey: @"NSTableViewArchivedReusableViewsKey"];
         if (![d isKindOfClass: [NSDictionary class]] || ![d count]) return;
@@ -387,6 +424,16 @@ static void place_cell(NSTableView *t, CLKTableRow *e, NSInteger col, NSInteger 
     if (f.size.width < 16 && [v isKindOfClass: [NSButton class]] && ![(NSButton *) v isBordered] && [(NSButton *) v imagePosition] == NSImageOnly)
         f = NSInsetRect(f, (f.size.width - 16) / 2, 0);
     if (!NSEqualRects([v frame], f)) [v setFrame: f];
+    /* Mit rowSizeStyle (alles außer Custom = 0) legt AppKit Bild und Text der Zellansicht selbst an: senkrecht mittig */
+    if ([t rowSizeStyle] != 0 && [v isKindOfClass: [NSTableCellView class]]) {
+        NSView *parts[2] = {[(NSTableCellView *) v textField], [(NSTableCellView *) v imageView]};
+        for (int i = 0; i < 2; i++) {
+            NSRect p = [parts[i] frame];
+            if ([parts[i] superview] != v || ![parts[i] translatesAutoresizingMaskIntoConstraints] || p.size.height > f.size.height) continue;
+            CGFloat y = floor((f.size.height - p.size.height) / 2);
+            if (y != p.origin.y) [parts[i] setFrameOrigin: NSMakePoint(p.origin.x, y)];
+        }
+    }
 }
 
 static void update_selected(NSTableView *t, CLKTableRow *e, NSInteger row) {
@@ -569,8 +616,9 @@ __attribute__((visibility("hidden"))) BOOL ClkTableAsksHeights(NSTableView *t) {
 }
 __attribute__((visibility("hidden"))) CGFloat ClkTableAskHeight(NSTableView *t, NSInteger row) {
     id d = [t delegate];
-    if (!is_outline(t)) return [d tableView: t heightOfRow: row];
-    return ((CGFloat (*)(id, SEL, id, id)) objc_msgSend)(d, @selector(outlineView:heightOfRowByItem:), t, [(NSOutlineView *) t itemAtRow: row]);
+    CGFloat h = !is_outline(t) ? [d tableView: t heightOfRow: row]
+              : ((CGFloat (*)(id, SEL, id, id)) objc_msgSend)(d, @selector(outlineView:heightOfRowByItem:), t, [(NSOutlineView *) t itemAtRow: row]);
+    return h > 0 ? h : [t rowHeight];   /* 0 oder -1 heißt "wie rowHeight" (Logics Projektdialog) */
 }
 __attribute__((visibility("hidden"))) void ClkTableNeedsLayout(NSTableView *t) {
     if (ClkTableIsViewBased(t)) needs_sync(t);
@@ -825,7 +873,7 @@ static NSIndexSet *remap_set(NSIndexSet *in, NSInteger (^map)(NSInteger)) {
 
 - (NSInteger) rowSizeStyle {
     NSNumber *n = objc_getAssociatedObject(self, @selector(rowSizeStyle));
-    return n ? [n integerValue] : -1;
+    return n ? [n integerValue] : 0;
 }
 - (void) setRowSizeStyle: (NSInteger) s {
     objc_setAssociatedObject(self, @selector(rowSizeStyle), [NSNumber numberWithInteger: s], OBJC_ASSOCIATION_RETAIN_NONATOMIC);

@@ -10,3 +10,16 @@ s/^(        NSString \*name = \[self windowNibName\];)$/\1\n        if (name == 
 # ClokeOS: das Fenster zeigt die Datei des Dokuments (Symbol in der Titelleiste)
 /^- \(void\) synchronizeWindowTitleWithDocumentName \{$/,/^\}$/s/^        \[_window setTitle: title\];$/&\
         [_window setRepresentedURL: [_document fileURL]];/
+# ClokeOS: die Fenstersteuerung ist meist auch der Delegate ihres Fensters. Beide Rollen hörten auf NSWindowWillCloseNotification desselben Fensters,
+# und wer sich abmeldete, nahm der anderen die Anmeldung mit: windowWillClose: des Delegates fiel aus (Logic Pro behielt ein geschlossenes Projekt
+# und stürzte in der Menüprüfung ab). Eigener Name, den -[NSWindow close] nach der öffentlichen Benachrichtigung schickt. Wie bei Apple behält die
+# Steuerung ihr Fenster nach dem Schließen.
+s/NSWindowWillCloseNotification/@"_ClkWindowClosed"/
+/^- \(void\) _windowWillClose: /,/^\}$/{
+s/^    \[self setWindow: nil\];$/    static char closing;\
+    if (objc_getAssociatedObject(self, \&closing)) return;   \/* das Dokument schließt seine Fenster noch einmal *\/\
+    [[self retain] autorelease];\
+    objc_setAssociatedObject(self, \&closing, (id) kCFBooleanTrue, OBJC_ASSOCIATION_ASSIGN);/
+s/^\}$/    objc_setAssociatedObject(self, \&closing, nil, OBJC_ASSOCIATION_ASSIGN);\
+}/
+}

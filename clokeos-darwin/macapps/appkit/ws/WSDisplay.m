@@ -3,6 +3,7 @@
  * Farben (colorWithName:) und Schriftsuche über fontconfig sind aus Darlings X11Display.m übernommen
  * (darling-cocotron, Copyright (c) 2008 Johannes Fortmann, MIT-Lizenz); sie hängen nicht an X11. */
 #import <AppKit/AppKit.h>
+#import <AppKit/NSToolTipWindow.h>
 #import <AppKit/NSDisplay.h>
 #import <AppKit/NSFontTypeface.h>
 #import <AppKit/NSScreen.h>
@@ -246,8 +247,12 @@ static void wsWakeCallback(CFSocketRef s, CFSocketCallBackType type, CFDataRef a
 - (NSTimeInterval) textCaretBlinkInterval { return 0.5; }
 - (CGFloat) scrollerWidth { return 15.0; }
 - (CGFloat) doubleClickInterval { return 0.5; }
-- (NSPasteboard *) pasteboardWithName: (NSString *) name { return nil; }
-- (NSDraggingManager *) draggingManager { return nil; }
+/* WSPasteboard.m */
+extern NSPasteboard *WSPasteboardNamed(NSString *name);
+extern NSDraggingManager *WSDragging(void);
+extern void WSForeignDrag(int code, NSWindow *window, NSPoint loc);
+- (NSPasteboard *) pasteboardWithName: (NSString *) name { return WSPasteboardNamed(name); }
+- (NSDraggingManager *) draggingManager { return WSDragging(); }
 - (void) warpMouse: (NSPoint) position {}
 - (void) grabMouse: (BOOL) doGrab {}
 
@@ -281,6 +286,13 @@ static void wsWakeCallback(CFSocketRef s, CFSocketCallBackType type, CFDataRef a
     return _clickCount[button];
 }
 
+/* Klick und Taste nehmen den Hilfetext weg, auch einen noch wartenden */
+static void wsHideToolTip(void) {
+    NSWindow *tip = [NSToolTipWindow sharedToolTipWindow];
+    [NSObject cancelPreviousPerformRequestsWithTarget: tip selector: @selector(orderFront:) object: nil];
+    if ([tip isVisible]) [tip orderOut: nil];
+}
+
 - (void) postMachEvent: (const struct mach_event *) me {
     static BOOL swallowUp;
     WSWindow *pw = [self windowForID: me->windowID];
@@ -307,10 +319,12 @@ static void wsWakeCallback(CFSocketRef s, CFSocketCallBackType type, CFDataRef a
         _screens = nil;
         return;
     case WS_EVENT_DRAG_ENTER: case WS_EVENT_DRAG_MOTION: case WS_EVENT_DRAG_LEAVE: case WS_EVENT_DRAG_DROP:
-        return;   /* Ziehen aus anderen Programmen: noch nicht */
+        WSForeignDrag(me->code, window, loc);
+        return;
     }
 
     _modifiers = me->mods;
+    if (me->code == NSLeftMouseDown || me->code == NSRightMouseDown || me->code == NSOtherMouseDown || me->code == NSKeyDown) wsHideToolTip();
     if (window == nil) return;
 
     switch (me->code) {

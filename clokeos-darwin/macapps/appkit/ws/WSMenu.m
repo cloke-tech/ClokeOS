@@ -44,10 +44,11 @@ extern char **environ;
 static int toBridge = -1;                 /* Schreibende zur Brücke */
 static NSFileHandle *fromBridge;         /* Leseende (Darlings CoreFoundation hat kein CFFileDescriptor) */
 static NSMutableData *inbuf;
-static NSData *lastMenuJSON;              /* zuletzt gesendetes Menü (ohne Fensterliste) */
+static NSDictionary *lastMenu;            /* zuletzt gesendetes Menü (ohne Fensterliste) */
 static NSMutableSet *sentWindows;         /* Fenster, für die das letzte Menü schon gilt */
 static int lastActive;
-static CFAbsoluteTime lastRun;
+static CFAbsoluteTime nextRun;            /* frühestens dann wieder: Logics Menü zu prüfen dauert länger als ein Tastendruck */
+static BOOL retryPending;
 static CFRunLoopTimerRef retryTimer;
 
 static NSDictionary *serialize(NSMenu *menu) {
@@ -100,23 +101,41 @@ static NSArray *appWindows(void) {
     return ids;
 }
 
+/* Programme prüfen ihre Einträge am Zustand des aktuellen Dokuments. macOS fragt erst, wenn jemand ein Menü öffnet, nie mitten im
+ * Schließen eines Projekts (Logic liest dann schon freigegebene Daten). Öffnen oder schließen sich Fenster, wartet die Prüfung, bis
+ * eine Weile Ruhe ist. */
+static BOOL windowsSettled(CFAbsoluteTime now) {
+    static NSUInteger seen;
+    static CFAbsoluteTime since;
+    NSUInteger sum = (NSUInteger) [NSApp keyWindow] * 31 + (NSUInteger) [NSApp modalWindow];
+    for (NSWindow *w in [NSApp windows])
+        if ([w isVisible]) sum = sum * 33 + (NSUInteger) w + ([w attachedSheet] != nil);
+    if (sum != seen) { seen = sum; since = now; }
+    return now - since >= 1;
+}
+
 static void update(BOOL force) {
-    lastRun = CFAbsoluteTimeGetCurrent();
+    CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
+    nextRun = t0 + 0.2;
     NSMenu *main = [NSApp mainMenu];
     if (main == nil || toBridge < 0)
         return;
-    [main update];   /* Validierung (validateMenuItem: …), wie vor dem Öffnen eines Menüs */
+    if (windowsSettled(t0)) [main update];
+    else if (lastMenu != nil && !retryPending) {
+        retryPending = YES;
+        CFRunLoopTimerSetNextFireDate(retryTimer, t0 + 1.05);
+    }
+    /* Validierung (validateMenuItem: …), wie vor dem Öffnen eines Menüs */
     NSDictionary *menu = serialize(main);
-    NSData *json = [NSJSONSerialization dataWithJSONObject: menu options: 0 error: NULL];
     NSArray *ids = appWindows();
-    BOOL changed = force || ![json isEqualToData: lastMenuJSON];
+    BOOL changed = force || ![menu isEqualToDictionary: lastMenu ?: @{}];
     NSMutableArray *send = [NSMutableArray array];
     for (NSNumber *n in ids)
         if (changed || ![sentWindows containsObject: n])
             [send addObject: n];
     if ([send count]) {
         sendLine(@{ @"windows": send, @"menu": menu });
-        lastMenuJSON = [json copy];
+        if (changed) { [lastMenu release]; lastMenu = [menu retain]; }
         if (changed)
             [sentWindows removeAllObjects];
         [sentWindows addObjectsFromArray: send];
@@ -128,20 +147,26 @@ static void update(BOOL force) {
     if (active && (active != lastActive || force))
         sendLine(@{ @"activate": @(active) });
     lastActive = active;   /* ohne Fokus zurücksetzen: kommt dasselbe Fenster wieder nach vorn, muss die Leiste es erfahren */
+    /* Ruhezeit nach dem Aufwand: höchstens ein Zwölftel der Zeit für das Menü (Logic: über tausend Einträge mit eigener Prüfung;
+     * vorher lief der Hauptthread fast nur noch hier) */
+    CFAbsoluteTime t1 = CFAbsoluteTimeGetCurrent();
+    nextRun = t1 + MIN(MAX((t1 - t0) * 11, 0.2), 4);
 }
 
 static void observer(CFRunLoopObserverRef o, CFRunLoopActivity act, void *info) {
     @autoreleasepool {
-        CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
-        if (now - lastRun >= 0.2)
+        if (CFAbsoluteTimeGetCurrent() >= nextRun)
             update(NO);
-        else if (CFRunLoopTimerGetNextFireDate(retryTimer) < now)
-            CFRunLoopTimerSetNextFireDate(retryTimer, lastRun + 0.21);   /* letzte Änderung nicht liegen lassen */
+        else if (!retryPending) {   /* letzte Änderung nicht liegen lassen */
+            retryPending = YES;
+            CFRunLoopTimerSetNextFireDate(retryTimer, nextRun + 0.01);
+        }
     }
 }
 
 static void timerFired(CFRunLoopTimerRef t, void *info) {
     @autoreleasepool {
+        retryPending = NO;
         update(NO);
     }
 }
@@ -179,7 +204,7 @@ static NSArray *modes(void) {
         [[NSRunLoop currentRunLoop] performSelector: @selector(activatePath:) target: self argument: msg order: 0
                                               modes: @[ NSDefaultRunLoopMode, NSModalPanelRunLoopMode, NSEventTrackingRunLoopMode ]];
     } else if ([msg objectForKey: @"refresh"]) {
-        lastMenuJSON = nil;
+        [lastMenu release]; lastMenu = nil;
         lastActive = 0;
         update(YES);
     } else if ([msg objectForKey: @"dock"]) {
@@ -191,6 +216,17 @@ static NSArray *modes(void) {
         if ([w isMiniaturized])
             [w deminiaturize: nil];
         [w makeKeyAndOrderFront: nil];
+        /* ohne Fenster wie macOS' "reopen": Delegate fragen, sonst ein leeres Dokument */
+        id d = [NSApp delegate];
+        BOOL go = YES;
+        if ([d respondsToSelector: @selector(applicationShouldHandleReopen:hasVisibleWindows:)])
+            go = [d applicationShouldHandleReopen: NSApp hasVisibleWindows: w != nil];
+        if (go && w == nil) {
+            if ([d respondsToSelector: @selector(applicationShouldOpenUntitledFile:)]) go = [d applicationShouldOpenUntitledFile: NSApp];
+            if (go && [d respondsToSelector: @selector(applicationOpenUntitledFile:)]) [d applicationOpenUntitledFile: NSApp];
+            else if (go && [[[NSBundle mainBundle] infoDictionary] objectForKey: @"CFBundleDocumentTypes"])
+                [[NSClassFromString(@"NSDocumentController") sharedDocumentController] newDocument: nil];
+        }
         lastActive = 0;
         update(NO);
     }
@@ -225,7 +261,7 @@ static NSArray *modes(void) {
     }
     [NSApp sendAction: [item action] to: [item target] from: item];
 done:
-    lastRun = 0;   /* Haken und Sperren gleich neu melden */
+    nextRun = 0;   /* Haken und Sperren gleich neu melden */
 }
 
 @end
@@ -237,7 +273,7 @@ static void focusChanged(id self, SEL _cmd, BOOL gained) {
     origServerFocus(self, _cmd, gained);
     if (gained) {
         lastActive = 0;
-        lastRun = 0;
+        nextRun = 0;
     }
 }
 

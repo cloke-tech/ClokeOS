@@ -46,10 +46,28 @@ static BOOL sv_auto(id self, SEL s) {
 }
 static void sv_set_auto(id self, SEL s, BOOL v) { objc_setAssociatedObject(self, &k_auto, @(v), OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
 
+/* automaticallyAdjustsContentInsets aus einem Nib: Liegt die Rollansicht unter der Titelleiste (Inhalt über das ganze Fenster), beginnt ihr Inhalt
+ * erst darunter. Nur für Nibs, die es verlangen (Logics Projektdialog); im Programm gebaute Ansichten rücken selbst ein. */
+static char k_nibauto;
+static IMP o_clip_coder;
+static id cv_init_coder(id self, SEL s, NSCoder *c) {
+    self = ((id (*)(id, SEL, id)) o_clip_coder)(self, s, c);
+    if (self && [c allowsKeyedCoding] && [c decodeBoolForKey: @"NSAutomaticallyAdjustsContentInsets"])
+        objc_setAssociatedObject(self, &k_nibauto, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return self;
+}
+static CGFloat titlebar_overlap(NSScrollView *v) {
+    NSWindow *w = [v window];
+    if (!w || !([w styleMask] & 0x8000) || !objc_getAssociatedObject([v contentView], &k_nibauto) || objc_getAssociatedObject(v, &k_ci)) return 0;
+    CGFloat over = NSMaxY([v convertRect: [v bounds] toView: nil]) - (NSHeight([[w contentView] frame]) - 28);
+    return over > 0 && over <= 28 ? over : 0;
+}
+
 static IMP o_clip_frame;
 static NSRect sv_clip_frame(id self, SEL s) {
     NSRect r = ((NSRect (*)(id, SEL)) o_clip_frame)(self, s);
     NSEdgeInsets e = get_insets(self, &k_ci);
+    e.top += titlebar_overlap(self);
     if (e.top == 0 && e.left == 0 && e.bottom == 0 && e.right == 0) return r;
     r.origin.x += e.left;
     r.size.width -= e.left + e.right;
@@ -87,6 +105,8 @@ static void sv_set_frame(NSScrollView *self, SEL s, NSRect r) {
 }
 
 __attribute__((constructor)) static void clk_scrollinsets_init(void) {
+    /* steckt auch in den Backends WS und X11: nur einmal einhängen, sonst zählt jeder Einzug mehrfach */
+    if (class_getInstanceMethod([NSScrollView class], sel_registerName("contentInsets"))) return;
     if (getenv("CLOKE_SCROLL_TRACE")) {
         Method fm = class_getInstanceMethod([NSScrollView class], @selector(setFrame:));
         o_sv_set_frame = method_getImplementation(fm);
@@ -108,5 +128,8 @@ __attribute__((constructor)) static void clk_scrollinsets_init(void) {
     class_addMethod(C, sel_registerName("automaticallyAdjustsContentInsets"), (IMP) sv_auto, "c@:");
     class_addMethod(C, sel_registerName("setAutomaticallyAdjustsContentInsets:"), (IMP) sv_set_auto, "v@:c");
     Method m = class_getInstanceMethod(C, sel_registerName("clipViewFrame"));
+    Method ic = class_getInstanceMethod([NSClipView class], @selector(initWithCoder:));
+    o_clip_coder = method_getImplementation(ic);
+    if (!class_addMethod([NSClipView class], @selector(initWithCoder:), (IMP) cv_init_coder, method_getTypeEncoding(ic))) method_setImplementation(ic, (IMP) cv_init_coder);
     if (m) o_clip_frame = method_setImplementation(m, (IMP) sv_clip_frame);
 }

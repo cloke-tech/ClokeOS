@@ -13,7 +13,7 @@ s/^    if \(\[dataCell respondsToSelector: @selector\(setTextColor:\)\]\) \{$/  
 # Zellen und keine Auswahlfläche zeichnen (die Zeilenansichten tun das), Knopfzellen nicht selbst anklicken, nicht per Doppelklick mit
 # einer Zelle bearbeiten (stattdessen das Textfeld der Zellansicht); Ansichten bei reloadData, geänderter Zeilenzahl, Spaltenbreite
 # und Auswahl nachführen.
-s/^@implementation NSTableView$/void ClkTableDecode(NSTableView *t, NSCoder *c);\nBOOL ClkTableIsViewBased(NSTableView *t);\nvoid ClkTableReset(NSTableView *t);\nvoid ClkTableRowsChanged(NSTableView *t);\nBOOL ClkTableAsksHeights(NSTableView *t);\nCGFloat ClkTableAskHeight(NSTableView *t, NSInteger row);\nstatic NSTableView *clk_asked;\nvoid ClkTableNeedsLayout(NSTableView *t);\nvoid ClkTableSelectionChanged(NSTableView *t);\nBOOL ClkTableEdit(NSTableView *t, NSInteger column, NSInteger row, BOOL select);\n\n&/
+s/^@implementation NSTableView$/void ClkTableDecode(NSTableView *t, NSCoder *c);\nBOOL ClkTableIsViewBased(NSTableView *t);\nvoid ClkTableReset(NSTableView *t);\nvoid ClkTableRowsChanged(NSTableView *t);\nBOOL ClkTableAsksHeights(NSTableView *t);\nCGFloat ClkTableAskHeight(NSTableView *t, NSInteger row);\nstatic NSTableView *clk_asked, *clk_keep;\nvoid ClkTableNeedsLayout(NSTableView *t);\nvoid ClkTableSelectionChanged(NSTableView *t);\nBOOL ClkTableEdit(NSTableView *t, NSInteger column, NSInteger row, BOOL select);\n\n&/
 s/^        _cornerView = \[\[keyed decodeObjectForKey: @"NSCornerView"\] retain\];$/&\n        ClkTableDecode(self, keyed);/
 /^- \(void\) _setSelectedRowIndexes: /,/^\}$/s/^    \[self noteSelectionDidChange\];$/    ClkTableSelectionChanged(self);\n&/
 /^- \(void\) noteNumberOfRowsChanged \{$/,/^\}$/s/^        \[self _setSelectedRowIndexes: selection\];$/&\n    ClkTableRowsChanged(self);/
@@ -273,10 +273,17 @@ static char clk_style_key, clk_colauto_key, clk_hl_key;\
         return;\
     NSInteger row, column, count = [_tableColumns count];\
     NSInteger numberOfRows = [self numberOfRows];\
+    BOOL round = [self effectiveStyle] == 2 || [self effectiveStyle] == 3;\
 \
+    /* eingerückte Tabellen (macOS 11+): gewählte Zeilen abgerundet */\
+    for (row = 0; round && row < numberOfRows; ++row)\
+        if ([self isRowSelected: row] && row != _editedRow) {\
+            [[NSColor selectedControlColor] setFill];\
+            [[NSBezierPath bezierPathWithRoundedRect: NSInsetRect([self rectOfRow: row], 10, 0) xRadius: 6 yRadius: 6] fill];\
+        }\
     for (column = 0; column < count; ++column)\
         for (row = 0; row < numberOfRows; ++row)\
-            if (([self isColumnSelected: column] || [self isRowSelected: row]) && !(row == _editedRow && column == _editedColumn)) {\
+            if (([self isColumnSelected: column] || (!round && [self isRowSelected: row])) && !(row == _editedRow && column == _editedColumn)) {\
                 /* aneinanderstoßend über die ganze Zeile (Cocotron: nur die Zellen) */\
                 NSRect r = [self rectOfRow: row], c = [self rectOfColumn: column];\
                 CGFloat x0 = column == 0 ? 0 : c.origin.x, x1 = column == count - 1 ? NSMaxX(r) : NSMaxX(c);\
@@ -299,7 +306,9 @@ s/^    if \(numberOfRows > 0\) \{$/    if ([[self superview] isKindOfClass: [NSC
 &/
 s/^        _gridColor = \[\[keyed decodeObjectForKey: @"NSGridColor"\] retain\];$/&\
         if ([keyed containsValueForKey: @"NSTableViewStyle"])\
-            [self setStyle: [keyed decodeIntegerForKey: @"NSTableViewStyle"]];/
+            [self setStyle: [keyed decodeIntegerForKey: @"NSTableViewStyle"]];\
+        if ([keyed containsValueForKey: @"NSTableViewSelectionHighlightStyle"])\
+            _selectionHighlightStyle = [keyed decodeIntegerForKey: @"NSTableViewSelectionHighlightStyle"];/
 s/^            _gridStyleMask = NSTableViewGridNone;$/&\
         if ([keyed containsValueForKey: @"NSColumnAutoresizingStyle"])\
             [self setColumnAutoresizingStyle: [keyed decodeIntegerForKey: @"NSColumnAutoresizingStyle"]];/
@@ -343,8 +352,23 @@ s/^    if \(_delegate != nil \&\& \[_delegate respondsToSelector: @selector$/   
 /^ *\(tableView:heightOfRow:\)\] == YES\) \{$/d
 s/= \[_delegate tableView: self heightOfRow: row\];$/= ClkTableAskHeight(self, row);/
 }
-/^- \(void\) noteNumberOfRowsChanged \{$/,/^\}$/s/^    \[self noteHeightOfRowsWithIndexesChanged:$/    if (clk_asked != self)\
+/^- \(void\) noteNumberOfRowsChanged \{$/,/^\}$/s/^    \[self noteHeightOfRowsWithIndexesChanged:$/    if (clk_asked != self \&\& !(clk_keep == self \&\& _rowHeightsCount == numberOfRows))\
         [self _clkAskHeights:/
 /^- \(void\) setDelegate: delegate \{$/,/^\}$/s/^    _delegate = delegate;$/&\
     if (_dataSource != nil \&\& _delegate != nil \&\& ClkTableAsksHeights(self))\
-        [self tile];/
+        _rowHeightsCount = 0, [self tile];/
+# ClokeOS: schwache Verweise, die beim Freigeben des Ziels nil werden (appkit/weakrefs.m)
+s/(^|\n)(@implementation NSTableView)$/\1void ClkWeakStore(id owner, id *slot, id value);\
+\2/
+s/(^|\n)( *)_(delegate|dataSource|target|windowController) = ([^;]+);/\1\2ClkWeakStore(self, (id *) \&_\3, \4);/
+# ClokeOS: tile legt nur neu und fragt den Delegate wie bei Apple nicht nach Zeilenhöhen, solange die Zeilenzahl stimmt. Vorher bekam er beim Umbau eines
+# Fensters vor reloadData Einträge, die er schon freigegeben hatte (Absturz in Logics Projektdialog nach dem Schließen eines Projekts).
+/^- \(void\) tile \{$/,/^\}$/s/^    \[self noteNumberOfRowsChanged\];$/    clk_keep = self;\
+&\
+    clk_keep = nil;/
+s/^    \[self tile\]; \/\/ documented$/    _rowHeightsCount = 0;\
+&/
+/^- \(void\) setRowHeight: /,/^\}$/{
+s/^    \[self tile\];$/    _rowHeightsCount = 0;\
+&/
+}

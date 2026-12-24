@@ -1714,6 +1714,8 @@ static FKQuickLookView *gQLView;
 	}
 	CGFloat accH = acc ? NSHeight([acc frame]) + 8 : 0;
 	CGFloat W = 820, H = 520 + accH;
+	NSRect vis = [[NSScreen mainScreen] visibleFrame];   // hohe Zusatzansichten (Logic): zuerst gibt die Dateiliste nach
+	if (NSHeight(vis) > 0) H = MAX(MIN(H, NSHeight(vis)), 52 + accH + 160);
 	NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, W, H)
 	                                          styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable |
 	                                                    NSWindowStyleMaskFullSizeContentView
@@ -1744,6 +1746,9 @@ static FKQuickLookView *gQLView;
 	c.browser.canChooseDirectories = [o[@"dirs"] boolValue];
 	[content addSubview:c.browser];
 	if (acc) {
+		// der Rahmen gilt: ohne das schiebt Auto Layout eine Ansicht ohne Lagebedingungen in die Ecke (Logic)
+		if ([acc respondsToSelector:@selector(setTranslatesAutoresizingMaskIntoConstraints:)]) [acc setTranslatesAutoresizingMaskIntoConstraints:YES];
+		[acc setAutoresizingMask:NSViewMinXMargin | NSViewMaxXMargin | NSViewMaxYMargin];
 		[acc setFrameOrigin:NSMakePoint((W - NSWidth([acc frame])) / 2, 52)];
 		[content addSubview:acc];
 	}
@@ -1769,6 +1774,7 @@ static FKQuickLookView *gQLView;
 		dir = [NSString stringWithUTF8String:fc_special_path(c.save ? FC_DOCUMENTS : FC_HOME)];
 	[c.browser goTo:dir];
 	[w center];
+	if (NSHeight(vis) > 0 && NSMinY([w frame]) < NSMinY(vis)) [w setFrameOrigin:NSMakePoint(NSMinX([w frame]), NSMinY(vis))];
 	[w makeKeyAndOrderFront:nil];
 	if (c.save) [w makeFirstResponder:c.nameField];
 	[NSApp runModalForWindow:w];
@@ -2013,6 +2019,17 @@ static void fkReloadDir(NSString *dir) {
 	}
 }
 
+// Das Ziel verschiebt selbst, bei großen Dateien auf ein anderes Laufwerk dauert das: jede Sekunde nachsehen, bis alle weg sind
+static void fkReloadWhenGone(NSArray *paths, int tries) {
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+		NSMutableArray *left = [NSMutableArray array];
+		for (NSString *p in paths)
+			if ([[NSFileManager defaultManager] fileExistsAtPath:p]) [left addObject:p];
+		if ([left count] < [paths count]) fkReloadDir([paths[0] stringByDeletingLastPathComponent]);
+		if ([left count] && tries > 1) fkReloadWhenGone(left, tries - 1);
+	});
+}
+
 // PureDarwins AppKit: Ziehen über die Fenster aller Programme führt der Compositor (wl_data_device), auch zu Linux-Programmen
 static BOOL fkCompositorDrags(void) {
 	return [NSPasteboard respondsToSelector:NSSelectorFromString(@"_pdDragOfferPasteboard")];
@@ -2050,12 +2067,9 @@ static void fkRunCompositorDrag(FKItemsView *src, FKDragImageView *iv, NSArray *
 	gDragPaths = paths;
 	[[src window] dragImage:img at:NSMakePoint(out.x - offX, out.y + offY - size.height) offset:NSZeroSize event:ev pasteboard:pb source:src slideBack:NO];
 	gDragPaths = nil;
-	// ein fremdes Ziel kann verschoben haben, manche erst kurz nach dem Loslassen
-	NSString *dir = [paths[0] stringByDeletingLastPathComponent];
-	fkReloadDir(dir);
-	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-		if (![[NSFileManager defaultManager] fileExistsAtPath:paths[0]]) fkReloadDir(dir);
-	});
+	// ein fremdes Ziel kann verschoben haben, manche erst nach dem Loslassen
+	fkReloadDir([paths[0] stringByDeletingLastPathComponent]);
+	fkReloadWhenGone(paths, 60);
 }
 
 static void fkRunDrag(FKItemsView *src, NSEvent *ev, NSPoint startInWindow, NSInteger grabbed) {

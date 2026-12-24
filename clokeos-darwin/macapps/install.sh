@@ -132,7 +132,7 @@ mkdir -p "$stage/Library/ClokeOS/AppCompat"
 cp "$M"/appcompat/*.plist "$stage/Library/ClokeOS/AppCompat/"
 clang -arch "$CLOKE_ARCH_CC" -mmacosx-version-min=11.0 -dynamiclib -fobjc-arc -O2 -w -install_name /Library/ClokeOS/AppCompat/libclokeos-appcompat.dylib \
   -undefined dynamic_lookup -Wl,-not_for_dyld_shared_cache -framework Foundation -framework CoreFoundation -framework CoreText -framework CoreServices \
-  -o "$stage/Library/ClokeOS/AppCompat/libclokeos-appcompat.dylib" "$M/appcompat.m" "$M/availfix.c"
+  -o "$stage/Library/ClokeOS/AppCompat/libclokeos-appcompat.dylib" "$M/appcompat.m" "$M/appcompat/logic-newtrack.m" "$M/availfix.c"
 codesign -f -s - "$stage/Library/ClokeOS/AppCompat/libclokeos-appcompat.dylib" 2>/dev/null
 
 # Hallo.app, aufgebaut wie ein Programm aus Xcode (Info.plist, PkgInfo, MacOS, Resources)

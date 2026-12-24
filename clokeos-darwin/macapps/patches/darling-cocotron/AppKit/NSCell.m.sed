@@ -95,3 +95,7 @@ s/^(#import <AppKit\/NSCell.h>)$/\1\n#import "NSStringDrawer.h"/
 s/^@implementation NSCell$/NSDictionary *ClkCellAttributes(NSCell *cell, NSDictionary *own);\
 &/
 /^- \(NSAttributedString \*\) attributedStringValue \{$/,/^\}$/s/attributes: attributes\]/attributes: ClkCellAttributes(self, attributes)]/
+# ClokeOS: große Bedienelemente (NSControlSizeLarge 3, ExtraLarge 4; in Archiven als NSControlSize2) mit der Schrift der normalen Größe
+s/userFontOfSize: 13 - _controlSize \* 2\]/userFontOfSize: _controlSize > 2 ? 13 : 13 - _controlSize * 2]/
+s/(^|\n)        \[self setFormatter: \[keyed decodeObjectForKey: @"NSFormatter"\]\];/\1        if ([keyed decodeIntForKey: @"NSControlSize2"] > 2)\
+            _controlSize = [keyed decodeIntForKey: @"NSControlSize2"];&/

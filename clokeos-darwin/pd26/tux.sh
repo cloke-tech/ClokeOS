@@ -34,10 +34,14 @@ python3 "$top/tux/apkroot.py" "$st/root" "$apkarch" "$WORK/download/apk-cache" g
 # GTK-Programme im ClokeOS-Look: Thema mit Ampel-Knöpfen, die Knöpfe links (Firefox' Ampel schreibt tux-app)
 mkdir -p "$st/root/usr/share/themes" "$st/root/etc/gtk-3.0" "$st/root/etc/gtk-4.0"
 cp -R "$top/overlay-desktop/share/themes/ClokeOS" "$st/root/usr/share/themes/"
-printf '[Settings]\ngtk-theme-name=ClokeOS\ngtk-decoration-layout=close,minimize,maximize:\n' > "$st/root/etc/gtk-3.0/settings.ini"
+printf '[Settings]\ngtk-theme-name=ClokeOS\ngtk-decoration-layout=close,minimize,maximize:\ngtk-modules=appmenu-gtk-module\n' > "$st/root/etc/gtk-3.0/settings.ini"
 printf '[Settings]\ngtk-decoration-layout=close,minimize,maximize:\n' > "$st/root/etc/gtk-4.0/settings.ini"
 mkdir -p "$st/root/usr/lib/clokeos"
 "$top/tux/probe/build.sh" "$CLOKE_ARCH" "$st/root/usr/lib/clokeos/glibc-probe"
+# Menüs der GTK-3-Programme in der ClokeOS-Leiste (tux/menu)
+"$top/tux/menu/build.sh" "$CLOKE_ARCH" "$st/menu" >/dev/null
+mkdir -p "$st/root/usr/lib/gtk-3.0/modules"
+cp "$st/menu/libappmenu-gtk-module.so" "$st/root/usr/lib/gtk-3.0/modules/"; cp "$st/menu/tux-appmenu" "$st/root/usr/lib/clokeos/"; cp "$st/menu/tux-menubar" "$st/bin/"
 cat > "$st/inject.args" <<A
 $st/bin/tux=/usr/bin/tux
 $st/bin/tux-run=/usr/bin/tux-run
@@ -45,6 +49,7 @@ $st/bin/tux-open=/usr/bin/tux-open
 $st/bin/tux-app=/usr/bin/tux-app
 $st/bin/tux-session=/usr/bin/tux-session
 $st/bin/tux-input=/usr/bin/tux-input
+$st/bin/tux-menubar=/usr/bin/tux-menubar
 @$st/IOHIDLib.plugin=/System/Library/Extensions/IOHIDFamily.kext/Contents/PlugIns/IOHIDLib.plugin
 $top/tux/tux.desktop=/share/applications/tux.desktop
 @$st/root=/TUX

@@ -269,16 +269,17 @@ bundle_of(pid_t pid, char *out, size_t size, char *name, size_t name_size)
 	return true;
 }
 
-static void
-raise_app(pid_t pid)
+// die Fenster des Programms, das zuletzt benutzte zuerst
+static int
+windows_of(pid_t pid, struct window **hits, int max, bool hidden)
 {
 	char app[1024], name[256], other[1024], unused[256], path[1100];
-	struct window *window, *hits[32];
+	struct window *window;
 	bool linux_app = false;
 	int n = 0;
 
 	if (!active_screen || pid <= 0)
-		return;
+		return 0;
 	if (bundle_of(pid, app, sizeof(app), name, sizeof(name))) {
 		snprintf(path, sizeof(path), "%s/Contents/Resources/tux-command", app);
 		linux_app = access(path, F_OK) == 0;
@@ -287,13 +288,22 @@ raise_app(pid_t pid)
 		const char *id = window->swc->app_id;
 		pid_t owner = swc_window_get_pid(window->swc);
 
-		if (window->hidden || no_focus(window) || n == 32)
+		if ((window->hidden && !hidden) || no_focus(window) || n == max)
 			continue;
 		if (owner == pid ||
 		    (linux_app && ((id && strcasecmp(id, name) == 0) ||
 		                   (bundle_of(owner, other, sizeof(other), unused, sizeof(unused)) && strcmp(other, app) == 0))))
 			hits[n++] = window;
 	}
+	return n;
+}
+
+static void
+raise_app(pid_t pid)
+{
+	struct window *hits[32];
+	int n = windows_of(pid, hits, 32, false);
+
 	// die Liste beginnt mit dem zuletzt benutzten Fenster, das soll auch wieder zuoberst liegen
 	while (n > 0) {
 		swc_window_show(hits[--n]->swc);   // holt auch ein minimiertes Fenster zurück (xdg_toplevel.set_minimized)
@@ -334,15 +344,36 @@ reopen_posted(int fd, uint32_t mask, void *data)
 	return 0;
 }
 
+// "Beenden" im Menü eines Linux-Programms (tux/menu/tux-menubar.m): alle Fenster schließen wie mit dem roten Knopf, das Programm
+// kann also nach dem Sichern fragen
+static int
+close_posted(int fd, uint32_t mask, void *data)
+{
+	int token = *(int *)data;
+	uint64_t pid = 0;
+	char drain[64];
+	struct window *hits[32];
+
+	(void)mask;
+	if (read(fd, drain, sizeof(drain)) > 0 && notify_get_state(token, &pid) == NOTIFY_STATUS_OK)
+		for (int n = windows_of((pid_t)pid, hits, 32, true); n > 0; n--)
+			swc_window_close(hits[n - 1]->swc);
+	return 0;
+}
+
 static void
 listen_reopen(struct wl_event_loop *loop)
 {
-	static int fd, token;
+	static int fd, token, close_fd, close_token;
 
 	if (notify_register_file_descriptor("org.puredarwin.appkit.reopen", &fd, 0, &token) != NOTIFY_STATUS_OK)
 		return;
 	fcntl(fd, F_SETFD, FD_CLOEXEC);
 	wl_event_loop_add_fd(loop, fd, WL_EVENT_READABLE, &reopen_posted, &token);
+	if (notify_register_file_descriptor("com.clokeos.app.close", &close_fd, 0, &close_token) != NOTIFY_STATUS_OK)
+		return;
+	fcntl(close_fd, F_SETFD, FD_CLOEXEC);
+	wl_event_loop_add_fd(loop, close_fd, WL_EVENT_READABLE, &close_posted, &close_token);
 }
 
 static int

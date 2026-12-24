@@ -48,7 +48,8 @@ s/^#import <AppKit\/NSTextFieldCell.h>$/&\
 s/^#import <AppKit\/NSParagraphStyle.h>$/&\
 NSDictionary *ClkCellAttributes(NSCell *cell, NSDictionary *own);\
 CGFloat ClkCellTextHeight(NSCell *cell, CGFloat h);\
-NSColor *ClkFieldTextColor(NSCell *cell, NSColor *color);/
+NSColor *ClkFieldTextColor(NSCell *cell, NSColor *color);\
+void ClkDrawRoundBezel(NSRect f);/
 /^- \(NSAttributedString \*\) attributedStringValue \{$/,/^\}$/s/setObject: \[NSColor disabledControlTextColor\]/setObject: ClkFieldTextColor(self, _textColor)/
 /^- \(NSSize\) cellSize \{$/,/^\}$/s/^    NSSize size = \[\[self attributedStringValue\] size\];$/&\
     size.height = ClkCellTextHeight(self, size.height);/
@@ -62,3 +63,8 @@ s/^    \[drawValue _clipAndDrawInRect: titleRect$/    if ([control isFlipped] \&
         if (over > 0 \&\& over <= 1.5) titleRect.origin.y -= 1, titleRect.size.height += 1;\
     }\
 &/
+# ClokeOS: runder Rahmen (Suchfelder) nach hell/dunkel statt fest weiß: appkit/searchfield.m
+/^        case NSTextFieldRoundedBezel:;$/,/^            break;$/c\
+        case NSTextFieldRoundedBezel:\
+            ClkDrawRoundBezel(frame);\
+            break;

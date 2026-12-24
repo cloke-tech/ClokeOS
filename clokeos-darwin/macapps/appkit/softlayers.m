@@ -317,7 +317,28 @@ static BOOL overrides(Class cls, SEL sel, Class base) {
     return mine && mine != b;
 }
 
+/* Delegat mit displayLayer: setzt contents selbst (Logics Instrumentenbild); wie bei Apple nur nach setNeedsDisplay, beim ersten Mal und
+ * nach geänderter Größe */
+static char k_shown;
+static BOOL display_by_delegate(CALayer *l) {
+    id d = [l delegate];
+    if (d == nil || ![d respondsToSelector: @selector(displayLayer:)]) return NO;
+    /* Cocotrons NSView hat selbst ein displayLayer: (für den OpenGL-Weg), das den ganzen Unterbaum noch einmal zeichnet: Schrift wurde doppelt
+     * gemalt und dadurch fett. Nur eine eigene Fassung des Programms zählt. */
+    if ([d isKindOfClass: [NSView class]] && !overrides([d class], @selector(displayLayer:), [NSView class])) return NO;
+    NSValue *was = objc_getAssociatedObject(l, &k_shown);
+    NSSize now = NSSizeFromCGSize([l bounds].size);
+    if (was == nil || !NSEqualSizes([was sizeValue], now)) {
+        objc_setAssociatedObject(l, &k_shown, [NSValue valueWithSize: now], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        g_painting++;
+        @try { [d displayLayer: l]; } @catch (id e) {}
+        g_painting--;
+    }
+    return YES;
+}
+
 static void paint_own_content(CALayer *l, CGContextRef c, BOOL flipped) {
+    display_by_delegate(l);
     if ([l contents] != nil) { paint_contents(l, c, flipped); return; }
     if ([l isKindOfClass: [CATextLayer class]]) { paint_text((CATextLayer *) l, c, flipped); return; }
     if ([l isKindOfClass: [CAGradientLayer class]]) { paint_gradient(l, c, flipped); return; }
@@ -401,11 +422,12 @@ static void v_draw_layer_backed(NSView *self, SEL cmd, NSRect rect) {
     /* Die Ebene der Ansicht deckt deren bounds (wie bei Apple nachgeführt) */
     CGRect vb = NSRectToCGRect([self bounds]);
     if (!CGRectEqualToRect([l bounds], vb)) [l setBounds: vb];
+    display_by_delegate(l);
     CGContextSaveGState(c);
     BOOL flipped = [self isFlipped];
     if (!g_b(l, @selector(hidden))) {
         paint_background(l, c);
-        if (upd) paint_contents(l, c, flipped);
+        paint_contents(l, c, flipped);
     }
     CGContextRestoreGState(c);
     /* updateLayer, das weder Inhalt noch Hintergrund setzt (oder nur über Wege, die es hier nicht gibt): wie vorher drawRect: */
@@ -437,7 +459,7 @@ static void v_draw_layer_backed(NSView *self, SEL cmd, NSRect rect) {
 static IMP o_addsub, o_remove, o_setneeds, o_setcontents;
 static void l_addsub(CALayer *s, SEL c, CALayer *sub) { ((void (*)(id, SEL, id)) o_addsub)(s, c, sub); touched(s); }
 static void l_remove(CALayer *s, SEL c) { CALayer *sup = [s superlayer]; ((void (*)(id, SEL)) o_remove)(s, c); if (sup) touched(sup); }
-static void l_setneeds(CALayer *s, SEL c) { ((void (*)(id, SEL)) o_setneeds)(s, c); touched(s); }
+static void l_setneeds(CALayer *s, SEL c) { objc_setAssociatedObject(s, &k_shown, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); ((void (*)(id, SEL)) o_setneeds)(s, c); touched(s); }
 static void l_setcontents(CALayer *s, SEL c, id v) { ((void (*)(id, SEL, id)) o_setcontents)(s, c, v); touched(s); }
 
 /* CALayer: insertSublayer:atIndex:, affineTransform/setAffineTransform: (über transform), isOpaque (Cocotron nennt den Getter opaque) */

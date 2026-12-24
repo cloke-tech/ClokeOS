@@ -6,7 +6,10 @@
 #   tux/apkroot.py <wurzel> <x86_64|aarch64> <cache-ordner> <paket> [...]
 #
 # Pakete mit Installationsskripten werden abgelehnt (die liefen ohne tux nicht); deren Trigger bleiben aus.
-import base64, hashlib, io, os, re, sys, tarfile, urllib.request, zlib
+# APKROOT_SYSROOT=1: nur Header und Bibliotheken zum Bauen auf dem Mac (tux/menu/build.sh): ohne Abhängigkeiten, Skripte sind egal.
+import base64, hashlib, io, os, re, sys, tarfile, time, urllib.request, zlib
+
+SYSROOT = bool(os.environ.get("APKROOT_SYSROOT"))
 
 root, arch, cache = sys.argv[1], sys.argv[2], sys.argv[3]
 wanted = sys.argv[4:]
@@ -57,6 +60,8 @@ repos = [l.strip() for l in open(os.path.join(root, "etc/apk/repositories")) if 
 index, provides = {}, {}
 for repo in repos:
     tag = re.sub(r"[^A-Za-z0-9]+", "_", repo)
+    if SYSROOT and os.path.exists(old := os.path.join(cache, f"APKINDEX-{tag}-{arch}.tar.gz")) and time.time() - os.path.getmtime(old) > 86400:
+        os.remove(old)   # Alpine löscht alte Paketstände, mit einem alten Index gäbe es 404
     blob = fetch(f"{repo}/{arch}/APKINDEX.tar.gz", f"APKINDEX-{tag}-{arch}.tar.gz")
     for member in gz_members(blob):
         with tarfile.open(fileobj=io.BytesIO(member)) as t:
@@ -88,7 +93,7 @@ def resolve(name):
     if pkg in seen or pkg in have:
         return
     seen.add(pkg)
-    for d in index[pkg].get("D", [""])[0].split():
+    for d in [] if SYSROOT else index[pkg].get("D", [""])[0].split():
         resolve(dep_name(d))
     order.append(pkg)
 
@@ -105,7 +110,7 @@ for pkg in order:
     ctl, payload = (parts[1], parts[2]) if len(parts) >= 3 else (parts[0], parts[1])
     with tarfile.open(fileobj=io.BytesIO(ctl)) as t:
         scripts = [m.name for m in t if m.name.startswith(".") and m.name != ".PKGINFO"]
-    if scripts:
+    if scripts and not SYSROOT:
         sys.exit(f"apkroot: {pkg} hat Skripte {scripts}; im Gast mit apk installieren")
     files = {}   # Ordner -> [(name, Prüfsumme, Rechte)]
     dirs = []

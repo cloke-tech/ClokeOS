@@ -594,7 +594,11 @@ static long do_ioctl(int fd, unsigned long req, void *arg)
 	case 0x540E: return E(ioctl(fd, TIOCSCTTY, 0));
 	case 0x5422: return E(ioctl(fd, TIOCNOTTY, 0));
 	case 0x5429: { return -tux_errno(ENOTTY);   /* tcgetsid fehlt in PureDarwins libSystem */ }
-	case 0x541B: return E(ioctl(fd, FIONREAD, arg));
+	case 0x541B: {
+		int n = tux_ino_pending(fd);
+		if (n >= 0) { *(int *)arg = n; return 0; }
+		return E(ioctl(fd, FIONREAD, arg));
+	}
 	case 0x5421: return E(ioctl(fd, FIONBIO, arg));
 	case 0x5450: return E(fcntl(fd, F_SETFD, 0));            // FIONCLEX
 	case 0x5451: return E(fcntl(fd, F_SETFD, FD_CLOEXEC));   // FIOCLEX
@@ -802,6 +806,19 @@ void tux_touch(void *addr, size_t len, int prot)
 #endif
 }
 
+// Geteilte Abbildung ohne Schreibrecht: muss spätere Änderungen anderer Abbildungen zeigen, eine Kopie täte das nicht. Mit Ausführrecht gilt das
+// für Code, der erst entsteht: Codegeneratoren (orc in GStreamer, libffi) bilden eine noch leere Datei zweimal ab, einmal schreibbar, einmal
+// ausführbar. Steht schon etwas darin, ist es fertiger Code und geht den Weg mit den umgeschriebenen Systemaufrufen.
+static int shared_view(int fd, int64_t off, uint64_t len, int prot)
+{
+	char buf[4096];
+	ssize_t n;
+	if (!(prot & PROT_EXEC)) return 1;
+	for (uint64_t o = 0; o < len && (n = pread(fd, buf, sizeof buf, off + (int64_t)o)) > 0; o += (uint64_t)n)
+		for (ssize_t i = 0; i < n; i++) if (buf[i]) return 0;
+	return 1;
+}
+
 #ifdef TUX_P4K
 #define sys_mmap tux_p4k_mmap
 long tux_host_mmap(uint64_t addr, uint64_t len, int prot, int flags, int fd, int64_t off)
@@ -842,6 +859,14 @@ static long sys_mmap(uint64_t addr, uint64_t len, int prot, int flags, int fd, i
 		if (off & (tux_page - 1)) return -tux_errno(EINVAL);
 		void *p = mmap(want, len, prot, hf, fd, off);
 		return p == MAP_FAILED ? ERR() : (long)p;
+	}
+	if ((flags & 1) && !(off & (tux_page - 1)) && shared_view(fd, off, len, prot)) {
+		void *p = mmap(want, len, prot, hf, fd, off);
+		if (p != MAP_FAILED) {
+			struct stat st;   // hinter dem Dateiende gäbe es beim Vorablesen SIGBUS
+			if (fstat(fd, &st) == 0 && st.st_size > off) tux_touch(p, (uint64_t)(st.st_size - off) < len ? (size_t)(st.st_size - off) : len, prot);
+			return (long)p;
+		}
 	}
 	// Dateiabbildung: Seiten sind hier größer als bei Linux, der Versatz passt oft nicht; deshalb
 	// anonymen Speicher anlegen, die Datei hineinlesen und (bei Code) die Systemaufruf-Befehle umschreiben

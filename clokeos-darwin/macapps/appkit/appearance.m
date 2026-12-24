@@ -271,7 +271,7 @@ static const struct { const char *sel; uint32_t light, dark; } sys_colors[] = {
     { "alternateSelectedControlTextColor", 0xffffffff, 0xffffffff }, { "windowFrameTextColor", 0x000000d8, 0xffffffd8 },
     { "placeholderTextColor", 0x0000007f, 0xffffff8c }, { "windowBackgroundColor", 0xffffffff, 0x282828ff },
     { "controlBackgroundColor", 0xffffffff, 0x1e1e1eff }, { "textBackgroundColor", 0xffffffff, 0x1e1e1eff },
-    { "underPageBackgroundColor", 0xf6f6f6ff, 0x282828ff }, { "controlColor", 0xffffffff, 0xffffff3f }, { "gridColor", 0xe6e6e6ff, 0x1a1a1aff },
+    { "underPageBackgroundColor", 0xf6f6f6ff, 0x282828ff }, { "controlColor", 0xffffffff, 0xffffff3f }, { "gridColor", 0xe6e6e6ff, 0x1a1a1aff }, { "_sourceListBackgroundColor", 0xf6f6f6cc, 0x2d2d2de5 },
     { "separatorColor", 0x00000019, 0xffffff19 }, { "systemFillColor", 0x00000019, 0xffffff19 }, { "secondarySystemFillColor", 0x00000014, 0xffffff14 },
     { "tertiarySystemFillColor", 0x0000000c, 0xffffff0c }, { "quaternarySystemFillColor", 0x00000007, 0xffffff07 },
     { "quinarySystemFillColor", 0x00000002, 0xffffff02 }, { "secondarySelectedControlColor", 0xdcdcdcff, 0x464646ff },
@@ -297,11 +297,34 @@ static NSColor *pair(NSString *name, uint32_t light, uint32_t dk) {
     NSColor *l = [rgba(light) retain], *d = [rgba(dk) retain];
     return [[ClkDynamicColor alloc] initWithName: name provider: ^NSColor *(NSAppearance *a) { return ap_is_dark(a) ? d : l; }];
 }
+/* Farben, die der Akzentfarbe des Benutzers folgen (wie pd26/theme/CLTheme.m): 1 Auswahl hinter Text, 2 Fokusring, 3 Auswahl, 4 die Akzentfarbe selbst */
+extern NSColor *ClkAccentColor(void);
+static int accent_kind(NSString *n) {
+    static NSDictionary *k;
+    if (k == nil) k = [@{ @"selectedTextBackgroundColor": @1, @"selectedControlColor": @1, @"keyboardFocusIndicatorColor": @2, @"alternateSelectedControlColor": @3,
+                          @"selectedContentBackgroundColor": @3, @"controlAccentColor": @4, @"textInsertionPointColor": @4 } retain];
+    return [k[n] intValue];
+}
+static NSColor *accent_pair(NSString *name) {
+    int kind = accent_kind(name);
+    return [[ClkDynamicColor alloc] initWithName: name provider: ^NSColor *(NSAppearance *a) {
+        NSColor *c = ClkAccentColor();
+        if (kind == 2) return [c colorWithAlphaComponent: .5];
+        if (kind != 1) return c;
+        /* deckend, sonst stanzt NSRectFill ein Loch in das Fenster */
+        BOOL d = ap_is_dark(a);
+        CGFloat t = d ? .56 : .30, base[3] = { d ? .145 : 1, d ? .14 : 1, d ? .16 : 1 }, v[3] = { [c redComponent], [c greenComponent], [c blueComponent] };
+        for (int i = 0; i < 3; i++) v[i] = base[i] + (v[i] - base[i]) * t;
+        return [NSColor colorWithCalibratedRed: v[0] green: v[1] blue: v[2] alpha: 1];
+    }];
+}
 static id sys_color(SEL s) {
     static id cache[NSYS];
     for (size_t i = 0; i < NSYS; i++) {
         if (s != sel_registerName(sys_colors[i].sel)) continue;
         @synchronized([ClkDynamicColor class]) {
+            NSString *name = [NSString stringWithUTF8String: sys_colors[i].sel];
+            if (cache[i] == nil && accent_kind(name)) cache[i] = accent_pair(name);
             if (cache[i] == nil) cache[i] = pair([NSString stringWithUTF8String: sys_colors[i].sel], sys_colors[i].light, sys_colors[i].dark);
         }
         return cache[i];
@@ -330,27 +353,11 @@ static id c_alt(Class c, SEL s) {
     return rows;
 }
 
-/* Dunkle Darstellung: Cocotrons Popup-Rahmen ist ein heller Verlauf, der Titel steht aber in der hellen Textfarbe des Dunkelmodus – weißer Text auf
- * weißem Feld (Logic Pros Inspektor). Dunkel: Fläche in dunklem Grau mit feinem Rand und hellen Auf-/Ab-Pfeilen. */
-static IMP o_popup_bezel;
+/* Popup-Knöpfe: Glaskörper mit Auf-/Ab-Pfeilen statt Cocotrons hellem Verlauf (im Dunkelmodus stand dort weißer Text auf weißem Feld) */
+void ClkDrawPopUpBezel(NSPopUpButtonCell *c, NSRect f, NSRect arrows, NSView *v);   /* glass.m */
 static void popup_bezel(id self, SEL s, NSRect frame, NSView *view) {
-    if (!dark()) { ((void (*)(id, SEL, NSRect, id)) o_popup_bezel)(self, s, frame, view); return; }
-    NSRect r = NSInsetRect(frame, 0.5, 0.5);
-    NSBezierPath *bp = [NSBezierPath bezierPathWithRoundedRect: r xRadius: 4 yRadius: 4];
-    [[NSColor colorWithCalibratedWhite: 0.30 alpha: 1] setFill];
-    [bp fill];
-    [[NSColor colorWithCalibratedWhite: 0.42 alpha: 1] setStroke];
-    [bp stroke];
-    if ([(NSPopUpButtonCell *) self arrowPosition] == NSPopUpNoArrow) return;
     NSRect a = ((NSRect (*)(id, SEL, NSRect)) objc_msgSend)(self, sel_registerName("_arrowRectForRect:"), frame);
-    CGFloat cx = NSMidX(a), cy = NSMidY(a);
-    BOOL flipped = [view isFlipped];
-    CGFloat up = flipped ? -1 : 1;
-    NSBezierPath *t = [NSBezierPath bezierPath];
-    [t moveToPoint: NSMakePoint(cx - 3, cy + up * 1.5)]; [t lineToPoint: NSMakePoint(cx, cy + up * 4.5)]; [t lineToPoint: NSMakePoint(cx + 3, cy + up * 1.5)]; [t closePath];
-    [t moveToPoint: NSMakePoint(cx - 3, cy - up * 1.5)]; [t lineToPoint: NSMakePoint(cx, cy - up * 4.5)]; [t lineToPoint: NSMakePoint(cx + 3, cy - up * 1.5)]; [t closePath];
-    [[NSColor colorWithCalibratedWhite: 0.85 alpha: 1] setFill];
-    [t fill];
+    ClkDrawPopUpBezel(self, frame, a, view);
 }
 
 static IMP replace_method(Class meta, SEL s, IMP imp, const char *types) {
@@ -396,5 +403,5 @@ __attribute__((constructor)) static void clk_appearance_init(void) {
     replace_method(CM, sel_registerName("alternatingContentBackgroundColors"), (IMP) c_alt, "@@:");
     o_cat2 = replace_method(KM, @selector(colorWithCatalogName:colorName:), (IMP) c_cat2, "@@:@@");
     o_cat3 = replace_method(KM, sel_registerName("colorWithCatalogName:colorName:color:"), (IMP) c_cat3, "@@:@@@");
-    o_popup_bezel = replace_method(objc_getClass("NSPopUpButtonCell"), @selector(drawBezelWithFrame:inView:), (IMP) popup_bezel, "v@:{CGRect={CGPoint=dd}{CGSize=dd}}@");
+    replace_method(objc_getClass("NSPopUpButtonCell"), @selector(drawBezelWithFrame:inView:), (IMP) popup_bezel, "v@:{CGRect={CGPoint=dd}{CGSize=dd}}@");
 }

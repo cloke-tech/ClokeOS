@@ -5,3 +5,10 @@
 {\
     return [self defaultTimeZone];\
 }
+# ClokeOS: Zeitzonen sind unveränderlich, copy gibt sie selbst zurück. Vorher eine Ausnahme "requires a subclass implementation" ([tz copy] in
+# NSDatePicker setTimeZone:, Kopien von Kalendern und Formatierern)
+/^- \(id\)copyWithZone:\(NSZone \*\)zone$/,/^\}$/c\
+- (id)copyWithZone:(NSZone *)zone\
+{\
+    return [self retain];\
+}

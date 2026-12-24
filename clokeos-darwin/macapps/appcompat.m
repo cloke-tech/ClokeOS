@@ -5,6 +5,7 @@
  *  - +[NSWindow windowNumbersWithOptions:], +[NSURL URLByResolvingAliasFileAtURL:options:error:]
  *  - UCKeyTranslate mit US-Belegung (PureDarwins Fassung wertet Apples uchr-Tabelle aus und stürzt ab)
  *  - Schriftregistrierung über CTFontManager wird bejaht
+ *  - Logic: SwiftUI-Teile im Fenster "Neues Projekt" werden zu leeren Ansichten
  * Was sich bewährt, gehört in Darlings AppKit/Foundation (macapps/appkit/). */
 #import <Foundation/Foundation.h>
 #include <CoreServices/CoreServices.h>
@@ -12,6 +13,8 @@
 #import <objc/message.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 @interface NSURL (ClokeCompat)
 + (NSURL *)URLByResolvingAliasFileAtURL:(NSURL *)url options:(NSUInteger)opts error:(NSError **)err;
 @end
@@ -98,3 +101,30 @@ extern bool CTFontManagerRegisterFontURLs(CFArrayRef, int, bool, void *) __attri
 extern bool CTFontManagerRegisterFontsForURLs(CFArrayRef, int, CFArrayRef *) __attribute__((weak_import));
 __attribute__((used, section("__DATA,__interpose"))) static struct { void *n, *o; } clk_ip1 = { (void *)clk_regfonts, (void *)CTFontManagerRegisterFontURLs };
 __attribute__((used, section("__DATA,__interpose"))) static struct { void *n, *o; } clk_ip2 = { (void *)clk_regfonts2, (void *)CTFontManagerRegisterFontsForURLs };
+
+/* Logic Pro baut Begrüßung und Kaufhinweise im Fenster "Neues Projekt" mit SwiftUI (TowerAccessViewFactory); das gibt es auf ClokeOS nicht, der Aufruf
+ * endet in einem Sprung auf 0. Die drei Erzeuger (Klassenmethoden) liefern hier leere Ansichten. */
+static id clk_emptyView(id self, SEL _cmd) {
+    id v = [[NSClassFromString(@"NSView") alloc] init];
+    ((void (*)(id, SEL, BOOL))objc_msgSend)(v, NSSelectorFromString(@"setTranslatesAutoresizingMaskIntoConstraints:"), NO);
+    /* leer heißt auch: keine Höhe (unterhalb jeder Pflichtbedingung) */
+    id h = ((id (*)(id, SEL, double))objc_msgSend)([v valueForKey:@"heightAnchor"], NSSelectorFromString(@"constraintEqualToConstant:"), 0);
+    ((void (*)(id, SEL, float))objc_msgSend)(h, NSSelectorFromString(@"setPriority:"), 740);
+    ((void (*)(id, SEL, BOOL))objc_msgSend)(h, NSSelectorFromString(@"setActive:"), YES);
+    return v;
+}
+static void clk_patchTower(void) {
+    Class c = objc_getClass("_TtC5Logic22TowerAccessViewFactory");
+    unsigned n = 0;
+    Method *m = c ? class_copyMethodList(object_getClass(c), &n) : NULL;
+    for (unsigned i = 0; i < n; i++) {
+        const char *s = sel_getName(method_getName(m[i])), *t = method_getTypeEncoding(m[i]);
+        if (t && t[0] == '@' && !strncmp(s, "create", 6)) method_setImplementation(m[i], (IMP)clk_emptyView);
+    }
+    free(m);
+}
+/* erst wenn das Programm steht: im Konstruktor kennt die Laufzeit Logics Klassen noch nicht */
+__attribute__((constructor)) static void clk_initTower(void) {
+    [[NSNotificationCenter defaultCenter] addObserverForName:@"NSApplicationWillFinishLaunchingNotification" object:nil queue:nil
+                                                  usingBlock:^(NSNotification *n) { clk_patchTower(); }];
+}

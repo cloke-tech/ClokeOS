@@ -114,3 +114,22 @@ s|^#import <AppKit/NSSplitView.h>$|#import <AppKit/NSSplitView.h>\n#import <objc
     }\
     CGFloat delta = (totalHeightAfter - clk_fixed) \/ (totalHeightBefore - clk_fixed);/
 /^- \(void\) _adjustSubviewHeights \{$/,/^\}$/s/^            frame.size.height = NSHeight\(\[subview frame\]\) \* delta;$/            frame.size.height = (clk_ask \&\& ![_delegate splitView: self shouldAdjustSizeOfSubview: subview]) ? NSHeight([subview frame]) : NSHeight([subview frame]) * delta;/
+# ClokeOS: Teiler wie macOS (gemessen): dick 9, dünn 1 (Linie in separatorColor, ohne Griff), PaneSplitter 10; Darling hatte 10 und 5
+/^- \(CGFloat\) dividerThickness \{$/,/^\}$/c\
+- (CGFloat) dividerThickness {\
+    return _dividerStyle == 2 ? 1 : _dividerStyle == 3 ? 10 : 9;\
+}
+/^- \(void\) drawDividerInRect: \(NSRect\) rect \{$/a\
+    if (_dividerStyle == 2) {   // NSSplitViewDividerStyleThin\
+        /* im Dunkeln fast schwarz (auf dem Mac gemessen: Logic Pros Projektauswahl), im Hellen die Trennfarbe */\
+        [([[[NSColor labelColor] colorUsingColorSpaceName: NSDeviceRGBColorSpace] redComponent] > 0.5 ? [NSColor colorWithDeviceWhite: 0.04 alpha: 1] : [NSColor separatorColor]) set];\
+        NSRectFillUsingOperation(rect, NSCompositeSourceOver);\
+        return;\
+    }
+s/^( *)_isVertical = \[keyed decodeBoolForKey: @"NSIsVertical"\];$/&\
+\1if ([keyed containsValueForKey: @"NSDividerStyle"])\
+\1    _dividerStyle = [keyed decodeIntForKey: @"NSDividerStyle"];/
+# ClokeOS: schwache Verweise, die beim Freigeben des Ziels nil werden (appkit/weakrefs.m)
+s/(^|\n)(@implementation NSSplitView)$/\1void ClkWeakStore(id owner, id *slot, id value);\
+\2/
+s/(^|\n)( *)_(delegate|dataSource|target|windowController) = ([^;]+);/\1\2ClkWeakStore(self, (id *) \&_\3, \4);/

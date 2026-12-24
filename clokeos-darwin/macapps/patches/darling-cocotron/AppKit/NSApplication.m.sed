@@ -24,3 +24,31 @@ s/^(- \(NSModalResponse\) runModalSession: \(NSModalSession\) session \{)$/stati
             [self setApplicationIconImage: clk_i];\
     }
 s/^    if \(iconName\) \{$/    if (iconName \&\& [self applicationIconImage] == nil) {/
+# ClokeOS: Darling beendete jede App, sobald kein Fenster mehr sichtbar war. macOS fragt nach dem Schließen des letzten Fensters den Delegaten
+# (applicationShouldTerminateAfterLastWindowClosed:) und bleibt sonst offen. Logic Pro schließt seinen Projektdialog, bevor es das neue Projekt
+# lädt, und war damit weg. Geprüft wird einen Umlauf später: ein Fenster, das gleich danach aufgeht, zählt.
+/^- \(void\) _checkForTerminate \{$/,/^\}$/c\
+- (BOOL) _clkAnyWindow {\
+    for (NSWindow *w in _windows)\
+        if (![w isKindOfClass: [NSPanel class]] \&\& ([w isVisible] || [w isMiniaturized]))\
+            return YES;\
+    return NO;\
+}\
+- (void) _clkLastWindowClosed {\
+    if (![self _clkAnyWindow] \&\& [_delegate respondsToSelector: @selector(applicationShouldTerminateAfterLastWindowClosed:)]\
+        \&\& [_delegate applicationShouldTerminateAfterLastWindowClosed: self])\
+        [self terminate: self];\
+}\
+- (void) _checkForTerminate {\
+    static BOOL had;\
+    BOOL has = [self _clkAnyWindow];\
+    if (had \&\& !has)\
+        [self performSelector: @selector(_clkLastWindowClosed) withObject: nil afterDelay: 0];\
+    had = has;\
+}
+# endSheet: zu einem unbekannten Blatt lief mit dem vorzeichenlosen Zähler endlos
+s/while \(--count >= 0\) \{/while (count-- > 0) {/
+# ClokeOS: schwache Verweise, die beim Freigeben des Ziels nil werden (appkit/weakrefs.m)
+s/(^|\n)(@implementation NSApplication)$/\1void ClkWeakStore(id owner, id *slot, id value);\
+\2/
+s/(^|\n)( *)_(delegate|dataSource|target|windowController) = ([^;]+);/\1\2ClkWeakStore(self, (id *) \&_\3, \4);/

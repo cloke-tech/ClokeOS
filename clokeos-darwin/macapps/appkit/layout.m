@@ -47,9 +47,10 @@ static void solve(id v) {
     if ([v respondsToSelector: @selector(_clkSolveConstraintsIfNeeded)]) [v performSelector: @selector(_clkSolveConstraintsIfNeeded)];
 }
 
+extern id ClkControllerOfView(NSView *v);   /* storyboard.m */
 static void layout_one(NSView *v) {
     set_st(v, (st(v) | 1) & ~2u);
-    id vc = [v nextResponder];
+    id vc = ClkControllerOfView(v) ?: [v nextResponder];
     BOOL isvc = [vc isKindOfClass: [NSViewController class]] && [vc view] == v;
     if (isvc && [vc respondsToSelector: @selector(viewWillLayout)]) [vc viewWillLayout];
     [v layout];

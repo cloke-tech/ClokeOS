@@ -172,6 +172,7 @@ long tux_inotify_add(int fd, const char *guest_path, uint32_t mask);
 long tux_inotify_rm(int fd, int wd);
 int tux_ino_read(int fd, void *buf, size_t n, long *ret);
 void tux_ino_dup(int oldfd, int newfd);
+int tux_ino_pending(int fd);
 void tux_ino_close(int fd);
 long tux_memfd_create(const char *name, unsigned flags);
 
