@@ -107,14 +107,15 @@ With ClokeOS's additions (next section), on the arm64 VM as uid 501 on 2026-12-2
 |---|---|
 | [Editor](https://f-droid.org/packages/org.billthefarmer.editor/) 1.98 | works: typing over several lines, word count, save, open again, "Save as", the overflow menu, search with highlighted matches |
 | [Signal Generator](https://f-droid.org/packages/org.billthefarmer.siggen/) 1.37 | starts; menu, settings page and the dark theme work (the choice is kept). Changing the wave form showed no visible effect, and the sound was not checked |
-| [Transistor](https://f-droid.org/packages/org.y20k.transistor/) 4.3.11 | starts; the search finds stations over the network, but choosing one from the list does nothing, so no station can be played |
+| [Transistor](https://f-droid.org/packages/org.y20k.transistor/) 4.3.11 | works: search, choosing and adding a station, logos, playing MP3 and AAC streams, switching stations, stop and play again; the list survives a restart. The large play button only works once a station was started from the list (the app's own behaviour). Not tested: sleep timer, editing stations, HLS streams |
 
 Flower finder (Google's RecyclerView sample) starts, but its list stays empty (`Resources$NotFoundException`).
 
 ### Additions to ATL (`android/api`)
 
 ATL's framework classes have gaps that kept these apps from starting: no action bar, no settings pages, dialogs without their
-own content, text fields with one line, no motion curves from resources. ClokeOS adds them without a build of ATL of its own:
+own content, text fields with one line, no motion curves from resources, no selected state in lists, no single-line texts with "…",
+no working `DownloadManager`, no services bound inside the app (media sessions). ClokeOS adds them without a build of ATL of its own:
 
 - `android/api/src` holds new or replaced classes, `android/api/atl.patch` changes to ATL's own source. Both together are compiled to
   `android/clokeos-api.dex`, which is in the repository, so building an image needs no Android SDK.
@@ -123,6 +124,13 @@ own content, text fields with one line, no motion curves from resources. ClokeOS
   match, apps run with ATL's classes alone until the additions are built again; `cloke doctor` repairs or reports the state.
 - `android/atl-native.c` has the GTK side: multi-line fields, scrolling, pop-up menus, the dark look of app themes. `android/atl-window.c`
   also lets dialogs grow with their content.
+
+- `android/api/missing.py app.apk api-impl.jar clokeos-api.dex` lists the Android methods an app calls that do not exist here. `api-impl.jar`
+  must be ATL's own from `/TUX-android`. Much of the list is for newer Android versions and is never called.
+
+Downloads run inside the app and stop when it quits. Animated vector icons jump to their final picture. `getExternalFilesDir(type)` now
+gives each type its own folder (before, all shared the app's main folder, which an app clearing its "temp" folder would have emptied);
+files that an app had stored there with an earlier build stay in the main folder.
 
 Known gaps on ClokeOS's side: no JIT (slow Java code), no sandbox, the menu bar keeps the name of the last Mac app, a
 light/dark switch reaches an app when it starts (switching while it runs is not proven), camera, location, Bluetooth and
