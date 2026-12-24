@@ -263,7 +263,7 @@ framework Onyx2D A 1 1 "$obj/o2" "$cf" "$fnd" "${sys[@]}" "$pd/usr/lib/libz.1.dy
 echo "Baue CoreGraphics"
 # CGGradient.m ist ein Platzhalter (NULL); appkit/cggradient.m setzt CGGradient und die Verlaufs-/Kachelfunktionen um
 sources CoreGraphics CoreGraphics_sources | grep -vE '(^|/)CGGradient\.m$' > "$obj/cg.list"
-printf "%s\n" "$M/appkit/sysstubs.c" "$M/appkit/cgsprivate.c" "$M/appkit/cggradient.m" "$M/appkit/cgdirect_pd.c" >> "$obj/cg.list"
+printf "%s\n" "$M/appkit/sysstubs.c" "$M/appkit/cgsprivate.c" "$M/appkit/cggradient.m" "$M/appkit/cgdirect_pd.c" "$M/appkit/typeids.m" >> "$obj/cg.list"
 compile_all "$obj/cg" "$src/CoreGraphics" "$obj/cg.list" -I"$src/CoreGraphics" -I"$src/CoreText"
 framework CoreGraphics A 64 1070.22 "$obj/cg" "$(fwlib Onyx2D)" "$cf" "$fnd" "${sys[@]}"
 
@@ -271,7 +271,7 @@ framework CoreGraphics A 64 1070.22 "$obj/cg" "$(fwlib Onyx2D)" "$cf" "$fnd" "${
 echo "Baue CoreText"
 # CTLine.m/CTRun.m/CTFrame.m/CTFrameSetter.m/CTParagraphStyle.m/stubs.c sind nur Platzhalter (NULL-Ergebnisse); appkit/ctline.m und ctstyles.m setzen sie um
 sources CoreText CoreText_sources | grep -vE '(^|/)(CT(Line|Run|Frame|FrameSetter|ParagraphStyle)\.m|stubs\.c)$' > "$obj/ct.list"
-printf "%s\n" "$M/appkit/ctline.m" "$M/appkit/ctstyles.m" >> "$obj/ct.list"
+printf "%s\n" "$M/appkit/ctline.m" "$M/appkit/ctstyles.m" "$M/appkit/typeids_ct.m" >> "$obj/ct.list"
 compile_all "$obj/ct" "$src/CoreText" "$obj/ct.list" -I"$src/CoreText"
 framework CoreText A 1 1 "$obj/ct" "$(fwlib CoreGraphics)" "$(fwlib Onyx2D)" "$cf" "$fnd" "${sys[@]}" \
   "$pd/lib/libfreetype.6.20.6.dylib"

@@ -55,7 +55,6 @@ CTParagraphStyleRef CTParagraphStyleCreate(const CTParagraphStyleSetting *s, siz
     return (CTParagraphStyleRef) p;
 }
 CTParagraphStyleRef CTParagraphStyleCreateCopy(CTParagraphStyleRef p) { return (CTParagraphStyleRef) [(id) p copy]; }
-CFTypeID CTParagraphStyleGetTypeID(void) { return 0; }
 bool CTParagraphStyleGetValueForSpecifier(CTParagraphStyleRef p, CTParagraphStyleSpecifier k, size_t size, void *out) {
     if (!p || !out || (unsigned) k >= NSPEC || !spec[k].key) return false;
     id v = [(id) p valueForKey: [NSString stringWithUTF8String: spec[k].key]];
@@ -110,7 +109,6 @@ CTFontDescriptorRef CTFontDescriptorCreateCopyWithSymbolicTraits(CTFontDescripto
 CFDictionaryRef CTFontDescriptorCopyAttributes(CTFontDescriptorRef d) { return d ? (CFDictionaryRef) [attributes(d) copy] : NULL; }
 CTFontDescriptorRef CTFontDescriptorCreateMatchingFontDescriptor(CTFontDescriptorRef d, CFSetRef keys) { return (CTFontDescriptorRef) [(id) d retain]; }
 CFArrayRef CTFontDescriptorCreateMatchingFontDescriptors(CTFontDescriptorRef d, CFSetRef keys) { return d ? (CFArrayRef) [[NSArray alloc] initWithObjects: (id) d, nil] : NULL; }
-CFTypeID CTFontDescriptorGetTypeID(void) { return 0; }
 bool CTFontManagerUnregisterFontsForURL(CFURLRef url, int scope, CFErrorRef *error) { if (error) *error = NULL; return true; }
 
 /* --- Schrift: Merkmale und Namen ----------------------------------------------------------------------------------------------------- */

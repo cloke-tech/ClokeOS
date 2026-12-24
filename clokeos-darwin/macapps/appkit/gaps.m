@@ -95,6 +95,7 @@ INT(verticalScrollElasticity, setVerticalScrollElasticity, 0)
 #pragma mark Ansichten und Bedienelemente
 
 @implementation NSView (ClkGaps)
+- (void) viewDidChangeBackingProperties {}
 FLAG(clipsToBounds, setClipsToBounds, NO) FLAG(canDrawSubviewsIntoLayer, setCanDrawSubviewsIntoLayer, NO)
 - (void) _setDefaultKeyViewLoop {}
 @end
@@ -207,3 +208,12 @@ __attribute__((constructor)) static void clk_gaps_init(void) {
     o_reflect = swap([NSScrollView class], "reflectScrolledClipView:", (IMP) s_reflect);
     o_tile = swap([NSScrollView class], "tile", (IMP) s_tile);
 }
+
+/* --- Typnummern: auf dem Mac sind NSFont und NSFontDescriptor (nicht NSParagraphStyle) zugleich die CoreText-Objekte (typeids.m) */
+extern CFTypeID CTFontGetTypeID(void), CTFontDescriptorGetTypeID(void);
+@implementation NSFont (ClkTypeID)
+- (CFTypeID) _cfTypeID { return CTFontGetTypeID(); }
+@end
+@implementation NSFontDescriptor (ClkTypeID)
+- (CFTypeID) _cfTypeID { return CTFontDescriptorGetTypeID(); }
+@end

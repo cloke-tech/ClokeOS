@@ -65,7 +65,6 @@ CGGradientRef CGGradientCreateWithColors(CGColorSpaceRef space, CFArrayRef color
 
 void CGGradientRelease(CGGradientRef self) { if (self) CFRelease(self); }
 CGGradientRef CGGradientRetain(CGGradientRef self) { return self ? (CGGradientRef) CFRetain(self) : NULL; }
-CFTypeID CGGradientGetTypeID(void) { return 0; }
 
 static void color_at(ClkCGGradient *g, CGFloat t, CGFloat out[4]) {
     size_t n = g->count;

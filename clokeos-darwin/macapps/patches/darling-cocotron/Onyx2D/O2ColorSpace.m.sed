@@ -3,13 +3,16 @@
 /^O2ColorSpaceRef O2ColorSpaceCreateWithName\(CFStringRef name\) \{$/,/^\}$/{
 s/^    printf\("CALLED: O2ColorSpaceCreateWithName\\n"\);$/    if (name == NULL)\
         return NULL;/
+s/^        cs->_type = kO2ColorSpaceModelRGB;$/&\
+        cs->_name = kO2ColorSpaceDisplayP3;/
 /^    printf\("unknown color space name\\n"\);$/d
 s/^    CFShow\(name\);$/    static NSArray *rgb, *gray;\
     if (rgb == nil) {\
         gray = [[NSArray alloc] initWithObjects: @"GenericGray", @"GenericGrayGamma2_2", @"ExtendedGray", @"LinearGray", @"ExtendedLinearGray", nil];\
         rgb = [[NSArray alloc] initWithObjects: @"GenericRGB", @"GenericRGBLinear", @"AdobeRGB1998", @"ExtendedSRGB", @"LinearSRGB", @"ExtendedLinearSRGB",\
                 @"DCIP3", @"ROMMRGB", @"ITUR_709", @"ITUR_2020", @"ACESCGLinear", @"DisplayP3", @"ExtendedDisplayP3", @"LinearDisplayP3",\
-                @"ExtendedLinearDisplayP3", @"ExtendedITUR_2020", @"LinearITUR_2020", @"ExtendedLinearITUR_2020", nil];\
+                @"ExtendedLinearDisplayP3", @"ExtendedITUR_2020", @"LinearITUR_2020", @"ExtendedLinearITUR_2020", @"CoreMedia709",\
+                @"DisplayP3_HLG", @"DisplayP3_PQ", @"ExtendedRange", @"ITUR_2020_sRGBGamma", @"ITUR_2100_HLG", @"ITUR_2100_PQ", @"ITUR_709_HLG", @"ITUR_709_PQ", nil];\
     }\
     NSString *kind = (NSString *) name;\
     if ([kind hasPrefix: @"kCGColorSpace"])\

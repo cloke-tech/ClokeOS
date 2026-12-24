@@ -374,7 +374,37 @@ static void reenter(NSView *v, NSWindow *w) {
     for (NSView *s in [[[v subviews] copy] autorelease]) reenter(s, w);
     [v viewDidMoveToWindow];
 }
+/* Beim Einzug in ein Fenster meldet AppKit nach allen viewDidMoveToWindow von oben nach unten viewDidChangeBackingProperties (compat-Test
+   lcs), auch bei Faktor 1; beim Umhängen im selben Fenster nicht. MAGUI zeichnet seine Skalen erst daraufhin. */
+static void backing(NSView *v) {
+    [v viewDidChangeBackingProperties];
+    for (NSView *s in [[[v subviews] copy] autorelease]) backing(s);
+}
+/* Danach fragt AppKit jede Ebene, deren Faktor noch nicht der des Fensters ist, über ihren Delegate (layer:shouldInheritContentsScale:
+   fromWindow:). Unser Faktor ist überall 1; gefragt wird deshalb jede Ebene einmal, wenn sie zum ersten Mal in ein Fenster kommt, wie auf
+   einem Retina-Mac. Eigene Ebenen von Ansichten sind ausgenommen, die stellt AppKit selbst um. */
+static void askLayers(CALayer *l, NSWindow *w) {
+    static char k_asked;
+    id d = [l delegate];
+    if (d && ![d isKindOfClass: [NSView class]] && !objc_getAssociatedObject(l, &k_asked)) {
+        objc_setAssociatedObject(l, &k_asked, (id) kCFBooleanTrue, OBJC_ASSOCIATION_ASSIGN);
+        if ([d respondsToSelector: @selector(layer:shouldInheritContentsScale:fromWindow:)])
+            [d layer: l shouldInheritContentsScale: [w backingScaleFactor] fromWindow: w];
+    }
+    for (CALayer *s in [[[l sublayers] copy] autorelease]) askLayers(s, w);
+}
+static void askViews(NSView *v, NSWindow *w) {
+    if ([v layer]) askLayers([v layer], w);
+    for (NSView *s in [[[v subviews] copy] autorelease]) askViews(s, w);
+}
+static void setwin(NSView *self, SEL c, NSWindow *w);
 static void v_setwin(NSView *self, SEL c, NSWindow *w) {
+    static int deep;
+    BOOL enter = !deep && w && self != moving && [self window] != w;
+    deep++; setwin(self, c, w); deep--;
+    if (enter && [self window] == w) { backing(self); askViews(self, w); }
+}
+static void setwin(NSView *self, SEL c, NSWindow *w) {
     if (self == moving) { if (w) { moving = nil; reenter(self, w); } return; }
     NSViewController *vc = aget(self, &k_vc);
     if (!vc || [self window] == w) { ((void (*)(id, SEL, id)) o_setwin)(self, c, w); return; }

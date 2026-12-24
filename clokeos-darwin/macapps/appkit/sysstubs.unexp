@@ -1,5 +1,5 @@
 _gl*
-_CGL*
+_CGL[A-Z]*
 _kIOMasterPortDefault
 _IOServiceMatching
 _IOServiceGetMatchingServices
