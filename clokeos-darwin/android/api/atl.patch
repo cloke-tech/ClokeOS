@@ -963,6 +963,37 @@ index 82e5453..c0446bb 100644
  	}
  
  	/**
+diff --git a/src/api-impl/android/content/pm/PackageParser.java b/src/api-impl/android/content/pm/PackageParser.java
+index 4304c94..789c264 100644
+--- a/src/api-impl/android/content/pm/PackageParser.java
++++ b/src/api-impl/android/content/pm/PackageParser.java
+@@ -3679,7 +3679,8 @@ public class PackageParser {
+ 		// Make shallow copy so we can store the metadata/libraries safely
+ 		ApplicationInfo ai = new ApplicationInfo(p.applicationInfo);
+ 		if (userId != 0) {
+-			ai.uid = UserHandle.getUid(userId, ai.uid);
++			if (ai.uid >= 0) // -1 bleibt -1 wie Process.myUid(), sonst hält sich die App für eine fremde
++				ai.uid = UserHandle.getUid(userId, ai.uid);
+ 			ai.dataDir = PackageManager.getDataDirForUser(userId, ai.packageName);
+ 		}
+ 		if ((flags & PackageManager.GET_META_DATA) != 0) {
+diff --git a/src/api-impl/android/graphics/Bitmap.java b/src/api-impl/android/graphics/Bitmap.java
+index 436095b..9f72557 100644
+--- a/src/api-impl/android/graphics/Bitmap.java
++++ b/src/api-impl/android/graphics/Bitmap.java
+@@ -241,8 +241,10 @@ public final class Bitmap implements Parcelable {
+ 			stream.write(native_save_to_png(getTexture()));
+ 			return true;
+ 		} else {
+-			stream.write(("fixme Bitmap.compress " + format.name()).getBytes());
+-			return false;
++			// WebP kann GdkPixbuf nicht schreiben; PNG liest jeder, der den Inhalt und nicht den Namen prüft
++			byte[] jpeg = format == CompressFormat.JPEG ? android.atl.ClokeNative.jpeg(getTexture(), quality) : null;
++			stream.write(jpeg != null ? jpeg : native_save_to_png(getTexture()));
++			return true;
+ 		}
+ 	}
+ 
 diff --git a/src/api-impl/android/graphics/drawable/Animatable2.java b/src/api-impl/android/graphics/drawable/Animatable2.java
 index 94b9c8b..b2f052c 100644
 --- a/src/api-impl/android/graphics/drawable/Animatable2.java

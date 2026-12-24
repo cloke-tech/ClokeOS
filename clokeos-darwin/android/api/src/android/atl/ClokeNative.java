@@ -48,6 +48,8 @@ public final class ClokeNative {
 	/** Farben im Text, je vier Zahlen: Anfang, Ende, Art (0 Schrift, 1 Hintergrund), Farbe */
 	public static native void colors(long widget, int[] marks, int count);
 	public static native void centerButton(long widget);
+	/** Bild als JPEG; null, wenn GdkPixbuf keines schreiben kann */
+	public static native byte[] jpeg(long texture, int quality);
 	/** Zeilenzahl eines Textes (max < 1: beliebig viele); cut: wo Auslassungspunkte stehen, 1 Anfang, 2 Mitte, 3 Ende */
 	public static native void lines(long widget, int max, boolean single, int cut);
 	public static native void focus(long widget);

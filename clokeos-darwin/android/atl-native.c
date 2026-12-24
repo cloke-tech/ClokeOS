@@ -260,6 +260,26 @@ void Java_android_atl_ClokeNative_lines(JNI env, P cls, long w, int max, unsigne
 	gtk_label_set_lines(l, max > 0 && !single ? max : -1);
 }
 
+extern P gdk_pixbuf_get_from_texture(P);
+extern gboolean gdk_pixbuf_save_to_bufferv(P, char **, unsigned long *, const char *, char **, char **, P *);
+extern void g_object_unref(P), g_free(P), g_clear_error(P *);
+P Java_android_atl_ClokeNative_jpeg(JNI env, P cls, long texture, int quality)
+{
+	(void)cls;
+	P pixbuf = texture ? gdk_pixbuf_get_from_texture((P)texture) : 0, error = 0, result = 0;
+	if (!pixbuf) return 0;
+	quality = quality < 0 ? 0 : quality > 100 ? 100 : quality;
+	char num[4] = {(char)('0' + quality / 100), (char)('0' + quality / 10 % 10), (char)('0' + quality % 10), 0}, *data = 0;
+	char *keys[] = {"quality", 0}, *values[] = {num, 0};
+	unsigned long size = 0;
+	if (gdk_pixbuf_save_to_bufferv(pixbuf, &data, &size, "jpeg", keys, values, &error) && (result = J(176, P, int)(env, (int)size)))   // NewByteArray
+		J(208, void, P, int, int, const char *)(env, result, 0, (int)size, data);   // SetByteArrayRegion
+	g_clear_error(&error);
+	g_free(data);
+	g_object_unref(pixbuf);
+	return result;
+}
+
 void Java_android_atl_ClokeNative_centerButton(JNI env, P cls, long w)
 {
 	(void)env, (void)cls;
