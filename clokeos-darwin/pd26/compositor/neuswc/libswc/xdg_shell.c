@@ -61,6 +61,7 @@ struct xdg_toplevel {
 	struct xdg_surface *xdg_surface;
 	// the last configure left the size to the client, a focus change must not take it back
 	bool client_sized;
+	struct swc_rectangle pd_before; // ClokeOS: place and size before set_maximized
 };
 
 struct xdg_popup {
@@ -490,6 +491,9 @@ set_maximized(struct wl_client *client, struct wl_resource *resource)
 		return;
 	}
 	screen = wl_container_of(swc.screens.next, screen, link);
+	if (toplevel->window.mode == WINDOW_MODE_STACKED &&
+	    !swc_window_get_geometry(&toplevel->window.base, &toplevel->pd_before))
+		toplevel->pd_before.width = 0;
 	swc_window_set_tiled(&toplevel->window.base);
 	swc_window_set_geometry(&toplevel->window.base,
 	                        &screen->base.usable_geometry);
@@ -501,6 +505,8 @@ unset_maximized(struct wl_client *client, struct wl_resource *resource)
 	struct xdg_toplevel *toplevel = wl_resource_get_user_data(resource);
 
 	swc_window_set_stacked(&toplevel->window.base);
+	if (toplevel->pd_before.width > 0)
+		swc_window_set_position(&toplevel->window.base, toplevel->pd_before.x, toplevel->pd_before.y);
 	swc_window_show(&toplevel->window.base);
 }
 
@@ -575,6 +581,7 @@ xdg_toplevel_new(struct wl_client *client, uint32_t version, uint32_t id,
 		goto error0;
 	}
 	toplevel->xdg_surface = xdg_surface;
+	toplevel->pd_before = (struct swc_rectangle){0};
 	toplevel->resource =
 	    wl_resource_create(client, &xdg_toplevel_interface, version, id);
 	if (!toplevel->resource) {

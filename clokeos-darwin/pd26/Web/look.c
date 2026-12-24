@@ -294,19 +294,17 @@ static gboolean on_lights_event(GtkWidget *widget, GdkEvent *event, Lights *l)
 
 GtkWidget *lights_new(GtkWidget *window)
 {
-    GtkWidget *widget = gtk_event_box_new(), *area = gtk_drawing_area_new();
+    GtkWidget *widget = gtk_drawing_area_new();
     Lights *l = g_new0(Lights, 1);
 
     l->window = window;
     l->pressed = -1;
-    gtk_event_box_set_visible_window(GTK_EVENT_BOX(widget), FALSE);
-    gtk_container_add(GTK_CONTAINER(widget), area);
     gtk_widget_set_size_request(widget, 2 * STEP + LIGHT, 28);
     gtk_widget_set_valign(widget, GTK_ALIGN_CENTER);
     gtk_widget_add_events(widget, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_ENTER_NOTIFY_MASK | GDK_LEAVE_NOTIFY_MASK);
     g_object_set_data_full(G_OBJECT(widget), "lights", l, g_free);
-    g_signal_connect(area, "draw", G_CALLBACK(on_draw_lights), l);
+    g_signal_connect(widget, "draw", G_CALLBACK(on_draw_lights), l);
     g_signal_connect(widget, "event", G_CALLBACK(on_lights_event), l);
-    g_signal_connect_swapped(window, "notify::is-active", G_CALLBACK(gtk_widget_queue_draw), area);
+    g_signal_connect_swapped(window, "notify::is-active", G_CALLBACK(gtk_widget_queue_draw), widget);
     return widget;
 }
