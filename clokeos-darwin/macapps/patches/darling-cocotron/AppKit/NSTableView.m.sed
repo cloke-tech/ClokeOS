@@ -348,3 +348,7 @@ s/= \[_delegate tableView: self heightOfRow: row\];$/= ClkTableAskHeight(self, r
 /^- \(void\) setDelegate: delegate \{$/,/^\}$/s/^    _delegate = delegate;$/&\
     if (_dataSource != nil \&\& _delegate != nil \&\& ClkTableAsksHeights(self))\
         [self tile];/
+# ClokeOS: schwache Verweise, die beim Freigeben des Ziels nil werden (appkit/weakrefs.m)
+s/(^|\n)(@implementation NSTableView)$/\1void ClkWeakStore(id owner, id *slot, id value);\
+\2/
+s/(^|\n)( *)_(delegate|dataSource|target|windowController) = ([^;]+);/\1\2ClkWeakStore(self, (id *) \&_\3, \4);/

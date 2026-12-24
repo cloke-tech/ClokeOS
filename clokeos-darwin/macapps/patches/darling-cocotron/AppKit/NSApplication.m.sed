@@ -48,3 +48,7 @@ s/^    if \(iconName\) \{$/    if (iconName \&\& [self applicationIconImage] == 
 }
 # endSheet: zu einem unbekannten Blatt lief mit dem vorzeichenlosen Zähler endlos
 s/while \(--count >= 0\) \{/while (count-- > 0) {/
+# ClokeOS: schwache Verweise, die beim Freigeben des Ziels nil werden (appkit/weakrefs.m)
+s/(^|\n)(@implementation NSApplication)$/\1void ClkWeakStore(id owner, id *slot, id value);\
+\2/
+s/(^|\n)( *)_(delegate|dataSource|target|windowController) = ([^;]+);/\1\2ClkWeakStore(self, (id *) \&_\3, \4);/

@@ -3,6 +3,7 @@
  * Farben (colorWithName:) und Schriftsuche über fontconfig sind aus Darlings X11Display.m übernommen
  * (darling-cocotron, Copyright (c) 2008 Johannes Fortmann, MIT-Lizenz); sie hängen nicht an X11. */
 #import <AppKit/AppKit.h>
+#import <AppKit/NSToolTipWindow.h>
 #import <AppKit/NSDisplay.h>
 #import <AppKit/NSFontTypeface.h>
 #import <AppKit/NSScreen.h>
@@ -285,6 +286,13 @@ extern void WSForeignDrag(int code, NSWindow *window, NSPoint loc);
     return _clickCount[button];
 }
 
+/* Klick und Taste nehmen den Hilfetext weg, auch einen noch wartenden */
+static void wsHideToolTip(void) {
+    NSWindow *tip = [NSToolTipWindow sharedToolTipWindow];
+    [NSObject cancelPreviousPerformRequestsWithTarget: tip selector: @selector(orderFront:) object: nil];
+    if ([tip isVisible]) [tip orderOut: nil];
+}
+
 - (void) postMachEvent: (const struct mach_event *) me {
     static BOOL swallowUp;
     WSWindow *pw = [self windowForID: me->windowID];
@@ -316,6 +324,7 @@ extern void WSForeignDrag(int code, NSWindow *window, NSPoint loc);
     }
 
     _modifiers = me->mods;
+    if (me->code == NSLeftMouseDown || me->code == NSRightMouseDown || me->code == NSOtherMouseDown || me->code == NSKeyDown) wsHideToolTip();
     if (window == nil) return;
 
     switch (me->code) {

@@ -37,3 +37,9 @@ s/^    NSUnimplementedMethod\(\);$/    if ([_representedFilename length])\
 /^- \(void\) setRepresentedFilename: /,/^\}$/s/^    _representedFilename = value;$/&\
     if ([self isVisible])\
         [self display];/
+# ClokeOS: schwache Verweise, die beim Freigeben des Ziels nil werden (appkit/weakrefs.m)
+s/(^|\n)(@implementation NSWindow)$/\1void ClkWeakStore(id owner, id *slot, id value);\
+\2/
+s/(^|\n)( *)_(delegate|dataSource|target|windowController) = ([^;]+);/\1\2ClkWeakStore(self, (id *) \&_\3, \4);/
+# ClokeOS: ein Blatt hat keine Titelleiste und nimmt trotzdem Tasten entgegen
+/^- \(BOOL\) canBecomeKeyWindow \{$/,/^\}$/s/\(NSTitledWindowMask \| NSResizableWindowMask\)/(NSTitledWindowMask | NSResizableWindowMask | NSDocModalWindowMask)/

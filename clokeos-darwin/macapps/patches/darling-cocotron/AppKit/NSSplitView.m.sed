@@ -128,3 +128,7 @@ s|^#import <AppKit/NSSplitView.h>$|#import <AppKit/NSSplitView.h>\n#import <objc
 s/^( *)_isVertical = \[keyed decodeBoolForKey: @"NSIsVertical"\];$/&\
 \1if ([keyed containsValueForKey: @"NSDividerStyle"])\
 \1    _dividerStyle = [keyed decodeIntForKey: @"NSDividerStyle"];/
+# ClokeOS: schwache Verweise, die beim Freigeben des Ziels nil werden (appkit/weakrefs.m)
+s/(^|\n)(@implementation NSSplitView)$/\1void ClkWeakStore(id owner, id *slot, id value);\
+\2/
+s/(^|\n)( *)_(delegate|dataSource|target|windowController) = ([^;]+);/\1\2ClkWeakStore(self, (id *) \&_\3, \4);/
