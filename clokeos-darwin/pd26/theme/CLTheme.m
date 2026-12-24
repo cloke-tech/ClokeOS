@@ -547,6 +547,15 @@ static NSCharacterSet *coveredSet(id font, SEL cmd)
     return set;
 }
 
+// PDs NSGradient rechnet negative Winkel von der falschen Ecke aus: -90 stand auf dem Kopf, -20 ließ die Ränder leer
+static void (*gradientAngle)(id, SEL, NSRect, CGFloat);
+
+static void gradientInRect(id self, SEL cmd, NSRect r, CGFloat angle)
+{
+    angle = fmod(angle, 360);
+    gradientAngle(self, cmd, r, angle < 0 ? angle + 360 : angle);
+}
+
 @implementation CLThemeRenderer
 
 + (void)load
@@ -565,6 +574,7 @@ static NSCharacterSet *coveredSet(id font, SEL cmd)
     swap(@"NSToolbarItemView", @"drawRect:", (IMP)drawToolbarItem);
     labelDraw = (void *)swap(@"NSString", @"_clipAndDrawInRect:withAttributes:", (IMP)drawLabel);
     swap(@"O2Font_freetype", @"coveredCharacterSet", (IMP)coveredSet);
+    gradientAngle = (void *)swap(@"NSGradient", @"drawInRect:angle:", (IMP)gradientInRect);
     themeIcon = (void *)swap(@"NSInterfaceTheme", @"iconNamed:", (IMP)iconNamed);
     swap(@"NSWorkspace", @"iconForFile:", (IMP)iconForFile);
     swap(@"NSWorkspace", @"iconForFileType:", (IMP)iconForType);

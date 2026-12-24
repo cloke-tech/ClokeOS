@@ -9,6 +9,8 @@
 
 #import <AppKit/AppKit.h>
 #import "CLGlass.h"
+#import "CLIcons.h"
+#import "CLSymbols.h"
 #import "PDWiFiUI.h"
 #include <spawn.h>
 #include <signal.h>
@@ -577,17 +579,17 @@ enum { CtlNone, CtlGo, CtlBack, CtlAgree, CtlDisagree, CtlHome = 100 };
     CGFloat w = 4;
     for (NSString *l in labels)
         w += [l sizeWithAttributes:a].width + 24;
-    NSRect box = NSMakeRect(NSMaxX(r) - 12 - w, NSMidY(r) - 12, w, 24);
-    [self fillRound:box radius:7 colour:P.side];
+    NSRect box = NSMakeRect(NSMaxX(r) - 12 - w, NSMidY(r) - 13, w, 26);
+    CLDrawGlass(box, -1, CLGlassField, nil, CLDark, nil);
     CGFloat x = NSMinX(box) + 2;
     for (NSUInteger i = 0; i < [labels count]; i++) {
         CGFloat lw = [labels[i] sizeWithAttributes:a].width + 24;
-        NSRect part = NSMakeRect(x, NSMinY(box) + 2, lw, 20);
+        NSRect part = NSMakeRect(x, NSMinY(box) + 2, lw, 22);
         if ((NSInteger)i == on)
-            [self fillRound:part radius:5 colour:P.card];
+            CLDrawGlass(part, -1, CLGlassRegular, rgba(255, 255, 255, .2), CLDark | CLFlat, nil);
         BOOL en = enabled == nil || [enabled[i] boolValue];
         NSDictionary *la = text(@"Inter-Regular", 12, en ? P.fg : P.muted);
-        [labels[i] drawAtPoint:NSMakePoint(x + 12, NSMinY(part) + 2) withAttributes:la];
+        [labels[i] drawAtPoint:NSMakePoint(x + 12, NSMinY(part) + 3) withAttributes:la];
         if (rects)
             rects[i] = part;
         x += lw;
@@ -701,7 +703,7 @@ enum { CtlNone, CtlGo, CtlBack, CtlAgree, CtlDisagree, CtlHome = 100 };
     NSRect banner = NSMakeRect(x, y, w, 96);
     NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:banner xRadius:10 yRadius:10];
     NSGradient *g = [[NSGradient alloc] initWithStartingColor:rgb(0x8f, 0x6f, 0xf4) endingColor:rgb(0x4c, 0x3a, 0xb6)];
-    [g drawInBezierPath:p angle:-20];
+    [g drawInBezierPath:p angle:340];   // 340 statt -20: PDs NSGradient ohne unser Thema kann keine negativen Winkel
     [g release];
     // the beak large and faint off the right edge, then the beak beside the release
     [NSGraphicsContext saveGraphicsState];
@@ -1160,46 +1162,19 @@ static BOOL updateReady(void)
 typedef enum { HomeInstall, HomeUpdate, HomeHelp, HomeDisks, HomeTerminal, HomeRestart } HomeAction;
 
 
-// Symbole der Liste wie bei macOS Recovery: die Dock-Symbole der Programme, für Installieren und Neustart eigene Kacheln
-static NSImage *homeIcon(int action)
+// Symbole der Liste wie bei macOS Recovery: die Programmsymbole von ClokeOS, für Aktualisieren und Neustart Kacheln
+static void drawHomeIcon(int action, NSRect r, CGFloat alpha)
 {
-    static NSImage *cache[8];
-    NSString *names[] = { nil, @"appstore", @"web", @"disks", @"terminal", nil };
+    NSString *names[] = { @"installer", nil, @"web", @"disks", @"terminal", nil };
+    NSImage *icon = action >= 0 && action < 6 && names[action] != nil ? CLSystemAppIcon(names[action]) : nil;
 
-    if (action < 0 || action > 5)
-        return nil;
-    if (cache[action] != nil)
-        return cache[action];
-    if (names[action] != nil)
-        cache[action] = [[NSImage alloc] initWithContentsOfFile:
-            [NSString stringWithFormat:@"/System/Library/CoreServices/Dock.app/Contents/Resources/%@.png", names[action]]];
-    if (cache[action] == nil) {
-        // eigene Kachel: Verlauf in der Farbe des Installers (Installieren) oder grau (Neustart), mit weißem Zeichen
-        BOOL install = action == 0;
-        cache[action] = [[NSImage imageWithSize:NSMakeSize(128, 128) flipped:NO drawingHandler:^BOOL(NSRect r) {
-            NSBezierPath *tile = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r, 8, 8) xRadius:28 yRadius:28];
-            NSGradient *g = install ? [[[NSGradient alloc] initWithStartingColor:rgb(0x9a, 0x7c, 0xf7) endingColor:rgb(0x4c, 0x3a, 0xb6)] autorelease]
-                                    : [[[NSGradient alloc] initWithStartingColor:rgb(0xa9, 0xa6, 0xb6) endingColor:rgb(0x55, 0x52, 0x66)] autorelease];
-            [g drawInBezierPath:tile angle:-90];
-            [[NSColor whiteColor] setStroke];
-            NSBezierPath *p = [NSBezierPath bezierPath];
-            [p setLineWidth:9];
-            [p setLineCapStyle:NSRoundLineCapStyle];
-            if (install) {
-                // Pfeil nach unten in eine Schale
-                [p moveToPoint:NSMakePoint(64, 92)]; [p lineToPoint:NSMakePoint(64, 46)];
-                [p moveToPoint:NSMakePoint(44, 64)]; [p lineToPoint:NSMakePoint(64, 44)]; [p lineToPoint:NSMakePoint(84, 64)];
-                [p moveToPoint:NSMakePoint(38, 34)]; [p lineToPoint:NSMakePoint(90, 34)];
-            } else {
-                // Kreispfeil
-                [p appendBezierPathWithArcWithCenter:NSMakePoint(64, 64) radius:26 startAngle:60 endAngle:350 clockwise:NO];
-                [p moveToPoint:NSMakePoint(86, 100)]; [p lineToPoint:NSMakePoint(90, 80)]; [p lineToPoint:NSMakePoint(70, 84)];
-            }
-            [p stroke];
-            return YES;
-        }] retain];
+    if (icon != nil) {
+        CLDrawIcon(icon, r, alpha);
+        return;
     }
-    return cache[action];
+    // die Kachel füllt ihr Feld, die Programmsymbole lassen ringsum einen Rand
+    CLDrawTile(NSInsetRect(r, NSWidth(r) * .1, NSHeight(r) * .1), CLTileColor(action == HomeUpdate ? @"purple" : @"gray"),
+               action == HomeUpdate ? @"refresh-cw" : @"rotate-cw", CLDark | (alpha < 1 ? CLDisabled : 0));
 }
 
 - (NSArray *)homeRows
@@ -1342,10 +1317,9 @@ static NSImage *homeIcon(int action)
                 [self fillRound:NSInsetRect(r, 4, 4) radius:13 colour:rgba(255, 255, 255, state & CLPressed ? .12 : .07)];
         }
         CGFloat ic = rowH - 12;
-        [homeIcon([rows[i][0] intValue]) drawInRect:NSMakeRect(NSMinX(r) + 18, NSMinY(r) + 6, ic, ic) fromRect:NSZeroRect
-                                          operation:NSCompositeSourceOver fraction:dim ? .5 : 1 respectFlipped:YES hints:nil];
+        drawHomeIcon([rows[i][0] intValue], NSMakeRect(NSMinX(r) + 18, NSMinY(r) + 6, ic, ic), dim ? .5 : 1);
         [rows[i][1] drawAtPoint:NSMakePoint(NSMinX(r) + 26 + ic, NSMinY(r) + (rowH > 54 ? 11 : 8)) withAttributes:text(@"Inter-SemiBold", 14, dim ? P.muted : P.fg)];
-        [rows[i][2] drawAtPoint:NSMakePoint(NSMinX(r) + 26 + ic, NSMinY(r) + (rowH > 54 ? 32 : 28)) withAttributes:text(@"Inter-Regular", 11.5, P.muted)];
+        [rows[i][2] drawAtPoint:NSMakePoint(NSMinX(r) + 26 + ic, NSMinY(r) + (rowH > 54 ? 32 : 28)) withAttributes:text(@"Inter-Regular", 11.5, on && !dim ? rgba(255, 255, 255, .8) : P.muted)];
     }
     _homeCount = (int)MIN(n, 8);
     _goOn = YES;

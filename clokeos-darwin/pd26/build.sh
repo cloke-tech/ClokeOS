@@ -246,7 +246,10 @@ args+=("$top/overlay-desktop/usr/bin/cloke=/usr/bin/cloke")
 # Homebrew-Einrichtung für "cloke bootstrap brew" (läuft als root, legt den Benutzer _homebrew an)
 args+=("$top/overlay-desktop/usr/bin/clokeos-install-homebrew=/usr/bin/clokeos-install-homebrew")
 [ ! -x "$stage/raven/usr/libexec/raven/raven" ] || args+=("$stage/raven/usr/libexec/raven=/usr/libexec/raven" "$top/overlay-desktop/usr/bin/raven=/usr/bin/raven")
-[ ! -d "$stage/raven/Applications/Raven.app" ] || args+=("$stage/raven/Applications/Raven.app=/Applications/Raven.app")
+if [ -d "$stage/raven/Applications/Raven.app" ]; then
+  sips -Z 256 "$ic/apps/raven.png" --out "$stage/raven/Applications/Raven.app/Contents/Resources/icon.png" >/dev/null
+  args+=("$stage/raven/Applications/Raven.app=/Applications/Raven.app")
+fi
 for f in "$pics"/*.jpg; do args+=("$f=/System/Library/Desktop Pictures/$(basename "$f")"); done
 # kleine Vorschaubilder für Einstellungen (320 px), "ClokeOS" zeigt das helle Bild
 rm -rf "$stage/thumbs"; mkdir -p "$stage/thumbs"
@@ -256,6 +259,10 @@ for f in "$stage/thumbs"/*.jpg; do args+=("$f=/System/Library/Desktop Pictures/.
 args+=("$stage/bin/MenuBar=/System/Library/CoreServices/MenuBar.app/Contents/MacOS/MenuBar" "$stage/bin/wifiutil=/usr/sbin/wifiutil")
 for f in "$mb"/*.png; do args+=("$f=/System/Library/CoreServices/MenuBar.app/Contents/Resources/$(basename "$f")"); done
 if [ -d "$stage/mac/Library/ClokeOS/MacFrameworks/AppKit.framework" ]; then
+  # Vorgabesymbol und Warnzeichen der Mac-Programme aus demselben Satz, in den Größen, mit denen Darlings AppKit rechnet
+  mr="$stage/mac/Library/ClokeOS/MacFrameworks/AppKit.framework/Versions/C/Resources"
+  sips -Z 64 -s format tiff "$ic/apps/application.png" --out "$mr/NSApplicationIcon.tiff" >/dev/null
+  sips -Z 32 -s format tiff "$ic/items/caution.png" --out "$mr/NSAlertPanelExclamation.tiff" >/dev/null
   args+=("@$stage/mac/Library/ClokeOS/MacFrameworks=/Library/ClokeOS/MacFrameworks" "@$stage/mac/Library/ClokeOS/MacLibs=/Library/ClokeOS/MacLibs"
          "$stage/mac/Applications/Hallo.app=/Applications/Hallo.app")
   for f in "$stage/mac/usr/lib"/lib{sqlite3,xml2,xml2.2,bz2,bz2.1.0,pcre,pcre.0,xar,xar.1}.dylib; do [ -e "$f" ] && args+=("$f=/usr/lib/$(basename "$f")"); done
