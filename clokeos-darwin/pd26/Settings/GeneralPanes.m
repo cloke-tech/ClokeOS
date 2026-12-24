@@ -390,7 +390,7 @@ static double sizeOf(NSString *path, NSString *skip)
 
 - (CGFloat)drawSharingAt:(CGFloat)y
 {
-    NSString *address = nil, *user = PDAccount()[@"name"] ?: @"user";
+    NSString *address = nil, *user = PDAccount()[@"short"] ?: @"user";
     NSMutableArray *rows = [NSMutableArray array];
 
     for (NSDictionary *i in PDNetworkInterfaces())
