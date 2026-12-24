@@ -255,6 +255,7 @@ fwlib() { echo "$obj/$1"; }   # frisch gelinktes Framework zum Linken der nächs
 # Ohne GIF (giflib fehlt in PureDarwin), TIFF mit Cocotrons eigenem Decoder statt libtiff.
 echo "Baue Onyx2D"
 sources Onyx2D Onyx2D_sources O2ImageSource_GIF.m > "$obj/o2.list"
+printf '%s\n' "$M/appkit/shadows.m" "$M/appkit/blending.m" >> "$obj/o2.list"
 compile_all "$obj/o2" "$src/Onyx2D" "$obj/o2.list" -I"$src/Onyx2D" -I"$src/CoreText"
 framework Onyx2D A 1 1 "$obj/o2" "$cf" "$fnd" "${sys[@]}" "$pd/usr/lib/libz.1.dylib" "$pd/lib/libpng16.a" "$pd/lib/libjpeg.a" \
   "$pd/lib/libfreetype.6.20.6.dylib" "$pd/lib/libfontconfig.1.dylib"
@@ -297,7 +298,7 @@ framework CoreImage A 1 1 "$obj/ci" "$(fwlib CoreGraphics)" "$cf" "$fnd" "${sys[
 # QuartzCore ohne CAMetalLayer/CAMetalDrawable (kein Metal). Apple re-exportiert auch libobjc.
 echo "Baue QuartzCore"
 sources QuartzCore QuartzCore_sources CAMetalLayer.mm CAMetalDrawable.mm > "$obj/qc.list"
-echo "$M/appkit/sysstubs.c" >> "$obj/qc.list"
+printf '%s\n' "$M/appkit/sysstubs.c" "$M/appkit/transform3d.m" >> "$obj/qc.list"
 compile_all "$obj/qc" "$src/QuartzCore" "$obj/qc.list" -I"$src/QuartzCore" -I"$src/QuartzCore/private-include"
 # libobjc darf dafür nicht zusätzlich als normale Abhängigkeit dastehen (${sys[@]}).
 framework QuartzCore A 1.2 1.11 "$obj/qc" "$(fwlib CoreGraphics)" "$(fwlib Onyx2D)" "$cf" "$fnd" \
@@ -323,7 +324,7 @@ sources AppKit AppKit_sources NSGridView.m NSLayoutGuide.m NSTableCellView.m NST
   NSPopover.m NSGestureRecognizer.m NSClickGestureRecognizer.m NSPanGestureRecognizer.m NSPressGestureRecognizer.m NSSwitch.m NSPasteboardItem.m NSDraggingItem.m \
   NSAnimation/NSAnimationContext.m NSCollectionViewLayout.m NSCollectionViewFlowLayout.m NSCollectionViewLayoutAttributes.m NSCollectionViewLayoutInvalidationContext.m > "$obj/ak.list"
 printf '%s\n' "$M/appkit/sysstubs.c" "$M/appkit/nibarchive.m" "$M/appkit/modern.m" "$M/appkit/autolayout.m" "$M/appkit/alsolver.c" \
-  "$M/appkit/symbols.m" "$M/appkit/toolbar.m" "$M/appkit/gaps.m" "$M/appkit/gridview.m" "$M/appkit/viewcache.m" "$M/appkit/docicon.m" "$M/appkit/appearance.m" "$M/appkit/tableviews.m" "$M/appkit/storyboard.m" "$M/appkit/stackview.m" "$M/appkit/filetypes.m" "$M/appkit/collectionview.m" "$M/appkit/sheets.m" "$M/appkit/gestures.m" "$M/appkit/browser.m" "$M/appkit/searchfield.m" "$M/appkit/weakrefs.m" "$M/appkit/glass.m" "$M/appkit/popup.m" "$M/appkit/menus.m" "$M/appkit/pasteitems.m" "$M/appkit/modernviews.m" \
+  "$M/appkit/symbols.m" "$M/appkit/softlayers.m" "$M/appkit/toolbar.m" "$M/appkit/gaps.m" "$M/appkit/gridview.m" "$M/appkit/viewcache.m" "$M/appkit/docicon.m" "$M/appkit/appearance.m" "$M/appkit/tableviews.m" "$M/appkit/storyboard.m" "$M/appkit/stackview.m" "$M/appkit/filetypes.m" "$M/appkit/collectionview.m" "$M/appkit/sheets.m" "$M/appkit/gestures.m" "$M/appkit/browser.m" "$M/appkit/searchfield.m" "$M/appkit/weakrefs.m" "$M/appkit/glass.m" "$M/appkit/popup.m" "$M/appkit/menus.m" "$M/appkit/pasteitems.m" "$M/appkit/modernviews.m" \
   "$M/appkit/akcompat.m" "$M/appkit/runningapp.m" "$M/appkit/customview.m" "$M/appkit/carreader.c" "$M/appkit/lzfsedec.c" >> "$obj/ak.list"
 compile_all "$obj/ak" "$src/AppKit" "$obj/ak.list" "${ak[@]}"
 framework AppKit C 45 1499.11 "$obj/ak" -Wl,-reexport_library,"$fnd" -Wl,-reexport_library,"$(fwlib ApplicationServices)" \
@@ -346,7 +347,7 @@ framework Cocoa A 1 22 "$obj/cc" -Wl,-reexport_library,"$(fwlib AppKit)" -Wl,-re
 # --- X11-Backends ------------------------------------------------------------------------------
 echo "Baue X11-Backends"
 sed -n '/^add_backend(X11/,/INFO_PLIST/p' "$src/AppKit/CMakeLists.txt" | grep -oE 'X11\.backend/[A-Za-z0-9_]+\.m' > "$obj/akx.list"
-printf '%s\n' "$M/appkit/x11present.m" "$M/appkit/clokemenu.m" "$M/appkit/nsbundle_images.m" "$M/appkit/lenient.m" "$M/appkit/layout.m" "$M/appkit/softlayers.m" "$M/appkit/accessibility.m" "$M/appkit/scrollinsets.m" "$M/appkit/overlayscrollers.m" "$M/appkit/recttrace.m" "$M/appkit/titlebar.m" "$M/appkit/fundusbridge.m" "$M/appkit/ordering.m" "$M/appkit/xdnd.m" "$M/appkit/xkbrules.c" "$M/appkit/sysstubs.c" >> "$obj/akx.list"
+printf '%s\n' "$M/appkit/x11present.m" "$M/appkit/clokemenu.m" "$M/appkit/nsbundle_images.m" "$M/appkit/lenient.m" "$M/appkit/layout.m" "$M/appkit/accessibility.m" "$M/appkit/scrollinsets.m" "$M/appkit/overlayscrollers.m" "$M/appkit/recttrace.m" "$M/appkit/titlebar.m" "$M/appkit/fundusbridge.m" "$M/appkit/ordering.m" "$M/appkit/xdnd.m" "$M/appkit/xkbrules.c" "$M/appkit/sysstubs.c" >> "$obj/akx.list"
 compile_all "$obj/akx" "$src/AppKit" "$obj/akx.list" "${ak[@]}"
 backend AppKit C "$obj/akx" "$(fwlib AppKit)" "$(fwlib Onyx2D)" "$(fwlib CoreGraphics)" "$(fwlib QuartzCore)" \
   "$fnd" "$cf" "${sys[@]}" "${x11[@]}"
@@ -373,7 +374,7 @@ if [ -n "$pd26" ] && [ -f "$pd26" ]; then
   install_name_tool -id @loader_path/libWindowServer.dylib \
     -change /usr/lib/libCoreFoundation.dylib /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation "$wsl" 2>/dev/null
   printf '%s\n' "$M/appkit/ws/WSDisplay.m" "$M/appkit/ws/WSWindow.m" "$M/appkit/ws/WSMenu.m" "$M/appkit/ws/WSPasteboard.m" "$M/appkit/titlebar.m" "$M/appkit/nsbundle_images.m" \
-    "$M/appkit/lenient.m" "$M/appkit/layout.m" "$M/appkit/softlayers.m" "$M/appkit/accessibility.m" \
+    "$M/appkit/lenient.m" "$M/appkit/layout.m" "$M/appkit/accessibility.m" \
     "$M/appkit/scrollinsets.m" "$M/appkit/overlayscrollers.m" "$M/appkit/recttrace.m" "$M/appkit/fundusbridge.m" "$M/appkit/sysstubs.c" > "$obj/akw.list"
   compile_all "$obj/akw" "$src/AppKit" "$obj/akw.list" "${ak[@]}" -I"$M/appkit/ws" -DCLOKE_WS=1
   BK=WS backend AppKit C "$obj/akw" "$(fwlib AppKit)" "$(fwlib Onyx2D)" "$(fwlib CoreGraphics)" "$(fwlib QuartzCore)" \

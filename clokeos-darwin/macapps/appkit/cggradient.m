@@ -179,9 +179,10 @@ static void radial(CGContextRef c, CGGradientRef gradient, CGPoint p0, CGFloat r
     CGContextRestoreGState(c);
 }
 
+extern BOOL ClkContextHasShadow(CGContextRef c);   /* appkit/shadows.m in Onyx2D: ein Schatten fürs Ganze, nicht je Streifen */
 static void through_image(CGContextRef c, CGGradientRef g, void (^draw)(CGContextRef)) {
     if (!c || !g) return;
-    if (opaque((ClkCGGradient *) g)) { draw(c); return; }
+    if (opaque((ClkCGGradient *) g) && !ClkContextHasShadow(c)) { draw(c); return; }
     CGRect clip = CGContextGetClipBoundingBox(c);
     if (CGRectIsEmpty(clip)) return;
     CGAffineTransform ctm = CGContextGetCTM(c);
@@ -234,4 +235,28 @@ void CGContextShowGlyphsAtPositions(CGContextRef c, const CGGlyph *glyphs, const
 
 void CGPathAddRelativeArc(CGMutablePathRef p, const CGAffineTransform *m, CGFloat x, CGFloat y, CGFloat radius, CGFloat start, CGFloat delta) {
     CGPathAddArc(p, m, x, y, radius, start, start + delta, delta < 0);
+}
+
+/* PostScript-Name (Nr. 6) aus der name-Tabelle der Schrift; ohne Tabelle der volle Name ohne Leerzeichen */
+CFStringRef CGFontCopyPostScriptName(CGFontRef font) {
+    if (!font) return NULL;
+    CFStringRef r = NULL;
+    CFDataRef d = CGFontCopyTableForTag(font, 'name');
+    const UInt8 *p = d ? CFDataGetBytePtr(d) : NULL;
+    size_t n = d ? CFDataGetLength(d) : 0;
+    #define U16(o) ((size_t) p[o] << 8 | p[(o) + 1])
+    if (n >= 6) for (size_t i = 0, k = U16(2), base = U16(4); i < k && !r && 6 + (i + 1) * 12 <= n; i++) {
+        size_t e = 6 + i * 12, plat = U16(e), len = U16(e + 8), off = base + U16(e + 10);
+        if (U16(e + 6) != 6 || !len || off + len > n) continue;
+        r = CFStringCreateWithBytes(NULL, p + off, len, plat == 1 ? kCFStringEncodingMacRoman : kCFStringEncodingUTF16BE, false);
+    }
+    #undef U16
+    if (d) CFRelease(d);
+    if (r) return r;
+    CFStringRef full = CGFontCopyFullName(font);
+    if (!full) return NULL;
+    CFMutableStringRef m = CFStringCreateMutableCopy(NULL, 0, full);
+    CFRelease(full);
+    CFStringFindAndReplace(m, CFSTR(" "), CFSTR(""), CFRangeMake(0, CFStringGetLength(m)), 0);
+    return m;
 }

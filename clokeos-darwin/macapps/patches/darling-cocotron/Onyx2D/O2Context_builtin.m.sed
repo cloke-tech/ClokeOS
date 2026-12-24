@@ -34,12 +34,20 @@ s|^#import <Onyx2D/VGPath.h>$|#import <Onyx2D/VGPath.h>\n#import <objc/runtime.h
     [stack removeLastObject];\
     O2ContextRestoreGState(self);\
     O2GState *g = O2ContextCurrentGState(self);\
-    if (g->_shadowKernel) {\
-        O2Size size = [self size];\
-        O2Surface *shadow = [self createSurfaceWithWidth: O2ImageGetWidth(_surface) height: O2ImageGetHeight(_surface)];\
-        O2SurfaceGaussianBlur(shadow, layer, g->_shadowKernel, g->_shadowColor);\
-        O2ContextDrawImage(self, O2RectMake(g->_shadowOffset.width, g->_shadowOffset.height, size.width, size.height), shadow);\
-        [shadow release];\
+    extern BOOL ClkContextHasShadow(O2ContextRef c);\
+    extern void ClkDrawShadowOf(O2Context_builtin *c, O2Surface *layer, float alpha);   /* appkit/shadows.m */\
+    if (ClkContextHasShadow(self))\
+        ClkDrawShadowOf(self, layer, O2GStateAlpha(g));\
+    if (g->_blendMode != kO2BlendModeNormal) {   /* anderer Mischmodus: als Bild auftragen */\
+        O2ContextSaveGState(self);\
+        g = O2ContextCurrentGState(self);\
+        g->_deviceSpaceTransform = O2AffineTransformMake(1, 0, 0, -1, 0, O2ImageGetHeight(_surface));\
+        g->_interpolationQuality = kO2InterpolationNone;\
+        [g setShadowOffset: O2SizeZero blur: 0. color: nil];\
+        [self drawImage: layer inRect: O2RectMake(0, 0, O2ImageGetWidth(_surface), O2ImageGetHeight(_surface))];\
+        O2ContextRestoreGState(self);\
+        [layer release];\
+        return;\
     }\
     /* im Clip-Bereich (Viewport) vormultipliziert über das Ziel legen; Alphakanal je nach Bytefolge vorn oder hinten */\
     O2BitmapInfo info = O2ImageGetBitmapInfo(_surface);\
@@ -272,3 +280,7 @@ s/^( *)self->_writeCoverageFunction\(surface, mask, paint, node->scanx,$/\1clkWr
 }
 # der Clip-Pfad wirkt über die Maske: Verläufe füllen immer die ganze Fläche (sonst zählte die Kantenglättung doppelt)
 /^- \(void\) drawShading: /,/^\}$/s/^    switch \(O2ClipStateGetType\(clipState\)\) \{$/    switch (O2ClipStateTypeNone) {/
+# Farbmischende Modi nach der PDF-Norm (appkit/blending.m)
+/^    if \(self->_writeCoverage_argb8u_PRE != NULL\) \{$/i\
+    extern O2BlendSpan_argb32f ClkBlendSpan(int mode, O2BlendSpan_argb32f other);\
+    self->_blend_argb32f_PRE = ClkBlendSpan(blendMode, self->_blend_argb32f_PRE);
