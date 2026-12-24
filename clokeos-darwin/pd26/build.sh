@@ -114,6 +114,30 @@ xcrun clang -arch $A -mmacosx-version-min=$MINV -fno-objc-arc -fblocks -Wno-depr
 cp "$here/Settings/Info.plist" "$se/"
 for l in "$here"/Settings/*.lproj; do mkdir -p "$se/Resources/$(basename "$l")"; cp "$l"/*.strings "$se/Resources/$(basename "$l")/"; done
 
+echo "Web"
+# Browser (pd26/Web, Fork von PureDarwins Web): GTK-Oberfläche in C, Menüs und Hell/Dunkel über Foundation. Die Köpfe kommen aus Homebrew
+# (gtk+3), gebunden wird gegen die Bibliotheken des Basis-Images. Fehlt eins davon, bleibt PureDarwins Fassung im Image
+web_app() {
+  we="$stage/Web.app/Contents" wl="$stage/weblib"; rm -rf "$stage/Web.app"
+  if [ ! -s "$wl/libwebkit2gtk-4.1.0.dylib" ] && [ -n "${base:-}" ]; then
+    mkdir -p "$wl"
+    ( source "$top/config.sh" >/dev/null; read -r s _ < <(gpt_part "$base" "$GUID_LINUX_FS")
+      for l in gtk-3.0 gdk-3.0 pango-1.0.0 gio-2.0.0 gobject-2.0.0 glib-2.0.0 cairo.2 webkit2gtk-4.1.0; do for d in /lib /usr/lib; do
+        [ -s "$wl/lib$l.dylib" ] || "$DEBUGFS" -R "dump $d/lib$l.dylib $wl/lib$l.dylib" "$base?offset=$((s * 512))" >/dev/null 2>&1 || true; done; done )
+  fi
+  gtk=$(PATH="/opt/homebrew/bin:/usr/local/bin:$PATH" pkg-config --cflags gtk+-3.0 gio-unix-2.0 2>/dev/null) || gtk=""
+  if [ -n "$gtk" ] && [ -s "$wl/libwebkit2gtk-4.1.0.dylib" ]; then
+    mkdir -p "$we/MacOS" "$we/Resources"
+    xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -fobjc-arc -Wno-deprecated-declarations -Wno-unused-command-line-argument $gtk -I"$here/include" \
+      "$here"/Web/*.c "$here/Web/system.m" "$wl"/lib{gtk-3.0,gdk-3.0,pango-1.0.0,gio-2.0.0,gobject-2.0.0,glib-2.0.0,cairo.2,webkit2gtk-4.1.0}.dylib \
+      -framework Foundation -Wl,-w -o "$we/MacOS/Web"
+    cp "$here/Web/Info.plist" "$we/"; cp -R "$here/Web/Resources/." "$we/Resources/"
+  else
+    echo "  übersprungen: braucht 'brew install gtk+3' und ein Basis-Image mit WebKitGTK"
+  fi
+}
+web_app
+
 echo "Programme"
 # PDs Dienstprogramme in ClokeOS-Fassung (pd26/apps, ohne ARC wie das Original): Bündel, Symbole und Texte bleiben die aus dem
 # Basis-Image, ersetzt wird nur das Programm darin. Das Terminal braucht libvterm (MIT, apps/Terminal/vterm, Fassung 0.3.3 wie PD)
@@ -231,6 +255,8 @@ terminal /Applications/Utilities/Terminal.app
 APPS
 cp "$ic/apps/settings.png" "$se/Resources/AppIcon.png"; cp "$ic/apps/launchpad.png" "$lp/Resources/AppIcon.png"
 [ "$A" = arm64 ] || cp "$ic/apps/installer.png" "$ins/Resources/AppIcon.png"
+[ ! -d "$stage/Web.app" ] || args+=("$stage/Web.app=/Applications/Web.app")
+args+=("$here/session/gtk-3.0.ini=/etc/gtk-3.0/settings.ini")
 args+=("$stage/Launchpad.app=/System/Applications/Launchpad.app" "$stage/Settings.app=/Applications/Settings.app")
 args+=("$stage/compositor/neuswc=/bin/neuswc" "$stage/compositor/pddecor=/System/Library/CoreServices/pddecor.app/Contents/MacOS/pddecor")
 cp "$ic/apps/appstore.png" "$st/Resources/AppIcon.png"

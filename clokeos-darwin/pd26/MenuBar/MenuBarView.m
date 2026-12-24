@@ -1221,6 +1221,8 @@ titles:
         }
     }
 
+    if (open != NoMenu)
+        CLMenuOpen(YES);
     // each pass shows one menu, sliding onto another title ends it and the loop opens that one
     while (open != NoMenu && (menu = [self menuAtIndex:open left:&left]) != nil) {
         NSMutableArray *indexes = [NSMutableArray array];
@@ -1234,6 +1236,8 @@ titles:
         exit = [NSMenu _pdTrackingExitIndex];
         open = exit >= 0 ? [[indexes objectAtIndex:exit] integerValue] : NoMenu;
     }
+    if (_open != NoMenu)
+        CLMenuOpen(NO);
     _open = NoMenu;
     [self setNeedsDisplay:YES];
 }

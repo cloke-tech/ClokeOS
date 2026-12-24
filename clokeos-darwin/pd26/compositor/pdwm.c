@@ -145,9 +145,10 @@ window_unmapped(void *data)
 static void
 place(struct window *window)
 {
-	static int step;
 	struct swc_rectangle area, geom, over;
+	struct window *other;
 	int32_t x, y;
+	int step = 0;
 
 	if (window->placed || !window->screen || swc_window_places_itself(window->swc) ||
 	    !swc_window_get_geometry(window->swc, &geom) || geom.width == 0)
@@ -158,9 +159,19 @@ place(struct window *window)
 		x = over.x + ((int32_t)over.width - (int32_t)geom.width) / 2;
 		y = over.y + ((int32_t)over.height - (int32_t)geom.height) / 3;
 	} else {
-		x = area.x + ((int32_t)area.width - (int32_t)geom.width) / 2 + step * 24;
-		y = area.y + ((int32_t)area.height - (int32_t)geom.height) / 3 + step * 24;
-		step = (step + 1) % 6;
+		x = area.x + ((int32_t)area.width - (int32_t)geom.width) / 2;
+		y = area.y + ((int32_t)area.height - (int32_t)geom.height) / 3;
+	again:
+		wl_list_for_each(other, &window->screen->windows, link) {
+			if (other == window || other->hidden || step >= 6 || !swc_window_get_geometry(other->swc, &over))
+				continue;
+			if (abs(over.x - x) < 12 && abs(over.y - y) < 12) {
+				x += 24;
+				y += 24;
+				step++;
+				goto again;
+			}
+		}
 	}
 	if (x + (int32_t)geom.width > area.x + (int32_t)area.width)
 		x = area.x + (int32_t)area.width - (int32_t)geom.width;

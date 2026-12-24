@@ -65,6 +65,8 @@ void CLGlassFlush(void);                // Zwischenspeicher leeren (neuer Hinter
 
 // Vorlieben fürs Aussehen (Einstellungen > Erscheinungsbild), für alle Programme gleich
 #define CLLookChangedNotification @"org.clokeos.LookChanged"
+// Menüs von Dock und Menüleiste: solange eines offen ist, schließt der Compositor es bei einem Klick daneben und mit Esc (libswc/menus.c)
+void CLMenuOpen(BOOL open);
 id CLGlobalPref(NSString *key);           // globale Voreinstellung oder nil
 CGFloat CLGlassTint(void);                // Regler "Liquid Glass": 0 ganz klar bis 1 ganz getönt
 BOOL CLReduceTransparency(void);          // Bedienungshilfe: undurchsichtige Flächen statt Glas

@@ -203,21 +203,6 @@ static NSColor *ckFg(BOOL dark) { return dark ? ck(0xf1, 0xee, 0xf6, 1) : ck(0x1
 + (void)_pdCancelTracking;
 @end
 
-static void menuOpen(BOOL open)
-{
-    static int state = NOTIFY_TOKEN_INVALID, dismiss;
-
-    // die Schleife des Menüs belegt die Hauptwarteschlange; der Merker darf von überall kommen
-    if (state == NOTIFY_TOKEN_INVALID) {
-        notify_register_check("org.clokeos.menu.open", &state);
-        notify_register_dispatch("org.clokeos.menu.dismiss", &dismiss, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^(int t) {
-            [NSMenu _pdCancelTracking];
-        });
-    }
-    notify_set_state(state, open ? (uint64_t)getpid() : 0);
-    notify_post("org.clokeos.menu.open");
-}
-
 @implementation DockBarView
 
 + (NSSize)sizeForItems:(NSArray *)items
@@ -528,9 +513,9 @@ static void ntStartGlyph(NSRect r)
     }
     [self setHover:nil];
     // Klick daneben und Esc sieht nur der Compositor (neuswc, menus.c); er meldet beides, solange die Prozessnummer hier steht
-    menuOpen(YES);
+    CLMenuOpen(YES);
     [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(NSMinX(item->frame), NSMaxY([self barRect]) + 4 + height) inView:self];
-    menuOpen(NO);
+    CLMenuOpen(NO);
 }
 
 @end

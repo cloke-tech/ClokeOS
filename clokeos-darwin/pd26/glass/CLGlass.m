@@ -2,6 +2,7 @@
 
 #import "CLGlass.h"
 #include <notify.h>
+#include <unistd.h>
 #include "cloke_glass.h"
 
 #if __has_feature(objc_arc)
@@ -727,4 +728,23 @@ void CLDrawSwitch(NSRect r, BOOL on, unsigned state)
     [track setLineWidth:.5];
     [track stroke];
     CLDrawGlass(knob, -1, CLGlassRegular, [NSColor colorWithCalibratedWhite:1 alpha:.97], (state & (CLHover | CLPressed)) | (state & CLDisabled ? CLFlat : 0), nil);
+}
+
+@interface NSMenu (PDCancelTracking)
++ (void)_pdCancelTracking;
+@end
+
+void CLMenuOpen(BOOL open)
+{
+    static int state = NOTIFY_TOKEN_INVALID, dismiss;
+
+    // die Schleife des Menüs belegt die Hauptwarteschlange; der Merker darf von überall kommen
+    if (state == NOTIFY_TOKEN_INVALID) {
+        notify_register_check("org.clokeos.menu.open", &state);
+        notify_register_dispatch("org.clokeos.menu.dismiss", &dismiss, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^(int t) {
+            [NSMenu _pdCancelTracking];
+        });
+    }
+    notify_set_state(state, open ? (uint64_t)getpid() : 0);
+    notify_post("org.clokeos.menu.open");
 }
