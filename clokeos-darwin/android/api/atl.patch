@@ -505,6 +505,301 @@ index 1f4c3c6..d360088 100644
  				getWindow().getDecorView().internalSetDefaultMeasureSpec(widthMeasureSpec, heightMeasureSpec);
  
  				nativeShow(nativePtr);
+diff --git a/src/api-impl/android/app/DownloadManager.java b/src/api-impl/android/app/DownloadManager.java
+index 14adf40..e852e28 100644
+--- a/src/api-impl/android/app/DownloadManager.java
++++ b/src/api-impl/android/app/DownloadManager.java
+@@ -1,42 +1,279 @@
+ package android.app;
+ 
++import android.atl.ATLLoadedApp;
+ import android.content.Context;
++import android.content.Intent;
+ import android.database.Cursor;
+ import android.database.MatrixCursor;
+ import android.net.Uri;
++import android.os.Environment;
++import android.os.Handler;
++import android.os.Looper;
+ import android.util.Slog;
++import java.io.File;
++import java.io.FileOutputStream;
++import java.io.IOException;
++import java.io.InputStream;
++import java.net.HttpURLConnection;
++import java.net.URL;
++import java.util.ArrayList;
++import java.util.List;
++import java.util.Map;
++import java.util.TreeMap;
+ 
++/** Lädt in der App selbst; einen Systemdienst, der nach ihrem Ende weiterlädt, gibt es nicht. */
+ public class DownloadManager {
++	private static final String TAG = "DownloadManager";
++	public static final String ACTION_DOWNLOAD_COMPLETE = "android.intent.action.DOWNLOAD_COMPLETE";
++	public static final String EXTRA_DOWNLOAD_ID = "extra_download_id";
++	public static final int STATUS_PENDING = 1, STATUS_RUNNING = 2, STATUS_PAUSED = 4, STATUS_SUCCESSFUL = 8, STATUS_FAILED = 16;
++	public static final int ERROR_FILE_ERROR = 1001, ERROR_HTTP_DATA_ERROR = 1004, ERROR_TOO_MANY_REDIRECTS = 1005;
++	private static final String[] COLUMNS = {"_id", "title", "description", "uri", "local_uri", "media_type", "total_size", "status", "reason", "bytes_so_far", "last_modified_timestamp"};
++
++	private static final Map<Long, Request> downloads = new TreeMap<>(); // gilt für alle Exemplare in der App
++	private static long nextId = System.currentTimeMillis();             // Apps merken sich Nummern über den Neustart
+ 
+ 	public static class Request {
++		public static final int NETWORK_MOBILE = 1, NETWORK_WIFI = 2;
++
++		private final Uri uri;
++		private final Map<String, String> headers = new TreeMap<>();
++		private File dir, file;
++		private String title = "", description = "", type;
++		private volatile int status = STATUS_PENDING, reason;
++		private volatile long done, total = -1, changed;
++		private volatile boolean removed;
+ 
+-		public Request(Uri uri) {}
++		public Request(Uri uri) {
++			if (uri == null || !("http".equals(uri.getScheme()) || "https".equals(uri.getScheme())))
++				throw new IllegalArgumentException("Can only download HTTP/HTTPS URIs: " + uri);
++			this.uri = uri;
++		}
+ 
+ 		public Request setAllowedNetworkTypes(int allowedNetworkTypes) { return this; }
+ 
+-		public Request setTitle(CharSequence title) { return this; }
++		public Request setAllowedOverMetered(boolean allow) { return this; }
++
++		public Request setAllowedOverRoaming(boolean allow) { return this; }
++
++		public Request setTitle(CharSequence title) {
++			this.title = String.valueOf(title);
++			return this;
++		}
++
++		public Request setDescription(CharSequence description) {
++			this.description = String.valueOf(description);
++			return this;
++		}
++
++		public Request setMimeType(String type) {
++			this.type = type;
++			return this;
++		}
+ 
+-		public Request setDescription(CharSequence description) { return this; }
++		public Request addRequestHeader(String header, String value) {
++			headers.put(header, value == null ? "" : value);
++			return this;
++		}
+ 
+-		public Request setDestinationInExternalFilesDir(Context context, String dirType, String path) { return this; }
++		public Request setDestinationInExternalFilesDir(Context context, String dirType, String path) {
++			dir = context.getExternalFilesDir(dirType);
++			file = new File(dir, path);
++			return this;
++		}
++
++		public Request setDestinationInExternalPublicDir(String dirType, String path) {
++			dir = Environment.getExternalStoragePublicDirectory(dirType);
++			file = new File(dir, path);
++			return this;
++		}
++
++		public Request setDestinationUri(Uri uri) {
++			file = new File(uri.getPath());
++			dir = file.getParentFile();
++			return this;
++		}
+ 
+ 		public Request setNotificationVisibility(int visibility) { return this; }
++
++		public Request setVisibleInDownloadsUi(boolean visible) { return this; }
++
++		public void allowScanningByMediaScanner() {}
++
++		private HttpURLConnection open() throws IOException {
++			URL url = new URL(uri.toString());
++			for (int i = 0; i < 6; i++) {
++				HttpURLConnection c = (HttpURLConnection)url.openConnection();
++				c.setConnectTimeout(20000);
++				c.setReadTimeout(20000);
++				c.setInstanceFollowRedirects(false); // von http nach https folgt HttpURLConnection nicht
++				for (Map.Entry<String, String> h : headers.entrySet())
++					c.setRequestProperty(h.getKey(), h.getValue());
++				int code = c.getResponseCode();
++				String to = c.getHeaderField("Location");
++				if (code < 300 || code > 399 || to == null)
++					return c;
++				c.disconnect();
++				url = new URL(url, to);
++				if (!url.getProtocol().startsWith("http"))
++					throw new IOException("redirect to " + url.getProtocol());
++			}
++			reason = ERROR_TOO_MANY_REDIRECTS;
++			throw new IOException("too many redirects");
++		}
++
++		private void load() {
++			HttpURLConnection c = null;
++			boolean ours = false;
++			status = STATUS_RUNNING;
++			try {
++				if (!file.getCanonicalPath().startsWith(dir.getCanonicalPath() + "/")) { // der Name kommt oft aus der Adresse
++					reason = ERROR_FILE_ERROR;
++					throw new IOException("file outside of its folder");
++				}
++				c = open();
++				if (c.getResponseCode() != 200) {
++					reason = c.getResponseCode();
++					throw new IOException("HTTP " + reason);
++				}
++				total = c.getContentLength();
++				if (type == null && c.getContentType() != null)
++					type = c.getContentType().split(";")[0].trim();
++				file.getParentFile().mkdirs();
++				try (InputStream in = c.getInputStream(); FileOutputStream out = new FileOutputStream(file)) {
++					ours = true;
++					byte[] buffer = new byte[65536];
++					for (int n; !removed && (n = in.read(buffer)) > 0; done += n)
++						out.write(buffer, 0, n);
++				}
++				if (removed || total >= 0 && done != total)
++					throw new IOException(removed ? "removed" : "connection closed early");
++				changed = System.currentTimeMillis();
++				status = STATUS_SUCCESSFUL;
++			} catch (Exception e) {
++				Slog.w(TAG, "download failed: " + e);
++				if (reason == 0)
++					reason = ERROR_HTTP_DATA_ERROR;
++				if (ours)
++					file.delete();
++				status = STATUS_FAILED;
++			} finally {
++				if (c != null)
++					c.disconnect();
++			}
++		}
+ 	}
+ 
+ 	public static class Query {
++		private long[] ids;
++		private int status = -1;
+ 
+-		public Query setFilterByStatus(int status) { return this; }
++		public Query setFilterByStatus(int status) {
++			this.status = status;
++			return this;
++		}
+ 
+-		public Query setFilterById(long[] ids) { return this; }
++		public Query setFilterById(long... ids) {
++			this.ids = ids;
++			return this;
++		}
++
++		private boolean matches(long id, Request r) {
++			boolean found = ids == null;
++			for (int i = 0; !found && i < ids.length; i++)
++				found = ids[i] == id;
++			return found && (status & r.status) != 0;
++		}
+ 	}
+ 
+-	public long enqueue(Request request) {
+-		Slog.i("DownloadManager", "enqueue() called");
+-		return 0;
++	public long enqueue(final Request request) {
++		final long id;
++		final Application app = ATLLoadedApp.getPrimaryApplication().getApplication();
++		synchronized (downloads) {
++			id = nextId++;
++			downloads.put(id, request);
++		}
++		if (request.file == null) {
++			request.dir = app.getCacheDir();
++			request.file = new File(request.dir, "download-" + id);
++		}
++		new Thread(TAG) {
++			@Override
++			public void run() {
++				request.load();
++				if (request.removed)
++					return;
++				new Handler(Looper.getMainLooper()).post(new Runnable() {
++					@Override
++					public void run() {
++						Intent intent = new Intent(ACTION_DOWNLOAD_COMPLETE);
++						intent.putExtra(EXTRA_DOWNLOAD_ID, id);
++						app.sendBroadcast(intent);
++					}
++				});
++			}
++		}.start();
++		return id;
+ 	}
+ 
+ 	public Cursor query(Query query) {
+-		Slog.i("DownloadManager", "query() called");
+-		return new MatrixCursor(new String[] {"_id"});
++		MatrixCursor cursor = new MatrixCursor(COLUMNS);
++		synchronized (downloads) {
++			for (Map.Entry<Long, Request> e : downloads.entrySet()) {
++				Request r = e.getValue();
++				if (query.matches(e.getKey(), r))
++					cursor.addRow(new Object[] {e.getKey(), r.title, r.description, r.uri.toString(), Uri.fromFile(r.file).toString(), r.type, r.total, r.status, r.reason, r.done, r.changed});
++			}
++		}
++		return cursor;
++	}
++
++	/** Bricht ab und löscht die geladene Datei */
++	public int remove(long... ids) {
++		int n = 0;
++		for (long id : ids) {
++			Request r;
++			synchronized (downloads) {
++				r = downloads.remove(id);
++			}
++			if (r == null)
++				continue;
++			r.removed = true;
++			if (r.status == STATUS_SUCCESSFUL)
++				r.file.delete();
++			n++;
++		}
++		return n;
++	}
++
++	private static Request finished(long id) {
++		synchronized (downloads) {
++			Request r = downloads.get(id);
++			return r != null && r.status == STATUS_SUCCESSFUL ? r : null;
++		}
++	}
++
++	public Uri getUriForDownloadedFile(long id) {
++		Request r = finished(id);
++		return r == null ? null : Uri.fromFile(r.file);
++	}
++
++	public String getMimeTypeForDownloadedFile(long id) {
++		Request r = finished(id);
++		return r == null ? null : r.type;
++	}
++
++	/** Für ContentResolver.getType: was der Server zu einer geladenen Datei gesagt hat */
++	public static String atl_type(Uri uri) {
++		if (!"file".equals(uri.getScheme()))
++			return null;
++		List<Request> all;
++		synchronized (downloads) {
++			all = new ArrayList<>(downloads.values());
++		}
++		for (Request r : all)
++			if (r.status == STATUS_SUCCESSFUL && r.file.getPath().equals(uri.getPath()))
++				return r.type;
++		return null;
+ 	}
+ }
 diff --git a/src/api-impl/android/app/Service.java b/src/api-impl/android/app/Service.java
 index a3a52cd..567c15f 100644
 --- a/src/api-impl/android/app/Service.java
@@ -519,7 +814,7 @@ index a3a52cd..567c15f 100644
 +	}
  }
 diff --git a/src/api-impl/android/content/ContentResolver.java b/src/api-impl/android/content/ContentResolver.java
-index 8061311..89ac720 100644
+index 8061311..5719987 100644
 --- a/src/api-impl/android/content/ContentResolver.java
 +++ b/src/api-impl/android/content/ContentResolver.java
 @@ -79,6 +79,11 @@ public class ContentResolver {
@@ -534,6 +829,33 @@ index 8061311..89ac720 100644
  	public OutputStream openOutputStream(Uri uri) throws FileNotFoundException {
  		ParcelFileDescriptor fd = openFileDescriptor(uri, "w");
  		return fd != null ? new ParcelFileDescriptor.AutoCloseOutputStream(fd) : null;
+@@ -138,7 +143,7 @@ public class ContentResolver {
+ 		if (provider != null)
+ 			return provider.getType(uri);
+ 		else
+-			return null;
++			return android.app.DownloadManager.atl_type(uri);
+ 	}
+ 
+ 	public int update(Uri uri, ContentValues values, String selection, String[] selectionArgs) {
+diff --git a/src/api-impl/android/content/Context.java b/src/api-impl/android/content/Context.java
+index f8f2b39..5ca33f3 100644
+--- a/src/api-impl/android/content/Context.java
++++ b/src/api-impl/android/content/Context.java
+@@ -255,7 +255,12 @@ public abstract class Context {
+ 	}
+ 
+ 	public File getExternalFilesDir(String type) {
+-		return getFilesDir();
++		if (type == null)
++			return getFilesDir();
++		// Eigener Ordner je Art: Apps leeren etwa ihren "temp"-Ordner, das darf nicht den Hauptordner treffen
++		File dir = new File(getFilesDir(), type);
++		dir.mkdirs();
++		return dir;
+ 	}
+ 
+ 	public File[] getExternalFilesDirs(String type) {
 diff --git a/src/api-impl/android/content/DialogInterface.java b/src/api-impl/android/content/DialogInterface.java
 index 67b41c0..0ca1397 100644
 --- a/src/api-impl/android/content/DialogInterface.java
