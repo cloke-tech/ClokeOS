@@ -319,9 +319,10 @@ for d in nib.subproj NSColorPicker.subproj NSMenu.subproj NSTextView.subproj NSE
 # NSStoryboard.m, NSSplitView{Controller,Item}.m (appkit/storyboard.m), NSStackView.m (appkit/stackview.m) und NSCollectionView*.m (appkit/collectionview.m)
 sources AppKit AppKit_sources NSGridView.m NSLayoutGuide.m NSTableCellView.m NSTableRowView.m NSRunningApplication.m \
   NSStackView.m NSStoryboard.m NSSplitViewController.m NSSplitViewItem.m NSCollectionView/NSCollectionView.m NSCollectionView/NSCollectionViewItem.m \
-  NSCollectionViewLayout.m NSCollectionViewFlowLayout.m NSCollectionViewLayoutAttributes.m NSCollectionViewLayoutInvalidationContext.m > "$obj/ak.list"
+  NSPopover.m NSGestureRecognizer.m NSClickGestureRecognizer.m NSPanGestureRecognizer.m NSPressGestureRecognizer.m NSSwitch.m NSPasteboardItem.m NSDraggingItem.m \
+  NSAnimation/NSAnimationContext.m NSCollectionViewLayout.m NSCollectionViewFlowLayout.m NSCollectionViewLayoutAttributes.m NSCollectionViewLayoutInvalidationContext.m > "$obj/ak.list"
 printf '%s\n' "$M/appkit/sysstubs.c" "$M/appkit/nibarchive.m" "$M/appkit/modern.m" "$M/appkit/autolayout.m" "$M/appkit/alsolver.c" \
-  "$M/appkit/gridview.m" "$M/appkit/viewcache.m" "$M/appkit/docicon.m" "$M/appkit/appearance.m" "$M/appkit/tableviews.m" "$M/appkit/storyboard.m" "$M/appkit/stackview.m" "$M/appkit/filetypes.m" "$M/appkit/collectionview.m" \
+  "$M/appkit/gridview.m" "$M/appkit/viewcache.m" "$M/appkit/docicon.m" "$M/appkit/appearance.m" "$M/appkit/tableviews.m" "$M/appkit/storyboard.m" "$M/appkit/stackview.m" "$M/appkit/filetypes.m" "$M/appkit/collectionview.m" "$M/appkit/sheets.m" "$M/appkit/gestures.m" "$M/appkit/pasteitems.m" "$M/appkit/modernviews.m" \
   "$M/appkit/akcompat.m" "$M/appkit/runningapp.m" "$M/appkit/customview.m" "$M/appkit/carreader.c" "$M/appkit/lzfsedec.c" >> "$obj/ak.list"
 compile_all "$obj/ak" "$src/AppKit" "$obj/ak.list" "${ak[@]}"
 framework AppKit C 45 1499.11 "$obj/ak" -Wl,-reexport_library,"$fnd" -Wl,-reexport_library,"$(fwlib ApplicationServices)" \
@@ -370,7 +371,7 @@ if [ -n "$pd26" ] && [ -f "$pd26" ]; then
   [ -s "$wsl" ] || { echo "Nicht aus $pd26 geholt: /usr/lib/libWindowServer.dylib" >&2; exit 1; }
   install_name_tool -id @loader_path/libWindowServer.dylib \
     -change /usr/lib/libCoreFoundation.dylib /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation "$wsl" 2>/dev/null
-  printf '%s\n' "$M/appkit/ws/WSDisplay.m" "$M/appkit/ws/WSWindow.m" "$M/appkit/ws/WSMenu.m" "$M/appkit/titlebar.m" "$M/appkit/nsbundle_images.m" \
+  printf '%s\n' "$M/appkit/ws/WSDisplay.m" "$M/appkit/ws/WSWindow.m" "$M/appkit/ws/WSMenu.m" "$M/appkit/ws/WSPasteboard.m" "$M/appkit/titlebar.m" "$M/appkit/nsbundle_images.m" \
     "$M/appkit/lenient.m" "$M/appkit/layout.m" "$M/appkit/softlayers.m" "$M/appkit/accessibility.m" \
     "$M/appkit/scrollinsets.m" "$M/appkit/overlayscrollers.m" "$M/appkit/recttrace.m" "$M/appkit/fundusbridge.m" "$M/appkit/sysstubs.c" > "$obj/akw.list"
   compile_all "$obj/akw" "$src/AppKit" "$obj/akw.list" "${ak[@]}" -I"$M/appkit/ws" -DCLOKE_WS=1

@@ -246,8 +246,12 @@ static void wsWakeCallback(CFSocketRef s, CFSocketCallBackType type, CFDataRef a
 - (NSTimeInterval) textCaretBlinkInterval { return 0.5; }
 - (CGFloat) scrollerWidth { return 15.0; }
 - (CGFloat) doubleClickInterval { return 0.5; }
-- (NSPasteboard *) pasteboardWithName: (NSString *) name { return nil; }
-- (NSDraggingManager *) draggingManager { return nil; }
+/* WSPasteboard.m */
+extern NSPasteboard *WSPasteboardNamed(NSString *name);
+extern NSDraggingManager *WSDragging(void);
+extern void WSForeignDrag(int code, NSWindow *window, NSPoint loc);
+- (NSPasteboard *) pasteboardWithName: (NSString *) name { return WSPasteboardNamed(name); }
+- (NSDraggingManager *) draggingManager { return WSDragging(); }
 - (void) warpMouse: (NSPoint) position {}
 - (void) grabMouse: (BOOL) doGrab {}
 
@@ -307,7 +311,8 @@ static void wsWakeCallback(CFSocketRef s, CFSocketCallBackType type, CFDataRef a
         _screens = nil;
         return;
     case WS_EVENT_DRAG_ENTER: case WS_EVENT_DRAG_MOTION: case WS_EVENT_DRAG_LEAVE: case WS_EVENT_DRAG_DROP:
-        return;   /* Ziehen aus anderen Programmen: noch nicht */
+        WSForeignDrag(me->code, window, loc);
+        return;
     }
 
     _modifiers = me->mods;

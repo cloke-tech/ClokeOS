@@ -46,3 +46,5 @@ s/^    if \(iconName\) \{$/    if (iconName \&\& [self applicationIconImage] == 
         [self performSelector: @selector(_clkLastWindowClosed) withObject: nil afterDelay: 0];\
     had = has;\
 }
+# endSheet: zu einem unbekannten Blatt lief mit dem vorzeichenlosen Zähler endlos
+s/while \(--count >= 0\) \{/while (count-- > 0) {/
