@@ -715,24 +715,101 @@ static void (*sendToWindow)(id, SEL, NSEvent *);
 static void windowEvent(NSWindow *self, SEL cmd, NSEvent *event)
 {
     NSMutableArray *list = nil;
-    NSArray *areas;
     id hit;
 
     if ([event type] != NSMouseExited) {
         sendToWindow(self, cmd, event);
         return;
     }
-    object_getInstanceVariable(self, "_trackingAreas", (void **)&list);
-    areas = [NSArray arrayWithArray:list];
-    hit = [[[self contentView] superview] hitTest:[event locationInWindow]];
+    [self retain];
+    hit = [[[[self contentView] superview] hitTest:[event locationInWindow]] retain];
     sendToWindow(self, cmd, event);
-    for (NSTrackingArea *area in areas) {
+    // erst jetzt lesen, und vor jeder Meldung noch einmal: wer das Verlassen erfährt, darf Bereiche entfernen oder das Fenster schließen
+    object_getInstanceVariable(self, "_trackingAreas", (void **)&list);
+    for (NSTrackingArea *area in [NSArray arrayWithArray:list]) {
+        object_getInstanceVariable(self, "_trackingAreas", (void **)&list);
+        if ([list indexOfObjectIdenticalTo:area] == NSNotFound)
+            continue;
         if ([area _isToolTip] || ([area options] & NSTrackingCursorUpdate) || ![area _mouseInside])
             continue;
         [area _setMouseInside:NO];
         if (([area options] & NSTrackingMouseEnteredAndExited) && [area owner] != hit && [[area owner] respondsToSelector:@selector(mouseExited:)])
             [[area owner] mouseExited:event];
     }
+    [hit release];
+    [self release];
+}
+
+// Was ein Block aus dem Hintergrund ändert (geladene Daten, ein Fortschritt), zeichnet PD erst nach dem nächsten Ereignis:
+// die Seite bliebe leer, bis sich die Maus bewegt. Der Durchlauf danach holt es nach; ist schon gezeichnet, kostet er nichts
+static void (*viewsNeed)(id, SEL, BOOL);
+static BOOL repaintPending;
+
+static void viewsNeedDisplay(NSWindow *self, SEL cmd, BOOL flag)
+{
+    viewsNeed(self, cmd, flag);
+    if (!flag || repaintPending || ![NSThread isMainThread])
+        return;
+    repaintPending = YES;
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
+        repaintPending = NO;
+        for (NSWindow *w in [NSArray arrayWithArray:[NSApp windows]])
+            if ([w isVisible])
+                [w displayIfNeeded];
+    });
+}
+
+// Untermenüs wie auf dem Mac (an macOS 27 nachgemessen): sie überlappen ihr Menü um 5 Punkte, und ihre erste Zeile liegt auf Höhe der
+// gewählten. Sie öffnen rechts; nur wenn sie dort nicht auf den Bildschirm passen, links. Das entscheidet jede Ebene für sich und darf
+// ältere Menüs verdecken. Nach unten bleiben sie ganz im Bild
+static void (*submenuOpen)(id, SEL, NSInteger);
+static void (*frontOrder)(id, SEL, id);
+static NSMenuView *openingMenu;
+static NSInteger openingIndex;
+
+static void openSubmenu(NSMenuView *self, SEL cmd, NSInteger index)
+{
+    NSMenuView *before = openingMenu;
+    NSInteger beforeIndex = openingIndex;
+
+    openingMenu = self, openingIndex = index;
+    submenuOpen(self, cmd, index);
+    openingMenu = before, openingIndex = beforeIndex;
+}
+
+static void orderToFront(NSWindow *self, SEL cmd, id sender)
+{
+    if (openingMenu != nil && self != [openingMenu window] && [self level] == NSPopUpMenuWindowLevel) {
+        const CGFloat pad = MENU_SHADOW, over = 5;
+        NSWindow *from = [openingMenu window];
+        NSRect screen = [([from screen] ?: [NSScreen mainScreen]) visibleFrame], frame = [self frame];
+        NSRect parent = NSInsetRect([from frame], pad, pad);
+        CGFloat wide = NSWidth(frame) - 2 * pad, x = NSMinX(frame) + pad;
+        Ivar bar = class_getInstanceVariable([openingMenu class], "_horizontal");
+        id view = [[[self contentView] subviews] lastObject];
+
+        // unter der Menüleiste bleibt der Platz, den PD wählt
+        if (bar == NULL || !*((BOOL *)((char *)openingMenu + ivar_getOffset(bar)))) {
+            NSRect row = [openingMenu convertRect:[openingMenu rectOfItemAtIndex:openingIndex] toView:nil];
+
+            x = NSMaxX(parent) - over;
+            if (x + wide > NSMaxX(screen) && NSMinX(parent) + over - wide >= NSMinX(screen))
+                x = NSMinX(parent) + over - wide;
+            if ([view respondsToSelector:@selector(rectOfItemAtIndex:)]) {
+                NSRect first = [view rectOfItemAtIndex:0];
+                CGFloat above = [view isFlipped] ? NSMinY(first) : NSHeight([view frame]) - NSMaxY(first);
+
+                frame.origin.y = [from convertBaseToScreen:NSMakePoint(0, NSMaxY(row))].y + above - NSHeight(frame);
+            }
+        }
+        frame.origin.x = MAX(MIN(x, NSMaxX(screen) - wide), NSMinX(screen)) - pad;
+        frame.origin.y = MIN(frame.origin.y, NSMaxY(screen) + pad - NSHeight(frame));
+        frame.origin.y = MAX(frame.origin.y, NSMinY(screen) + over - pad);
+        if (!NSEqualPoints(frame.origin, [self frame].origin))
+            [self setFrameOrigin:frame.origin];
+        openingMenu = nil;
+    }
+    frontOrder(self, cmd, sender);
 }
 
 @implementation CLThemeRenderer
@@ -745,6 +822,9 @@ static void windowEvent(NSWindow *self, SEL cmd, NSEvent *event)
     menuDraw = (void *)swap(@"NSMenuView", @"drawRect:", (IMP)drawMenu);
     swap(@"NSMenuView", @"_drawMenuItem:inRect:selected:", (IMP)drawMenuItem);
     sendToWindow = (void *)swap(@"NSWindow", @"sendEvent:", (IMP)windowEvent);
+    viewsNeed = (void *)swap(@"NSWindow", @"setViewsNeedDisplay:", (IMP)viewsNeedDisplay);
+    submenuOpen = (void *)swap(@"NSMenuView", @"openSubmenuAtIndex:", (IMP)openSubmenu);
+    frontOrder = (void *)swap(@"NSWindow", @"orderFront:", (IMP)orderToFront);
     blurSet = (void *)swap(@"NSWindow", @"_setBackgroundBlurInset:radius:", (IMP)setBlur);
     partDraw = (void *)swap(@"NSInterfaceTheme", @"drawPartNamed:inRect:", (IMP)drawNamedPart);
     swap(@"NSSwitch", @"drawRect:", (IMP)drawSwitch);
