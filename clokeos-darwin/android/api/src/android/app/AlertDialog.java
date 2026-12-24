@@ -3,6 +3,7 @@
 package android.app;
 
 import android.R;
+import android.atl.ClokeNative;
 import android.atl.ATLLoadedApp;
 import android.content.Context;
 import android.content.DialogInterface;
@@ -74,6 +75,7 @@ public class AlertDialog extends Dialog implements DialogInterface {
 			buttonRow.addView(buttons[i], lp);
 		}
 		setContentView(root);
+		ClokeNative.followTheme(getWindow().getDecorView(), context);
 	}
 
 	private static LinearLayout column(Context context) {

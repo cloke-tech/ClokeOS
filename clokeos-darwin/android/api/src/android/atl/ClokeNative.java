@@ -2,6 +2,8 @@
 // Anzahl von Unicode-Zeichen.
 package android.atl;
 
+import android.content.Context;
+import android.content.res.TypedArray;
 import android.view.View;
 import android.view.ViewTreeObserver;
 import java.lang.reflect.Method;
@@ -47,6 +49,17 @@ public final class ClokeNative {
 	public static native void colors(long widget, int[] marks, int count);
 	public static native void centerButton(long widget);
 	public static native void focus(long widget);
+	private static native void nativeDark(long widget, boolean on);
+
+	/** Knöpfe und Menüs folgen dem Design der App, nicht dem des Systems */
+	public static void followTheme(View decor, Context context) {
+		if (!available())
+			return;
+		TypedArray a = context.obtainStyledAttributes(new int[] {android.R.attr.colorBackground});
+		int c = a.getColor(0, 0xffffffff);
+		a.recycle();
+		nativeDark(decor.widget, (c >> 16 & 255) * 3 + (c >> 8 & 255) * 6 + (c & 255) < 1280);
+	}
 	public static native void wrap(long widget, boolean on);
 	public static native int offsetAt(long widget, int x, int y);
 	public static native long place(long widget, int offset);

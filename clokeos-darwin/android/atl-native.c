@@ -53,6 +53,7 @@ extern double gtk_adjustment_get_value(P);
 extern P gtk_widget_create_pango_layout(P, const char *), gtk_button_get_child(P);
 extern void pango_layout_set_width(P, int), pango_layout_set_wrap(P, int), pango_layout_get_pixel_size(P, int *, int *), gtk_widget_set_halign(P, int);
 extern gboolean gtk_widget_grab_focus(P);
+extern void gtk_widget_add_css_class(P, const char *), gtk_widget_remove_css_class(P, const char *);
 extern P gtk_text_buffer_get_tag_table(P), gtk_text_tag_table_lookup(P, const char *), gtk_text_buffer_create_tag(P, const char *, const char *, ...);
 extern void gtk_text_buffer_remove_all_tags(P, P, P), gtk_text_buffer_apply_tag(P, P, P, P);
 extern void gtk_widget_insert_before(P, P, P), gtk_popover_set_pointing_to(P, const GdkRectangle *), gtk_popover_present(P), gtk_popover_popup(P);
@@ -234,6 +235,12 @@ void Java_android_atl_ClokeNative_colors(JNI env, P cls, long w, P marks, int co
 		gtk_text_buffer_get_iter_at_offset(buf, &b, m[1]);
 		gtk_text_buffer_apply_tag(buf, tag, &a, &b);
 	}
+}
+
+void Java_android_atl_ClokeNative_nativeDark(JNI env, P cls, long w, unsigned char on)
+{
+	(void)env, (void)cls;
+	(on ? gtk_widget_add_css_class : gtk_widget_remove_css_class)((P)w, "cloke-dark");   // Regeln in atl-window.c
 }
 
 void Java_android_atl_ClokeNative_centerButton(JNI env, P cls, long w)

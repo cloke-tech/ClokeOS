@@ -127,6 +127,12 @@ static const char CSS[] =
 	"window.cloke-android windowcontrols > button.minimize { background-color: #febc2e; }"
 	"window.cloke-android windowcontrols > button.maximize { background-color: #28c840; }"
 	"window.cloke-android:backdrop windowcontrols:not(:hover) > button { background-color: rgba(128,128,128,.38); }"
+	// Apps mit dunklem Design auf einem hellen Schreibtisch (ClokeNative.followTheme)
+	".cloke-dark button:not(.ATL-no-border):not(.flat) { background: rgba(255,255,255,.12); color: #fff; border-color: rgba(255,255,255,.18); text-shadow: none; box-shadow: none; }"
+	".cloke-dark button:not(.ATL-no-border):not(.flat):hover { background: rgba(255,255,255,.18); }"
+	".cloke-dark popover > contents, .cloke-dark popover > arrow { background: #2c2c2e; color: #fff; border-color: rgba(255,255,255,.18); }"
+	".cloke-dark popover modelbutton { color: #fff; }"
+	".cloke-dark popover modelbutton:hover, .cloke-dark popover modelbutton:selected { background: rgba(255,255,255,.14); }"
 	"window.cloke-android .cloke-back { min-width: 24px; min-height: 22px; padding: 0; margin: 5px 0; border: none; border-radius: 6px; background: none; box-shadow: none; }"
 	"window.cloke-android .cloke-back:hover { background-color: alpha(currentColor, .12); }";
 
