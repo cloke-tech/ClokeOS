@@ -10,6 +10,8 @@
 #include <notify.h>
 #import "WiFiMenu.h"
 #import "SoundMenu.h"
+#import "InputMenu.h"
+#import "CLRegion.h"
 #import "PDWiFiUI.h"
 #import "AboutPanel.h"
 #import "ControlCenter.h"
@@ -391,6 +393,19 @@ static NSInteger lookoutScore(NSString *name, NSString *query)
     return [n rangeOfString:q].location != NSNotFound ? 1 : 0;
 }
 
+// zwei Buchstaben, ausgestanzt aus einer kleinen Fläche wie das Zeichen von macOS
+void CKDrawKeyboardMark(NSString *mark, NSRect r, NSColor *color)
+{
+    NSDictionary *a = @{ NSFontAttributeName: [NSFont fontWithName:@"Inter-SemiBold" size:9.5] ?: [NSFont boldSystemFontOfSize:9.5], NSForegroundColorAttributeName: color };
+    NSSize s = [mark sizeWithAttributes:a];
+    NSBezierPath *box = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r, .75, .75) xRadius:3.5 yRadius:3.5];
+
+    [color set];
+    [box setLineWidth:1.3];
+    [box stroke];
+    [mark drawAtPoint:NSMakePoint(NSMidX(r) - s.width / 2, NSMidY(r) - s.height / 2) withAttributes:a];
+}
+
 @implementation MenuBarView
 
 static NSImage *loadImage(NSString *name)
@@ -427,6 +442,10 @@ static NSImage *loadImage(NSString *name)
     [PDWiFi shared];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(wifiChanged:) name:SoundChangedNotification object:nil];
     [SoundMenu shared];
+    // die Tastatur der Person: der Compositor läuft als root und erfährt sie von hier
+    CLKeyboardAnnounce(CLKeyboardCurrent());
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(wifiChanged:) name:CLKeyboardChanged object:nil];
+    [[NSDistributedNotificationCenter defaultCenter] addObserver:self selector:@selector(keyboardChanged:) name:CLKeyboardChanged object:nil];
     return self;
 }
 
@@ -436,6 +455,12 @@ static BOOL shown(CFStringRef key, BOOL preset)
     Boolean valid = false, v = CFPreferencesGetAppBooleanValue(key, CFSTR("org.puredarwin.MenuBar"), &valid);
 
     return valid ? v : preset;
+}
+
+- (void)keyboardChanged:(NSNotification *)note
+{
+    [self readStatus];
+    [self setNeedsDisplay:YES];
 }
 
 // ClokeOS: rechts wie CloakServer WLAN, Ton, Akku, Lupe (Spotlight), Kontrollzentrum, Uhr; WLAN und Akku nur in Geräten, die beides haben
@@ -452,6 +477,8 @@ static BOOL shown(CFStringRef key, BOOL preset)
         [status addObject:@"volume"];
     if (_battery.present && shown(CFSTR("ShowBattery"), YES))
         [status addObject:@"battery"];
+    if ([CLKeyboardLayouts() count] > 1 && shown(CFSTR("ShowInput"), YES))
+        [status addObject:@"input"];
     [status addObjectsFromArray:@[ @"search", @"cc" ]];
     _status = status;
 }
@@ -706,6 +733,8 @@ static NSAppearance *backdropAppearance(void)
         PDWiFi *wifi = [PDWiFi shared];
 
         PDDrawWiFiGlyph(r, wifi.current ? [wifi.current bars] : 0, [color colorWithAlphaComponent:wifi.powered ? 1 : 0.35], NO);
+    } else if ([name isEqualToString:@"input"]) {
+        CKDrawKeyboardMark(CLKeyboardMark(CLKeyboardCurrent()), NSMakeRect(NSMidX(r) - 11, NSMidY(r) - 7, 22, 14), color);
     } else if ([name isEqualToString:@"volume"]) {
         BOOL silent = [[SoundMenu shared] silent];
         NSString *worn = [[SoundMenu shared] outputSymbol];
@@ -754,7 +783,8 @@ static NSAppearance *backdropAppearance(void)
         NSRect slot = [self statusRect:name];
 
         // the speaker and the signal are highlighted while their menu is open
-        if (([name isEqualToString:@"volume"] && [[SoundMenu shared] isOpen]) || ([name isEqualToString:@"wifi"] && [[WiFiMenu shared] isOpen]))
+        if (([name isEqualToString:@"volume"] && [[SoundMenu shared] isOpen]) || ([name isEqualToString:@"wifi"] && [[WiFiMenu shared] isOpen]) ||
+            ([name isEqualToString:@"input"] && [[InputMenu shared] isOpen]))
             [self drawHighlight:slot];
         [self drawStatus:name in:slot];
     }
@@ -1204,6 +1234,8 @@ static NSAppearance *backdropAppearance(void)
             [[SoundMenu shared] toggleAtX:left.x];
         else if ([name isEqualToString:@"wifi"])
             [[WiFiMenu shared] toggleAtX:left.x];
+        else if ([name isEqualToString:@"input"])
+            [[InputMenu shared] toggleAtX:left.x];
         else
             [[ControlCenter shared] toggle];
         [self setNeedsDisplay:YES];

@@ -523,8 +523,8 @@ static void speakerGlyph(NSPoint c, NSColor *ink)
     circle(NSMakePoint(NSMinX(br) + 26, NSMidY(br)), btOn, dark);
     bluetoothGlyph(NSMakePoint(NSMinX(br) + 26, NSMidY(br)), btOn ? [NSColor whiteColor] : ink);
     [@"Bluetooth" drawAtPoint:NSMakePoint(NSMinX(br) + 48, NSMidY(br) - 15) withAttributes:font(12.5, YES, ink)];
-    [bs drawInRect:NSMakeRect(NSMinX(br) + 48, NSMidY(br) + 1, NSWidth(br) - 66, 16) withAttributes:font(11, NO, sub)];
-    CLDrawSymbol(@"chevron-right", NSMakeRect(NSMaxX(br) - 20, NSMidY(br) - 6, 12, 12), sub, CLSymbolLine, 2.6);
+    [bs drawInRect:NSMakeRect(NSMinX(br) + 48, NSMidY(br) + 1, NSWidth(br) - 52, 16) withAttributes:font(11, NO, sub)];
+    CLDrawSymbol(@"chevron-right", NSMakeRect(NSMaxX(br) - 20, NSMidY(br) - 13, 12, 12), sub, CLSymbolLine, 2.6);
 
     // Dunkelmodus
     NSRect dr = [self darkRect];

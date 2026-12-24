@@ -38,7 +38,7 @@ def wanted():
     w = {}
     for a, d in list(APPS.items()) + [('glass', ['glass'])]:
         for f in files(d):
-            for k in CALL.findall(text(f)): w.setdefault(k, set()).add(a)
+            for k in filter(None, CALL.findall(text(f))): w.setdefault(k, set()).add(a)
     for k in list(read('de')) + ['name|' + n for n in NAMES]: w.setdefault(k, set())
     return w
 def fits(k, v): return sorted(MARK.findall(k.split('|')[-1])) == sorted(MARK.findall(v)) and k.endswith('…') == v.endswith('…')

@@ -2,6 +2,7 @@
 // von AppKit, damit Tastatur und Fokus genauso laufen wie beim Passwortfeld.
 
 #import "setup.h"
+#import "CLSymbols.h"
 #import "l10n.h"
 #include "pdaccounts.h"
 #include <math.h>
@@ -16,6 +17,7 @@ enum { CtlNone, CtlGo, CtlBack, CtlNext, CtlLook = 200, CtlField = 300, CtlRow =
 #define CARD_H 560
 #define CARD_R 30
 #define ROW_H 30
+#define N_(text) (text)      // für l10n.py: übersetzt wird beim Zeichnen
 #define HELLO_SIZE 118
 
 static const struct { NSString *hello, *go; } greetings[] = {
@@ -306,6 +308,10 @@ static CGFloat drawWrapped(NSString *text, NSRect r, NSDictionary *attrs, BOOL c
         [p stroke];
         break;
     }
+    case PageZone:
+    case PageKeyboard:
+        CLDrawSymbol(page == PageZone ? @"clock" : @"keyboard", NSMakeRect(c.x - 27, c.y - 27, 54, 54), accent(1), CLSymbolLine, 1.2);
+        break;
     case PageRegion: {     // Stecknadel
         CGFloat r = 16;
         [p appendBezierPathWithArcWithCenter:NSMakePoint(c.x, c.y - 6) radius:r startAngle:150 endAngle:30 clockwise:NO];
@@ -513,7 +519,7 @@ static CGFloat drawWrapped(NSString *text, NSRect r, NSDictionary *attrs, BOOL c
 {
     NSRect c = [self card];
     NSPoint icon = NSMakePoint(NSMidX(c), NSMinY(c) + 62);
-    NSString *title = @"", *sub = @"";
+    NSString *title = @"", *sub = N_(@"");
     NSDictionary *ta = @{ NSFontAttributeName: sfont(700, 25), NSForegroundColorAttributeName: rgb(0x1d, 0x1a, 0x24, 1), NSKernAttributeName: @-.35 };
 
     // die Karte: stark getöntes Glas, am Rand bricht es das Bild dahinter
@@ -521,28 +527,28 @@ static CGFloat drawWrapped(NSString *text, NSRect r, NSDictionary *attrs, BOOL c
 
     switch (_page) {
     case PageLanguage:
-        title = @"Select Your Language";
-        sub = @"ClokeOS, the login window and the apps use this language. You can change it later in System Settings.";
+        title = N_(@"Select Your Language");
+        sub = N_(@"ClokeOS, the login window and the apps use this language. You can change it later in Settings.");
         break;
     case PageRegion:
-        title = @"Select Your Country or Region";
-        sub = @"Sets how dates, times and numbers look, and the time zone.";
+        title = N_(@"Select Your Country or Region");
+        sub = N_(@"Sets how dates, times and numbers look, and the time zone.");
         break;
     case PageZone:
-        title = @"Select Your Time Zone";
-        sub = @"Choose a city in your time zone.";
+        title = N_(@"Select Your Time Zone");
+        sub = N_(@"Choose a city in your time zone.");
         break;
     case PageKeyboard:
-        title = @"Select Your Keyboard";
-        sub = @"Choose the layout printed on your keys. You can add more in System Settings.";
+        title = N_(@"Select Your Keyboard");
+        sub = N_(@"Choose the layout printed on your keys. You can add more in Settings.");
         break;
     case PageAccount:
-        title = @"Create a Computer Account";
-        sub = @"Fill out the following information to create your computer account. Without a password, pressing Return logs you in.";
+        title = N_(@"Create a Computer Account");
+        sub = N_(@"Fill out the following information to create your computer account. Without a password, pressing Return logs you in.");
         break;
     case PageLook:
-        title = @"Choose Your Look";
-        sub = @"Select an appearance. You can change it later in System Settings or in Control Center.";
+        title = N_(@"Choose Your Look");
+        sub = N_(@"Select an appearance. You can change it later in Settings or in Control Center.");
         break;
     }
     [self drawIcon:_page at:icon];

@@ -1172,6 +1172,9 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
 
 - (void)showLogin
 {
+    // vor der Anmeldung gilt die Tastatur des Systems, die der letzten Person ist mit ihr gegangen
+    NSString *keyboard = [NSDictionary dictionaryWithContentsOfFile:@"/Library/Preferences/org.clokeos.input.plist"][@"Current"];
+    CLKeyboardAnnounce(keyboard ?: @"US");
     if (_view->_locked) {   // die gesperrte Sitzung ist zu Ende gegangen
         _view->_locked = NO;
         [self reloadPeople];

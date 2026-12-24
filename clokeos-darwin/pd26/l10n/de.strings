@@ -122,7 +122,6 @@
 "Audio device" = "Audiogerät";
 "Audio playback" = "Tonwiedergabe";
 "Australia" = "Australien";
-"Austria" = "Österreich";
 "Auto" = "Automatisch";
 "Automatic" = "Automatisch";
 "Automatic (%@)" = "Automatisch (%@)";
@@ -182,11 +181,13 @@
 "Checking…" = "Suche läuft …";
 "Chipset Model" = "Chipsatz-Modell";
 "Choose" = "Auswählen";
+"Choose a city in your time zone." = "Wähle eine Stadt in deiner Zeitzone.";
 "Choose a name for this document in %@." = "Wähle einen Namen für dieses Dokument in %@.";
 "Choose a password for this account." = "Wähle ein Passwort für diesen Account.";
 "Choose a picture for “%@”." = "Wähle ein Bild für „%@“.";
 "Choose Agree to carry on with the install, or Disagree to stop and keep using ClokeOS from the install drive." = "Wähle „Akzeptieren“, um mit der Installation fortzufahren, oder „Ablehnen“, um abzubrechen und ClokeOS weiter vom Installationsvolume zu verwenden.";
 "Choose the disk to install on. The bar shows what it holds now." = "Wähle das Volume für die Installation. Der Balken zeigt, was es zurzeit enthält.";
+"Choose the layout printed on your keys. You can add more in Settings." = "Wähle die Belegung, die auf deinen Tasten steht. Weitere kannst du in den Einstellungen hinzufügen.";
 "Choose Your Look" = "Wähle dein Erscheinungsbild";
 "Choose…" = "Auswählen …";
 "Class %@" = "Klasse %@";
@@ -212,7 +213,7 @@
 "ClokeOS, %@" = "ClokeOS, %@";
 "ClokeOS, always dark" = "ClokeOS, immer dunkel";
 "ClokeOS, follows light and dark" = "ClokeOS, folgt Hell und Dunkel";
-"ClokeOS, the login window and the apps use this language. You can change it later in System Settings." = "ClokeOS, das Anmeldefenster und die Apps verwenden diese Sprache. Du kannst sie später in den Systemeinstellungen ändern.";
+"ClokeOS, the login window and the apps use this language. You can change it later in Settings." = "ClokeOS, das Anmeldefenster und die Apps verwenden diese Sprache. Du kannst sie später in den Einstellungen ändern.";
 "Close" = "Schließen";
 "Close Tab" = "Tab schließen";
 "Close the window" = "Fenster schließen";
@@ -396,7 +397,6 @@
 "Forget" = "Ignorieren";
 "Format" = "Format";
 "Forward" = "Vorwärts";
-"France" = "Frankreich";
 "Free" = "Frei";
 "Free Space" = "Freier Speicher";
 "Free, %@" = "Frei, %@";
@@ -408,7 +408,6 @@
 "Full name:" = "Vollständiger Name:";
 "Fully charged" = "Vollständig geladen";
 "General" = "Allgemein";
-"Germany" = "Deutschland";
 "Get" = "Laden";
 "Get Firefox" = "Firefox laden";
 "Get Firefox…" = "Firefox laden …";
@@ -489,8 +488,6 @@
 "It is part of the system. Restart instead from the ClokeOS menu." = "Er gehört zum System. Starte stattdessen über das ClokeOS-Menü neu.";
 "It may be waiting for an answer, for example whether to save a document. Unsaved changes are lost if you continue." = "Vielleicht wartet sie auf eine Antwort, zum Beispiel ob ein Dokument gesichert werden soll. Nicht gesicherte Änderungen gehen verloren, wenn du fortfährst.";
 "It shows on the login screen. Pictures in your Pictures and Desktop folders are listed after the system's own." = "Es erscheint beim Anmelden. Bilder aus deinen Ordnern Bilder und Schreibtisch folgen nach denen des Systems.";
-"Italy" = "Italien";
-"Japan" = "Japan";
 "Join" = "Verbinden";
 "Join a Wi-Fi Network" = "Mit einem WLAN-Netzwerk verbinden";
 "Joining %@…" = "Verbinden mit „%@“ …";
@@ -510,6 +507,7 @@
 "Keyboard" = "Tastatur";
 "Keyboard layout" = "Tastaturbelegung";
 "Keyboard or Mouse" = "Tastatur oder Maus";
+"Keyboard Settings…" = "Tastatureinstellungen …";
 "Kind" = "Art";
 "Known Networks" = "Bekannte Netzwerke";
 "L2 Cache" = "L2-Cache";
@@ -598,7 +596,6 @@
 "Natural scrolling" = "Natürliches Scrollen";
 "Nearby Devices" = "Geräte in der Nähe";
 "needs" = "braucht";
-"Netherlands" = "Niederlande";
 "Network" = "Netzwerk";
 "Network controller" = "Netzwerk-Controller";
 "Network Interfaces" = "Netzwerkschnittstellen";
@@ -866,9 +863,11 @@
 "Security" = "Sicherheit";
 "Select a Destination" = "Ziel auswählen";
 "Select All" = "Alles auswählen";
-"Select an appearance. You can change it later in System Settings or in Control Center." = "Wähle ein Erscheinungsbild. Du kannst es später in den Systemeinstellungen oder im Kontrollzentrum ändern.";
+"Select an appearance. You can change it later in Settings or in Control Center." = "Wähle ein Erscheinungsbild. Du kannst es später in den Einstellungen oder im Kontrollzentrum ändern.";
 "Select Your Country or Region" = "Wähle dein Land oder deine Region";
+"Select Your Keyboard" = "Wähle deine Tastatur";
 "Select Your Language" = "Wähle deine Sprache";
+"Select Your Time Zone" = "Wähle deine Zeitzone";
 "Selection" = "Auswahl";
 "Serial bus controller" = "Controller für seriellen Bus";
 "Serial Number" = "Seriennummer";
@@ -878,7 +877,7 @@
 "Set as Wallpaper" = "Als Hintergrundbild verwenden";
 "Set date and time automatically" = "Datum und Uhrzeit automatisch einstellen";
 "Set the date and time." = "Datum und Uhrzeit einstellen.";
-"Sets the time zone of this computer." = "Legt die Zeitzone dieses Computers fest.";
+"Sets how dates, times and numbers look, and the time zone." = "Bestimmt, wie Datum, Uhrzeit und Zahlen aussehen, und die Zeitzone.";
 "Settings" = "Einstellungen";
 "Settings Help" = "Einstellungen-Hilfe";
 "Settings wants to make changes." = "Einstellungen möchte Änderungen vornehmen.";
@@ -928,7 +927,6 @@
 "Sound Settings…" = "Toneinstellungen …";
 "Source" = "Quelle";
 "Space" = "Leertaste";
-"Spain" = "Spanien";
 "Spatial Audio" = "3D-Audio";
 "Standard" = "Standard";
 "Start" = "Start";
@@ -950,7 +948,6 @@
 "Supported" = "Unterstützt";
 "Swap Option and Command" = "Option und Command tauschen";
 "Swap Used" = "Belegter Auslagerungsspeicher";
-"Switzerland" = "Schweiz";
 "System" = "System";
 "System Information" = "Systeminformationen";
 "System peripheral" = "Systemperipherie";
@@ -1093,10 +1090,6 @@
 "UEFI, legacy BIOS supported" = "UEFI, Legacy-BIOS unterstützt";
 "Unclassified" = "Nicht klassifiziert";
 "Undo" = "Widerrufen";
-"United Kingdom" = "Vereinigtes Königreich";
-"United States (Central)" = "USA (Mitte)";
-"United States (Eastern)" = "USA (Osten)";
-"United States (Pacific)" = "USA (Pazifik)";
 "Unknown" = "Unbekannt";
 "Unknown processor" = "Unbekannter Prozessor";
 "Unlock" = "Entsperren";
