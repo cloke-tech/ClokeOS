@@ -140,3 +140,5 @@ s/\[font getGlyphs: glyphs forCharacters: characters length: count\];$/[clk_ktfo
 s/\[\(id\) font respondsToSelector: /[clk_ktfont(font) respondsToSelector: /
 s/\[\(id\) font getBoundingRects: /[clk_ktfont(font) getBoundingRects: /
 }
+# Platzhalter, die appkit/ctstyles.m umsetzt: unter anderem Namen (statisch, unbenutzt)
+s/^(CFTypeRef CTFontCopyAttribute|CFDictionaryRef CTFontCopyTraits|CFStringRef _Nullable CTFontCopyName|CFStringRef CTFontCopyLocalizedName)\(/static __attribute__((unused)) \1_alt(/

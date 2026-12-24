@@ -268,9 +268,9 @@ framework CoreGraphics A 64 1070.22 "$obj/cg" "$(fwlib Onyx2D)" "$cf" "$fnd" "${
 
 # --- CoreText ----------------------------------------------------------------------------------
 echo "Baue CoreText"
-# CTLine.m/CTRun.m/CTFrame.m/CTFrameSetter.m sind nur Platzhalter (NULL-Ergebnisse); appkit/ctline.m setzt sie um
-sources CoreText CoreText_sources | grep -vE '(^|/)CT(Line|Run|Frame|FrameSetter)\.m$' > "$obj/ct.list"
-echo "$M/appkit/ctline.m" >> "$obj/ct.list"
+# CTLine.m/CTRun.m/CTFrame.m/CTFrameSetter.m/CTParagraphStyle.m/stubs.c sind nur Platzhalter (NULL-Ergebnisse); appkit/ctline.m und ctstyles.m setzen sie um
+sources CoreText CoreText_sources | grep -vE '(^|/)(CT(Line|Run|Frame|FrameSetter|ParagraphStyle)\.m|stubs\.c)$' > "$obj/ct.list"
+printf "%s\n" "$M/appkit/ctline.m" "$M/appkit/ctstyles.m" >> "$obj/ct.list"
 compile_all "$obj/ct" "$src/CoreText" "$obj/ct.list" -I"$src/CoreText"
 framework CoreText A 1 1 "$obj/ct" "$(fwlib CoreGraphics)" "$(fwlib Onyx2D)" "$cf" "$fnd" "${sys[@]}" \
   "$pd/lib/libfreetype.6.20.6.dylib"

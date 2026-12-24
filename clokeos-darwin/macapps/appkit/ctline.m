@@ -17,6 +17,7 @@
 #import <CoreGraphics/CoreGraphics.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
+#import <CoreText/CTParagraphStyle.h>
 #import <stdio.h>
 #import <stdlib.h>
 #import <execinfo.h>
@@ -339,35 +340,46 @@ void CTRunDraw(CTRunRef run, CGContextRef context, CFRange range) {
 - (void) dealloc { [lines release]; free(origins); CGPathRelease(path); [super dealloc]; }
 @end
 
-/* Zeilen von [range] mit höchstens [width] Breite (<= 0: unbegrenzt): harte Umbrüche, sonst am letzten Leerzeichen, sonst mitten im Wort */
+/* Ende der Zeile, die bei [pos] beginnt (vor dem harten Umbruch *hard), mit höchstens [width] Breite (<= 0: unbegrenzt): am letzten
+ * Leerzeichen, sonst (oder mit [chars] immer) mitten im Wort */
+static NSUInteger line_end(NSAttributedString *s, NSUInteger pos, NSUInteger end, CGFloat width, BOOL chars, NSUInteger *hard) {
+    NSString *t = [s string];
+    NSUInteger h = pos;
+    while (h < end && [t characterAtIndex: h] != '\n' && [t characterAtIndex: h] != '\r' && [t characterAtIndex: h] != 0x2028) h++;
+    if (hard) *hard = h;
+    if (width <= 0 || h == pos) return h;
+    ClkCTLine *probe = make_line([s attributedSubstringFromRange: NSMakeRange(pos, h - pos)]);
+    NSUInteger stop = h;
+    if (probe->width > width) {
+        CFIndex fit = CTLineGetStringIndexForPosition((CTLineRef) probe, CGPointMake(width, 0));
+        NSUInteger cut = pos + (fit > 0 ? (NSUInteger) fit : 1), sp = cut;
+        while (!chars && sp > pos && [t characterAtIndex: sp - 1] != ' ') sp--;
+        stop = sp > pos ? sp : cut;
+    }
+    [probe release];
+    return stop;
+}
+/* Zeile aus einem Teil des Textes; die Indizes der Läufe beziehen sich auf den ganzen Text */
+static ClkCTLine *part_line(NSAttributedString *s, NSRange lr) {
+    ClkCTLine *line = make_line([s attributedSubstringFromRange: lr]);
+    for (ClkCTRun *r in line->runs) {
+        r->range.location += lr.location;
+        for (CFIndex k = 0; k < r->count; k++) r->indices[k] += lr.location;
+    }
+    return line;
+}
+static NSUInteger range_end(NSAttributedString *s, CFRange range) {
+    NSUInteger n = [s length], end = range.length > 0 ? range.location + range.length : n;
+    return end > n ? n : end;
+}
+/* Zeilen von [range] mit höchstens [width] Breite */
 static NSArray *break_lines(NSAttributedString *s, CFRange range, CGFloat width, NSMutableArray *ranges) {
     NSMutableArray *out = [NSMutableArray array];
-    NSString *t = [s string];
-    NSUInteger end = range.length > 0 ? range.location + range.length : [t length];
-    if (end > [t length]) end = [t length];
-    NSUInteger pos = range.location;
+    NSUInteger end = range_end(s, range), pos = range.location;
     while (pos < end) {
-        NSUInteger hard = pos;
-        while (hard < end && [t characterAtIndex: hard] != '\n' && [t characterAtIndex: hard] != '\r' && [t characterAtIndex: hard] != 0x2028) hard++;
-        NSUInteger stop = hard;
-        if (width > 0) {
-            ClkCTLine *probe = make_line([s attributedSubstringFromRange: NSMakeRange(pos, hard - pos)]);
-            if (probe->width > width) {
-                CFIndex fit = CTLineGetStringIndexForPosition((CTLineRef) probe, CGPointMake(width, 0));
-                NSUInteger cut = pos + (fit > 0 ? (NSUInteger) fit : 1);
-                NSUInteger sp = cut;
-                while (sp > pos && [t characterAtIndex: sp - 1] != ' ') sp--;
-                stop = sp > pos ? sp : cut;
-            }
-            [probe release];
-        }
+        NSUInteger hard, stop = line_end(s, pos, end, width, NO, &hard);
         NSRange lr = NSMakeRange(pos, stop - pos);
-        ClkCTLine *line = make_line([s attributedSubstringFromRange: lr]);
-        /* Indizes der Läufe auf die ganze Zeichenkette beziehen */
-        for (ClkCTRun *r in line->runs) {
-            r->range.location += pos;
-            for (CFIndex k = 0; k < r->count; k++) r->indices[k] += pos;
-        }
+        ClkCTLine *line = part_line(s, lr);
         [out addObject: line];
         [line release];
         [ranges addObject: [NSValue valueWithRange: lr]];
@@ -376,6 +388,38 @@ static NSArray *break_lines(NSAttributedString *s, CFRange range, CGFloat width,
     }
     return out;
 }
+/* Ausrichtung (CoreText-Zählung) und Zeilenabstand aus dem Absatzstil an Stelle [pos] */
+static CGFloat paragraph(NSAttributedString *s, NSUInteger pos, CGFloat *spacing) {
+    id p = pos < [s length] ? [s attribute: @"NSParagraphStyle" atIndex: pos effectiveRange: NULL] : nil;
+    uint8_t al = 0; CGFloat sp = 0;
+    if (p) {
+        CTParagraphStyleGetValueForSpecifier((CTParagraphStyleRef) p, kCTParagraphStyleSpecifierAlignment, sizeof al, &al);
+        CTParagraphStyleGetValueForSpecifier((CTParagraphStyleRef) p, 10, sizeof sp, &sp);   /* lineSpacing */
+    }
+    if (spacing) *spacing = sp;
+    return al == 1 ? 1 : al == 2 ? 0.5 : 0;
+}
+
+/* --- CTTypesetter: dasselbe Objekt wie der Framesetter (beide tragen nur den Text) ---------------------------------------------------- */
+#define TEXT(o) (((ClkCTFramesetter *) (o))->string)
+CTTypesetterRef CTTypesetterCreateWithAttributedString(CFAttributedStringRef s) { return (CTTypesetterRef) CTFramesetterCreateWithAttributedString(s); }
+CTTypesetterRef CTTypesetterCreateWithAttributedStringAndOptions(CFAttributedStringRef s, CFDictionaryRef o) { return CTTypesetterCreateWithAttributedString(s); }
+CFTypeID CTTypesetterGetTypeID(void) { return 0; }
+CTLineRef CTTypesetterCreateLineWithOffset(CTTypesetterRef t, CFRange r, double offset) {
+    if (!t || r.location < 0 || (NSUInteger) r.location > [TEXT(t) length]) return NULL;
+    return (CTLineRef) part_line(TEXT(t), NSMakeRange(r.location, range_end(TEXT(t), r) - r.location));
+}
+CTLineRef CTTypesetterCreateLine(CTTypesetterRef t, CFRange r) { return CTTypesetterCreateLineWithOffset(t, r, 0); }
+/* Anzahl Zeichen der Zeile ab [start], einschließlich des harten Umbruchs (wie bei Apple) */
+static CFIndex suggest(CTTypesetterRef t, CFIndex start, double width, BOOL chars) {
+    if (!t || start < 0 || (NSUInteger) start >= [TEXT(t) length]) return 0;
+    NSUInteger end = [TEXT(t) length], hard, stop = line_end(TEXT(t), start, end, width > 0 ? width : 1e-3, chars, &hard);
+    return (CFIndex) (stop == hard && stop < end ? stop + 1 : stop) - start;
+}
+CFIndex CTTypesetterSuggestLineBreakWithOffset(CTTypesetterRef t, CFIndex start, double width, double offset) { return suggest(t, start, width, NO); }
+CFIndex CTTypesetterSuggestLineBreak(CTTypesetterRef t, CFIndex start, double width) { return suggest(t, start, width, NO); }
+CFIndex CTTypesetterSuggestClusterBreakWithOffset(CTTypesetterRef t, CFIndex start, double width, double offset) { return suggest(t, start, width, YES); }
+CFIndex CTTypesetterSuggestClusterBreak(CTTypesetterRef t, CFIndex start, double width) { return suggest(t, start, width, YES); }
 
 CFTypeID CTFramesetterGetTypeID(void) { return 0; }
 CFTypeID CTFrameGetTypeID(void) { return 0; }
@@ -390,8 +434,8 @@ CTFramesetterRef CTFramesetterCreateWithAttributedString(CFAttributedStringRef s
     f->string = [(NSAttributedString *) s copy];
     return (CTFramesetterRef) f;
 }
-CTFramesetterRef CTFramesetterCreateWithTypesetter(CTTypesetterRef typesetter) { return NULL; }
-CTTypesetterRef CTFramesetterGetTypesetter(CTFramesetterRef framesetter) { return NULL; }
+CTFramesetterRef CTFramesetterCreateWithTypesetter(CTTypesetterRef typesetter) { return (CTFramesetterRef) [(id) typesetter retain]; }
+CTTypesetterRef CTFramesetterGetTypesetter(CTFramesetterRef framesetter) { return (CTTypesetterRef) framesetter; }
 
 CTFrameRef CTFramesetterCreateFrame(CTFramesetterRef fs, CFRange range, CGPathRef path, CFDictionaryRef attrs) {
     if (!fs) return NULL;
@@ -405,8 +449,9 @@ CTFrameRef CTFramesetterCreateFrame(CTFramesetterRef fs, CFRange range, CGPathRe
     for (ClkCTLine *l in lines) {
         y -= l->ascent;
         if (y - l->descent < CGRectGetMinY(box) - 0.5 && shown > 0) break;
-        f->origins[shown++] = CGPointMake(box.origin.x, y);
-        y -= l->descent + l->leading;
+        CGFloat spacing, flush = path ? paragraph(((ClkCTFramesetter *) fs)->string, [ranges[shown] rangeValue].location, &spacing) : (spacing = 0);
+        f->origins[shown++] = CGPointMake(box.origin.x + CTLineGetPenOffsetForFlush((CTLineRef) l, flush, box.size.width), y);
+        y -= l->descent + l->leading + spacing;
     }
     f->lines = [[lines subarrayWithRange: NSMakeRange(0, shown)] retain];
     f->path = path ? CGPathRetain(path) : NULL;
@@ -424,7 +469,8 @@ CGSize CTFramesetterSuggestFrameSizeWithConstraints(CTFramesetterRef fs, CFRange
     CGFloat w = 0, h = 0;
     NSUInteger shown = 0;
     for (ClkCTLine *l in lines) {
-        CGFloat lh = l->ascent + l->descent + l->leading;
+        CGFloat spacing; paragraph(((ClkCTFramesetter *) fs)->string, [ranges[shown] rangeValue].location, &spacing);
+        CGFloat lh = l->ascent + l->descent + l->leading + spacing;
         if (constraints.height > 0 && constraints.height < 1e5 && h + lh > constraints.height + 0.5 && shown > 0) break;
         h += lh; if (l->width > w) w = l->width; shown++;
     }

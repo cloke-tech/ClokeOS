@@ -86,7 +86,7 @@ fileprivate func _clkUserInfo(_ n: NSNotification) -> [AnyHashable: Any]? {
 """)
 PY
 cp "$here/overlay/Bridging.swift" "$w/src/Bridging.swift"
-cp "$here/overlay/FileManagerEnum.swift" "$w/src/FileManagerEnum.swift"
+cp "$here/overlay/FileManagerEnum.swift" "$here/overlay/FoundationMore.swift" "$w/src/"
 for n in $FILES Bridging; do f="$w/src/$n.swift"   # FoundationEssentials je Datei einbinden, außer in der NotificationCenter-Datei (dort wäre NotificationCenter doppeldeutig)
   case "$f" in */Publishers+NotificationCenter.swift) continue ;; esac
   grep -q '^import FoundationEssentials' "$f" || { printf 'import FoundationEssentials\n' | cat - "$f" > "$f.tmp" && mv "$f.tmp" "$f"; }
@@ -99,7 +99,7 @@ ocinc="$sw/combine/OpenCombine/Sources/COpenCombineHelpers/include"   # Clang-Mo
 cmb="$sw/combine/out"; [ "$a" = arm64 ] || cmb="$sw/combine/out-$a"   # Combine.swiftmodule aus swift/combine.sh
 common=(-Xcc "-fmodule-map-file=$ocinc/module.modulemap" -Xcc "-I$ocinc" -c -Onone -wmo -parse-as-library -swift-version 5 -enable-library-evolution -target $a-apple-macos26.0 -sdk "$sdk" -Xcc "-I$w/shims" -I "$w/shims"
         -Xfrontend -disable-implicit-concurrency-module-import -Xfrontend -disable-implicit-string-processing-module-import)
-fo=(); for f in $FILES Bridging FileManagerEnum; do fo+=("$w/src/$f.swift"); done
+fo=(); for f in $FILES Bridging FileManagerEnum FoundationMore; do fo+=("$w/src/$f.swift"); done
 # NSValue/NSNumber brauchen CGFloat aus dem SDK; NSValue wird mit übersetzt, wenn es sich übersetzen lässt
 swiftc "${common[@]}" -module-name Foundation -Xfrontend -import-underlying-module -I "$fb" -I "$cmb" \
   -Xcc "-I$fs/Sources/_FoundationCShims/include" "${fo[@]}" -o "$w/out/fnov.o"
@@ -138,7 +138,7 @@ import json, subprocess, sys
 imp, obj, out, fo = sys.argv[1:5]
 def demangle(names):
     r = subprocess.run(["xcrun", "swift-demangle", "--simplified"][:2] if False else ["xcrun", "swift-demangle"], input="\n".join(names), capture_output=True, text=True).stdout.splitlines()
-    return [l.replace("__shared ", "").replace("static ", "").split(" for ")[0] for l in r]
+    return [l.replace("__shared ", "").replace("static ", "") for l in r]   # der Teil nach " for " gehört dazu ("type metadata accessor for X"), sonst träfe jeder Typ jeden
 norm = lambda s: s.replace("(extension in Foundation):", "").replace("NSURLResourceKey", "NSString")   # NSURLResourceKey ist eine Hülle um NSString (gleiche Darstellung)
 mine = [l.split()[-1] for l in subprocess.run(["nm", "-gU", obj], capture_output=True, text=True).stdout.splitlines()]
 mine = [m for m in mine if m.startswith("_$s")]
@@ -149,7 +149,7 @@ n = 0
 with open(out, "w") as f:
     for s, d in zip(want, demangle(want)):
         m = dm.get(norm(d))
-        if m and m != s and "(extension in Foundation)" not in d:
+        if m and m != s and not d.startswith("(extension in Foundation)"):
             f.write("%s %s\n" % (m, s)); n += 1
 print("Aliase:", n, file=sys.stderr)
 PY
