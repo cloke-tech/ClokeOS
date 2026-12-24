@@ -13,7 +13,7 @@ s/^    if \(\[dataCell respondsToSelector: @selector\(setTextColor:\)\]\) \{$/  
 # Zellen und keine Auswahlfläche zeichnen (die Zeilenansichten tun das), Knopfzellen nicht selbst anklicken, nicht per Doppelklick mit
 # einer Zelle bearbeiten (stattdessen das Textfeld der Zellansicht); Ansichten bei reloadData, geänderter Zeilenzahl, Spaltenbreite
 # und Auswahl nachführen.
-s/^@implementation NSTableView$/void ClkTableDecode(NSTableView *t, NSCoder *c);\nBOOL ClkTableIsViewBased(NSTableView *t);\nvoid ClkTableReset(NSTableView *t);\nvoid ClkTableRowsChanged(NSTableView *t);\nBOOL ClkTableAsksHeights(NSTableView *t);\nCGFloat ClkTableAskHeight(NSTableView *t, NSInteger row);\nstatic NSTableView *clk_asked;\nvoid ClkTableNeedsLayout(NSTableView *t);\nvoid ClkTableSelectionChanged(NSTableView *t);\nBOOL ClkTableEdit(NSTableView *t, NSInteger column, NSInteger row, BOOL select);\n\n&/
+s/^@implementation NSTableView$/void ClkTableDecode(NSTableView *t, NSCoder *c);\nBOOL ClkTableIsViewBased(NSTableView *t);\nvoid ClkTableReset(NSTableView *t);\nvoid ClkTableRowsChanged(NSTableView *t);\nBOOL ClkTableAsksHeights(NSTableView *t);\nCGFloat ClkTableAskHeight(NSTableView *t, NSInteger row);\nstatic NSTableView *clk_asked, *clk_keep;\nvoid ClkTableNeedsLayout(NSTableView *t);\nvoid ClkTableSelectionChanged(NSTableView *t);\nBOOL ClkTableEdit(NSTableView *t, NSInteger column, NSInteger row, BOOL select);\n\n&/
 s/^        _cornerView = \[\[keyed decodeObjectForKey: @"NSCornerView"\] retain\];$/&\n        ClkTableDecode(self, keyed);/
 /^- \(void\) _setSelectedRowIndexes: /,/^\}$/s/^    \[self noteSelectionDidChange\];$/    ClkTableSelectionChanged(self);\n&/
 /^- \(void\) noteNumberOfRowsChanged \{$/,/^\}$/s/^        \[self _setSelectedRowIndexes: selection\];$/&\n    ClkTableRowsChanged(self);/
@@ -343,12 +343,23 @@ s/^    if \(_delegate != nil \&\& \[_delegate respondsToSelector: @selector$/   
 /^ *\(tableView:heightOfRow:\)\] == YES\) \{$/d
 s/= \[_delegate tableView: self heightOfRow: row\];$/= ClkTableAskHeight(self, row);/
 }
-/^- \(void\) noteNumberOfRowsChanged \{$/,/^\}$/s/^    \[self noteHeightOfRowsWithIndexesChanged:$/    if (clk_asked != self)\
+/^- \(void\) noteNumberOfRowsChanged \{$/,/^\}$/s/^    \[self noteHeightOfRowsWithIndexesChanged:$/    if (clk_asked != self \&\& !(clk_keep == self \&\& _rowHeightsCount == numberOfRows))\
         [self _clkAskHeights:/
 /^- \(void\) setDelegate: delegate \{$/,/^\}$/s/^    _delegate = delegate;$/&\
     if (_dataSource != nil \&\& _delegate != nil \&\& ClkTableAsksHeights(self))\
-        [self tile];/
+        _rowHeightsCount = 0, [self tile];/
 # ClokeOS: schwache Verweise, die beim Freigeben des Ziels nil werden (appkit/weakrefs.m)
 s/(^|\n)(@implementation NSTableView)$/\1void ClkWeakStore(id owner, id *slot, id value);\
 \2/
 s/(^|\n)( *)_(delegate|dataSource|target|windowController) = ([^;]+);/\1\2ClkWeakStore(self, (id *) \&_\3, \4);/
+# ClokeOS: tile legt nur neu und fragt den Delegate wie bei Apple nicht nach Zeilenhöhen, solange die Zeilenzahl stimmt. Vorher bekam er beim Umbau eines
+# Fensters vor reloadData Einträge, die er schon freigegeben hatte (Absturz in Logics Projektdialog nach dem Schließen eines Projekts).
+/^- \(void\) tile \{$/,/^\}$/s/^    \[self noteNumberOfRowsChanged\];$/    clk_keep = self;\
+&\
+    clk_keep = nil;/
+s/^    \[self tile\]; \/\/ documented$/    _rowHeightsCount = 0;\
+&/
+/^- \(void\) setRowHeight: /,/^\}$/{
+s/^    \[self tile\];$/    _rowHeightsCount = 0;\
+&/
+}

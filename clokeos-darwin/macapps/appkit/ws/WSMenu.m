@@ -101,13 +101,31 @@ static NSArray *appWindows(void) {
     return ids;
 }
 
+/* Programme prüfen ihre Einträge am Zustand des aktuellen Dokuments. macOS fragt erst, wenn jemand ein Menü öffnet, nie mitten im
+ * Schließen eines Projekts (Logic liest dann schon freigegebene Daten). Öffnen oder schließen sich Fenster, wartet die Prüfung, bis
+ * eine Weile Ruhe ist. */
+static BOOL windowsSettled(CFAbsoluteTime now) {
+    static NSUInteger seen;
+    static CFAbsoluteTime since;
+    NSUInteger sum = (NSUInteger) [NSApp keyWindow] * 31 + (NSUInteger) [NSApp modalWindow];
+    for (NSWindow *w in [NSApp windows])
+        if ([w isVisible]) sum = sum * 33 + (NSUInteger) w + ([w attachedSheet] != nil);
+    if (sum != seen) { seen = sum; since = now; }
+    return now - since >= 1;
+}
+
 static void update(BOOL force) {
     CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
     nextRun = t0 + 0.2;
     NSMenu *main = [NSApp mainMenu];
     if (main == nil || toBridge < 0)
         return;
-    [main update];   /* Validierung (validateMenuItem: …), wie vor dem Öffnen eines Menüs */
+    if (windowsSettled(t0)) [main update];
+    else if (lastMenu != nil && !retryPending) {
+        retryPending = YES;
+        CFRunLoopTimerSetNextFireDate(retryTimer, t0 + 1.05);
+    }
+    /* Validierung (validateMenuItem: …), wie vor dem Öffnen eines Menüs */
     NSDictionary *menu = serialize(main);
     NSArray *ids = appWindows();
     BOOL changed = force || ![menu isEqualToDictionary: lastMenu ?: @{}];

@@ -43,3 +43,12 @@ s/(^|\n)(@implementation NSWindow)$/\1void ClkWeakStore(id owner, id *slot, id v
 s/(^|\n)( *)_(delegate|dataSource|target|windowController) = ([^;]+);/\1\2ClkWeakStore(self, (id *) \&_\3, \4);/
 # ClokeOS: ein Blatt hat keine Titelleiste und nimmt trotzdem Tasten entgegen
 /^- \(BOOL\) canBecomeKeyWindow \{$/,/^\}$/s/\(NSTitledWindowMask \| NSResizableWindowMask\)/(NSTitledWindowMask | NSResizableWindowMask | NSDocModalWindowMask)/
+# ClokeOS: nach der öffentlichen Benachrichtigung die Fenstersteuerung (NSWindowController.m.sed); beim zweiten Schließen aus dem Dokument heraus
+# kommt windowWillClose: nicht noch einmal
+s/^    \[self postNotificationName: NSWindowWillCloseNotification\];$/    static char closing;\
+    if (objc_getAssociatedObject(self, \&closing)) return;\
+    objc_setAssociatedObject(self, \&closing, (id) kCFBooleanTrue, OBJC_ASSOCIATION_ASSIGN);\
+    [[self retain] autorelease];\
+&\
+    [self postNotificationName: @"_ClkWindowClosed"];\
+    objc_setAssociatedObject(self, \&closing, nil, OBJC_ASSOCIATION_ASSIGN);/
