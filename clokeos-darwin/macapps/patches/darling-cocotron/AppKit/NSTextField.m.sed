@@ -6,3 +6,4 @@ s/(^|\n)( *)_(delegate|dataSource|target|windowController) = ([^;]+);/\1\2ClkWea
 s/^    return \[_cell drawsBackground\] \|\| \[_cell isBezeled\];$/    return [_cell drawsBackground] \&\& ![_cell isBezeled] \&\& ![_cell isBordered] \&\& ((NSColor *) [_cell backgroundColor]).alphaComponent >= 1;/
 /^#import <AppKit\/NSCursor.h>$/i\
 #import <AppKit/NSColor.h>
+s/^    NSLog\(@"NSTextField initWithCoder"\);$//
