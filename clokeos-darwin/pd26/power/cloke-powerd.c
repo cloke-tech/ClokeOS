@@ -359,8 +359,20 @@ static void panel(bool on)
     panelOff = !on && done > 0;
 }
 
-// alles, was Personen gehört, anhalten oder weiterlaufen lassen. pid_suspend statt SIGSTOP: Eltern und Terminals merken nichts,
-// und wer sich selbst angehalten hat, bleibt es
+// Dienste des Systems, die von selbst immer wieder aufwachen und im Schlaf nichts zu tun haben: Uhrzeit und Rechnernamen aus dem
+// Netz (es ist aus), das Sichern der Kernmeldungen
+static bool restless(const char *name)
+{
+    static const char *names[] = { "ntpd", "mdnsd", "pd-dmesg-save" };
+
+    for (size_t i = 0; i < sizeof(names) / sizeof(*names); i++)
+        if (strcmp(name, names[i]) == 0)
+            return true;
+    return false;
+}
+
+// alles, was Personen gehört, und die unruhigen Dienste anhalten oder weiterlaufen lassen. pid_suspend statt SIGSTOP: Eltern und
+// Terminals merken nichts, und wer sich selbst angehalten hat, bleibt es
 static int people(int (*act)(int))
 {
     int mib[3] = { CTL_KERN, KERN_PROC, KERN_PROC_ALL }, n = 0;
@@ -373,7 +385,8 @@ static int people(int (*act)(int))
         for (size_t i = 0; i < len / sizeof(*all); i++) {
             const struct extern_proc *p = &all[i].kp_proc;
 
-            if (all[i].kp_eproc.e_ucred.cr_uid >= 500 && p->p_pid > 1 && p->p_stat != SZOMB && act(p->p_pid) == 0)
+            if ((all[i].kp_eproc.e_ucred.cr_uid >= 500 || restless(p->p_comm)) && p->p_pid > 1 && p->p_stat != SZOMB &&
+                act(p->p_pid) == 0)
                 n++;
         }
     free(all);
@@ -398,6 +411,39 @@ static bool lock(void)
     for (int i = 0; i < 40 && access(LOCK_FILE, F_OK) != 0; i++)
         nap(.05);
     return access(LOCK_FILE, F_OK) == 0;
+}
+
+// Touchpads am I2C-Bus fragt der Kernel laufend ab. Im Schlaf und bei geschlossenem Deckel sollen sie selbst schlafen: Das spart
+// Strom, und der Deckel drückt dann keine Bewegungen durch. Eine Tastatur am selben Bus bleibt wach, sie soll wecken können
+static void touchpads(void)
+{
+    static int was = 0;
+    int off = state == ASLEEP || lidClosed;
+    io_iterator_t it;
+    io_service_t s;
+
+    if (off == was || IOServiceGetMatchingServices(kIOMasterPortDefault, IOServiceMatching("PDI2CHIDDevice"), &it) != KERN_SUCCESS)
+        return;
+    while ((s = IOIteratorNext(it)) != IO_OBJECT_NULL) {
+        CFTypeRef pairs = IORegistryEntryCreateCFProperty(s, CFSTR("DeviceUsagePairs"), NULL, 0);
+        bool keys = false;
+
+        for (CFIndex i = 0; pairs && CFGetTypeID(pairs) == CFArrayGetTypeID() && i < CFArrayGetCount(pairs); i++) {
+            CFDictionaryRef d = CFArrayGetValueAtIndex(pairs, i);
+            CFNumberRef page = CFGetTypeID(d) == CFDictionaryGetTypeID() ? CFDictionaryGetValue(d, CFSTR("DeviceUsagePage")) : NULL;
+            CFNumberRef use = page ? CFDictionaryGetValue(d, CFSTR("DeviceUsage")) : NULL;
+            int a = 0, b = 0;
+
+            if (use && CFNumberGetValue(page, kCFNumberIntType, &a) && CFNumberGetValue(use, kCFNumberIntType, &b))
+                keys |= a == 1 && (b == 6 || b == 7);
+        }
+        if (pairs) CFRelease(pairs);
+        if (!keys && IORegistryEntrySetCFProperty(s, CFSTR("PDSuspended"), off ? kCFBooleanTrue : kCFBooleanFalse) != KERN_SUCCESS)
+            say("ein Touchpad lässt sich nicht %s", off ? "schlafen legen" : "wecken");
+        IOObjectRelease(s);
+    }
+    IOObjectRelease(it);
+    was = off;
 }
 
 static void goDark(void)
@@ -439,8 +485,10 @@ static void goSleep(const char *why)
     if (savedEPP >= 0)
         setNumber("machdep.power.epp", 255);
     announce(ASLEEP);           // cloke-netwatch hört auf, nach einem Netz zu suchen
+    touchpads();
     run("/usr/sbin/wifiutil", "off", NULL);
     n = people(pid_suspend);
+    setNumber("kern.pd_asleep", 1);     // die Treiber lassen ihre Reserveabfragen ruhen
     sync();
     say("%d Programme angehalten", n);
 }
@@ -448,12 +496,15 @@ static void goSleep(const char *why)
 static void wake(const char *why)
 {
     if (state == ASLEEP) {
-        int n = people(pid_resume);
+        int n;
 
+        setNumber("kern.pd_asleep", 0);
+        n = people(pid_resume);
         if (savedEPP >= 0)
             preference();                       // die Stromquelle kann inzwischen eine andere sein
         say("Aufwachen: %s, %d Programme laufen weiter", why, n);
         goLight();
+        touchpads();
         run("/usr/sbin/wifiutil", "on", NULL);     // das Netz sucht cloke-netwatch
     } else if (state == DARK) {
         goLight();
@@ -485,6 +536,7 @@ static void lidMoved(bool open)
         goSleep("Deckel zu");
     else if (conf.lid == LID_DARK)
         goDark();
+    touchpads();
 }
 
 // Tiefe Prozessorstufen: erst wenn ein Start sie zwei Minuten lang ausgehalten hat, gelten sie als gut. Bleibt der Rechner dabei
@@ -565,6 +617,17 @@ static bool audioRuns(void)
     return get(device, &running, 0, NULL, &size, &on) == 0 && on != 0;
 }
 
+// Lebt der Prozess noch, der die Datei angelegt hat? Ein Zombie zählt nicht, und eine später vergebene gleiche Nummer auch nicht
+static bool alive(pid_t pid, time_t since)
+{
+    struct kinfo_proc p;
+    size_t size = sizeof(p);
+
+    if (sysctl((int[]){ CTL_KERN, KERN_PROC, KERN_PROC_PID, pid }, 4, &p, &size, NULL, 0) != 0)
+        return true;    // nicht lesbar: lieber einmal zu lange wach
+    return size == sizeof(p) && p.kp_proc.p_stat != SZOMB && p.kp_proc.p_starttime.tv_sec <= since + 2;
+}
+
 // Hält jemand den Rechner wach (clokeawake.h: caffeinate, Installationen, Filme aus Linux-Programmen)? 's' fragt nach allem,
 // 'd' nur nach dem, was auch den Bildschirm braucht. show nennt alle, für "status"
 static bool held(char kind, int show)
@@ -578,12 +641,15 @@ static bool held(char kind, int show)
     while ((e = readdir(dir)) != NULL) {
         pid_t pid = atoi(e->d_name);
         char text[128];
+        struct stat st;
         ssize_t n;
         int fd;
 
         if (pid <= 0)
             continue;
-        if (kill(pid, 0) != 0 && errno == ESRCH) {
+        if (fstatat(dirfd(dir), e->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0)
+            continue;
+        if (!alive(pid, st.st_mtime)) {
             unlinkat(dirfd(dir), e->d_name, 0);
             continue;
         }
@@ -752,6 +818,7 @@ int main(int argc, char **argv)
     readBattery();
     // nach einem Absturz des Dienstes: nichts bleibt angehalten oder dunkel
     people(pid_resume);
+    setNumber("kern.pd_asleep", 0);
     if (access(DARK_FILE, F_OK) == 0) {
         panel(true);
         unlink(DARK_FILE);

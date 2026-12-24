@@ -7,6 +7,7 @@
 #   PDACPIPlatform  kernel/pdacpi-power.patch     Leerlauf mit MWAIT und HWP (sysctl machdep.power.*), Deckel am Notebook
 #   i915, amdgpu    kernel/pdfb-power.patch       Bildschirm aus und an, Helligkeit in feinen Stufen
 #   PDHIDSystem     kernel/pdhid-select.patch     Tastatur und Maus melden sich (select, kqueue), niemand muss mehr nachsehen
+#   USB, I2C, seriell kernel/wakeups.patch       Weniger Aufwachen im Leerlauf: Reserveabfragen seltener, Touchpad schläft mit
 #   IOGOPFramebuffer kernel/iogopfb-handover.patch  Übergabe des Bildschirms an den Grafiktreiber
 #   PDNVLoader      kernel/pdnvloader-rtx.patch   NVIDIA 580 als Option (pdnv=1), RTX-Karten ohne GSP (pdnv=2)
 #   rtw88, LinuxKPI wifi-fixes.py                 WLAN Realtek 8821CE/8822xE

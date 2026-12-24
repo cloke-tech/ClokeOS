@@ -56,6 +56,13 @@ The last two lines are PureDarwin's own build cache. With it a kernel build comp
 `pd26/kernel-tree.sh` applies them to a clean checkout:
 
 * `pdacpi-i2c-pci.patch`: Intel LPSS I2C controllers that are PCI devices, so the HP 15s touchpad is found.
+* `upstream/*.patch`: five later fixes of PureDarwin, unchanged: lost and mixed-up files on ext4, two for DMA bounce pages, one for
+  the ramdisk, one for USB 2 bulk transfers.
+* `pdacpi-power.patch`: idle with MWAIT, hardware P-states, the lid, residency counters (`machdep.power.*`).
+* `pdfb-power.patch`: Intel and AMD displays can be switched off and on, and their brightness goes in fine steps.
+* `pdhid-select.patch`: keyboard and mouse wake a waiting program (`select`, `kqueue`) instead of being asked all the time.
+* `wakeups.patch`: fewer wakeups while idle, none that could be avoided while asleep (`pd26.md`, "Sleep, lid and idle"): USB and
+  serial backstops, the touchpad's polling and its sleep mode, the headphone jack.
 * `iogopfb-handover.patch`: the framebuffer of the firmware says which driver is expected to take over (`PDDRMExpected`), and
   takes NVIDIA's driver into account.
 * `pdnvloader-rtx.patch`: NVIDIA's driver is an option (below), and Turing, Ampere and Ada cards run without GSP firmware.

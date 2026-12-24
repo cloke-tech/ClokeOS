@@ -1,0 +1,363 @@
+--- a/src/Kernel/Extensions/Audio/RavynHDAudio/RavynHDAudio.cpp
++++ b/src/Kernel/Extensions/Audio/RavynHDAudio/RavynHDAudio.cpp
+@@ -7,7 +7,17 @@
+ #include <IOKit/audio/IOAudioLevelControl.h>
+ #include <IOKit/audio/IOAudioToggleControl.h>
+ #include <IOKit/audio/IOAudioTypes.h>
++#include <sys/sysctl.h>
+ 
++// ClokeOS: kern.pd_asleep, set by cloke-powerd while the computer sleeps. Then nobody looks at what polling would find
++static bool pdAsleep(void)
++{
++    int on = 0;
++    size_t size = sizeof(on);
++
++    return sysctlbyname("kern.pd_asleep", &on, &size, NULL, 0) == 0 && on != 0;
++}
++
+ #define super IOAudioDevice
+ OSDefineMetaClassAndStructors(RavynHDAudio, IOAudioDevice);
+ 
+@@ -672,7 +682,7 @@
+     if (!self || !self->fHpPin || !self->fRegs)
+         return;
+     self->applyJack(self->pinPresent(self->fHpPin));
+-    sender->setTimeoutMS(500);
++    sender->setTimeoutMS(pdAsleep() ? 5000 : 500);
+ }
+ 
+ bool RavynHDAudio::programWidgets(uint8_t codecAddr, uint16_t afgNid)
+--- a/src/Kernel/Extensions/Bus/PDDesignWareI2C/PDDesignWareI2C.cpp
++++ b/src/Kernel/Extensions/Bus/PDDesignWareI2C/PDDesignWareI2C.cpp
+@@ -222,6 +222,13 @@
+             ret = kIOReturnTimeout;
+             break;
+         }
++        // ClokeOS: a touchpad report takes about a millisecond on the wire, sleep through it. Only once everything is
++        // queued: a tx fifo that runs dry ends the transfer on some blocks
++        if (queued == total && total - got >= 24 && timeoutUs - waited > 2000) {
++            IOSleep(1);
++            waited += 1000;
++            continue;
++        }
+         IODelay(10);
+         waited += 10;
+     }
+--- a/src/Kernel/Extensions/Input/PDI2CHID/PDI2CHIDDevice.cpp
++++ b/src/Kernel/Extensions/Input/PDI2CHID/PDI2CHIDDevice.cpp
+@@ -5,6 +5,7 @@
+ 
+ #include <IOKit/IOLib.h>
+ #include <IOKit/IOBufferMemoryDescriptor.h>
++#include <IOKit/IOUserClient.h>
+ #include <pexpert/pexpert.h>
+ 
+ #define super IOHIDDevice
+@@ -16,7 +17,11 @@
+ #define HID_OP_SET_REPORT       0x03
+ #define HID_OP_SET_POWER        0x08
+ #define HID_POWER_ON            0x00
++#define HID_POWER_SLEEP         0x01
+ #define POLL_INTERVAL_MS        8       // 125 Hz
++// ClokeOS: nobody touches it, so look less often. The first touch brings the full rate back
++#define POLL_QUIET_MS           24      // after a second
++#define POLL_IDLE_MS            48      // after 10 seconds
+ #define REPORTS_LOGGED          8       // then quiet. the console may be the only readout
+ #define DRAIN_MAX               8       // input reads per interrupt
+ #define CONTROLLER_WAIT_NS      (5ULL * 1000 * 1000 * 1000)
+@@ -258,8 +263,95 @@
+ PDI2CHIDDevice::timerAction(OSObject *owner, IOTimerEventSource *sender)
+ {
+     PDI2CHIDDevice *self = OSDynamicCast(PDI2CHIDDevice, owner);
+-    self->readInput(true);
+-    sender->setTimeoutMS(POLL_INTERVAL_MS);
++    UInt32 next;
++
++    if (self->fSuspended) {
++        return;
++    }
++    if (self->readInput(true)) {
++        self->fQuietMs = 0;
++    }
++    next = self->fQuietMs < 1000 ? POLL_INTERVAL_MS : self->fQuietMs < 10000 ? POLL_QUIET_MS : POLL_IDLE_MS;
++    if (self->fQuietMs < 10000) {
++        self->fQuietMs += next;
++    }
++    sender->setTimeoutMS(next);
++}
++
++// ClokeOS: display off or lid closed. The device sleeps (Microsoft HID over I2C 7.2.8) and nobody asks it, so it
++// neither draws power nor reports a palm resting on the closed lid
++IOReturn
++PDI2CHIDDevice::suspend(bool on)
++{
++    IOReturn r = kIOReturnSuccess;
++
++    if (on == fSuspended) {
++        return kIOReturnSuccess;
++    }
++    if (on) {
++        fSuspended = true;
++        if (fTimer != NULL) {
++            fTimer->cancelTimeout();
++        }
++        if (fInterrupt != NULL) {
++            fInterrupt->disable();
++        }
++        (void)command(HID_OP_SET_POWER, HID_POWER_SLEEP);
++        return kIOReturnSuccess;
++    }
++    // a sleeping device may miss the first command, that one only wakes it
++    for (int i = 0; i < 4; i++) {
++        r = command(HID_OP_SET_POWER, HID_POWER_ON);
++        if (r == kIOReturnSuccess) {
++            break;
++        }
++        IOSleep(10);
++    }
++    if (r != kIOReturnSuccess) {
++        r = command(HID_OP_RESET, 0);
++        IOLog("PDI2CHID: 0x%02x did not wake, reset 0x%x\n", fBus->address(), r);
++        IOSleep(20);
++        (void)command(HID_OP_SET_POWER, HID_POWER_ON);
++    }
++    fSuspended = false;
++    fQuietMs = 0;
++    fLastLength = 0;
++    if (fInterrupt != NULL) {
++        fInterrupt->enable();
++    }
++    if (fTimer != NULL) {
++        fTimer->setTimeoutMS(60);
++    }
++    return r;
++}
++
++IOReturn
++PDI2CHIDDevice::suspendAction(OSObject *owner, void *on, void *, void *, void *)
++{
++    return ((PDI2CHIDDevice *)owner)->suspend(on != NULL);
++}
++
++IOReturn
++PDI2CHIDDevice::setProperties(OSObject *properties)
++{
++    OSDictionary *dict = OSDynamicCast(OSDictionary, properties);
++    OSBoolean *on = dict != NULL ? OSDynamicCast(OSBoolean, dict->getObject("PDSuspended")) : NULL;
++    IOWorkLoop *wl = getWorkLoop();
++    IOReturn r;
++
++    if (on == NULL) {
++        return super::setProperties(properties);
++    }
++    r = IOUserClient::clientHasPrivilege(current_task(), kIOClientPrivilegeAdministrator);
++    if (r != kIOReturnSuccess) {
++        return r;
++    }
++    if (fBus == NULL || wl == NULL || (fTimer == NULL && fInterrupt == NULL)) {
++        return kIOReturnNotReady;
++    }
++    r = wl->runAction(&PDI2CHIDDevice::suspendAction, this, on->isTrue() ? this : NULL);
++    setProperty("PDSuspended", fSuspended);
++    return r;
+ }
+ 
+ IOReturn
+--- a/src/Kernel/Extensions/Input/PDI2CHID/PDI2CHIDDevice.h
++++ b/src/Kernel/Extensions/Input/PDI2CHID/PDI2CHIDDevice.h
+@@ -20,6 +20,8 @@
+     virtual bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
+     virtual void stop(IOService *provider) APPLE_KEXT_OVERRIDE;
+     virtual void free(void) APPLE_KEXT_OVERRIDE;
++    // ClokeOS: "PDSuspended" (administrators only) puts the device to sleep and stops the polling
++    virtual IOReturn setProperties(OSObject *properties) APPLE_KEXT_OVERRIDE;
+     virtual IOReturn newReportDescriptor(IOMemoryDescriptor **descriptor) const APPLE_KEXT_OVERRIDE;
+     virtual OSString *newTransportString(void) const APPLE_KEXT_OVERRIDE;
+     virtual OSNumber *newVendorIDNumber(void) const APPLE_KEXT_OVERRIDE;
+@@ -39,6 +41,8 @@
+     bool readInput(bool polled);
+     static void interruptAction(OSObject *owner, IOInterruptEventSource *sender, int count);
+     static void timerAction(OSObject *owner, IOTimerEventSource *sender);
++    static IOReturn suspendAction(OSObject *owner, void *on, void *, void *, void *);
++    IOReturn suspend(bool on);
+ 
+     PDI2CDevice *fBus;
+     OSData *fDescriptor;
+@@ -47,6 +51,8 @@
+     UInt16 fCommandRegister, fDataRegister, fMaxInput;
+     UInt16 fVendorID, fProductID, fVersionID;
+     UInt32 fReports, fLastLength;
++    UInt32 fQuietMs;        // since the last report, while polled
++    bool fSuspended;
+     UInt8 fBuffer[kMaxReport], fLast[kMaxReport];
+ };
+ 
+--- a/src/Kernel/Extensions/USB/RavynXHCIPort/RavynXHCIPort.cpp
++++ b/src/Kernel/Extensions/USB/RavynXHCIPort/RavynXHCIPort.cpp
+@@ -36,7 +36,17 @@
+ #include "RavynXHCIMassStorageDisk.h"
+ #include "RavynXHCIUSBBus.h"
+ #include <IOKit/usb/IOUSBDevice.h>
++#include <sys/sysctl.h>
+ 
++// ClokeOS: kern.pd_asleep, set by cloke-powerd while the computer sleeps. Then nobody looks at what polling would find
++static bool pdAsleep(void)
++{
++    int on = 0;
++    size_t size = sizeof(on);
++
++    return sysctlbyname("kern.pd_asleep", &on, &size, NULL, 0) == 0 && on != 0;
++}
++
+ #if defined(__x86_64__)
+ // the kernel's xHCI Debug Capability console, started by the loader (pexpert/i386/pe_xhci_dbc.c).
+ // A host controller reset clears the DbC registers, so the controller that carries it
+@@ -709,6 +719,7 @@
+     fMSCDMA = NULL;
+     fEventWaitChannel = 0;
+     fEventGeneration = 0;
++    fLateEvents = 0;
+     fPortChangePending = false;
+     fHotplugWaitChannel = 0;
+     fUSBBus = NULL;
+@@ -1690,8 +1701,12 @@
+         pollHubPorts();
+         if (fInterruptsEnabled) {
+             // a port status change event ends the wait early, the deadline still covers hubs
++            // ClokeOS: without a hub, and with an interrupt that has proven itself, it is only a backstop
+             AbsoluteTime deadline;
+-            clock_interval_to_deadline(500, kMillisecondScale, &deadline);
++            bool hub = false;
++            for (UInt32 slot = 1; slot < 64 && !hub; ++slot)
++                hub = fHubs[slot].valid;
++            clock_interval_to_deadline(pdAsleep() ? 10000 : hub || !interruptTrusted() ? 500 : 5000, kMillisecondScale, &deadline);
+             IOLockLock(fEventWaitLock);
+             if (!fPortChangePending)
+                 IOLockSleepDeadline(fEventWaitLock, &fHotplugWaitChannel, deadline, THREAD_UNINT);
+@@ -3749,6 +3764,12 @@
+     return ok ? kIOReturnSuccess : kIOReturnIOError;
+ }
+ 
++// ClokeOS: whether the interrupt has carried the events so far, so that the backstops may be long
++bool RavynXHCIPort::interruptTrusted() const
++{
++    return fInterruptsEnabled && fIntrEvents >= 4 && fLateEvents < 24;
++}
++
+ void RavynXHCIPort::wakeBulkThread()
+ {
+     if (!fEventWaitLock)
+@@ -3809,7 +3830,8 @@
+             IORecursiveLockUnlock(fDeliverLock);
+         }
+         uint64_t until;
+-        clock_interval_to_deadline(self ? 1 : 100, kMillisecondScale, &until);
++        // ClokeOS: a mouse or keyboard read waits here for as long as nobody touches it
++        clock_interval_to_deadline(self ? 1 : 1000, kMillisecondScale, &until);
+         if (deadline && !aborted && deadline < until)
+             until = deadline;
+         IOLockLock(fEventWaitLock);
+@@ -4074,17 +4096,30 @@
+ {
+     RavynXHCIPort *self = (RavynXHCIPort *)arg;
+     self->fBulkThread = current_thread();
++    UInt32 quiet = 0;
++    bool timedOut = false;
+     while (!self->fBulkStop) {
+         // an event filed while this thread delivered would wake nobody, so it only sleeps on an unchanged generation
+         UInt32 generation = self->eventGeneration();
+         self->serviceEventRing();
++        // ClokeOS: 50 wakeups a second for a backstop keep the processor out of its deep idle states. Once two
++        // seconds passed without an event 4 a second are enough, unless the backstop has found events before
++        UInt32 filed = self->eventGeneration() - generation;
++        if (filed && timedOut)
++            self->fLateEvents = self->fLateEvents < 64 ? self->fLateEvents + 8 : 64;
++        else if (filed && self->fLateEvents)
++            self->fLateEvents--;
++        quiet = filed || !timedOut ? 0 : quiet + 1;
+         self->deliverBulkCompletions();
+         // an open isochronous ring also polls every 2 ms, a lost interrupt then costs one packet of slack
+         AbsoluteTime deadline;
+-        clock_interval_to_deadline(self->fInterruptsEnabled && !self->fIsochOpen ? 20 : 2, kMillisecondScale, &deadline);
++        clock_interval_to_deadline(!self->fInterruptsEnabled || self->fIsochOpen ? 2 :
++                                   quiet > 100 && self->interruptTrusted() ? (pdAsleep() ? 5000 : 250) : 20, kMillisecondScale, &deadline);
++        timedOut = false;
+         IOLockLock(self->fEventWaitLock);
+         if (self->fEventGeneration == generation)
+-            IOLockSleepDeadline(self->fEventWaitLock, &self->fEventWaitChannel, deadline, THREAD_UNINT);
++            timedOut = IOLockSleepDeadline(self->fEventWaitLock, &self->fEventWaitChannel, deadline,
++                                           THREAD_UNINT) == THREAD_TIMED_OUT;
+         IOLockUnlock(self->fEventWaitLock);
+     }
+     thread_terminate(current_thread());
+--- a/src/Kernel/Extensions/USB/RavynXHCIPort/RavynXHCIPort.h
++++ b/src/Kernel/Extensions/USB/RavynXHCIPort/RavynXHCIPort.h
+@@ -178,6 +178,7 @@
+     UInt32                 fPolledEvents;
+     UInt32                 fTornEvents;
+     uint64_t               fLastIntrTime;
++    UInt32                 fLateEvents;         // ClokeOS: +8 for events only the backstop found, -1 for one in time
+ 
+     // IOUSBController-shaped view of this port, backing IOUSBDevice/IOUSBInterface for slots
+     // enumerateSlotDevice() doesn't handle as hub or mass storage (see RavynXHCIUSBBus)
+@@ -308,6 +309,7 @@
+     void deliverBulkCompletions();
+     void waitEndpointIdle(BulkEndpoint *be);
+     void wakeBulkThread();
++    bool interruptTrusted() const;
+     bool recordBulkEvent(UInt32 slot, UInt32 dci, UInt64 param, UInt32 status);
+     void deliverIsochCompletions(UInt32 slot, UInt32 dci);
+     void releaseEndpoint(BulkEndpoint *be);
+--- a/src/Kernel/xnu/bsd/kern/kern_mib.c
++++ b/src/Kernel/xnu/bsd/kern/kern_mib.c
+@@ -205,6 +205,9 @@
+ SYSCTL_NODE(, CTL_USER, user, CTLFLAG_RW | CTLFLAG_LOCKED, 0,
+     "user-level");
+ 
++/* ClokeOS: 1 while the computer sleeps, set by cloke-powerd. Polling that only serves a user at the machine rests then */
++extern int pd_asleep;
++SYSCTL_INT(_kern, OID_AUTO, pd_asleep, CTLFLAG_RW | CTLFLAG_KERN | CTLFLAG_LOCKED, &pd_asleep, 0, "the computer sleeps");
+ SYSCTL_NODE(_kern, OID_AUTO, bridge, CTLFLAG_RW | CTLFLAG_LOCKED, 0,
+     "bridge");
+ 
+--- a/src/Kernel/xnu/osfmk/console/serial_general.c
++++ b/src/Kernel/xnu/osfmk/console/serial_general.c
+@@ -84,6 +84,8 @@
+ 	return pd_serial_line_filter(chr);
+ }
+ 
++int pd_asleep = 0;      /* ClokeOS: sysctl kern.pd_asleep, set by cloke-powerd while the computer sleeps */
++
+ SECURITY_READ_ONLY_LATE(unsigned int) serialmode;                               /* Serial mode keyboard and console control */
+ 
+ /*
+@@ -123,19 +125,28 @@
+ {
+ 	int chr;
+ 	uint64_t next;
++	static unsigned int quiet;      /* ClokeOS: polls since the last character */
+ 
+ 	while (1) {
+ 		chr = _serial_getc(false); /* Get a character if there is one */
+ 		if (chr < 0) { /* The serial buffer is empty */
+ 			break;
+ 		}
++		quiet = 0;
+ 		if (pd_serial_line_filter(chr)) {
+ 			continue;
+ 		}
+ 		cons_cinput((char)chr); /* Buffer up the character */
+ 	}
+ 
+-	clock_interval_to_deadline(16, 1000000, &next); /* Get time of pop */
++	/*
++	 * 62 wakeups a second keep a laptop's processor out of its deep idle states, and most have no serial port at
++	 * all. After 10 s without a character look 8 times a second, the first character brings the fast rate back.
++	 */
++	if (quiet < 625) {
++		quiet++;
++	}
++	clock_interval_to_deadline(quiet < 625 ? 16 : pd_asleep ? 2000 : 125, 1000000, &next); /* Get time of pop */
+ 
+ 	assert_wait_deadline((event_t)serial_keyboard_poll, THREAD_UNINT, next); /* Show we are "waiting" */
+ 	thread_block((thread_continue_t)serial_keyboard_poll); /* Wait for it */
