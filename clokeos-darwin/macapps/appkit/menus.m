@@ -70,6 +70,12 @@ static NSSize image_size(NSMenuItem *i) {
     if (s.height > ROW - 4 && s.height <= 0) s = NSZeroSize;
     return s;
 }
+/* Breite der Bildspalte: die Titel aller Einträge beginnen untereinander, sobald einer ein Bild hat */
+static CGFloat image_column(NSArray *items) {
+    CGFloat w = 0;
+    for (NSMenuItem *i in items) if (![i isSeparatorItem] && ![i view]) w = MAX(w, image_size(i).width);
+    return w > 0 ? ceil(w) + 6 : 0;
+}
 static void line(NSRect r, const CGFloat *p, int n, CGFloat w, NSColor *c) {
     NSBezierPath *b = [NSBezierPath bezierPath];
     for (int i = 0; i < n; i++) {
@@ -94,22 +100,20 @@ static void line(NSRect r, const CGFloat *p, int n, CGFloat w, NSColor *c) {
 }
 - (NSSize) contentSizeForItem: (NSMenuItem *) i { return NSMakeSize(0, [self heightOfMenuItem: i]); }
 - (NSSize) sizeForMenuItems: (NSArray *) items {
-    CGFloat w = 0, h = 0;
-    BOOL keys = NO, sub = NO;
+    CGFloat w = 0, h = 0, column = image_column(items);
     for (NSMenuItem *i in items) {
         h += [self heightOfMenuItem: i];
         if ([i isSeparatorItem]) continue;
         if ([i view]) { w = MAX(w, view_size([i view]).width - 2 * PAD); continue; }
         NSAttributedString *a = [i attributedTitle];
         CGFloat t = LEAD + ([a length] ? [a size].width : text_size([i title] ?: @"").width) + 13;
-        if ([i image]) t += image_size(i).width + 6;
+        t += column;
         if ([i respondsToSelector: @selector(indentationLevel)]) t += 10 * [i indentationLevel];
         NSString *k = shortcut(i);
         if (k) t += 22 + text_size(k).width;
         if ([i hasSubmenu]) t += 18;
         w = MAX(w, t);
     }
-    (void) keys; (void) sub;
     CGFloat most = NSHeight([([[self window] screen] ?: [NSScreen mainScreen]) visibleFrame]) - 8;
     return NSMakeSize(ceil(MAX(w, 40)) + 2 * (PAD + MARGIN), MIN(ceil(h) + 2 * PAD, most) + 2 * MARGIN);
 }
@@ -282,10 +286,11 @@ static void line(NSRect r, const CGFloat *p, int n, CGFloat w, NSColor *c) {
         CGFloat p[] = {4, mid, 9.4, mid};
         line(r, p, 2, 1.5, text);
     }
+    CGFloat column = image_column([self visibleItemArray]);
     NSImage *im = [item image];
     if (im) {
         NSSize s = image_size(item);
-        NSRect f = NSMakeRect(x, floor(NSMinY(r) + (NSHeight(r) - s.height) / 2), s.width, s.height);
+        NSRect f = NSMakeRect(x + floor((column - 6 - s.width) / 2), floor(NSMinY(r) + (NSHeight(r) - s.height) / 2), s.width, s.height);
         if ([im isTemplate]) {
             NSImage *t = [[[NSImage alloc] initWithSize: s] autorelease];
             NSRect b = NSMakeRect(0, 0, s.width, s.height);
@@ -297,8 +302,8 @@ static void line(NSRect r, const CGFloat *p, int n, CGFloat w, NSColor *c) {
             im = t;
         }
         [im drawInRect: f fromRect: NSZeroRect operation: NSCompositeSourceOver fraction: on respectFlipped: YES hints: nil];
-        x += s.width + 6;
     }
+    if (!head) x += column;
     NSDictionary *a = [NSDictionary dictionaryWithObjectsAndKeys: head ? [NSFont boldSystemFontOfSize: 11] : font(), NSFontAttributeName, text, NSForegroundColorAttributeName, nil];
     NSAttributedString *own = [item attributedTitle];
     if ([own length] && !head) {

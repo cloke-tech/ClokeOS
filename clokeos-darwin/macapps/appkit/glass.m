@@ -212,11 +212,13 @@ void ClkDrawPopUpBezel(NSPopUpButtonCell *c, NSRect f, NSRect arrows, NSView *v)
     start(f, v);
     unsigned st = night() | ([c isHighlighted] ? CLPressed : 0) | ([c isEnabled] ? 0 : CLDisabled);
     CGFloat h = NSHeight(f), want = [c controlSize] == NSSmallControlSize ? 20 : [c controlSize] == NSMiniControlSize ? 16 : 24;
-    if (h > want && h <= want + 4) f = NSInsetRect(f, 0, floor((h - want) / 2)), f.size.height = want;
-    glass(f, NSHeight(f) > 30 ? 12 : -1, CLGlassRegular, nil, st, v);
+    BOOL plain = ![c isBordered];   /* rahmenlos: nur Titel und Pfeile */
+    if (!plain && h > want && h <= want + 4) f = NSInsetRect(f, 0, floor((h - want) / 2)), f.size.height = want;
+    if (!plain) glass(f, NSHeight(f) > 30 ? 12 : -1, CLGlassRegular, nil, st, v);
     if ([c arrowPosition] == NSPopUpNoArrow) return;
     box = f;
-    CGFloat x = NSMidX(arrows) - NSMinX(f), y = NSHeight(f) / 2, k = NSHeight(f) < 20 ? .8 : 1;
+    CGFloat x = NSMidX(arrows) - NSMinX(f), y = NSHeight(f) / 2, k = [c controlSize] != NSRegularControlSize || (NSHeight(f) < 20 && !plain) ? .8 : 1;
+    if (plain) x = [c arrowPosition] == NSPopUpArrowAtCenter && [c bezelStyle] == 0 ? floor(NSWidth(f) / 2) + 2.5 : NSWidth(f) - 9, k *= .9;
     NSColor *col = ink([c isEnabled] ? .62 : .25, [c isEnabled] ? .78 : .3);
     if ([c pullsDown]) chevron(x, y + .5, 7 * k, 3.6 * k, NO, 1.6, col);
     else chevron(x, y - 3.6 * k, 6 * k, 3 * k, YES, 1.5, col), chevron(x, y + 3.6 * k, 6 * k, 3 * k, NO, 1.5, col);

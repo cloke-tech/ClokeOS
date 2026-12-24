@@ -408,11 +408,19 @@ NSEdgeInsets ClkButtonInsets(NSButtonCell *c);
 - (NSSize) intrinsicContentSize {
     NSFont *f = ctl_font(self) ?: [NSFont systemFontOfSize: 13];
     NSDictionary *a = [NSDictionary dictionaryWithObject: f forKey: NSFontAttributeName];
-    CGFloat w = 0;
-    for (NSMenuItem *it in [self itemArray]) w = MAX(w, [[it title] sizeWithAttributes: a].width);
-    if ([self pullsDown] && [self numberOfItems]) w = MAX(w, [[[self itemAtIndex: 0] title] sizeWithAttributes: a].width);
     int cs = (int) [[self cell] controlSize];
-    return NSMakeSize(half_up(w) + (cs == 3 ? 55.5 : cs == 4 ? 69.5 : 47.5), size_by_control(self, 24, 20, 16));
+    BOOL pull = [self pullsDown];
+    CGFloat w = 0;
+    /* Am Mac gemessen (Tests pob, poi): mit Rahmen zählt der längste Eintrag, beim Pulldown nur der gezeigte; rahmenlos immer der gezeigte */
+    if (pull || ![self isBordered]) w = [([self title] ?: @"") sizeWithAttributes: a].width;
+    else for (NSMenuItem *it in [self itemArray]) w = MAX(w, [[it title] sizeWithAttributes: a].width);
+    if (![self isBordered]) {
+        NSPopUpArrowPosition ap = [[self cell] arrowPosition];
+        if (ap == NSPopUpNoArrow || (ap == NSPopUpArrowAtCenter && [[self cell] bezelStyle] == 0)) w += 6.4;
+        else w += (pull ? 19.4 : cs == 1 ? 17.2 : cs == 2 ? 16.5 : 20.4) + 4;   /* + 4: unsere Schrift läuft breiter, die Pfeile stießen sonst an den Titel */
+        return NSMakeSize(floor(w + .5), size_by_control(self, 16, 14, 11));
+    }
+    return NSMakeSize(half_up(w) + (cs == 3 ? 55.5 : cs == 4 ? 69.5 : cs == 1 ? (pull ? 39 : 40.3) : cs == 2 ? (pull ? 31.5 : 32.4) : 47.5), size_by_control(self, 24, 20, 16));
 }
 @end
 
