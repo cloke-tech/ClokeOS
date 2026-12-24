@@ -478,6 +478,46 @@ index cefdfe0..3a2f52e 100644
  		return null;
  	}
  
+diff --git a/src/api-impl/android/app/Dialog.java b/src/api-impl/android/app/Dialog.java
+index 1f4c3c6..d360088 100644
+--- a/src/api-impl/android/app/Dialog.java
++++ b/src/api-impl/android/app/Dialog.java
+@@ -114,12 +114,21 @@ public class Dialog implements Window.Callback, DialogInterface {
+ 				a.recycle();
+ 
+ 				LayoutParams lp = getWindow().getAttributes();
+-				int widthMeasureSpec = View.MeasureSpec.makeMeasureSpec(lp.width >= 0 ? lp.width : (int)(displayFrame.width() * windowWidthFraction),
++				int widthMeasureSpec = View.MeasureSpec.makeMeasureSpec(lp.width >= 0 ? lp.width : (int)Math.max(displayFrame.width() * windowWidthFraction, Math.min(displayFrame.width(), 320 * context.getResources().getDisplayMetrics().density)), // Android versucht es zuerst mit 320 dp
+ 				                                                        lp.width == LayoutParams.WRAP_CONTENT ? View.MeasureSpec.AT_MOST : View.MeasureSpec.EXACTLY);
+ 
+ 				int heightMeasureSpec = View.MeasureSpec.makeMeasureSpec(lp.height >= 0 ? lp.height : (int)(displayFrame.height()),
+ 				                                                         lp.height == LayoutParams.WRAP_CONTENT ? View.MeasureSpec.AT_MOST : View.MeasureSpec.EXACTLY);
+ 
++				// Wie DecorView: schmaler als windowMinWidth* wird ein Dialog nicht
++				if (windowWidthFraction < 1 && lp.width == LayoutParams.WRAP_CONTENT) {
++					View decor = getWindow().getDecorView();
++					int minWidth = (int)(displayFrame.width() * windowWidthFraction);
++					decor.measure(widthMeasureSpec, heightMeasureSpec);
++					if (decor.getMeasuredWidth() < minWidth)
++						widthMeasureSpec = View.MeasureSpec.makeMeasureSpec(minWidth, View.MeasureSpec.EXACTLY);
++				}
++
+ 				getWindow().getDecorView().internalSetDefaultMeasureSpec(widthMeasureSpec, heightMeasureSpec);
+ 
+ 				nativeShow(nativePtr);
+diff --git a/src/api-impl/android/app/Service.java b/src/api-impl/android/app/Service.java
+index a3a52cd..567c15f 100644
+--- a/src/api-impl/android/app/Service.java
++++ b/src/api-impl/android/app/Service.java
+@@ -64,4 +64,8 @@ public abstract class Service extends ContextWrapper {
+ 		super.attachBaseContext(newBase);
+ 		System.out.println("Service.attachBaseContext(" + newBase + ") called");
+ 	}
++
++	public void startForeground(int id, Notification notification, int foregroundServiceType) {
++		startForeground(id, notification);
++	}
+ }
 diff --git a/src/api-impl/android/content/ContentResolver.java b/src/api-impl/android/content/ContentResolver.java
 index 8061311..89ac720 100644
 --- a/src/api-impl/android/content/ContentResolver.java
@@ -519,8 +559,41 @@ index 67b41c0..0ca1397 100644
 +		boolean onKey(DialogInterface dialog, int keyCode, KeyEvent event);
  	}
  }
+diff --git a/src/api-impl/android/content/pm/PackageManager.java b/src/api-impl/android/content/pm/PackageManager.java
+index 82e5453..c0446bb 100644
+--- a/src/api-impl/android/content/pm/PackageManager.java
++++ b/src/api-impl/android/content/pm/PackageManager.java
+@@ -2075,7 +2075,8 @@ public class PackageManager {
+ 	 * id, or null if there are no known packages with the given id.
+ 	 */
+ 	public String[] getPackagesForUid(int uid) {
+-		return null;
++		PackageParser.Package pkg = ATLLoadedApp.getPrimaryApplication().pkg;
++		return uid == pkg.applicationInfo.uid ? new String[] {pkg.packageName} : null;
+ 	}
+ 
+ 	/**
+diff --git a/src/api-impl/android/graphics/drawable/DrawableContainer.java b/src/api-impl/android/graphics/drawable/DrawableContainer.java
+index b994069..791d0e2 100644
+--- a/src/api-impl/android/graphics/drawable/DrawableContainer.java
++++ b/src/api-impl/android/graphics/drawable/DrawableContainer.java
+@@ -42,6 +42,14 @@ public class DrawableContainer extends Drawable {
+ 
+ 		public DrawableContainerState(DrawableContainerState orig, DrawableContainer owner, Resources res) {
+ 			this.owner = owner;
++			if (orig != null) {
++				childCount = orig.childCount;
++				drawables = new Drawable[orig.drawables.length];
++				for (int i = 0; i < childCount; i++) {
++					ConstantState child = orig.drawables[i] != null ? orig.drawables[i].getConstantState() : null;
++					drawables[i] = child != null ? child.newDrawable(res) : orig.drawables[i];
++				}
++			}
+ 		}
+ 
+ 		public int getCapacity() {
 diff --git a/src/api-impl/android/graphics/drawable/StateListDrawable.java b/src/api-impl/android/graphics/drawable/StateListDrawable.java
-index 03bcd93..5946017 100644
+index 03bcd93..bdec1ac 100644
 --- a/src/api-impl/android/graphics/drawable/StateListDrawable.java
 +++ b/src/api-impl/android/graphics/drawable/StateListDrawable.java
 @@ -134,8 +134,8 @@ public class StateListDrawable extends DrawableContainer {
@@ -534,11 +607,362 @@ index 03bcd93..5946017 100644
  			Drawable dr = a.getDrawable(R.styleable.StateListDrawableItem_drawable);
  			a.recycle();
  
+@@ -254,6 +254,18 @@ public class StateListDrawable extends DrawableContainer {
+ 			mStateSets = stateSets;
+ 		}
+ 
++		// Jede Ansicht braucht ihren eigenen Zustand, sonst färbt eine gewählte Zeile alle
++		@Override
++		public Drawable newDrawable(Resources res) {
++			Drawable owner = super.newDrawable(res);
++			return owner.getClass() == StateListDrawable.class ? new StateListDrawable(this, res) : owner;
++		}
++
++		@Override
++		public Drawable newDrawable() {
++			return newDrawable(null);
++		}
++
+ 		int addStateSet(int[] stateSet, Drawable drawable) {
+ 			final int pos = addChild(drawable);
+ 			mStateSets[pos] = stateSet;
+diff --git a/src/api-impl/android/media/AudioAttributes.java b/src/api-impl/android/media/AudioAttributes.java
+index 33ea2bc..d9c232c 100644
+--- a/src/api-impl/android/media/AudioAttributes.java
++++ b/src/api-impl/android/media/AudioAttributes.java
+@@ -1,35 +1,52 @@
+ package android.media;
+ 
+ public class AudioAttributes {
+-
+ 	public static final int USAGE_MEDIA = 1;
++	int streamType = /*STREAM_MUSIC*/ 3;
++	private int usage, contentType, flags;
++
++	public int getFlags() { return flags; }
+ 
+-	int streamType;
++	public int getUsage() { return usage; }
+ 
+-	public int getFlags() { return 0; }
++	public int getContentType() { return contentType; }
+ 
+-	public int getUsage() { return 0; }
++	public int getVolumeControlStream() { return streamType; }
+ 
+ 	public static class Builder {
++		private final AudioAttributes a = new AudioAttributes();
++
++		public Builder() {}
++
++		public Builder(AudioAttributes from) {
++			a.streamType = from.streamType;
++			a.usage = from.usage;
++			a.contentType = from.contentType;
++			a.flags = from.flags;
++		}
+ 
+ 		public Builder setContentType(int content_type) {
++			a.contentType = content_type;
+ 			return this;
+ 		}
+ 
+ 		public Builder setUsage(int usage) {
++			a.usage = usage;
+ 			return this;
+ 		}
+ 
+ 		public Builder setFlags(int flags) {
++			a.flags |= flags;
+ 			return this;
+ 		}
+ 
+ 		public Builder setLegacyStreamType(int legacy_stream_type) {
++			a.streamType = legacy_stream_type;
+ 			return this;
+ 		}
+ 
+ 		public AudioAttributes build() {
+-			return new AudioAttributes();
++			return a;
+ 		}
+ 	}
+ }
+diff --git a/src/api-impl/android/media/AudioDeviceInfo.java b/src/api-impl/android/media/AudioDeviceInfo.java
+index 51fce91..c2566e7 100644
+--- a/src/api-impl/android/media/AudioDeviceInfo.java
++++ b/src/api-impl/android/media/AudioDeviceInfo.java
+@@ -1,4 +1,5 @@
+ package android.media;
+ 
+ public class AudioDeviceInfo {
++	public int getType() { return /*TYPE_BUILTIN_SPEAKER*/ 2; }
+ }
+diff --git a/src/api-impl/android/media/AudioManager.java b/src/api-impl/android/media/AudioManager.java
+index 1469385..c16c32b 100644
+--- a/src/api-impl/android/media/AudioManager.java
++++ b/src/api-impl/android/media/AudioManager.java
+@@ -27,6 +27,7 @@ public class AudioManager {
+ 	}
+ 
+ 	public interface OnAudioFocusChangeListener {
++		void onAudioFocusChange(int focusChange);
+ 	}
+ 
+ 	public static final int AUDIOFOCUS_NONE = 0;
+@@ -143,4 +144,6 @@ public class AudioManager {
+ 	public void unregisterAudioDeviceCallback(AudioDeviceCallback callback) {}
+ 
+ 	public void playSoundEffect(int effectType) {}
++
++	public String getParameters(String keys) { return ""; }
+ }
+diff --git a/src/api-impl/android/media/AudioTimestamp.java b/src/api-impl/android/media/AudioTimestamp.java
+index b968bc4..29e2b22 100644
+--- a/src/api-impl/android/media/AudioTimestamp.java
++++ b/src/api-impl/android/media/AudioTimestamp.java
+@@ -1,4 +1,6 @@
+ package android.media;
+ 
+ public class AudioTimestamp {
++	public long framePosition;
++	public long nanoTime;
+ }
+diff --git a/src/api-impl/android/media/AudioTrack.java b/src/api-impl/android/media/AudioTrack.java
+index 615e65e..517462a 100644
+--- a/src/api-impl/android/media/AudioTrack.java
++++ b/src/api-impl/android/media/AudioTrack.java
+@@ -219,4 +219,24 @@ public class AudioTrack {
+ 			return this;
+ 		}
+ 	}
++
++	public int getBufferSizeInFrames() {
++		return channels > 0 ? bufferSizeInBytes / channels / 2 : 0; // 2 means PCM16
++	}
++
++	public int getUnderrunCount() { return 0; }
++
++	public boolean setPreferredDevice(AudioDeviceInfo device) { return device == null; }
++
++	// Es gibt nur einen Ausgang, der wechselt nicht
++	public void addOnRoutingChangedListener(AudioRouting.OnRoutingChangedListener listener, android.os.Handler handler) {}
++
++	public void removeOnRoutingChangedListener(AudioRouting.OnRoutingChangedListener listener) {}
++
++	public PlaybackParams getPlaybackParams() { return new PlaybackParams(); }
++
++	public void setPlaybackParams(PlaybackParams params) {
++		if (params.getSpeed() != 1 || params.getPitch() != 1)
++			throw new IllegalArgumentException("only normal speed and pitch");
++	}
+ }
+diff --git a/src/api-impl/android/media/MediaDescription.java b/src/api-impl/android/media/MediaDescription.java
+index 65e8023..11f2fe5 100644
+--- a/src/api-impl/android/media/MediaDescription.java
++++ b/src/api-impl/android/media/MediaDescription.java
+@@ -9,12 +9,26 @@ public class MediaDescription {
+ 	public Uri iconUri;
+ 	public CharSequence title;
+ 	public CharSequence subtitle;
++	private String mediaId;
++	private CharSequence text;
++	private Bitmap iconBitmap;
++	private Uri mediaUri;
++	private Bundle extras;
++
++	public String getMediaId() { return mediaId; }
++	public CharSequence getTitle() { return title; }
++	public CharSequence getSubtitle() { return subtitle; }
++	public CharSequence getDescription() { return text; }
++	public Bitmap getIconBitmap() { return iconBitmap; }
++	public Uri getIconUri() { return iconUri; }
++	public Uri getMediaUri() { return mediaUri; }
++	public Bundle getExtras() { return extras; }
+ 
+ 	public static class Builder {
+ 
+ 		MediaDescription description = new MediaDescription();
+ 
+-		public Builder setMediaId(String mediaId) { return this; }
++		public Builder setMediaId(String mediaId) { description.mediaId = mediaId; return this; }
+ 
+ 		public Builder setTitle(CharSequence title) {
+ 			description.title = title;
+@@ -26,18 +40,18 @@ public class MediaDescription {
+ 			return this;
+ 		}
+ 
+-		public Builder setDescription(CharSequence description) { return this; }
++		public Builder setDescription(CharSequence text) { description.text = text; return this; }
+ 
+-		public Builder setIconBitmap(Bitmap iconBitmap) { return this; }
++		public Builder setIconBitmap(Bitmap iconBitmap) { description.iconBitmap = iconBitmap; return this; }
+ 
+ 		public Builder setIconUri(Uri iconUri) {
+ 			description.iconUri = iconUri;
+ 			return this;
+ 		}
+ 
+-		public Builder setExtras(Bundle extras) { return this; }
++		public Builder setExtras(Bundle extras) { description.extras = extras; return this; }
+ 
+-		public Builder setMediaUri(Uri mediaUri) { return this; }
++		public Builder setMediaUri(Uri mediaUri) { description.mediaUri = mediaUri; return this; }
+ 
+ 		public MediaDescription build() {
+ 			return description;
+diff --git a/src/api-impl/android/media/MediaFormat.java b/src/api-impl/android/media/MediaFormat.java
+index dbceacd..3688a86 100644
+--- a/src/api-impl/android/media/MediaFormat.java
++++ b/src/api-impl/android/media/MediaFormat.java
+@@ -47,4 +47,12 @@ public class MediaFormat {
+ 	public long getLong(String name) {
+ 		return (long)map.get(name);
+ 	}
++
++	public float getFloat(String name) {
++		return ((Number)map.get(name)).floatValue();
++	}
++
++	public void setLong(String key, long value) {
++		map.put(key, value);
++	}
+ }
+diff --git a/src/api-impl/android/media/session/MediaSession.java b/src/api-impl/android/media/session/MediaSession.java
+index df1b9a5..676eec3 100644
+--- a/src/api-impl/android/media/session/MediaSession.java
++++ b/src/api-impl/android/media/session/MediaSession.java
+@@ -15,7 +15,9 @@ public class MediaSession {
+ 
+ 	public static final class Token {}
+ 
+-	public static abstract class Callback {}
++	public static abstract class Callback {
++		public boolean onMediaButtonEvent(android.content.Intent intent) { return false; }
++	}
+ 
+ 	public static class QueueItem {
+ 		long id;
+@@ -25,6 +27,8 @@ public class MediaSession {
+ 			this.description = description;
+ 			this.id = id;
+ 		}
++		public MediaDescription getDescription() { return description; }
++		public long getQueueId() { return id; }
+ 	}
+ 
+ 	public MediaSession(Context context, String tag) {}
+@@ -54,8 +58,8 @@ public class MediaSession {
+ 		if (queue != null)
+ 			for (QueueItem item : queue) {
+ 				if (item.id == state.activeQueueItemId) {
+-					title = item.description.title.toString();
+-					subTitle = item.description.subtitle.toString();
++					title = item.description.title == null ? null : item.description.title.toString();
++					subTitle = item.description.subtitle == null ? null : item.description.subtitle.toString();
+ 					artUrl = item.description.iconUri == null ? null : item.description.iconUri.toString();
+ 					break;
+ 				}
+@@ -86,4 +90,6 @@ public class MediaSession {
+ 	public void setQueueTitle(CharSequence title) {}
+ 	protected native void nativeSetState(int state, long actions, long position, long updateTime, String title, String subTitle, String artUrl);
+ 	protected native void nativeSetCallback(Callback callback);
++
++	public void sendSessionEvent(String event, Bundle extras) {}
+ }
+diff --git a/src/api-impl/android/media/session/PlaybackState.java b/src/api-impl/android/media/session/PlaybackState.java
+index ec75849..1866d2e 100644
+--- a/src/api-impl/android/media/session/PlaybackState.java
++++ b/src/api-impl/android/media/session/PlaybackState.java
+@@ -10,6 +10,21 @@ public class PlaybackState {
+ 	public long updateTime;
+ 	public long actions;
+ 	public long activeQueueItemId;
++	private long bufferedPosition;
++	private CharSequence errorMessage;
++	private Bundle extras;
++	private java.util.List<CustomAction> customActions = new java.util.ArrayList<>();
++
++	public int getState() { return state; }
++	public long getPosition() { return position; }
++	public float getPlaybackSpeed() { return playbackSpeed; }
++	public long getLastPositionUpdateTime() { return updateTime; }
++	public long getActions() { return actions; }
++	public long getActiveQueueItemId() { return activeQueueItemId; }
++	public long getBufferedPosition() { return bufferedPosition; }
++	public CharSequence getErrorMessage() { return errorMessage; }
++	public Bundle getExtras() { return extras; }
++	public java.util.List<CustomAction> getCustomActions() { return customActions; }
+ 
+ 	public static class Builder {
+ 
+@@ -31,23 +46,23 @@ public class PlaybackState {
+ 			return this;
+ 		}
+ 
+-		public Builder setBufferedPosition(long bufferedPosition) { return this; }
++		public Builder setBufferedPosition(long bufferedPosition) { state.bufferedPosition = bufferedPosition; return this; }
+ 
+ 		public Builder setActions(long actions) {
+ 			state.actions = actions;
+ 			return this;
+ 		}
+ 
+-		public Builder setErrorMessage(CharSequence errorMessage) { return this; }
++		public Builder setErrorMessage(CharSequence errorMessage) { state.errorMessage = errorMessage; return this; }
+ 
+ 		public Builder setActiveQueueItemId(long activeQueueItemId) {
+ 			state.activeQueueItemId = activeQueueItemId;
+ 			return this;
+ 		}
+ 
+-		public Builder addCustomAction(CustomAction action) { return this; }
++		public Builder addCustomAction(CustomAction action) { state.customActions.add(action); return this; }
+ 
+-		public Builder setExtras(Bundle bundle) { return this; }
++		public Builder setExtras(Bundle bundle) { state.extras = bundle; return this; }
+ 
+ 		public PlaybackState build() {
+ 			return state;
+@@ -55,13 +70,29 @@ public class PlaybackState {
+ 	}
+ 
+ 	public static class CustomAction {
++		private String action;
++		private CharSequence name;
++		private int icon;
++		private Bundle extras;
++
++		public String getAction() { return action; }
++		public CharSequence getName() { return name; }
++		public int getIcon() { return icon; }
++		public Bundle getExtras() { return extras; }
++
+ 
+ 		public static class Builder {
+-			public Builder(String action, CharSequence label, int icon) {}
++			private final CustomAction custom = new CustomAction();
++
++			public Builder(String action, CharSequence label, int icon) {
++				custom.action = action;
++				custom.name = label;
++				custom.icon = icon;
++			}
+ 
+-			public Builder setExtras(Bundle extras) { return this; }
++			public Builder setExtras(Bundle extras) { custom.extras = extras; return this; }
+ 
+-			public CustomAction build() { return new CustomAction(); }
++			public CustomAction build() { return custom; }
+ 		}
+ 	}
+ }
 diff --git a/src/api-impl/android/os/Binder.java b/src/api-impl/android/os/Binder.java
-index 2b21dd2..686bb23 100644
+index 2b21dd2..07f4227 100644
 --- a/src/api-impl/android/os/Binder.java
 +++ b/src/api-impl/android/os/Binder.java
-@@ -28,7 +28,9 @@ public class Binder implements IBinder {
+@@ -28,10 +28,14 @@ public class Binder implements IBinder {
  	public static void restoreCallingIdentity(long identityToken) {}
  
  	@Override
@@ -548,7 +972,92 @@ index 2b21dd2..686bb23 100644
 +	}
  
  	@Override
- 	public boolean transact(int code, Parcel data, Parcel reply, int flags) { return false; }
+-	public boolean transact(int code, Parcel data, Parcel reply, int flags) { return false; }
++	public boolean transact(int code, Parcel data, Parcel reply, int flags) { return onTransact(code, data, reply, flags); }
++
++	protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) { return false; }
+ 
+ 	public static int getCallingUid() { return ATLLoadedApp.getPrimaryApplication().pkg.applicationInfo.uid; }
+ 
+diff --git a/src/api-impl/android/os/IBinder.java b/src/api-impl/android/os/IBinder.java
+index de9a0ee..ed00ed9 100644
+--- a/src/api-impl/android/os/IBinder.java
++++ b/src/api-impl/android/os/IBinder.java
+@@ -2,11 +2,17 @@ package android.os;
+ 
+ public interface IBinder {
+ 
+-	public interface DeathRecipient {}
++	public interface DeathRecipient {
++		void binderDied();
++	}
+ 
+ 	public IInterface queryLocalInterface(String descriptor);
+ 
+ 	public boolean transact(int code, Parcel data, Parcel reply, int flags);
+ 
+ 	public String getInterfaceDescriptor();
++	public default boolean isBinderAlive() { return true; } // Dienst und App sind ein Prozess
++	public default boolean pingBinder() { return true; }
++	public default void linkToDeath(DeathRecipient recipient, int flags) {}
++	public default boolean unlinkToDeath(DeathRecipient recipient, int flags) { return true; }
+ }
+diff --git a/src/api-impl/android/os/RemoteCallbackList.java b/src/api-impl/android/os/RemoteCallbackList.java
+index 68b2bf3..f4dcb96 100644
+--- a/src/api-impl/android/os/RemoteCallbackList.java
++++ b/src/api-impl/android/os/RemoteCallbackList.java
+@@ -1,12 +1,46 @@
+ package android.os;
+ 
+-public class RemoteCallbackList {
++import java.util.ArrayList;
++import java.util.List;
+ 
+-	public int beginBroadcast() {
+-		return 0;
++public class RemoteCallbackList<E extends IInterface> {
++	private final List<Object[]> entries = new ArrayList<>(); // Empfänger, Beigabe
++	private Object[][] active;
++
++	private int find(E callback) {
++		for (int i = 0; i < entries.size(); i++)
++			if (((IInterface)entries.get(i)[0]).asBinder() == callback.asBinder())
++				return i;
++		return -1;
++	}
++
++	public boolean register(E callback) { return register(callback, null); }
++
++	public synchronized boolean register(E callback, Object cookie) {
++		int i = find(callback);
++		if (i >= 0)
++			entries.remove(i);
++		return entries.add(new Object[] {callback, cookie});
++	}
++
++	public synchronized boolean unregister(E callback) {
++		int i = find(callback);
++		return i >= 0 && entries.remove(i) != null;
+ 	}
+ 
+-	public void finishBroadcast() {}
++	public synchronized int beginBroadcast() {
++		active = entries.toArray(new Object[0][]);
++		return active.length;
++	}
++
++	@SuppressWarnings("unchecked")
++	public E getBroadcastItem(int index) { return (E)active[index][0]; }
++
++	public Object getBroadcastCookie(int index) { return active[index][1]; }
++
++	public synchronized void finishBroadcast() { active = null; }
++
++	public synchronized int getRegisteredCallbackCount() { return entries.size(); }
+ 
+-	public void kill() {}
++	public synchronized void kill() { entries.clear(); }
+ }
 diff --git a/src/api-impl/android/text/Editable.java b/src/api-impl/android/text/Editable.java
 index a0eb4ac..a878485 100644
 --- a/src/api-impl/android/text/Editable.java
@@ -925,6 +1434,33 @@ index 990fe0b..65dbc2c 100644
 +		scrollTo(getScrollX(), direction == View.FOCUS_UP ? 0 : getChildCount() > 0 ? getChildAt(0).getHeight() : 0);
  		return true;
  	}
+ }
+diff --git a/src/api-impl/android/widget/Space.java b/src/api-impl/android/widget/Space.java
+index 138409a..d0dc5dd 100644
+--- a/src/api-impl/android/widget/Space.java
++++ b/src/api-impl/android/widget/Space.java
+@@ -13,4 +13,22 @@ public class Space extends View {
+ 	public Space(Context context, AttributeSet attributeSet) {
+ 		super(context, attributeSet);
+ 	}
++
++	// Will selbst keinen Platz; mit AT_MOST nähme View den ganzen und Knöpfe daneben gälten als zu breit
++	private static int size(int min, int spec) {
++		int size = MeasureSpec.getSize(spec);
++		switch (MeasureSpec.getMode(spec)) {
++			case MeasureSpec.EXACTLY:
++				return size;
++			case MeasureSpec.AT_MOST:
++				return Math.min(min, size);
++			default:
++				return min;
++		}
++	}
++
++	@Override
++	protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
++		setMeasuredDimension(size(getSuggestedMinimumWidth(), widthMeasureSpec), size(getSuggestedMinimumHeight(), heightMeasureSpec));
++	}
  }
 diff --git a/src/api-impl/android/widget/TextView.java b/src/api-impl/android/widget/TextView.java
 index a9a1369..6123777 100644

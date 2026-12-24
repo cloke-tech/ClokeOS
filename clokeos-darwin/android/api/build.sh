@@ -33,6 +33,6 @@ cp -R "$here/src/." "$w/src/"
 (cd "$w/src" && javac -nowarn -g:source,lines -encoding UTF-8 -source 8 -target 8 -Xlint:none -bootclasspath "$core" -sourcepath . -d "$w/out" @"$w/files" 2>&1 | grep -v '^Note:\|^warning\|^[0-9]* warning' || true)
 sed 's/\.java$//' "$w/files" | while read -r f; do find "$w/out/$(dirname "$f")" -maxdepth 1 \( -name "$(basename "$f").class" -o -name "$(basename "$f")\$*.class" \); done | sort > "$w/classes"
 [ "$(grep -vc '\$' "$w/classes")" = "$(wc -l < "$w/files" | tr -d ' ')" ] || { echo "Übersetzung fehlgeschlagen" >&2; exit 1; }
-d8 --release --min-api 21 --lib "$core" --classpath "$w/out" --output "$w/dex" @"$w/classes" 2>&1 | grep -v '^Warning\|^  *\|^$' || true
+d8 --release --min-api 24 --lib "$core" --classpath "$w/out" --output "$w/dex" @"$w/classes" 2>&1 | grep -v '^Warning\|^  *\|^$' || true
 cp "$w/dex/classes.dex" "$here/../clokeos-api.dex"
 echo "$(wc -l < "$w/files" | tr -d ' ') Dateien, $(wc -l < "$w/classes" | tr -d ' ') Klassen, $(wc -c < "$here/../clokeos-api.dex" | tr -d ' ') Byte"
