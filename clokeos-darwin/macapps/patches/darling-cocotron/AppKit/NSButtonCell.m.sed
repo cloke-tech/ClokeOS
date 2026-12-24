@@ -109,3 +109,11 @@ s/(^|\n)    _bezelStyle = \(flags2 & 0x7\) \| \(flags2 & 0x20 >> 2\);/\1    _bez
 s/(^|\n)        \[self _applyButtonCellAppleFlags: flags flags2: flags2\];/&\
         if ([keyed containsValueForKey: @"NSBezelStyle"] \&\& [keyed decodeIntForKey: @"NSBezelStyle"] > 0)\
             _bezelStyle = [keyed decodeIntForKey: @"NSBezelStyle"];/
+# ClokeOS: der Titel steht senkrecht mittig im Rechteck, so viele Zeilen wie hineinpassen, mindestens eine (am Mac gemessen, Test dtit)
+s/^    \[title _clipAndDrawInRect: titleRect\];$/    NSUInteger clkLines = [[[title string] componentsSeparatedByString: @"\\n"] count];\
+    CGFloat clkLine = ceil([title size].height \/ MAX(clkLines, 1)), clkFit = MAX(floor(titleRect.size.height \/ MAX(clkLine, 1)), 1);\
+    CGFloat clkBlock = clkLine * MIN(clkLines, clkFit), clkOff = ceil((titleRect.size.height - clkBlock) \/ 2);\
+    NSRect clkRect = titleRect;\
+    clkRect.origin.y = [controlView isFlipped] ? NSMinY(titleRect) + clkOff : NSMaxY(titleRect) - clkOff - clkBlock;\
+    clkRect.size.height = clkBlock;\
+    [title _clipAndDrawInRect: clkRect];/

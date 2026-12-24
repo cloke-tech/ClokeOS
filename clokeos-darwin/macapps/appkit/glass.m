@@ -278,6 +278,7 @@ void ClkDrawPopUpBezel(NSPopUpButtonCell *c, NSRect f, NSRect arrows, NSView *v)
 @interface NSSegmentedCell (ClkGlassPriv)
 - (NSRect) _rectForSegment: (NSInteger) i inFrame: (NSRect) f;
 - (BOOL) isMenuIndicatorShownForSegment: (NSInteger) i;
+- (NSInteger) segmentStyle;
 - (void) _drawMenuIndicatorForSegment: (NSInteger) i withRect: (NSRect) r inView: (NSView *) v;
 @end
 @implementation NSSegmentedCell (ClkGlass)
@@ -288,11 +289,13 @@ void ClkDrawPopUpBezel(NSPopUpButtonCell *c, NSRect f, NSRect arrows, NSView *v)
     start(all, v);
     unsigned st = night() | ([self isEnabled] ? 0 : CLDisabled);
     BOOL momentary = [self trackingMode] == 2, prev = YES;
-    glass(all, -1, CLGlassRegular, nil, st, v);
+    BOOL plain = [self segmentStyle] == 6;   /* SmallSquare: schlichte graue Fläche in Werkzeugleisten, am Mac ebenso */
+    if (plain) fill(NSInsetRect(all, 0, .5), 5, ink(.08, .11)); else glass(all, -1, CLGlassRegular, nil, st, v);
     for (NSInteger i = 0; i < n; i++) {
         NSRect r = [self _rectForSegment: i inFrame: f];
         BOOL sel = !momentary && [self isSelectedForSegment: i];
-        if (sel) glass(NSInsetRect(r, 2, 2), -1, CLGlassRegular, dark ? [NSColor colorWithCalibratedWhite: .46 alpha: .9] : [NSColor colorWithCalibratedWhite: .80 alpha: .9], st | CLFlat, v);
+        if (sel && plain) fill(NSInsetRect(r, 0, .5), 5, ink(.16, .22));
+        else if (sel) glass(NSInsetRect(r, 2, 2), -1, CLGlassRegular, dark ? [NSColor colorWithCalibratedWhite: .46 alpha: .9] : [NSColor colorWithCalibratedWhite: .80 alpha: .9], st | CLFlat, v);
         else if (!prev) fill(NSMakeRect(NSMinX(r), r.origin.y + floor(r.size.height * .28), 1, ceil(r.size.height * .44)), 0, ink(.10, .15));
         prev = sel;
         if ([self isMenuIndicatorShownForSegment: i]) [self _drawMenuIndicatorForSegment: i withRect: r inView: v];

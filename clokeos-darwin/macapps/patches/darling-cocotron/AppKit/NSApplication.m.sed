@@ -52,3 +52,13 @@ s/while \(--count >= 0\) \{/while (count-- > 0) {/
 s/(^|\n)(@implementation NSApplication)$/\1void ClkWeakStore(id owner, id *slot, id value);\
 \2/
 s/(^|\n)( *)_(delegate|dataSource|target|windowController) = ([^;]+);/\1\2ClkWeakStore(self, (id *) \&_\3, \4);/
+# ClokeOS: der Compositor nimmt und gibt den Fokus beim Klick auf ein Blatt kurz hintereinander; ein offenes Menü schließt erst, wenn das Programm wirklich inaktiv bleibt
+s/(^|\n)- \(void\) _windowDidBecomeDeactive: \(NSWindow \*\) window \{/\1- (void) _clkStillDeactive {\
+    if ([self isActive]) return;\
+    [self postEvent: [NSEvent otherEventWithType: NSAppKitDefined location: NSZeroPoint modifierFlags: 0 timestamp: 0 windowNumber: 0 context: nil\
+                                         subtype: NSApplicationDeactivated data1: 0 data2: 0] atStart: YES];\
+}\
+&/
+s/^        \[self postEvent: appKitEvent atStart: YES\];$/        (void) appKitEvent;\
+        [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(_clkStillDeactive) object: nil];\
+        [self performSelector: @selector(_clkStillDeactive) withObject: nil afterDelay: .25 inModes: [NSArray arrayWithObjects: NSDefaultRunLoopMode, NSEventTrackingRunLoopMode, NSModalPanelRunLoopMode, nil]];/

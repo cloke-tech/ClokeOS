@@ -73,3 +73,4 @@ static NSString *clk_system_name(NSString *name) {\
 
 /^\+ \(NSFont \*\) fontWithName: \(NSString \*\) name size: \(CGFloat\) size \{$/,/^\}$/s/^    result = \[self cachedFontWithName: name size: size\];$/    name = clk_system_name(name);\
 &/
+s/^    NSLog\(@"NSFont decoding done\\n"\);$//
