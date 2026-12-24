@@ -69,16 +69,36 @@ static inline NSModalResponse ClokeRunAlert(NSAlert *a)
     return r;
 }
 
-static inline BOOL ClokeOpenMacApp(NSString *app, NSArray<NSString *> *files)
+// ClokeOS' eigene Programme: dieselben Kennzeichen wie check() in clokeos-macapp, aber ohne dafür erst das Werkzeug (Python) zu starten
+static inline BOOL ClokeIsNativeApp(NSString *app)
+{
+    NSString *contents = [app stringByAppendingPathComponent:@"Contents"];
+    NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:[contents stringByAppendingPathComponent:@"Info.plist"]];
+    if (info[@"ClokeOSiOS"]) return NO;
+    if ([app hasPrefix:@"/System/"] || info[@"ClokeOSNative"]) return YES;
+    NSString *name = info[@"CFBundleExecutable"] ?: [[app lastPathComponent] stringByDeletingPathExtension];
+    int fd = open([[contents stringByAppendingPathComponent:[@"MacOS" stringByAppendingPathComponent:name]] fileSystemRepresentation], O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return NO;
+    static const char mark[] = "__clokeos";
+    char head[32768];   // Kopf mit den Abschnittsnamen
+    ssize_t n = read(fd, head, sizeof(head));
+    close(fd);
+    return n > 0 && memmem(head, (size_t)n, mark, sizeof(mark) - 1) != NULL;
+}
+
+// Das Werkzeug ausführen, ohne Fenster (auch auf einem Hintergrundfaden erlaubt): 0 gestartet, 2 kein Mac-Programm, 3 geht nicht
+// (Grund in *why), sonst Fehler des Werkzeugs
+static inline int ClokeRunMacTool(NSString *app, NSArray<NSString *> *files, NSString **why)
 {
     static NSString *const tool = @"/usr/libexec/clokeos-macapp";
+    if (ClokeIsNativeApp(app)) return 2;
     if (![[NSFileManager defaultManager] isExecutableFileAtPath:tool])
-        return NO;
+        return -1;
     // posix_spawn und waitpid statt NSTask: auf PureDarwin arm64 kehrt -[NSTask waitUntilExit] nicht zurück,
     // obwohl das Werkzeug beendet ist, und der Klick im Dock bliebe ohne Wirkung
     int fds[2];
     if (pipe(fds) != 0)
-        return NO;
+        return -1;
     NSArray<NSString *> *args = [@[ tool, app ] arrayByAddingObjectsFromArray:files ?: @[]];
     char **argv = calloc([args count] + 1, sizeof(char *));
     for (NSUInteger i = 0; i < [args count]; i++)
@@ -99,7 +119,7 @@ static inline BOOL ClokeOpenMacApp(NSString *app, NSArray<NSString *> *files)
     if (err != 0) {
         close(fds[0]);
         sigaction(SIGCHLD, &old, NULL);
-        return NO;
+        return -1;
     }
     NSMutableData *d = [NSMutableData data];
     char buf[512];
@@ -113,16 +133,29 @@ static inline BOOL ClokeOpenMacApp(NSString *app, NSArray<NSString *> *files)
     while ((w = waitpid(pid, &st, 0)) < 0 && errno == EINTR)
         ;
     sigaction(SIGCHLD, &old, NULL);
-    int rc = w == pid && WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+    if (why)
+        *why = [[[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    return w == pid && WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+}
+
+// Ergebnis des Werkzeugs auf dem Hauptfaden abschließen; NO: der Aufrufer startet das Programm über NSWorkspace
+static inline BOOL ClokeMacToolDone(NSString *app, int rc, NSString *why)
+{
     if (rc == 0)
         return YES;   // gestartet
     if (rc != 3)
-        return NO;    // kein Mac-Programm (2) oder Werkzeug kaputt: wie bisher über NSWorkspace
-    NSString *msg = [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding];
+        return NO;    // kein Mac-Programm (2) oder Werkzeug kaputt
     NSAlert *a = [[NSAlert alloc] init];
     [a setMessageText:[[app lastPathComponent] stringByDeletingPathExtension]];
-    [a setInformativeText:[msg stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]];
+    [a setInformativeText:why ?: @""];
     [a addButtonWithTitle:@"OK"];
     ClokeRunAlert(a);
     return YES;
+}
+
+static inline BOOL ClokeOpenMacApp(NSString *app, NSArray<NSString *> *files)
+{
+    NSString *why = nil;
+    int rc = ClokeRunMacTool(app, files, &why);
+    return ClokeMacToolDone(app, rc, why);
 }

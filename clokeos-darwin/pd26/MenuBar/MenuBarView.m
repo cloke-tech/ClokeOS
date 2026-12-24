@@ -756,7 +756,7 @@ static NSAppearance *backdropAppearance(void)
         [_lookoutField setTextColor:ink()];
         // the cell draws the placeholder where the field editor puts the text
         [[_lookoutField cell] setPlaceholderAttributedString:[[NSAttributedString alloc] initWithString:NSLocalizedString(@"Lookout Search", @"")
-            attributes:@{ NSFontAttributeName: lookoutFont(@"Inter-Light", 24), NSForegroundColorAttributeName: lightDark(lookoutRGB(0x9a, 0x9a, 0x9a, 1), lookoutRGB(0x7a, 0x7a, 0x7a, 1)) }]];
+            attributes:@{ NSFontAttributeName: lookoutFont(@"Inter-Light", 24), NSForegroundColorAttributeName: lightDark(lookoutRGB(0x62, 0x62, 0x68, 1), lookoutRGB(0xa6, 0xa6, 0xac, 1)) }]];
         [_lookoutField setTarget:self];
         [_lookoutField setAction:@selector(searchLookout:)];
         [_lookoutField setDelegate:self];

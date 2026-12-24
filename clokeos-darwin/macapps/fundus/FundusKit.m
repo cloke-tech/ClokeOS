@@ -613,10 +613,14 @@ static NSArray *fkClipboardGet(BOOL *cut) {
 	[r addObject:@{ @"title": @"Cloke HD", @"path": @"/", @"icon": @"hard-drive" }];
 	fc_list vl;
 	if (fc_read_dir("/Volumes", 0, &vl)) vl.n = 0, vl.v = NULL;
+	struct stat root = {0}, vs;
+	stat("/", &root);
 	for (int k = 0; k < vl.n; k++) {
 		NSString *v = [NSString stringWithUTF8String:vl.v[k].name];
 		if (!v || !vl.v[k].is_dir) continue;
 		NSString *p = [@"/Volumes" stringByAppendingPathComponent:v];
+		// /Volumes/<Name des Startvolumes> verweist auf /, und das steht schon oben
+		if (!stat([p fileSystemRepresentation], &vs) && vs.st_dev == root.st_dev && vs.st_ino == root.st_ino) continue;
 		[r addObject:@{ @"title": v, @"path": p, @"icon": @"external-drive" }];
 	}
 	fc_list_free(&vl);

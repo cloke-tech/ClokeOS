@@ -883,8 +883,8 @@ static NSString *dockAppOfProcess(const struct kinfo_proc *p, NSDictionary *know
     if (item->trash) {
         // Fundus zeigt den Papierkorb; jeder Aufruf ist ein eigenes Fenster
         [[NSFileManager defaultManager] createDirectoryAtPath:trashPath() withIntermediateDirectories:YES attributes:nil error:NULL];
-        if (!ClokeOpenMacApp(@"/System/Library/CoreServices/Fundus.app", @[ trashPath() ]))
-            NSLog(@"Dock: Fundus zeigt den Papierkorb nicht");
+        @try { [NSTask launchedTaskWithLaunchPath:@"/usr/bin/open" arguments:@[ trashPath() ]]; }
+        @catch (NSException *e) { NSLog(@"Dock: Papierkorb: %@", e); }
         return;
     }
     if ([item->path length] == 0 || item->executable == nil) {
@@ -900,11 +900,26 @@ static NSString *dockAppOfProcess(const struct kinfo_proc *p, NSDictionary *know
     // Mac-Programme (Apples SDK) mit ClokeOS' Mac-Frameworks, sonst über PureDarwins LaunchServices
     item->launching = CFAbsoluteTimeGetCurrent();
     [_bar startBounce];
-    if (ClokeOpenMacApp(item->path, nil)) {
-        item->running = YES;
-        [_bar setNeedsDisplay:YES];
+    if (ClokeIsNativeApp(item->path)) {
+        [self launchNative:item];
         return;
     }
+    // Die Prüfung dauert bei fremden Programmen einen Augenblick; das Dock hüpft und zeichnet derweil weiter
+    NSString *path = item->path;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSString *why = nil;
+        int rc = ClokeRunMacTool(path, nil, &why);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (rc == 3) item->launching = 0;
+            if (!ClokeMacToolDone(path, rc, why)) [self launchNative:item];
+            else if (rc == 0) item->running = YES;
+            [_bar setNeedsDisplay:YES];
+        });
+    });
+}
+
+- (void)launchNative:(DockItem *)item
+{
     if (![[NSWorkspace sharedWorkspace] launchApplication:item->path]) {
         NSLog(@"Dock: could not launch %@ at %@", item->label, item->path);
         item->launching = 0;
@@ -946,9 +961,11 @@ static NSString *dockAppOfProcess(const struct kinfo_proc *p, NSDictionary *know
     [_tip orderFront:nil];
     [_tip display];
     // ein gerade erst wieder eingeblendetes Fenster zeigt sonst manchmal noch das vorige Schild: der Compositor nimmt neue Bilder erst
-    // an, wenn er das Fenster bestätigt hat
+    // an, wenn er das Fenster bestätigt hat. Startet gerade ein Programm, kommt die Bestätigung später, daher ein zweites Mal
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(redrawTip) object:nil];
     [self performSelector:@selector(redrawTip) withObject:nil afterDelay:.1];
+    [self performSelector:@selector(redrawTip) withObject:nil afterDelay:.5];
+    [self performSelector:@selector(redrawTip) withObject:nil afterDelay:2];
 }
 
 - (void)redrawTip

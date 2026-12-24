@@ -1061,6 +1061,17 @@ def fill_brew_versions(picks):
 
 
 # ---------------------------------------------------------------- Programme aus ClokeOS-Apps
+def ships_own_apps():
+    """ClokeOS 4.0 (PureDarwin 26) bringt Rechner, Terminal, Einstellungen … selbst mit und erneuert sie mit der Softwareaktualisierung.
+    Die gleichnamigen Einträge im App-Index sind die Fassungen von 3.0 und würden sie überschreiben."""
+    try:
+        with open("/etc/clokeos-release") as f:
+            v = re.search(r"^VERSION=\"?(\d+)", f.read(), re.M)
+        return v is not None and int(v.group(1)) >= 4
+    except OSError:
+        return False
+
+
 def load_index():
     def fetch():
         if "://" not in APPS_INDEX:
@@ -1068,7 +1079,10 @@ def load_index():
                 return json.load(f)
         return json.loads(fetch_url(APPS_INDEX))
     try:
-        return cached_json("apps-index", 600, fetch, "app index")
+        idx = cached_json("apps-index", 600, fetch, "app index")
+        if ships_own_apps():
+            idx = dict(idx, apps=[a for a in idx.get("apps", []) if a.get("category") != "system"])
+        return idx
     except Exception as e:  # noqa: BLE001
         err(f"cannot read the app index ({APPS_INDEX}): {reason(e)}. No cached copy yet - connect once, or set CLOKE_APPS_INDEX to a file.")
         return None
@@ -1751,7 +1765,18 @@ def app_meta(name):
 
 
 def cmd_meta(a):
-    m = app_meta(a.name)
+    """Ein Name: dessen Angaben. Mehrere: ein Objekt Name -> Angaben, gleichzeitig abgefragt (der App Store braucht so nur einen Aufruf)."""
+    if len(a.name) > 1:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(6) as pool:
+            metas = dict(zip(a.name, pool.map(app_meta, a.name)))
+        if a.json:
+            print(json.dumps(metas))
+        else:
+            for n, m in metas.items():
+                print(f"{n}: {m.get('summary') or '-'}")
+        return 0
+    m = app_meta(a.name[0])
     if a.json:
         print(json.dumps(m))
     elif m:
@@ -1929,7 +1954,7 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd")
     for name in ("install", "search", "remove", "info", "meta"):
         sp = sub.add_parser(name, parents=[common])
-        sp.add_argument("name")
+        sp.add_argument("name", nargs="+" if name == "meta" else None)
         sp.add_argument("-y", "--yes", action="store_true")
         sp.add_argument("--from", dest="from_", choices=list(BACKENDS))
         sp.add_argument("--os", choices=["macos", "linux", "windows", "android"])

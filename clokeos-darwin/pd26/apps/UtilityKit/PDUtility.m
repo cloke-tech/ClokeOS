@@ -5,6 +5,10 @@
 #import "CLIcons.h"
 #import "CLSymbols.h"
 
+// Kennzeichen im Kopf der Programmdatei: mit Apples SDK gebaut und wie ein Mac-Programm auf Versions/C verwiesen, aber für PDs AppKit
+// (ClokeIsNativeApp in clokemacapp.h, check() in macsys/clokeos-macapp)
+__attribute__((used, section("__TEXT,__clokeos"))) static const char native[] = "ClokeOS";
+
 // AppKit's centring of the lights in a band the app draws
 @interface NSWindow (PDTitlebarBand)
 - (void)_pdSetTitlebarBandHeight:(CGFloat)height;

@@ -150,8 +150,9 @@ def check(app):
     libs = dylibs(m)
     # ClokeOS' eigene Programme für PureDarwin (Dock, Launchpad, App Store, Fundus …) sind auch mit Apples SDK gebaut und
     # verweisen auf Versions/C, laufen aber mit PDs AppKit (Versions/C ist dort ein Link auf A). Sie liegen unter /System;
-    # Mac-Programme nie. Info.plist-Schlüssel ClokeOSNative nimmt ein Programm anderswo ebenfalls aus.
-    if os.path.realpath(exe).startswith("/System/") or plist(app).get("ClokeOSNative"):
+    # Mac-Programme nie. Anderswo nimmt der Info.plist-Schlüssel ClokeOSNative ein Programm aus oder, wo die Info.plist von PD stammt
+    # (Rechner, Terminal …), der Abschnitt __clokeos in der Programmdatei.
+    if os.path.realpath(exe).startswith("/System/") or plist(app).get("ClokeOSNative") or b"__clokeos" in m[:32768]:
         return "other", "", exe
     if not is_mac(libs):
         return "other", "", exe

@@ -120,6 +120,8 @@ typedef enum { PageDiscover, PageInstalled, PageUpdates, PageSearch } Page;
     NSArray *_catalog, *_installed, *_groups;
     NSTextField *_search;
     NSMutableDictionary *_busy;      // backend/id -> Status-Text während cloke läuft
+    NSMutableArray *_metaWanted;     // Namen, deren Angaben noch fehlen
+    BOOL _metaRunning;
     NSMutableDictionary *_meta;      // normierter Name -> {summary, icon, name} aus `cloke meta` (Flathub-AppStream)
     NSMutableDictionary *_icons;     // Pfad -> NSImage
     NSString *_message;
@@ -163,12 +165,31 @@ typedef enum { PageDiscover, PageInstalled, PageUpdates, PageSearch } Page;
     NSString *k = normName(name ?: @"");
     if (![k length] || _meta[k]) return;
     _meta[k] = @{};
-    runCloke(@[ @"meta", name, @"--json" ], ^(int st, NSData *d) {
+    if (!_metaWanted) _metaWanted = [NSMutableArray array];
+    [_metaWanted addObject:name];
+    if (!_metaRunning) {
+        _metaRunning = YES;
+        dispatch_async(dispatch_get_main_queue(), ^{ [self fetchNextMeta]; });   // erst alle Namen dieses Durchgangs sammeln
+    }
+}
+
+// Immer nur ein Aufruf zur Zeit, für mehrere Namen zusammen: ein eigener je Eintrag legte beim Öffnen den ganzen Rechner lahm
+- (void)fetchNextMeta
+{
+    NSUInteger n = MIN([_metaWanted count], 12);
+    if (!n) { _metaRunning = NO; return; }
+    NSArray *names = [_metaWanted subarrayWithRange:NSMakeRange(0, n)];
+    [_metaWanted removeObjectsInRange:NSMakeRange(0, n)];
+    runCloke([@[ @"meta", @"--json", @"--" ] arrayByAddingObjectsFromArray:names], ^(int st, NSData *d) {
         id j = [d length] ? [NSJSONSerialization JSONObjectWithData:d options:0 error:NULL] : nil;
         if ([j isKindOfClass:[NSDictionary class]]) {
-            _meta[k] = j;
+            for (NSString *name in names) {
+                NSDictionary *m = n == 1 ? j : j[name];
+                if ([m isKindOfClass:[NSDictionary class]]) _meta[normName(name)] = m;
+            }
             [self setNeedsDisplay:YES];
         }
+        [self fetchNextMeta];
     });
 }
 

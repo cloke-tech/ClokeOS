@@ -20,7 +20,12 @@ static inline int ClokeRunTool(NSString *tool, NSArray<NSString *> *args, BOOL w
     if (output) *output = nil;
     if (pipe(fd) != 0) return -1;
     posix_spawn_file_actions_t fa;
+    posix_spawnattr_t at;
     posix_spawn_file_actions_init(&fa);
+    posix_spawnattr_init(&at);
+    // Nur 0, 1 und 2 gehen an das Programm. Sonst erbte ein zweites, gleichzeitig gestartetes das Schreibende dieser Röhre, und das
+    // Lesen unten endete erst mit ihm (App Store: „Laden…“, bis das Auffrischen der Kataloge fertig war)
+    posix_spawnattr_setflags(&at, POSIX_SPAWN_CLOEXEC_DEFAULT);
     posix_spawn_file_actions_adddup2(&fa, fd[1], 1);
     if (withStderr) posix_spawn_file_actions_adddup2(&fa, fd[1], 2);
     else posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", O_WRONLY, 0);
@@ -33,8 +38,9 @@ static inline int ClokeRunTool(NSString *tool, NSArray<NSString *> *args, BOOL w
     for (NSString *a in args) if (n < 62) argv[n++] = a.UTF8String;
     argv[n] = NULL;
     pid_t pid;
-    int err = posix_spawn(&pid, tool.fileSystemRepresentation, &fa, NULL, (char *const *)argv, *_NSGetEnviron());
+    int err = posix_spawn(&pid, tool.fileSystemRepresentation, &fa, &at, (char *const *)argv, *_NSGetEnviron());
     posix_spawn_file_actions_destroy(&fa);
+    posix_spawnattr_destroy(&at);
     close(fd[1]);
     if (err != 0) { close(fd[0]); return 127; }
     NSMutableData *d = [NSMutableData data];
