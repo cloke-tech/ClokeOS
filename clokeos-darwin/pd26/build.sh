@@ -54,9 +54,9 @@ echo "Thema"
 th="$stage/Default.theme"; rm -rf "$th"; mkdir -p "$th/Glass.bundle/Contents/MacOS"
 cp "$here/theme/Info.plist" "$th/"; cp "$here/theme/Glass-Info.plist" "$th/Glass.bundle/Contents/Info.plist"
 # das Thema wird in jedes Programm geladen, auch in die mit eigenem Baukasten: seine Klassen heißen darum anders
-own=(-DCLBackdrop=CLThemeBackdrop -DCLLookObserver=CLThemeLookObserver)
+own=(-DCLBackdrop=CLThemeBackdrop -DCLSubmenu=CLThemeSubmenu -DCLLookObserver=CLThemeLookObserver)
 xcrun clang -arch $A -mmacosx-version-min=$MINV -bundle -O2 -fno-objc-arc -Wno-deprecated-declarations -Wno-unguarded-availability-new "${own[@]}" \
-  -I"$here/include" -I"$here/glass" -include "$here/include/pdprivate.h" "$here/theme/CLTheme.m" "$here/glass/CLGlass.m" "$stage/glass-CLSymbols.o" "$stage/glass-CLIcons.o" "$stage/chkstk.o" \
+  -I"$here/include" -I"$here/glass" -include "$here/include/pdprivate.h" "$here/theme/CLTheme.m" "$here/theme/CLSubmenu.m" "$here/glass/CLGlass.m" "$stage/glass-CLSymbols.o" "$stage/glass-CLIcons.o" "$stage/chkstk.o" \
   -framework AppKit -framework Foundation -o "$th/Glass.bundle/Contents/MacOS/Glass"
 
 echo "Dock"
@@ -70,7 +70,9 @@ xcrun clang -arch $A -mmacosx-version-min=$MINV -fno-objc-arc -Wno-deprecated-de
 xcrun clang -arch $A -mmacosx-version-min=$MINV -I"$w" -c "$w/pdwifi.c" -o "$stage/pdwifi.o"
 # wifiutil verbindet auch beim Start (LaunchDaemon wifi-autojoin) und teilt sich mit der Leiste die gemerkten Netze: beide aus einer Quelle
 xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -fno-stack-protector -Wl,-bind_at_load -I"$w" "$w/wifiutil.c" "$w/pdwifi.c" "$stage/chkstk.o" -o "$stage/bin/wifiutil"
-cc_mac "$stage/bin/MenuBar" "$here"/MenuBar/*.m "$stage/CLGlass.o" "$stage/PDWiFiUI.o" "$stage/pdwifi.o" "$stage/chkstk.o" -I"$w" -framework IOKit -framework CoreAudio
+# Untermenüs neben dem Menü (sonst im Thema, das es mit dem AppKit der arm64-Basis noch nicht gibt), ohne ARC
+xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -fno-objc-arc -Wno-deprecated-declarations -c "$here/theme/CLSubmenu.m" -o "$stage/CLSubmenu.o"
+cc_mac "$stage/bin/MenuBar" "$here"/MenuBar/*.m "$stage/CLGlass.o" "$stage/CLSubmenu.o" "$stage/PDWiFiUI.o" "$stage/pdwifi.o" "$stage/chkstk.o" -I"$w" -framework IOKit -framework CoreAudio
 mb="$stage/menubar"; rm -rf "$mb"; mkdir -p "$mb"
 r() { swift "$here/MenuBar/art/render.swift" "$here/MenuBar/art/$1.svg" "$mb/$2" "$3"; }
 r logo beak.png 16; r logo beak@2x.png 32; r spot search.png 16; r spot search@2x.png 32; r cc cc.png 16; r cc cc@2x.png 32
