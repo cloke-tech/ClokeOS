@@ -519,6 +519,36 @@ index 67b41c0..0ca1397 100644
 +		boolean onKey(DialogInterface dialog, int keyCode, KeyEvent event);
  	}
  }
+diff --git a/src/api-impl/android/graphics/drawable/StateListDrawable.java b/src/api-impl/android/graphics/drawable/StateListDrawable.java
+index 03bcd93..5946017 100644
+--- a/src/api-impl/android/graphics/drawable/StateListDrawable.java
++++ b/src/api-impl/android/graphics/drawable/StateListDrawable.java
+@@ -134,8 +134,8 @@ public class StateListDrawable extends DrawableContainer {
+ 
+ 			// This allows state list drawable item elements to be themed at
+ 			// inflation time but does NOT make them work for Zygote preload.
+-			final TypedArray a = r.obtainAttributes(attrs,
+-			                                        R.styleable.StateListDrawableItem);
++			final TypedArray a = obtainAttributes(r, theme, attrs,
++			                                      R.styleable.StateListDrawableItem);
+ 			Drawable dr = a.getDrawable(R.styleable.StateListDrawableItem_drawable);
+ 			a.recycle();
+ 
+diff --git a/src/api-impl/android/os/Binder.java b/src/api-impl/android/os/Binder.java
+index 2b21dd2..686bb23 100644
+--- a/src/api-impl/android/os/Binder.java
++++ b/src/api-impl/android/os/Binder.java
+@@ -28,7 +28,9 @@ public class Binder implements IBinder {
+ 	public static void restoreCallingIdentity(long identityToken) {}
+ 
+ 	@Override
+-	public IInterface queryLocalInterface(String descriptor) { return null; }
++	public IInterface queryLocalInterface(String descriptor) {
++		return mDescriptor != null && mDescriptor.equals(descriptor) ? mOwner : null; // Dienst und App laufen im selben Prozess
++	}
+ 
+ 	@Override
+ 	public boolean transact(int code, Parcel data, Parcel reply, int flags) { return false; }
 diff --git a/src/api-impl/android/text/Editable.java b/src/api-impl/android/text/Editable.java
 index a0eb4ac..a878485 100644
 --- a/src/api-impl/android/text/Editable.java
@@ -572,6 +602,90 @@ index 1d28b91..dcc9bb7 100644
 +
  	public boolean isInProgress() {
  		return false;
+ 	}
+diff --git a/src/api-impl/android/view/View.java b/src/api-impl/android/view/View.java
+index ab26061..9926beb 100644
+--- a/src/api-impl/android/view/View.java
++++ b/src/api-impl/android/view/View.java
+@@ -1339,7 +1339,15 @@ public class View implements Drawable.Callback {
+ 		}
+ 	}
+ 
+-	public void setSelected(boolean selected) {}
++	private boolean selected;
++	public void setSelected(boolean selected) {
++		if (this.selected != selected) {
++			this.selected = selected;
++			refreshDrawableState();
++			dispatchSetSelected(selected);
++		}
++	}
++	protected void dispatchSetSelected(boolean selected) {}
+ 
+ 	public native Window native_get_window(long widget);
+ 	public ViewTreeObserver getViewTreeObserver() {
+@@ -1530,6 +1538,8 @@ public class View implements Drawable.Callback {
+ 	}
+ 
+ 	public void refreshDrawableState() {
++		if (background != null && background.isStateful())
++			background.setState(getDrawableState());
+ 	}
+ 
+ 	public void setDescendantFocusability(int value) {}
+@@ -1549,6 +1559,7 @@ public class View implements Drawable.Callback {
+ 	public void setEnabled(boolean enabled) {
+ 		atl_enabled = enabled;
+ 		native_setVisibility(widget, visibility, alpha, atl_enabled);
++		refreshDrawableState();
+ 	}
+ 
+ 	public CharSequence getContentDescription() {
+@@ -1821,7 +1832,7 @@ public class View implements Drawable.Callback {
+ 			on_layout_change_listeners.remove(listener);
+ 	}
+ 
+-	public boolean isSelected() { return false; }
++	public boolean isSelected() { return selected; }
+ 
+ 	public void sendAccessibilityEvent(int eventType) {}
+ 
+@@ -1851,11 +1862,14 @@ public class View implements Drawable.Callback {
+ 	}
+ 
+ 	public final int[] getDrawableState() {
+-		int[] state = new int[2];
+-		state[0] = R.attr.state_enabled;
+-		if (pressed) {
+-			state[1] = R.attr.state_pressed;
+-		}
++		int[] state = new int[3];
++		int n = 0;
++		if (atl_enabled)
++			state[n++] = R.attr.state_enabled;
++		if (pressed)
++			state[n++] = R.attr.state_pressed;
++		if (selected)
++			state[n++] = R.attr.state_selected;
+ 		return state;
+ 	}
+ 
+diff --git a/src/api-impl/android/view/ViewGroup.java b/src/api-impl/android/view/ViewGroup.java
+index 7d41239..88596f0 100644
+--- a/src/api-impl/android/view/ViewGroup.java
++++ b/src/api-impl/android/view/ViewGroup.java
+@@ -270,6 +270,12 @@ public class ViewGroup extends View implements ViewParent, ViewManager {
+ 	 * @return a positive integer representing the number of children in
+ 	 *         the group
+ 	 */
++	@Override
++	protected void dispatchSetSelected(boolean selected) {
++		for (int i = 0; i < getChildCount(); i++)
++			getChildAt(i).setSelected(selected);
++	}
++
+ 	public int getChildCount() {
+ 		return children.size();
  	}
 diff --git a/src/api-impl/android/widget/Button.java b/src/api-impl/android/widget/Button.java
 index 830736b..3d754e9 100644
@@ -812,3 +926,86 @@ index 990fe0b..65dbc2c 100644
  		return true;
  	}
  }
+diff --git a/src/api-impl/android/widget/TextView.java b/src/api-impl/android/widget/TextView.java
+index a9a1369..6123777 100644
+--- a/src/api-impl/android/widget/TextView.java
++++ b/src/api-impl/android/widget/TextView.java
+@@ -86,6 +86,11 @@ public class TextView extends View {
+ 				setTypeface(getTypeface(), textStyle);
+ 			}
+ 
++			int cut = a.getInt(com.android.internal.R.styleable.TextView_ellipsize, 0); // 1 Anfang, 2 Mitte, 3 Ende, 4 Laufschrift
++			setEllipsize(cut == 1 ? TextUtils.TruncateAt.START : cut == 2 ? TextUtils.TruncateAt.MIDDLE : cut > 2 ? TextUtils.TruncateAt.END : null);
++			setMaxLines(a.getInt(com.android.internal.R.styleable.TextView_maxLines, a.getInt(com.android.internal.R.styleable.TextView_lines, -1)));
++			setSingleLine(a.getBoolean(com.android.internal.R.styleable.TextView_singleLine, false));
++
+ 			if (a.hasValue(com.android.internal.R.styleable.TextView_textAllCaps)) {
+ 				boolean allCaps = a.getBoolean(com.android.internal.R.styleable.TextView_textAllCaps, false);
+ 				setAllCaps(allCaps);
+@@ -200,7 +205,7 @@ public class TextView extends View {
+ 	public void setHintTextColor(int i) {}
+ 	public void setLinkTextColor(ColorStateList colorStateList) {}
+ 
+-	public void setSingleLine() {}
++	public void setSingleLine() { setSingleLine(true); }
+ 	public void setSelection(int i) {}
+ 	public void setSelection(int i, int j) {}
+ 
+@@ -212,11 +217,32 @@ public class TextView extends View {
+ 		return 0;
+ 	}
+ 
+-	public void setEllipsize(TextUtils.TruncateAt truncateAt) {}
++	private boolean singleLine;
++	private int maxLines = -1;
++	private TextUtils.TruncateAt ellipsize;
++	private void updateLines() {
++		android.atl.ClokeNative.lines(widget, singleLine ? 1 : maxLines, singleLine, ellipsize == TextUtils.TruncateAt.START ? 1 : ellipsize == TextUtils.TruncateAt.MIDDLE ? 2 : 3);
++		if (!isLayoutRequested())
++			requestLayout();
++	}
++	public void setEllipsize(TextUtils.TruncateAt truncateAt) {
++		if (ellipsize != truncateAt) {
++			ellipsize = truncateAt;
++			if (singleLine || maxLines > 0)
++				updateLines();
++		}
++	}
+ 
+ 	public void setTextAppearance(Context context, int appearance) {}
+ 
+-	public void setMaxLines(int maxLines) {}
++	public void setMaxLines(int maxLines) {
++		if (maxLines == Integer.MAX_VALUE)
++			maxLines = -1;
++		if (this.maxLines != maxLines) {
++			this.maxLines = maxLines;
++			updateLines();
++		}
++	}
+ 
+ 	public void setMinWidth(int minWidth) {}
+ 	public void setMaxWidth(int maxWidth) {}
+@@ -281,7 +307,7 @@ public class TextView extends View {
+ 
+ 	public InputFilter[] getFilters() { return new InputFilter[0]; }
+ 
+-	public int getMaxLines() { return -1; }
++	public int getMaxLines() { return singleLine ? 1 : maxLines; }
+ 
+ 	public void setCompoundDrawablesRelative(Drawable start, Drawable top, Drawable end, Drawable bottom) {
+ 		setCompoundDrawables(start, top, end, bottom);
+@@ -329,7 +355,12 @@ public class TextView extends View {
+ 		return Color.CYAN;
+ 	}
+ 
+-	public void setSingleLine(boolean singleLine) {}
++	public void setSingleLine(boolean singleLine) {
++		if (this.singleLine != singleLine) {
++			this.singleLine = singleLine;
++			updateLines();
++		}
++	}
+ 
+ 	public int getCompoundPaddingLeft() { return 0; }
+ 

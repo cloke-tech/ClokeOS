@@ -243,6 +243,23 @@ void Java_android_atl_ClokeNative_nativeDark(JNI env, P cls, long w, unsigned ch
 	(on ? gtk_widget_add_css_class : gtk_widget_remove_css_class)((P)w, "cloke-dark");   // Regeln in atl-window.c
 }
 
+extern unsigned long gtk_label_get_type(void);
+extern gboolean g_type_check_instance_is_a(P, unsigned long);
+extern P gtk_widget_get_last_child(P), gtk_widget_get_prev_sibling(P);
+extern void gtk_label_set_wrap(P, gboolean), gtk_label_set_lines(P, int), gtk_label_set_ellipsize(P, int), gtk_label_set_single_line_mode(P, gboolean);
+void Java_android_atl_ClokeNative_lines(JNI env, P cls, long w, int max, unsigned char single, int cut)
+{
+	(void)env, (void)cls;
+	// TextView ist eine Box mit einem Label, daneben höchstens Bilder; Knöpfe und Textfelder sind anders gebaut und bleiben, wie sie sind
+	P l = gtk_widget_get_last_child((P)w);
+	while (l && !g_type_check_instance_is_a(l, gtk_label_get_type())) l = gtk_widget_get_prev_sibling(l);
+	if (!l) return;
+	gtk_label_set_wrap(l, !single);
+	gtk_label_set_single_line_mode(l, single);
+	gtk_label_set_ellipsize(l, max > 0 ? cut : 0);
+	gtk_label_set_lines(l, max > 0 && !single ? max : -1);
+}
+
 void Java_android_atl_ClokeNative_centerButton(JNI env, P cls, long w)
 {
 	(void)env, (void)cls;
