@@ -271,7 +271,7 @@ static const struct { const char *sel; uint32_t light, dark; } sys_colors[] = {
     { "alternateSelectedControlTextColor", 0xffffffff, 0xffffffff }, { "windowFrameTextColor", 0x000000d8, 0xffffffd8 },
     { "placeholderTextColor", 0x0000007f, 0xffffff8c }, { "windowBackgroundColor", 0xffffffff, 0x282828ff },
     { "controlBackgroundColor", 0xffffffff, 0x1e1e1eff }, { "textBackgroundColor", 0xffffffff, 0x1e1e1eff },
-    { "underPageBackgroundColor", 0xf6f6f6ff, 0x282828ff }, { "controlColor", 0xffffffff, 0xffffff3f }, { "gridColor", 0xe6e6e6ff, 0x1a1a1aff },
+    { "underPageBackgroundColor", 0xf6f6f6ff, 0x282828ff }, { "controlColor", 0xffffffff, 0xffffff3f }, { "gridColor", 0xe6e6e6ff, 0x1a1a1aff }, { "_sourceListBackgroundColor", 0xf6f6f6cc, 0x2d2d2de5 },
     { "separatorColor", 0x00000019, 0xffffff19 }, { "systemFillColor", 0x00000019, 0xffffff19 }, { "secondarySystemFillColor", 0x00000014, 0xffffff14 },
     { "tertiarySystemFillColor", 0x0000000c, 0xffffff0c }, { "quaternarySystemFillColor", 0x00000007, 0xffffff07 },
     { "quinarySystemFillColor", 0x00000002, 0xffffff02 }, { "secondarySelectedControlColor", 0xdcdcdcff, 0x464646ff },

@@ -1714,6 +1714,8 @@ static FKQuickLookView *gQLView;
 	}
 	CGFloat accH = acc ? NSHeight([acc frame]) + 8 : 0;
 	CGFloat W = 820, H = 520 + accH;
+	NSRect vis = [[NSScreen mainScreen] visibleFrame];   // hohe Zusatzansichten (Logic): zuerst gibt die Dateiliste nach
+	if (NSHeight(vis) > 0) H = MAX(MIN(H, NSHeight(vis)), 52 + accH + 160);
 	NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, W, H)
 	                                          styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable |
 	                                                    NSWindowStyleMaskFullSizeContentView
@@ -1744,6 +1746,9 @@ static FKQuickLookView *gQLView;
 	c.browser.canChooseDirectories = [o[@"dirs"] boolValue];
 	[content addSubview:c.browser];
 	if (acc) {
+		// der Rahmen gilt: ohne das schiebt Auto Layout eine Ansicht ohne Lagebedingungen in die Ecke (Logic)
+		if ([acc respondsToSelector:@selector(setTranslatesAutoresizingMaskIntoConstraints:)]) [acc setTranslatesAutoresizingMaskIntoConstraints:YES];
+		[acc setAutoresizingMask:NSViewMinXMargin | NSViewMaxXMargin | NSViewMaxYMargin];
 		[acc setFrameOrigin:NSMakePoint((W - NSWidth([acc frame])) / 2, 52)];
 		[content addSubview:acc];
 	}
@@ -1769,6 +1774,7 @@ static FKQuickLookView *gQLView;
 		dir = [NSString stringWithUTF8String:fc_special_path(c.save ? FC_DOCUMENTS : FC_HOME)];
 	[c.browser goTo:dir];
 	[w center];
+	if (NSHeight(vis) > 0 && NSMinY([w frame]) < NSMinY(vis)) [w setFrameOrigin:NSMakePoint(NSMinX([w frame]), NSMinY(vis))];
 	[w makeKeyAndOrderFront:nil];
 	if (c.save) [w makeFirstResponder:c.nameField];
 	[NSApp runModalForWindow:w];

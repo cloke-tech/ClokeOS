@@ -107,6 +107,10 @@ __attribute__((used, section("__DATA,__interpose"))) static struct { void *n, *o
 static id clk_emptyView(id self, SEL _cmd) {
     id v = [[NSClassFromString(@"NSView") alloc] init];
     ((void (*)(id, SEL, BOOL))objc_msgSend)(v, NSSelectorFromString(@"setTranslatesAutoresizingMaskIntoConstraints:"), NO);
+    /* leer heißt auch: keine Höhe (unterhalb jeder Pflichtbedingung) */
+    id h = ((id (*)(id, SEL, double))objc_msgSend)([v valueForKey:@"heightAnchor"], NSSelectorFromString(@"constraintEqualToConstant:"), 0);
+    ((void (*)(id, SEL, float))objc_msgSend)(h, NSSelectorFromString(@"setPriority:"), 740);
+    ((void (*)(id, SEL, BOOL))objc_msgSend)(h, NSSelectorFromString(@"setActive:"), YES);
     return v;
 }
 static void clk_patchTower(void) {

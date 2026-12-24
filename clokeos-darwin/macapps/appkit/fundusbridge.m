@@ -42,6 +42,9 @@ static NSArray *runFundus(NSSavePanel *panel, BOOL open, NSString *dir, NSString
 	} else if (!open && [[panel nameFieldStringValue] length]) o[@"name"] = [panel nameFieldStringValue];
 	NSArray *t = types ? types : [panel allowedFileTypes];
 	if (!open && ![t count] && [[panel requiredFileType] length]) t = @[ [panel requiredFileType] ];
+	/* FundusKit kennt nur Endungen, hier stehen oft Typbezeichner (appkit/filetypes.m); fehlt in den Backends, wo die Datei auch steckt */
+	NSArray *(*conv)(NSArray *) = dlsym(RTLD_DEFAULT, "ClkExtensionsForTypes");
+	if (conv) t = conv(t);
 	if ([t count]) o[@"types"] = t;
 	if ([[panel title] length]) o[@"title"] = [panel title];
 	if ([[panel prompt] length]) o[@"prompt"] = [panel prompt];

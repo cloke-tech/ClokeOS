@@ -191,6 +191,17 @@ static NSArray *modes(void) {
         if ([w isMiniaturized])
             [w deminiaturize: nil];
         [w makeKeyAndOrderFront: nil];
+        /* ohne Fenster wie macOS' "reopen": Delegate fragen, sonst ein leeres Dokument */
+        id d = [NSApp delegate];
+        BOOL go = YES;
+        if ([d respondsToSelector: @selector(applicationShouldHandleReopen:hasVisibleWindows:)])
+            go = [d applicationShouldHandleReopen: NSApp hasVisibleWindows: w != nil];
+        if (go && w == nil) {
+            if ([d respondsToSelector: @selector(applicationShouldOpenUntitledFile:)]) go = [d applicationShouldOpenUntitledFile: NSApp];
+            if (go && [d respondsToSelector: @selector(applicationOpenUntitledFile:)]) [d applicationOpenUntitledFile: NSApp];
+            else if (go && [[[NSBundle mainBundle] infoDictionary] objectForKey: @"CFBundleDocumentTypes"])
+                [[NSClassFromString(@"NSDocumentController") sharedDocumentController] newDocument: nil];
+        }
         lastActive = 0;
         update(NO);
     }

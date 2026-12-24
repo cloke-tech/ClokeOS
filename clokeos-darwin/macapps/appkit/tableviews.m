@@ -569,8 +569,9 @@ __attribute__((visibility("hidden"))) BOOL ClkTableAsksHeights(NSTableView *t) {
 }
 __attribute__((visibility("hidden"))) CGFloat ClkTableAskHeight(NSTableView *t, NSInteger row) {
     id d = [t delegate];
-    if (!is_outline(t)) return [d tableView: t heightOfRow: row];
-    return ((CGFloat (*)(id, SEL, id, id)) objc_msgSend)(d, @selector(outlineView:heightOfRowByItem:), t, [(NSOutlineView *) t itemAtRow: row]);
+    CGFloat h = !is_outline(t) ? [d tableView: t heightOfRow: row]
+              : ((CGFloat (*)(id, SEL, id, id)) objc_msgSend)(d, @selector(outlineView:heightOfRowByItem:), t, [(NSOutlineView *) t itemAtRow: row]);
+    return h > 0 ? h : [t rowHeight];   /* 0 oder -1 heißt "wie rowHeight" (Logics Projektdialog) */
 }
 __attribute__((visibility("hidden"))) void ClkTableNeedsLayout(NSTableView *t) {
     if (ClkTableIsViewBased(t)) needs_sync(t);
