@@ -119,7 +119,7 @@
             if (loose) [self _clkAdd: x at: m0 rel: 0 to: prev at: m1 const: g prio: 200];
             if (_distribution == 1) [self _clkAdd: x at: v ? 8 : 7 rel: 0 to: prev at: v ? 8 : 7 const: 0 prio: 1000];
         }
-        /* quer: nie über den Rand, dann nach alignment; sonst so schmal wie der Inhalt */
+        /* quer: nie über den Rand, dann nach alignment; jede Ansicht so breit wie der Stapel mit dessen Hugging-Rang (am Mac geprüft: compat-Test stq) */
         BOOL fill = _align == (v ? 7 : 8);
         [self _clkAdd: x at: c0 rel: fill ? 0 : 1 to: self at: c0 const: j0 prio: 1000];
         [self _clkAdd: x at: c1 rel: fill ? 0 : -1 to: self at: c1 const: -j1 prio: 1000];
@@ -130,7 +130,7 @@
             if (v ? (a != 5 && a != 6 && a != 9) : (a != 3 && a != 4 && a != 10)) a = v ? 5 : 10;   // Grundlinie: Mitte
             CGFloat k = a == c0 ? j0 : a == c1 ? -j1 : (j0 - j1) / 2;
             [self _clkAdd: x at: a rel: 0 to: self at: a const: k prio: 1000];
-            [self _clkAdd: self at: v ? 7 : 8 rel: 0 to: x at: v ? 7 : 8 const: j0 + j1 prio: MIN(_hug[!v], 249)];
+            [self _clkAdd: self at: v ? 7 : 8 rel: 0 to: x at: v ? 7 : 8 const: j0 + j1 prio: _hug[!v] == 250 ? 249 : _hug[!v]];
         }
         prev = x;
     }

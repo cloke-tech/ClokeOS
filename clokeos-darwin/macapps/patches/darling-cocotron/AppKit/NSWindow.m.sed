@@ -52,3 +52,5 @@ s/^    \[self postNotificationName: NSWindowWillCloseNotification\];$/    static
 &\
     [self postNotificationName: @"_ClkWindowClosed"];\
     objc_setAssociatedObject(self, \&closing, nil, OBJC_ASSOCIATION_ASSIGN);/
+# ClokeOS: neue Größe heißt neuer Bildpuffer (WSWindow, X11Window): auch mit display: NO ganz neu zeichnen, sonst bleibt der Rest durchsichtig
+/^- \(void\) setFrame: \(NSRect\) newFrame$/,/^\}$/s/^    if \(display\) \{$/    if (display || didSize) {/
