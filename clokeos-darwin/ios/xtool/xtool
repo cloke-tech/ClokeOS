@@ -1,0 +1,34 @@
+#!/bin/sh
+# xtool auf ClokeOS (docs/ios-apps.md): baut SwiftPM-Projekte zu iOS-Programmen. xtool und Swift sind Linux-Programme für glibc,
+# darum laufen sie unter tux in einem eigenen Ubuntu-Grundsystem. Nichts davon liegt im Image:
+#   sudo xtool clokeos-setup     lädt Grundsystem und xtool (etwa 85 MB), Prüfsummen stehen hier
+set -e
+R=/Library/ClokeOS/xtool
+VER=1.26.0 UB=24.04.5
+case "$(uname -m)" in
+  arm64|aarch64) a=arm64 xa=aarch64
+    us=a91d5a93010193712d346d761372b7c9db6dfcf093893161c64ca107f05914f2 xs=81075219339d1dc766dee6f1317bfd2713db6c2ea1642bf6e26943491a0f7616 ;;
+  *) a=amd64 xa=x86_64
+    us=e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86 xs=1db531d39dcc96e18d7365b990f4803b896b20bbb5c2b4c9aac4da860460f26d ;;
+esac
+hol() { # <adresse> <summe> <datei>
+  curl -fL --progress-bar -o "$3" "$1"
+  [ "$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$3")" = "$2" ] || { echo "xtool: checksum of $1 does not match" >&2; exit 1; }
+}
+if [ "$1" = clokeos-setup ]; then
+  [ "$(id -u)" = 0 ] || { echo "xtool: run sudo xtool clokeos-setup" >&2; exit 1; }
+  t="$R.neu"; rm -rf "$t"; mkdir -p "$t/opt"
+  hol "https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-$UB-base-$a.tar.gz" $us "$t/base.tgz"
+  tar xzpf "$t/base.tgz" -C "$t"; rm "$t/base.tgz"
+  hol "https://github.com/xtool-org/xtool/releases/download/$VER/xtool-$xa.AppImage" $xs "$t/opt/xtool.AppImage"
+  chmod 755 "$t/opt/xtool.AppImage"
+  tux -r "$t" -C /opt /opt/xtool.AppImage --appimage-extract > /dev/null
+  mv "$t/opt/squashfs-root" "$t/opt/xtool"; rm "$t/opt/xtool.AppImage"; chmod -R a+rX "$t/opt/xtool"
+  printf 'nameserver 10.0.2.3\nnameserver 1.1.1.1\n' > "$t/etc/resolv.conf"
+  rm -rf "$R"; mv "$t" "$R"
+  echo "xtool $VER is ready. It also needs a Swift toolchain and the iOS SDK from your own Xcode.xip, see docs/ios-apps.md."
+  exit
+fi
+[ -x "$R/opt/xtool/usr/bin/xtool" ] || { echo "xtool is not set up yet. An administrator runs: sudo xtool clokeos-setup" >&2; exit 1; }
+# Swift legt der Benutzer (oder ein späterer Schritt) nach $R/opt/swift
+PATH=/opt/swift/usr/bin:/usr/bin:/bin exec /usr/bin/tux -r "$R" -C "$PWD" /opt/xtool/usr/bin/xtool "$@"

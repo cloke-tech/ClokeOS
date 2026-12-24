@@ -19,6 +19,8 @@ if [ "$CLOKE_ARCH" = arm64 ]; then
   [ -n "${CLOKEOS_IOS_SYMBOLS:-}" ] || strip -x "$st"/IOSFrameworks/*.framework/{UIKit,QuartzCore,UIKitHost} "$st"/IOSLibs/*.dylib 2>/dev/null || true
   printf '@%s=/Library/ClokeOS/%s\n' "$st/IOSFrameworks" IOSFrameworks "$st/IOSLibs" IOSLibs >> "$st/inject.args"
 fi
+# xtool (SwiftPM-Projekte zu iOS-Programmen bauen): nur der Starter, der sich auf Wunsch selbst einrichtet; braucht tux
+[ -n "${CLOKEOS_NO_TUX:-}" ] || echo "$top/ios/xtool/xtool=/usr/bin/xtool" >> "$st/inject.args"
 # 32-Bit-iOS-Programme: touchHLE als Linux-Programm in /TUX (nur mit tux im Image; CLOKEOS_NO_TOUCHHLE=1 lässt es weg)
 if [ -z "${CLOKEOS_NO_TUX:-}${CLOKEOS_NO_TOUCHHLE:-}" ]; then
   if "$top/ios/touchhle/build.sh" > "$st/touchhle.log" 2>&1; then
