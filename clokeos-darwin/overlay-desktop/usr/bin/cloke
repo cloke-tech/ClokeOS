@@ -1594,7 +1594,17 @@ def install_ipa(path):
     return 0
 
 
+def stay_awake(why):
+    # solange dieser Prozess läuft, schläft der Rechner nicht von selbst ein (cloke-powerd, pd26/include/clokeawake.h)
+    try:
+        with open(f"/var/run/clokeos-awake/{os.getpid()}-py", "w") as f:
+            f.write(f"s {why}\n")
+    except OSError:
+        pass
+
+
 def cmd_install(a):
+    stay_awake("cloke install")
     if a.name.lower().endswith(".apk") and os.path.isfile(a.name):
         return install_apk_file(os.path.abspath(a.name))
     if a.name.lower().endswith(".ipa"):
@@ -1632,6 +1642,7 @@ def cmd_install(a):
 
 
 def cmd_remove(a):
+    stay_awake("cloke remove")
     rows = all_state()
     rows = [r for r in rows if getattr(a, "from_", None) in (None, r["backend"])]
     # die genaue Kennung zählt vor dem Namen: Android-Apps heißen oft gleich ("Notes")

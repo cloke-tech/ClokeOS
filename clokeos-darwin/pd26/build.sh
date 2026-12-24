@@ -98,7 +98,8 @@ cp "$here/loginwindow/Info.plist" "$lw/"
 
 echo "Energie"
 # Deckel, Ein/Aus-Taste, Untätigkeit, Schlaf (pd26/power): ersetzt PDs pdpowerd
-xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -Wall -Wno-deprecated-declarations "$here/power/cloke-powerd.c" -framework IOKit -framework CoreFoundation -o "$stage/cloke-powerd"
+xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -Wall -Wno-deprecated-declarations -I"$here/include" "$here/power/cloke-powerd.c" -framework IOKit -framework CoreFoundation -o "$stage/cloke-powerd"
+xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -Wall -I"$here/include" "$here/power/caffeinate.c" -o "$stage/caffeinate"
 xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -Wall -I"$here/MenuBar/wifi" "$here/power/cloke-netwatch.c" "$here/MenuBar/wifi/pdwifi.c" -o "$stage/cloke-netwatch"
 
 echo "Einstellungen"
@@ -335,6 +336,7 @@ if [ -n "${CLOKEOS_INSTALL_MEDIA:-}" ]; then : > "$stage/install-media"; args+=(
 fi
 args+=("$stage/loginwindow.app=/System/Library/CoreServices/loginwindow.app" "$here/session/clokeos-update=/usr/bin/clokeos-update" "$here/session/sshd_config=/etc/ssh/sshd_config" "$here/session/org.clokeos.update-apply.plist=/System/Library/LaunchDaemons/org.clokeos.update-apply.plist"
        "$stage/cloke-powerd=/usr/libexec/cloke-powerd" "$stage/cloke-netwatch=/usr/libexec/cloke-netwatch"
+       "$stage/caffeinate=/usr/bin/caffeinate"
        "$here/session/argon-session=/usr/libexec/argon-session" "$here/session/pd-user-session=/usr/libexec/pd-user-session"
        "$here/session/pd-set-hostname=/usr/libexec/pd-set-hostname" "$here/session/hosts=/etc/hosts"
        "$stage/clokeos-release=/etc/clokeos-release" "$top/overlay/usr/bin/clokefetch=/usr/bin/clokefetch"

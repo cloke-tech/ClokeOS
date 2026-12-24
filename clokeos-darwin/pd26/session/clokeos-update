@@ -110,7 +110,17 @@ def fetch(i, done, total):
     sys.exit(f"Prüfsumme von {i['name']} stimmt nicht")
 
 
+def stay_awake(why):
+    # solange dieser Prozess läuft, schläft der Rechner nicht von selbst ein (cloke-powerd, pd26/include/clokeawake.h)
+    try:
+        with open(f"/var/run/clokeos-awake/{os.getpid()}-py", "w") as f:
+            f.write(f"s {why}\n")
+    except OSError:
+        pass
+
+
 def download():
+    stay_awake("Softwareupdate")
     m = manifest()
     if "update" in m["images"]:
         m["images"] = {"update": m["images"]["update"]}
@@ -200,6 +210,7 @@ def install_kernel():
 
 
 def boot():
+    stay_awake("Softwareupdate")
     try:
         boot_()
     finally:

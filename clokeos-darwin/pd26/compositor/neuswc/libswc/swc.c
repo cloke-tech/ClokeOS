@@ -54,6 +54,7 @@
 #include "util.h"
 #include "window.h"
 #include "xdg_decoration.h"
+#include "idle_inhibit.h"
 #include "viewporter.h"
 #include "xdg_output.h"
 #include "xdg_shell.h"
@@ -329,6 +330,8 @@ swc_initialize(struct wl_display *display, struct wl_event_loop *event_loop,
 	}
 
 	// nur für die X11-Brücke, ohne geht alles andere weiter
+	if (!idle_inhibit_create(display))
+		WARNING("Could not initialize idle inhibit\n");
 	if (!(swc.viewporter = viewporter_create(display)))
 		WARNING("Could not initialize viewporter\n");
 

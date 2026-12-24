@@ -12,14 +12,18 @@
 //              notify-Zustand org.clokeos.powerstate: 0 an, 1 dunkel, 2 Schlaf
 // Einstellung: /Library/Preferences/org.clokeos.power.conf, Zeilen NAME=Zahl (Vorgaben siehe conf unten)
 //
-// Aufruf ohne Angaben als Dienst; "cloke-powerd status" zeigt, was gilt, "sleep" und "dark" lösen aus, "lid 0|1|-1" täuscht den
+// Aufruf ohne Angaben als Dienst; "cloke-powerd status" zeigt, was gilt, "get" und "set" sind für die Einstellungen, "sleep" und "lock" lösen aus, "lid 0|1|-1" täuscht den
 // Deckel zur Probe vor, "idle <Sekunden>" misst, wie tief der Prozessor schläft
 
+#include "clokeawake.h"
+
+#include <dirent.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <mach/mach_time.h>
+#include <pthread.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdarg.h>
@@ -67,15 +71,16 @@ static struct {
     int lid, button;
     int password, passwordDelay;            // Passwort nach dem Aufwachen, ab so vielen Sekunden Dunkelheit
     int cstate;                             // 0 = tiefe Prozessorstufen aus
+    int lowPower;                           // Stromsparmodus: 0 nie, 1 immer, 2 mit Akku, 3 am Netzteil
 } conf;
 
 // die Zeiten stehen als Minuten in der Datei, mit angehängtem s als Sekunden (zum Prüfen)
-static struct { const char *name; int *value; int preset; bool time; } options[] = {
-    { "DISPLAY_BATTERY", &conf.displayBattery, 180, true },  { "DISPLAY_POWER", &conf.displayPower, 600, true },
-    { "SLEEP_BATTERY", &conf.sleepBattery, 600, true },      { "SLEEP_POWER", &conf.sleepPower, 0, true },
-    { "LID", &conf.lid, LID_SLEEP },                 { "BUTTON", &conf.button, -1 },
-    { "PASSWORD", &conf.password, 1 },               { "PASSWORD_DELAY", &conf.passwordDelay, 5 },
-    { "CSTATE", &conf.cstate, 1 },
+static struct { const char *name; int *value; int preset; bool time; int low, high; } options[] = {
+    { "DISPLAY_BATTERY", &conf.displayBattery, 180, true, 0, 1440 }, { "DISPLAY_POWER", &conf.displayPower, 600, true, 0, 1440 },
+    { "SLEEP_BATTERY", &conf.sleepBattery, 600, true, 0, 1440 },     { "SLEEP_POWER", &conf.sleepPower, 0, true, 0, 1440 },
+    { "LID", &conf.lid, LID_SLEEP, false, 0, 2 },                    { "BUTTON", &conf.button, -1, false, -1, 2 },
+    { "PASSWORD", &conf.password, 1, false, 0, 1 },                  { "PASSWORD_DELAY", &conf.passwordDelay, 5, false, 0, 86400 },
+    { "CSTATE", &conf.cstate, 1, false, 0, 1 },                      { "LOWPOWER", &conf.lowPower, 0, false, 0, 3 },
 };
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 
@@ -195,6 +200,99 @@ static void readConf(void)
     }
     if (f != NULL)
         fclose(f);
+}
+
+// "set NAME=Zahl …": nur bekannte Namen und sinnvolle Werte, alle übrigen Zeilen bleiben; dann liest der Dienst neu
+static int setOptions(char **pairs)
+{
+    char line[128], neu[200];
+    int chosen[COUNT(options)], fd;
+    FILE *in, *out;
+
+    for (size_t i = 0; i < COUNT(options); i++)
+        chosen[i] = INT32_MIN;
+    for (; *pairs != NULL; pairs++) {
+        char *is = strchr(*pairs, '='), *end;
+        long v = is ? strtol(is + 1, &end, 10) : 0;
+        size_t i = 0;
+
+        while (is != NULL && i < COUNT(options) && (strlen(options[i].name) != (size_t)(is - *pairs) || strncmp(options[i].name, *pairs, is - *pairs) != 0))
+            i++;
+        if (is == NULL || i == COUNT(options) || end == is + 1 || *end || v < options[i].low || v > options[i].high)
+            return fprintf(stderr, "cloke-powerd: %s gibt es nicht\n", *pairs), 64;
+        chosen[i] = (int)v;
+    }
+    snprintf(neu, sizeof(neu), "%s.neu", CONF);
+    unlink(neu);
+    if ((fd = open(neu, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0644)) < 0 || (out = fdopen(fd, "w")) == NULL)
+        return fprintf(stderr, "cloke-powerd: %s: %s\n", neu, strerror(errno)), 1;
+    if ((in = fopen(CONF, "r")) != NULL) {
+        while (fgets(line, sizeof(line), in)) {
+            size_t n = strcspn(line, "=\n"), i = 0;
+
+            while (i < COUNT(options) && (chosen[i] == INT32_MIN || strlen(options[i].name) != n || strncmp(options[i].name, line, n) != 0))
+                i++;
+            if (i == COUNT(options))
+                fputs(line, out);
+        }
+        fclose(in);
+    }
+    for (size_t i = 0; i < COUNT(options); i++)
+        if (chosen[i] != INT32_MIN)
+            fprintf(out, "%s=%d\n", options[i].name, chosen[i]);
+    fchmod(fd, 0644);
+    if (fflush(out) != 0 || fsync(fd) != 0 || rename(neu, CONF) != 0) {
+        fprintf(stderr, "cloke-powerd: %s: %s\n", CONF, strerror(errno));
+        unlink(neu);
+        return 1;
+    }
+    fclose(out);
+    return notify_post("org.clokeos.power") != 0;
+}
+
+// Wie sparsam der Prozessor seine Takte wählt (HWP, 0 volle Leistung bis 255): nach Stromquelle und Stromsparmodus
+static void preference(void)
+{
+    bool low = conf.lowPower == 1 || (conf.lowPower == 2 && onBattery) || (conf.lowPower == 3 && !onBattery);
+    int want = low ? 240 : onBattery ? 192 : 128;
+
+    if (number("machdep.power.epp", -2) != -2 && !media)
+        setNumber("machdep.power.epp", want);
+}
+
+// Akku und Netzteil melden sich über IOKit; ein eigener Faden wartet darauf und weckt select() über die Leitung
+static int     ring[2] = { -1, -1 };
+
+static void sourceChanged(void *data, io_service_t s, uint32_t kind, void *arg)
+{
+    write(ring[1], "", 1);
+}
+
+static void sourceFound(void *port, io_iterator_t it)
+{
+    io_service_t s;
+
+    while ((s = IOIteratorNext(it)) != IO_OBJECT_NULL) {
+        io_object_t note;
+
+        IOServiceAddInterestNotification((IONotificationPortRef)port, s, kIOGeneralInterest, sourceChanged, NULL, &note);
+        IOObjectRelease(s);
+        sourceChanged(NULL, 0, 0, NULL);
+    }
+}
+
+static void *watchSources(void *unused)
+{
+    IONotificationPortRef port = IONotificationPortCreate(kIOMasterPortDefault);
+    io_iterator_t it;
+
+    if (port == NULL || IOServiceAddMatchingNotification(port, kIOMatchedNotification, IOServiceMatching("IOPMPowerSource"),
+                                                        sourceFound, port, &it) != KERN_SUCCESS)
+        return NULL;
+    CFRunLoopAddSource(CFRunLoopGetCurrent(), IONotificationPortGetRunLoopSource(port), kCFRunLoopDefaultMode);
+    sourceFound(port, it);
+    CFRunLoopRun();
+    return NULL;
 }
 
 // ein Akku und ob er gerade den Strom liefert: aus der IORegistry, wie PDACPIBattery ihn dort einträgt
@@ -353,7 +451,7 @@ static void wake(const char *why)
         int n = people(pid_resume);
 
         if (savedEPP >= 0)
-            setNumber("machdep.power.epp", savedEPP);
+            preference();                       // die Stromquelle kann inzwischen eine andere sein
         say("Aufwachen: %s, %d Programme laufen weiter", why, n);
         goLight();
         run("/usr/sbin/wifiutil", "on", NULL);     // das Netz sucht cloke-netwatch
@@ -420,8 +518,7 @@ static void processorStart(void)
         bootGood = now() + 120;
     }
     setNumber("machdep.power.cstate", level);
-    if (number("machdep.power.epp", -2) == -1)
-        setNumber("machdep.power.epp", onBattery ? 192 : 128);
+    preference();
     say("Prozessorstufen %s, bis %d", names, level);
 }
 
@@ -468,6 +565,44 @@ static bool audioRuns(void)
     return get(device, &running, 0, NULL, &size, &on) == 0 && on != 0;
 }
 
+// Hält jemand den Rechner wach (clokeawake.h: caffeinate, Installationen, Filme aus Linux-Programmen)? 's' fragt nach allem,
+// 'd' nur nach dem, was auch den Bildschirm braucht. show nennt alle, für "status"
+static bool held(char kind, bool show)
+{
+    DIR *dir = opendir(CLOKE_AWAKE_DIR);
+    struct dirent *e;
+    bool yes = false;
+
+    if (dir == NULL)
+        return false;
+    while ((e = readdir(dir)) != NULL) {
+        pid_t pid = atoi(e->d_name);
+        char text[128];
+        ssize_t n;
+        int fd;
+
+        if (pid <= 0)
+            continue;
+        if (kill(pid, 0) != 0 && errno == ESRCH) {
+            unlinkat(dirfd(dir), e->d_name, 0);
+            continue;
+        }
+        if ((fd = openat(dirfd(dir), e->d_name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)) < 0)
+            continue;
+        n = read(fd, text, sizeof(text) - 1);
+        close(fd);
+        if (n < 1)
+            continue;
+        text[n] = '\0';
+        text[strcspn(text, "\n")] = '\0';
+        if (show)
+            printf("Wach gehalten%s von %d: %s\n", text[0] == 'd' ? " (auch der Bildschirm)" : "", pid, n > 2 ? text + 2 : "");
+        yes |= text[0] == 'd' || (kind == 's' && text[0] == 's');
+    }
+    closedir(dir);
+    return yes;
+}
+
 // was als Nächstes fällig ist: erledigen, was es schon ist, und die Wartezeit bis zum Rest nennen (Sekunden, 0 = keine)
 static double due(void)
 {
@@ -489,8 +624,8 @@ static double due(void)
     if (state == ON && dark > 0) {
         if (idle < dark) {
             SOONER(dark - idle);
-        } else if (audioRuns()) {
-            SOONER(60);
+        } else if (audioRuns() || held('d', false)) {
+            SOONER(30);
         } else {
             goDark();
         }
@@ -505,13 +640,24 @@ static double due(void)
                 SOONER(conf.passwordDelay - was);
         }
         if (sleepy > 0) {
-            if (idle >= sleepy && !audioRuns())
+            if (idle >= sleepy && !audioRuns() && !held('s', false))
                 goSleep("lange keine Eingabe");
             else
-                SOONER(idle >= sleepy ? 60 : sleepy - idle);
+                SOONER(idle >= sleepy ? 30 : sleepy - idle);
         }
     }
     return next;
+}
+
+// für die Einstellungen: was gilt, in den Einheiten der Datei
+static void values(void)
+{
+    readConf();
+    readBattery();
+    printf("HAS_BATTERY=%d\nON_BATTERY=%d\nHAS_LID=%d\nHAS_EPP=%d\n", battery, onBattery, number("machdep.power.lid", -1) >= 0,
+           number("machdep.power.epp", -1) >= 0);
+    for (size_t i = 0; i < COUNT(options); i++)
+        printf("%s=%d\n", options[i].name, options[i].time ? *options[i].value / 60 : *options[i].value);
 }
 
 static void status(void)
@@ -534,6 +680,9 @@ static void status(void)
     len = sizeof(text);
     if (sysctlbyname("machdep.power.residency", text, &len, NULL, 0) == 0)
         printf("Zähler: %s\n", text);
+    if (audioRuns())
+        printf("Wach gehalten von laufendem Ton\n");
+    held('s', true);
     for (size_t i = 0; i < COUNT(options); i++)
         printf("%s=%d%s\n", options[i].name, *options[i].value, options[i].time && *options[i].value ? "s" : "");
 }
@@ -573,6 +722,10 @@ int main(int argc, char **argv)
 
     if (argc > 1 && strcmp(argv[1], "status") == 0)
         return status(), 0;
+    if (argc > 1 && strcmp(argv[1], "get") == 0)
+        return values(), 0;
+    if (argc > 2 && strcmp(argv[1], "set") == 0)
+        return setOptions(argv + 2);
     if (argc > 1 && strcmp(argv[1], "sleep") == 0)
         return notify_post("org.clokeos.sleep") != 0;
     if (argc > 1 && strcmp(argv[1], "lock") == 0)
@@ -582,7 +735,7 @@ int main(int argc, char **argv)
     if (argc > 2 && strcmp(argv[1], "idle") == 0)
         return measure(atoi(argv[2]));
     if (argc > 1 || geteuid() != 0)
-        return fprintf(stderr, "cloke-powerd [status | sleep | lock | lid 0|1|-1 | idle <Sekunden>], als Dienst nur für root\n"), 64;
+        return fprintf(stderr, "cloke-powerd [status | get | set NAME=Zahl … | sleep | lock | lid 0|1|-1 | idle <Sekunden>], als Dienst nur für root\n"), 64;
 
     openlog("cloke-powerd", LOG_PID, LOG_DAEMON);
     signal(SIGPIPE, SIG_IGN);
@@ -598,6 +751,8 @@ int main(int argc, char **argv)
     }
     awakeSince = now();
     announce(ON);
+    mkdir(CLOKE_AWAKE_DIR, 01777);
+    chmod(CLOKE_AWAKE_DIR, 01777);
     processorStart();
 
     notify_register_file_descriptor("org.clokeos.wake", &notes, 0, &wakeToken);
@@ -605,10 +760,19 @@ int main(int argc, char **argv)
     notify_register_file_descriptor("org.clokeos.power", &notes, 1, &confToken);
     strlcpy(vendor.vendor_string, "org.puredarwin.acpi", sizeof(vendor.vendor_string));
 
+    if (pipe(ring) == 0) {
+        pthread_t thread;
+
+        fcntl(ring[0], F_SETFD, FD_CLOEXEC);
+        fcntl(ring[1], F_SETFD, FD_CLOEXEC);
+        pthread_create(&thread, NULL, watchSources, NULL);
+    }
+
     for (;;) {
         double wait = due();
         struct timeval tv;
         fd_set r;
+        int last = events > notes ? events : notes;
 
         // den Hersteller kennt der Kernel erst, wenn ACPI läuft, ein paar Sekunden nach dem Start
         if (!filtered && events >= 0) {
@@ -629,11 +793,29 @@ int main(int argc, char **argv)
             FD_SET(events, &r);
         if (notes >= 0)
             FD_SET(notes, &r);
+        if (ring[0] >= 0)
+            FD_SET(ring[0], &r);
+        if (ring[0] > last)
+            last = ring[0];
         tv.tv_sec = (time_t)wait;
         tv.tv_usec = (suseconds_t)((wait - (time_t)wait) * 1e6);
-        if (select((events > notes ? events : notes) + 1, &r, NULL, NULL, wait > 0 ? &tv : NULL) <= 0) {
+        if (select(last + 1, &r, NULL, NULL, wait > 0 ? &tv : NULL) <= 0) {
             readBattery();
             continue;
+        }
+        if (ring[0] >= 0 && FD_ISSET(ring[0], &r)) {
+            bool was = onBattery;
+            char drain[64];
+
+            read(ring[0], drain, sizeof(drain));
+            readBattery();
+            if (was != onBattery) {
+                say(onBattery ? "Strom vom Akku" : "Strom vom Netzteil");
+                if (state == ON)
+                    awakeSince = now();     // die Zeiten der anderen Stromquelle beginnen neu
+                if (state != ASLEEP)
+                    preference();
+            }
         }
         if (filtered && FD_ISSET(events, &r)) {
             uint8_t buf[1024];
@@ -668,6 +850,8 @@ int main(int argc, char **argv)
                 readBattery();
                 if (!conf.cstate)
                     setNumber("machdep.power.cstate", 0);
+                if (state != ASLEEP)
+                    preference();
             }
         }
     }
