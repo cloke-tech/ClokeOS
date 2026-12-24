@@ -300,3 +300,13 @@ void gtk_window_set_default_size(P window, int w, int h)
 	}
 	next(window, w, h);
 }
+
+// Dialoge richten sich nach ihrem Inhalt, auch wenn er später wächst; das macht GTK nur bei Fenstern fester Größe
+extern P gtk_window_get_transient_for(P);
+extern void gtk_window_set_resizable(P, gboolean);
+void gtk_window_present(P window)
+{
+	void (*next)(P) = dlsym(RTLD_NEXT, "gtk_window_present");
+	if (gtk_window_get_transient_for(window)) gtk_window_set_resizable(window, 0);
+	next(window);
+}
