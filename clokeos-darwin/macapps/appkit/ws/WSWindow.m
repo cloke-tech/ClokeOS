@@ -3,6 +3,7 @@
 #import <AppKit/AppKit.h>
 #import <AppKit/NSDisplay.h>
 #import <AppKit/NSMenuWindow.h>
+#include <dlfcn.h>
 #import <AppKit/NSPopUpWindow.h>
 #import <Onyx2D/O2Context_builtin_FT.h>
 #import <Onyx2D/O2Surface.h>
@@ -45,6 +46,12 @@ static void wsFill(struct wsRPCWindow *d, int code, int windowID, O2Rect f, NSUI
 - (void) cancelFlushTimer;
 - (void) scheduleFlushAfter: (double) delay;
 @end
+
+static BOOL ClkMenuWindow(NSWindow *w) {   /* AppKit und dieses Bündel werden getrennt gebunden */
+    static BOOL (*f)(NSWindow *);
+    if (!f) f = dlsym(RTLD_DEFAULT, "ClkMenuWindow");
+    return f && f(w);
+}
 
 @implementation WSWindow
 
@@ -95,6 +102,10 @@ static void wsFill(struct wsRPCWindow *d, int code, int windowID, O2Rect f, NSUI
     struct wsRPCWindow reply;
     int len = sizeof(reply);
     _windowServerRPC(&d, sizeof(d), &reply, &len);
+    if (state == NORMAL && ClkMenuWindow(_delegate)) {   /* Glas: unscharf hinter der Fläche, ohne den Schattenrand (menus.m) */
+        struct wsRPCSimple b = {{kWSWindowSetBlur, sizeof(struct wsRPCSimple) - sizeof(struct wsRPCBase)}, _windowID, 1, 16, 13};
+        _windowServerRPC(&b, sizeof(b), NULL, NULL);
+    }
 }
 
 - (void) unmapPixels {
@@ -193,6 +204,7 @@ static void wsFill(struct wsRPCWindow *d, int code, int windowID, O2Rect f, NSUI
 }
 
 - (void) setLevel: (int) value {
+    if (ClkMenuWindow(_delegate)) value = MAX(value, NSPopUpMenuWindowLevel);   /* Cocotron setzt Untermenüs auf die Ebene abgerissener Menüs */
     if (_level == value) return;
     _level = value;
     [self sendStateWithTitle: NO];

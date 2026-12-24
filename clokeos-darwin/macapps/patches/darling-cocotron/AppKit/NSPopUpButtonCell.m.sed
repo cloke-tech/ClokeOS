@@ -123,12 +123,3 @@ s/static int clk_sync_depth;/\/* Maße wie auf dem Mac (compat-Test popt): links
 }\
 static int clk_sync_depth;/
 
-# Vor dem Aufklappen fragt AppKit die Beobachter; Logic öffnet darin ein eigenes Menü, ein leeres Menü des Knopfs bleibt danach zu
-s/(^|\n)    \[\[_menu delegate\] menuNeedsUpdate: _menu\];/\1    [[NSNotificationCenter defaultCenter] postNotificationName: @"NSPopUpButtonCellWillPopUpNotification" object: self];\
-    if ([controlView isKindOfClass: [NSPopUpButton class]])\
-        [[NSNotificationCenter defaultCenter] postNotificationName: NSPopUpButtonWillPopUpNotification object: controlView];\
-    if ([_menu delegate] == nil \&\& [_menu numberOfItems] == 0)\
-        return NO;\
-    [[_menu delegate] menuNeedsUpdate: _menu];/
-# Abbrechen (Esc, Klick daneben) lässt die Auswahl stehen
-s/(^|\n)    _selectedIndex = \(itemIndex == NSNotFound\) \? -1 : itemIndex;/\1    if (itemIndex != NSNotFound) _selectedIndex = itemIndex;/

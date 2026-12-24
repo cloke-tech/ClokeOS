@@ -404,7 +404,13 @@ enum { ClkStop = -1000 };
     NSWindow *w = [view window] ?: [NSApp keyWindow] ?: [NSApp mainWindow];
     if (w == nil) return NO;
     NSPoint p = view ? [view convertPoint: location toView: nil] : [w convertScreenToBase: location];
-    if (item) p.y += 22 * ([self indexOfItem: item] + .5);
+    if (item) {   /* der Eintrag liegt mit der linken oberen Ecke am Punkt (Maße aus menus.m) */
+        p.y += 5;
+        for (NSMenuItem *i in [self itemArray]) {
+            if (i == item) break;
+            if (![i isHidden]) p.y += [i isSeparatorItem] ? 11 : [i view] ? NSHeight([[i view] frame]) : 24;
+        }
+    }
     NSEvent *e = [NSEvent mouseEventWithType: NSLeftMouseUp location: p modifierFlags: 0 timestamp: [NSDate timeIntervalSinceReferenceDate] windowNumber: [w windowNumber]
                                      context: nil eventNumber: 0 clickCount: 1 pressure: 0];
     [NSMenu popUpContextMenu: self withEvent: e forView: view];
