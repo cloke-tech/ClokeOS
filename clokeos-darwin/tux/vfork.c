@@ -17,17 +17,20 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/event.h>
 #include <unistd.h>
 
 extern char **environ;
 
-#define MAXFD 64
+#define MAXFD 1024
+#define MAXACT 2048
 struct tux_vfork {
 	pthread_mutex_t m;
 	pthread_cond_t c;
 	int done;
 	long pid;                         // Ergebnis für den Elternprozess (Prozessnummer oder -errno)
-	posix_spawn_file_actions_t fa;
+	struct { char op; int a, b; } act[MAXACT];   // 'c' close(a), 'd' dup2(a, b), 'i' a vererben; in dieser Reihenfolge
+	int nact;
 	sigset_t def;                     // Signale, die das Kind auf SIG_DFL gesetzt hat
 	short flags;                      // POSIX_SPAWN_SETSID / SETPGROUP
 	pid_t pgrp;
@@ -54,6 +57,54 @@ static int in(const int *a, int n, int fd)
 	return -1;
 }
 
+static int is_kq(int fd)
+{
+	struct kevent k;
+	struct timespec null = {0, 0};
+	return kevent(fd, NULL, 0, &k, 0, &null) == 0;
+}
+
+static void act(struct tux_vfork *vf, char op, int a, int b)
+{
+	if (vf->nact == MAXACT) return;
+	vf->act[vf->nact].op = op;
+	vf->act[vf->nact].a = a;
+	vf->act[vf->nact++].b = b;
+}
+
+// Ist fd aus Sicht des Kindes offen? Ein dup2 des Kindes steht nur als Aktion da, in der gemeinsamen Tabelle fehlt das Ziel
+static int child_has(struct tux_vfork *vf, int fd)
+{
+	if (in(vf->closed, vf->nclosed, fd) >= 0) return 0;
+	for (int k = 0; k < vf->nact; k++) if (vf->act[k].op == 'd' && vf->act[k].b == fd) return 1;
+	return fcntl(fd, F_GETFD) >= 0;
+}
+
+static void child_close(struct tux_vfork *vf, int fd)
+{
+	act(vf, 'c', fd, 0);
+	if (vf->nclosed < MAXFD) vf->closed[vf->nclosed++] = fd;
+}
+
+// Aktionen für posix_spawn. Ein close auf eine ungültige Kennung ließe den ganzen Aufruf mit EBADF scheitern. Darum fällt es weg,
+// wenn der Kern sie ohnehin schließt (O_CLOEXEC), niemand sie erbt (kqueue, also epoll) oder ein anderer Thread des
+// Elternprozesses sie inzwischen geschlossen hat (unter Linux hat das Kind eine eigene Tabelle).
+static void build_actions(struct tux_vfork *vf, posix_spawn_file_actions_t *fa)
+{
+	posix_spawn_file_actions_init(fa);
+	for (int i = 0; i < vf->nact; i++) {
+		int a = vf->act[i].a, target = 0;
+		for (int k = 0; k < i; k++) if (vf->act[k].op == 'd' && vf->act[k].b == a) target = 1;
+		int kept = 0;   // vorher vererbt gemacht: O_CLOEXEC schließt es dann nicht mehr
+		for (int k = 0; k < i; k++) if (vf->act[k].op == 'i' && vf->act[k].a == a) kept = 1;
+		if (vf->act[i].op == 'd') { posix_spawn_file_actions_adddup2(fa, a, vf->act[i].b); continue; }
+		int o = target ? 0 : fcntl(a, F_GETFD);
+		if (o < 0) continue;
+		if (vf->act[i].op == 'i') posix_spawn_file_actions_addinherit_np(fa, a);
+		else if (target || ((kept || !(o & FD_CLOEXEC)) && !is_kq(a))) posix_spawn_file_actions_addclose(fa, a);
+	}
+}
+
 static void forget(int *a, int *n, int fd)
 {
 	int i = in(a, *n, fd);
@@ -65,7 +116,6 @@ long tux_vfork_clone(tux_regs *r, unsigned long fl, uint64_t stack, uint64_t pti
 	struct tux_vfork *vf = calloc(1, sizeof *vf);
 	pthread_mutex_init(&vf->m, NULL);
 	pthread_cond_init(&vf->c, NULL);
-	posix_spawn_file_actions_init(&vf->fa);
 	sigemptyset(&vf->def);
 	strlcpy(vf->cwd, tux_cwd, sizeof vf->cwd);
 	// Kind als Thread mit dem Thread-Zeiger des Elternprozesses (ohne CLONE_SETTLS gilt unter Linux derselbe)
@@ -73,7 +123,6 @@ long tux_vfork_clone(tux_regs *r, unsigned long fl, uint64_t stack, uint64_t pti
 	long tid = tux_thread_spawn(r, 0x80000, stack, 0, 0, tux_cur_tls());
 	tux_pending_vf = NULL;
 	if (tid < 0) {
-		posix_spawn_file_actions_destroy(&vf->fa);
 		free(vf);
 		return tid;
 	}
@@ -84,7 +133,6 @@ long tux_vfork_clone(tux_regs *r, unsigned long fl, uint64_t stack, uint64_t pti
 	if (tux_trace) fprintf(stderr, "tux[%d]: vfork-Elternteil weiter, pid %ld\n", getpid(), pid);
 	for (int i = 0; i < vf->nopened; i++) close(vf->opened[i]);
 	strlcpy(tux_cwd, vf->cwd, sizeof tux_cwd);
-	posix_spawn_file_actions_destroy(&vf->fa);
 	free(vf->altstack);
 	free(vf);
 	if (pid > 0 && (fl & 0x100000) && ptid) *(int *)ptid = (int)pid;   // CLONE_PARENT_SETTID
@@ -139,7 +187,15 @@ static long spawn_exec(struct tux_vfork *vf, const char *path, char **argv, char
 	posix_spawnattr_setflags(&at, fl);
 	pid_t pid;
 	if (tux_trace) fprintf(stderr, "tux[%d]: vfork-Kind startet %s\n", getpid(), canon);
-	int err = posix_spawn(&pid, tux_self, &vf->fa, &at, nargv, envp ? envp : environ);
+	int err = 0;
+	for (int k = 0; k < 50; k++) {   // schließt ein anderer Thread zwischen Prüfung und Aufruf etwas: noch einmal
+		posix_spawn_file_actions_t fa;
+		build_actions(vf, &fa);
+		err = posix_spawn(&pid, tux_self, &fa, &at, nargv, envp ? envp : environ);
+		posix_spawn_file_actions_destroy(&fa);
+		if (err != EBADF) break;
+		if (tux_trace) fprintf(stderr, "tux[%d]: posix_spawn EBADF, Versuch %d\n", getpid(), k + 1);
+	}
 	posix_spawnattr_destroy(&at);
 	if (tux_trace) fprintf(stderr, "tux[%d]: vfork-Kind posix_spawn -> %d (pid %d)\n", getpid(), err, err ? -1 : pid);
 	if (err) return -tux_errno(err);
@@ -162,20 +218,29 @@ int tux_vfork_syscall(tux_regs *r, long *ret)
 	if (nr == N_close) {
 		// auch selbst geöffnete fds nur in der Sicht schließen: ein dup2 davon steht womöglich noch als Aktion aus
 		int fd = (int)a[0];
-		if (in(vf->closed, vf->nclosed, fd) >= 0 || fcntl(fd, F_GETFD) < 0) { *ret = -tux_errno(EBADF); return 1; }
-		posix_spawn_file_actions_addclose(&vf->fa, fd);
-		if (vf->nclosed < MAXFD) vf->closed[vf->nclosed++] = fd;
+		if (!child_has(vf, fd)) { *ret = -tux_errno(EBADF); return 1; }
+		child_close(vf, fd);
+		*ret = 0;
+		return 1;
+	}
+	if (nr == N_close_range && !(a[2] & 4)) {
+		// Swifts Subprocess schließt vor execve alles ab fd 3: ausgeführt träfe das den Elternprozess (gemeinsame Tabelle)
+		if (a[0] > a[1]) { *ret = -tux_errno(EINVAL); return 1; }
+		for (unsigned long f = a[0]; f <= a[1] && f < MAXFD; f++) {
+			if (!child_has(vf, (int)f)) continue;
+			child_close(vf, (int)f);
+		}
 		*ret = 0;
 		return 1;
 	}
 	if (nr == N_dup2 || nr == N_dup3) {
 		int from = (int)a[0], to = (int)a[1];
-		if (in(vf->closed, vf->nclosed, from) >= 0 || fcntl(from, F_GETFD) < 0) { *ret = -tux_errno(EBADF); return 1; }
+		if (!child_has(vf, from)) { *ret = -tux_errno(EBADF); return 1; }
 		if (from == to) {
 			if (nr == N_dup3) { *ret = -tux_errno(EINVAL); return 1; }
-			posix_spawn_file_actions_addinherit_np(&vf->fa, from);   // dup2(fd, fd) hebt O_CLOEXEC auf
+			act(vf, 'i', from, 0);   // dup2(fd, fd) hebt O_CLOEXEC auf
 		} else if (!(nr == N_dup3 && (a[2] & 02000000))) {                 // dup3 mit O_CLOEXEC wirkt nach execve nicht
-			posix_spawn_file_actions_adddup2(&vf->fa, from, to);
+			act(vf, 'd', from, to);
 			forget(vf->closed, &vf->nclosed, to);
 		}
 		*ret = to;
@@ -184,7 +249,7 @@ int tux_vfork_syscall(tux_regs *r, long *ret)
 	if (nr == N_fcntl && a[1] == 2) {   // F_SETFD: FD_CLOEXEC löschen = vererben
 		int fd = (int)a[0];
 		if (in(vf->opened, vf->nopened, fd) >= 0) return 0;
-		if (!(a[2] & 1)) posix_spawn_file_actions_addinherit_np(&vf->fa, fd);
+		if (!(a[2] & 1)) act(vf, 'i', fd, 0);
 		*ret = 0;
 		return 1;
 	}

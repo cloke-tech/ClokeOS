@@ -219,16 +219,27 @@ static void gen_status(void)
 	put(".p/status", b, n);
 }
 
-static void gen_stat(void)
+static void gen_stat_as(const char *rel, int id, char state)
 {
 	uint64_t v, r;
 	task_sizes(&v, &r);
 	char b[1024];
 	int n = snprintf(b, sizeof b,
-	    "%d (%s) R %d %d %d 0 -1 0 0 0 0 0 0 0 0 0 20 0 %d 0 0 %llu %llu 18446744073709551615 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0\n",
-	    (int)getpid(), comm_name(), (int)getppid(), (int)getpgrp(), (int)getsid(0), nthreads(), (unsigned long long)v,
+	    "%d (%s) %c %d %d %d 0 -1 0 0 0 0 0 0 0 0 0 20 0 %d 0 0 %llu %llu 18446744073709551615 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0\n",
+	    id, comm_name(), state, (int)getppid(), (int)getpgrp(), (int)getsid(0), nthreads(), (unsigned long long)v,
 	    (unsigned long long)(r / tux_page));
-	put(".p/stat", b, n);
+	put(rel, b, n);
+}
+static void gen_stat(void) { gen_stat_as(".p/stat", (int)getpid(), 'R'); }
+
+// /proc/self/task/<tid>/stat; Swifts libdispatch zählt über /proc/<tid>/stat seine laufenden Arbeiter und bricht ab, wenn die Datei fehlt
+static void gen_task(int tid)
+{
+	char st = tux_thread_state(tid), rel[64];
+	if (!st) return;
+	if (tid == (int)getpid()) { gen_stat(); return; }   // task/<pid> zeigt auf ..
+	snprintf(rel, sizeof rel, ".p/task/%d/stat", tid);
+	gen_stat_as(rel, tid, st);
 }
 
 static void gen_statm(void)
@@ -468,7 +479,16 @@ int tux_proc_prepare(const char *rest, char *rootout)
 			const char *all[] = {"maps", "status", "stat", "statm", "cmdline", "environ", "comm", "mounts", "mountinfo", "limits", "fd", "exe", "cwd", "root", "task"};
 			for (unsigned i = 0; i < sizeof all / sizeof *all; i++) gen_proc_self(all[i]);
 		} else gen_proc_self(second);
+		while (*p && *p != '/') p++;
+		while (*p == '/') p++;
+		if (!strcmp(second, "task") && atoi(p) > 0) gen_task(atoi(p));
 		if (!strcmp(first, "thread-self")) put_link("thread-self", ".p");
+	} else if (atoi(first) > 0 && kill(atoi(first), 0) < 0 && errno == ESRCH && tux_thread_state(atoi(first))) {
+		// /proc/<tid>: Linux nimmt auch die Nummern der eigenen Threads. Hier zählen sie ab der eigenen Prozessnummer weiter und
+		// können darum mit einem anderen Prozess zusammenfallen (Firefox und seine Kinder): dann gilt der Prozess
+		char rel[64];
+		snprintf(rel, sizeof rel, "%d/stat", atoi(first));
+		gen_stat_as(rel, atoi(first), tux_thread_state(atoi(first)));
 	} else if (atoi(first) > 0) gen_pid(atoi(first));
 	else gen_top(first);
 	strlcpy(rootout, root, PATH_MAX);

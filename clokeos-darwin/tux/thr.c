@@ -27,6 +27,23 @@ static void add_thread(tux_thr *t)
 	pthread_mutex_unlock(&tl);
 }
 
+// Zustand eines Threads für /proc/self/task/<tid>/stat: R, S oder 0 (gibt es nicht)
+char tux_thread_state(int tid)
+{
+	char c = 0;
+	pthread_mutex_lock(&tl);
+	for (tux_thr *t = threads; t; t = t->next) {
+		if (t->tid != tid) continue;
+		struct thread_basic_info bi;
+		mach_msg_type_number_t n = THREAD_BASIC_INFO_COUNT;
+		c = 'R';
+		if (t->pt && thread_info(pthread_mach_thread_np(t->pt), THREAD_BASIC_INFO, (thread_info_t)&bi, &n) == KERN_SUCCESS && bi.run_state != TH_STATE_RUNNING) c = 'S';
+		break;
+	}
+	pthread_mutex_unlock(&tl);
+	return c;
+}
+
 void tux_threads_init(void)
 {
 	self = calloc(1, sizeof *self);

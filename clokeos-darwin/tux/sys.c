@@ -679,13 +679,22 @@ static int sig_status_d2l(int st)
 // Verzeichnisse
 struct ldirent { uint64_t ino; int64_t off; uint16_t reclen; uint8_t type; char name[]; };
 
+// Kleine Puffer (Python zählt so nach vfork seine offenen Dateien auf, mit 280 Byte): Passt nicht alles aus einem Block hinein,
+// bleibt die Leseposition vor dem Block, und hier steht, wie viele Einträge daraus schon ausgegeben sind. An den Eintrag selbst
+// springen geht nicht: d_seekoff ist auf PureDarwins ext4 immer 0. lseek und ein neues open vergessen den Stand (dir_forget).
+static int dir_skip[1024];
+static void dir_forget(long fd) { if (fd >= 0 && fd < 1024) dir_skip[fd] = 0; }
+
 static long do_getdents64(int fd, void *buf, size_t cnt)
 {
 	static __thread char dbuf[16384];
 	// Darwin (getdirentries64, Nummer 344) liefert Einträge mit 64-Bit-Inode. Ein Linux-Eintrag ist höchstens
 	// ein Viertel größer als der von Darwin, also nur so viel anfordern, dass alles in den Puffer passt.
-	if (cnt < 600) return -tux_errno(EINVAL);
-	size_t ask = cnt * 3 / 4 - 16;
+	bool tiny = cnt < 2048 && fd >= 0 && fd < 1024;
+	if (!tiny && cnt < 600) return -tux_errno(EINVAL);
+	int skip = tiny ? dir_skip[fd] : 0, seen = 0;
+	off_t start = tiny ? lseek(fd, 0, SEEK_CUR) : 0;
+	size_t ask = tiny ? 4096 : cnt * 3 / 4 - 16;
 	if (ask > sizeof dbuf) ask = sizeof dbuf;
 	long basep = 0;
 	int n = (int)syscall(344, fd, dbuf, ask, &basep);
@@ -698,6 +707,15 @@ static long do_getdents64(int fd, void *buf, size_t cnt)
 		size_t rl = (sizeof(struct ldirent) + nl + 1 + 7) & ~7UL;
 		off += d->d_reclen;
 		if (d->d_ino == 0) continue;
+		if (tiny) {
+			if (seen < skip) { seen++; continue; }
+			if (used + rl > cnt) {
+				if (lseek(fd, start, SEEK_SET) < 0) return ERR();
+				dir_skip[fd] = seen;
+				return used ? (long)used : -tux_errno(EINVAL);
+			}
+			seen++;
+		}
 		struct ldirent *l = (struct ldirent *)(out + used);
 		l->ino = d->d_ino;
 		l->off = d->d_seekoff;
@@ -706,6 +724,10 @@ static long do_getdents64(int fd, void *buf, size_t cnt)
 		memcpy(l->name, d->d_name, nl);
 		memset(l->name + nl, 0, rl - sizeof(struct ldirent) - nl);
 		used += rl;
+	}
+	if (tiny && skip) {
+		dir_skip[fd] = 0;
+		if (!used && n > 0) return do_getdents64(fd, buf, cnt);   // der Block war genau aufgebraucht: 0 hieße Ende
 	}
 	return (long)used;
 }
@@ -1121,7 +1143,7 @@ static long syscall_inner(tux_regs *r)
 	case N_pwrite64: return E(pwrite((int)a0, (void *)a1, a2, a3));
 	case N_preadv: case N_preadv2: return tux_pvec((int)a0, (struct iovec *)a1, (int)a2, (off_t)a3, 0);   // Flags von preadv2 (RWF_*) sind nur Hinweise
 	case N_pwritev: case N_pwritev2: return tux_pvec((int)a0, (struct iovec *)a1, (int)a2, (off_t)a3, 1);
-	case N_lseek: return E(lseek((int)a0, a1, (int)a2));
+	case N_lseek: dir_forget(a0); return E(lseek((int)a0, a1, (int)a2));
 	case N_close: tux_fdx_close((int)a0); return E(close((int)a0));
 	case N_dup: { long n = E(dup((int)a0)); if (n >= 0) tux_fdx_dup((int)a0, (int)n); return n; }
 #ifdef TUX_X86_64
@@ -1166,7 +1188,7 @@ static long syscall_inner(tux_regs *r)
 		return n;
 	}
 #ifdef TUX_X86_64
-	case N_open: { PATH_(AT_FDCWD_L, a0, !(a1 & L_O_NOFOLLOW)); return open_host(host, open_flags(a1), (mode_t)a2); }
+	case N_open: { PATH_(AT_FDCWD_L, a0, !(a1 & L_O_NOFOLLOW)); long f = open_host(host, open_flags(a1), (mode_t)a2); dir_forget(f); return f; }
 	case N_creat: { PATH_(AT_FDCWD_L, a0, 1); return E(open(host, O_WRONLY | O_CREAT | O_TRUNC, (mode_t)a1)); }
 	case N_access: { PATH_(AT_FDCWD_L, a0, 1); return E(access(host, (int)a1)); }
 	case N_stat: { PATH_(AT_FDCWD_L, a0, 1); struct stat s; if (stat(host, &s)) return ERR(); tux_input_stat(host, -1, &s); conv_stat(&s, (void *)a1); return 0; }
@@ -1217,7 +1239,7 @@ static long syscall_inner(tux_regs *r)
 	case N_utimes: return -tux_errno(ENOSYS);
 	case N_arch_prctl: return tux_arch_prctl(r, a0, a1);
 #endif
-	case N_openat: { PATH_(a0, a1, !(a2 & L_O_NOFOLLOW)); return open_host(host, open_flags(a2), (mode_t)a3); }
+	case N_openat: { PATH_(a0, a1, !(a2 & L_O_NOFOLLOW)); long f = open_host(host, open_flags(a2), (mode_t)a3); dir_forget(f); return f; }
 	case N_faccessat: case N_faccessat2: { PATH_(a0, a1, !(a3 & 0x100)); return E(access(host, (int)a2)); }
 	case N_mkdirat: { PATH_(a0, a1, 0); return E(mkdir(host, (mode_t)a2)); }
 	case N_mknodat: {
@@ -1372,15 +1394,29 @@ static long syscall_inner(tux_regs *r)
 		return E(select((int)a0, (void *)a1, (void *)a2, (void *)a3, tvp));
 	}
 	case N_sendfile: {
+		// mit Zeiger auf die Leseposition (a2): ab dort lesen, ihn weiterrücken und die Position der Datei selbst lassen.
+		// Swifts Foundation kopiert Dateien so und wartet, bis er am Ende steht
 		char b[16384];
+		int64_t *pos = (int64_t *)a2;
 		size_t tot = 0, want = a3;
 		while (tot < want) {
-			ssize_t n = read((int)a1, b, want - tot < sizeof b ? want - tot : sizeof b);
+			size_t k = want - tot < sizeof b ? want - tot : sizeof b;
+			ssize_t n = pos ? pread((int)a1, b, k, *pos) : read((int)a1, b, k);
 			if (n < 0) return tot ? (long)tot : ERR();
 			if (!n) break;
 			ssize_t w = write((int)a0, b, n);
-			if (w < 0) return tot ? (long)tot : ERR();
+			if (w < 0) {   // nichts geschrieben: das Gelesene zurückgeben, sonst fehlt es beim nächsten Versuch (EAGAIN an Sockets)
+				int e = errno;
+				if (!pos) lseek((int)a1, -n, SEEK_CUR);
+				errno = e;
+				return tot ? (long)tot : ERR();
+			}
+			if (pos) *pos += w;
 			tot += w;
+			if (w < n) {   // Ziel nimmt gerade nicht mehr an: den Rest noch nicht als gelesen zählen
+				if (!pos) lseek((int)a1, w - n, SEEK_CUR);
+				break;
+			}
 		}
 		return tot;
 	}
@@ -1551,6 +1587,11 @@ static long syscall_inner(tux_regs *r)
 #endif
 		}
 		uint64_t ptid = a2;
+#ifdef TUX_X86_64
+		uint64_t ctid = a3;
+#else
+		uint64_t ctid = a4;
+#endif
 		// CLONE_VM|CLONE_VFORK ohne CLONE_THREAD mit eigenem Stapel (musl posix_spawn, glib, Firefox): Kind teilt den Speicher,
 		// vfork.c. Ohne eigenen Stapel liefe das Kind auf dem Stapel, auf dem der Handler des Elternprozesses wartet: fork.
 		if ((fl & 0x4100) == 0x4100 && a1) return tux_vfork_clone(r, fl, a1, ptid);
@@ -1559,9 +1600,11 @@ static long syscall_inner(tux_regs *r)
 		if (p == 0) {
 			tux_threads_after_fork();
 			if (a1) *r->sp = a1;
+			if ((fl & 0x1000000) && ctid) *(int *)ctid = (int)getpid();   // CLONE_CHILD_SETTID: glibc merkt sich so die Nummer des Kindes
 			return 0;
 		}
-		if ((fl & 0x100) && ptid) *(int *)ptid = p;   // CLONE_PARENT_SETTID
+		// CLONE_PARENT_SETTID. Ohne das Kennzeichen steht in ptid Müll: musls vfork auf arm64 setzt nur die ersten beiden Register
+		if ((fl & 0x100000) && ptid) *(int *)ptid = p;
 		return p;
 	}
 	case N_clone3: return -tux_errno(ENOSYS);

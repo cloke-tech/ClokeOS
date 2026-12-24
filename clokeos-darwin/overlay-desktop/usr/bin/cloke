@@ -588,10 +588,10 @@ def probe_caps():
                 x = re.search(r"x11: up \((:\d+)\)", st)
                 if x:
                     res["linux-x11"] = (True, "Xwayland answers on " + x.group(1))
-                elif os.path.exists(root + "/usr/bin/xwayland-satellite") and os.path.exists(root + "/usr/bin/Xwayland"):
+                elif not linux_x11_missing(root):
                     res["linux-x11"] = (False, "installed, not running: tux-session ensure starts it on the desktop (needs the Wayland session)")
                 else:
-                    res["linux-x11"] = (False, "no Xwayland in the Linux root (apk add xwayland xwayland-satellite)")
+                    res["linux-x11"] = (False, "X11 programs need more packages in the Linux root (apk add " + " ".join(linux_x11_missing(root)) + ")")
             else:
                 for k in ("linux-dbus", "linux-audio", "linux-x11", "linux-gamepad"):
                     res[k] = (False, "tux-session is not installed")
@@ -1254,13 +1254,23 @@ def search_apk(q):
     return out
 
 
+# Was Xwayland zum Laufen braucht, Paket -> Datei. Alpines xwayland nennt die letzten beiden nicht als Abhängigkeit: ohne libEGL.so.1 bricht
+# libepoxy mit abort() ab, ohne die Tastaturtabellen endet Xwayland mit "Failed to activate virtual core keyboard".
+X11_BRIDGE = {"xwayland": "/usr/bin/Xwayland", "xwayland-satellite": "/usr/bin/xwayland-satellite",
+              "mesa-egl": "/usr/lib/libEGL.so.1", "xkeyboard-config": "/usr/share/X11/xkb/rules"}
+
+
+def linux_x11_missing(root):
+    return [p for p, f in X11_BRIDGE.items() if not os.path.exists(root + f)]
+
+
 def linux_x11_bridge():
     """Zieht eine Installation libX11 herein, kommt Xwayland dazu: sonst startet ein reines X11-Programm aus Launchpad wortlos nicht."""
     root = tux_root()
     if (root and os.path.exists(root + "/usr/lib/libX11.so.6") and os.path.exists("/usr/bin/tux-session")
-            and not os.path.exists(root + "/usr/bin/xwayland-satellite")):
+            and linux_x11_missing(root)):
         try:
-            if call(linux_cmd(["/sbin/apk", "add", "xwayland", "xwayland-satellite"], True)) != 0:
+            if call(linux_cmd(["/sbin/apk", "add"] + list(X11_BRIDGE), True)) != 0:
                 err("Xwayland could not be installed, X11 programs will not open windows (cloke doctor shows linux-x11)")
         except NeedRoot as e:
             err(str(e))

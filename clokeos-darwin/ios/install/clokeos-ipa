@@ -292,6 +292,8 @@ def adapt(m, where, report, inside):
             continue
         if path is None or has(path, sym) is False:
             m[bit[0]] |= bit[1]
+            if "swift_FORCE_LOAD_$_" in sym:      # Bindemarke von Swift, niemand liest sie
+                continue
             fw = re.sub(r".*/([^/]+)\.framework/.*", r"\1", name)
             report["symbols"].setdefault(os.path.basename(fw), set()).add(sym)
     return m

@@ -30,7 +30,7 @@ static void *stand_in(const char *name) {   // name mit führendem Unterstrich
     NSString *k = @(name); NSValue *v = g_done[k]; if (v) return v.pointerValue;
     void *p;
     if ([g_funcs containsObject:k]) { if (g_n >= MAX) return NULL; uk_miss_name[g_n] = strdup(name + 1); p = uk_miss_pool + STEP * g_n++; }
-    else { void **slot = calloc(4, sizeof *slot); slot[0] = (void *)CFBridgingRetain(@(name + 1)); p = slot; fprintf(stderr, "[clokeos-ios] fehlende Konstante: %s\n", name + 1); }
+    else { void **slot = calloc(4, sizeof *slot); slot[0] = (void *)CFBridgingRetain(@(name + 1)); p = slot; if (!strstr(name, "swift_FORCE_LOAD_$_")) fprintf(stderr, "[clokeos-ios] fehlende Konstante: %s\n", name + 1); }
     g_done[k] = [NSValue valueWithPointer:p]; return p;
 }
 static void put(uint64_t *slot, const char *name) {
