@@ -243,6 +243,85 @@ void Java_android_atl_ClokeNative_nativeDark(JNI env, P cls, long w, unsigned ch
 	(on ? gtk_widget_add_css_class : gtk_widget_remove_css_class)((P)w, "cloke-dark");   // Regeln in atl-window.c
 }
 
+extern unsigned long gtk_label_get_type(void);
+extern gboolean g_type_check_instance_is_a(P, unsigned long);
+extern P gtk_widget_get_last_child(P), gtk_widget_get_prev_sibling(P);
+extern void gtk_label_set_wrap(P, gboolean), gtk_label_set_lines(P, int), gtk_label_set_ellipsize(P, int), gtk_label_set_single_line_mode(P, gboolean);
+void Java_android_atl_ClokeNative_lines(JNI env, P cls, long w, int max, unsigned char single, int cut)
+{
+	(void)env, (void)cls;
+	// TextView ist eine Box mit einem Label, daneben höchstens Bilder; Knöpfe und Textfelder sind anders gebaut und bleiben, wie sie sind
+	P l = gtk_widget_get_last_child((P)w);
+	while (l && !g_type_check_instance_is_a(l, gtk_label_get_type())) l = gtk_widget_get_prev_sibling(l);
+	if (!l) return;
+	gtk_label_set_wrap(l, !single);
+	gtk_label_set_single_line_mode(l, single);
+	gtk_label_set_ellipsize(l, max > 0 ? cut : 0);
+	gtk_label_set_lines(l, max > 0 && !single ? max : -1);
+}
+
+typedef struct { float x, y; } GraphenePoint;
+extern void gtk_snapshot_translate(P, const GraphenePoint *), gtk_snapshot_rotate(P, float), gtk_snapshot_scale(P, float, float), gtk_snapshot_transform(P, P);
+extern P gsk_transform_skew(P, float, float);
+extern void gsk_transform_unref(P);
+extern double sqrt(double), atan(double), atan2(double, double);
+void Java_android_atl_ClokeNative_concat(JNI env, P cls, long w, float a, float b, float c, float d, float tx, float ty)
+{
+	(void)env, (void)cls;
+	// gtk_snapshot_transform_matrix() gilt GTK immer als räumlich, und der Cairo-Zeichner malt so etwas nur als rosa Fläche.
+	// Darum zerlegt in Verschieben, Drehen, Scheren, Skalieren.
+	const double grad = 57.29577951308232;
+	double sx = sqrt((double)a * a + (double)b * b), sy, scher;
+	gtk_snapshot_translate((P)w, &(GraphenePoint){tx, ty});
+	if (sx == 0) { gtk_snapshot_scale((P)w, 0, 0); return; }   // auf eine Linie zusammengedrückt: unsichtbar
+	sy = ((double)a * d - (double)b * c) / sx, scher = ((double)a * c + (double)b * d) / sx;
+	if (b != 0 || a < 0) gtk_snapshot_rotate((P)w, (float)(atan2(b, a) * grad));
+	if (scher > 1e-6 || scher < -1e-6) {
+		if (sy == 0) { gtk_snapshot_scale((P)w, 0, 0); return; }
+		P t = gsk_transform_skew(0, (float)(atan(scher / sy) * grad), 0);
+		gtk_snapshot_transform((P)w, t);
+		gsk_transform_unref(t);
+	}
+	gtk_snapshot_scale((P)w, (float)sx, (float)sy);
+}
+
+extern P gdk_pixbuf_get_from_texture(P);
+extern gboolean gdk_pixbuf_save_to_bufferv(P, char **, unsigned long *, const char *, char **, char **, P *);
+extern P gdk_pixbuf_new(int, gboolean, int, int, int);
+extern int gdk_pixbuf_get_width(P), gdk_pixbuf_get_height(P), gdk_pixbuf_get_rowstride(P), gdk_pixbuf_get_n_channels(P);
+extern unsigned char *gdk_pixbuf_get_pixels(P);
+extern void g_clear_error(P *);
+P Java_android_atl_ClokeNative_jpeg(JNI env, P cls, long texture, int quality)
+{
+	(void)cls;
+	P pixbuf = texture ? gdk_pixbuf_get_from_texture((P)texture) : 0, error = 0, result = 0;
+	if (!pixbuf) return 0;
+	if (gdk_pixbuf_get_n_channels(pixbuf) == 4) {
+		// JPEG kennt keine Deckkraft, und der Schreiber macht aus RGBA ein Graubild: vorher auf Schwarz legen wie Android
+		int w = gdk_pixbuf_get_width(pixbuf), h = gdk_pixbuf_get_height(pixbuf), from = gdk_pixbuf_get_rowstride(pixbuf);
+		P rgb = gdk_pixbuf_new(0, 0, 8, w, h);
+		if (!rgb) { g_object_unref(pixbuf); return 0; }
+		int to = gdk_pixbuf_get_rowstride(rgb);
+		unsigned char *src = gdk_pixbuf_get_pixels(pixbuf), *dst = gdk_pixbuf_get_pixels(rgb);
+		for (int y = 0; y < h; y++)
+			for (int x = 0; x < w; x++)
+				for (int c = 0; c < 3; c++)
+					dst[(long)y * to + x * 3 + c] = (unsigned char)((src[(long)y * from + x * 4 + c] * src[(long)y * from + x * 4 + 3] + 127) / 255);
+		g_object_unref(pixbuf);
+		pixbuf = rgb;
+	}
+	quality = quality < 0 ? 0 : quality > 100 ? 100 : quality;
+	char num[4] = {(char)('0' + quality / 100), (char)('0' + quality / 10 % 10), (char)('0' + quality % 10), 0}, *data = 0;
+	char *keys[] = {"quality", 0}, *values[] = {num, 0};
+	unsigned long size = 0;
+	if (gdk_pixbuf_save_to_bufferv(pixbuf, &data, &size, "jpeg", keys, values, &error) && (result = J(176, P, int)(env, (int)size)))   // NewByteArray
+		J(208, void, P, int, int, const char *)(env, result, 0, (int)size, data);   // SetByteArrayRegion
+	g_clear_error(&error);
+	g_free(data);
+	g_object_unref(pixbuf);
+	return result;
+}
+
 void Java_android_atl_ClokeNative_centerButton(JNI env, P cls, long w)
 {
 	(void)env, (void)cls;

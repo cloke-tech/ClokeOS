@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests für das Android-Backend von cloke: Signaturen, F-Droid-Katalog und Installation, mit einem nachgebauten F-Droid-Verzeichnis.
 Braucht openssl; die Laufzeit (ART) wird hier nicht ausgeführt."""
+import re
 import base64
 import contextlib
 import hashlib
@@ -553,6 +554,33 @@ class Runtime(unittest.TestCase):
             self.assertEqual(f.read(4), b"dex\n")
         with open(os.path.join(ANDROID, "clokeos-api.dex.txt")) as f:
             self.assertRegex(f.read(), r"(?m)^[0-9a-f]{64}$")
+
+
+class Additions(unittest.TestCase):
+    """Java-Seite, C-Seite und die mitgelieferte dex-Datei der ATL-Ergänzungen passen zusammen"""
+    android = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "android")
+
+    def read(self, *path, mode="r"):
+        with open(os.path.join(self.android, *path), mode) as f:
+            return f.read()
+
+    def test_native_methods(self):
+        natives = set(re.findall(r"static native [\w\[\]]+ (\w+)\(", self.read("api", "src", "android", "atl", "ClokeNative.java")))
+        c = set(re.findall(r"Java_android_atl_ClokeNative_(\w+)\(JNI", self.read("atl-native.c") + self.read("atl-window.c")))
+        self.assertTrue(natives)
+        self.assertEqual(natives - c, set())
+
+    def test_dex(self):
+        spec = importlib.util.spec_from_file_location("missing", os.path.join(self.android, "api", "missing.py"))
+        missing = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(missing)
+        dex = self.read("clokeos-api.dex", mode="rb")
+        classes, _ = missing.dex(dex)
+        natives = set(re.findall(r"static native [\w\[\]]+ (\w+)\(", self.read("api", "src", "android", "atl", "ClokeNative.java")))
+        self.assertEqual({m.split("(")[0] for m in classes["Landroid/atl/ClokeNative;"][1]} & natives, natives)
+        # Mit d8 --min-api unter 24 verschwänden die Standardmethoden, und ATLs eigene IBinder-Klassen fielen um
+        self.assertIn("isBinderAlive()Z", classes["Landroid/os/IBinder;"][1])
+        self.assertIn("enqueue(Landroid/app/DownloadManager$Request;)J", classes["Landroid/app/DownloadManager;"][1])
 
 
 if __name__ == "__main__":

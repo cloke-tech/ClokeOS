@@ -5,8 +5,10 @@
 #   --sdk-int 21                       64-Bit-Apps gibt es erst ab Android 5; ATL meldet sonst 9, und Spiele verweigern den Start
 #   GIO_USE_NETWORK_MONITOR=base        GLib sucht Netze über netlink, das tux nicht kennt; so gilt das Netz als vorhanden
 #   GSK_RENDERER=cairo                  GTKs GL-Renderer bekommt unter tux-low keinen Puffer; OpenGL der Apps geht trotzdem
-#   ORC_CODE=backup                     GStreamers Codegenerator (orc) stürzt unter tux ab; so nimmt er seine C-Funktionen (Ton)
-export ORC_CODE=backup GIO_USE_NETWORK_MONITOR=base GSK_RENDERER="${GSK_RENDERER:-cairo}" MESA_SHADER_CACHE_DISABLE="${MESA_SHADER_CACHE_DISABLE:-true}"
+#   ORC_CODE=backup (nur x86_64)        GStreamers Codegenerator (orc) stürzte unter tux ab; so nimmt er seine C-Funktionen (Ton). Seit tux geteilte
+#                                       Abbildungen richtig teilt (301d58c), läuft er auf arm64; auf x86_64 ist das mit GStreamer nicht geprüft
+[ "$(uname -m)" = x86_64 ] && export ORC_CODE=backup
+export GIO_USE_NETWORK_MONITOR=base GSK_RENDERER="${GSK_RENDERER:-cairo}" MESA_SHADER_CACHE_DISABLE="${MESA_SHADER_CACHE_DISABLE:-true}"
 export LD_PRELOAD=/usr/lib/clokeos/libclokeos-atl.so
 apk="$1"; shift
 exec /usr/bin/android-translation-layer -X -Xnoimage-dex2oat -X -Xusejit:false -w "${ANDROID_WIDTH:-420}" -h "${ANDROID_HEIGHT:-760}" --sdk-int 21 "$@" "$apk"
