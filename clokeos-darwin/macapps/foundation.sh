@@ -190,6 +190,16 @@ echo "Baue Foundation"
     grep -vxE 'src/NSLayout(Constraint|Anchor)\.m' | sort -u
   echo "$M/fndcompat.m"; echo "$M/fndfiles.m"; echo "$M/fndarchive.m"; echo "$M/fndurlcomponents.m"; echo "$M/fndlayout.m"; echo "$M/syscompat.c"; } > "$obj/fnd.list"
 patch_list darling-foundation "$obj/fnd.list"
+# Prädikat-Parser aus der ergänzten Grammatik (SUBQUERY, "$x.pfad"); nur die .c-Datei, die Token-Nummern des Lexers bleiben
+py="$obj/patched/pred"; mkdir -p "$py" "$obj/patched/darling-foundation/src"
+sed -E -f "$M/patches/darling-foundation/src/NSPredicateParser.ym.sed" "$FND/src/NSPredicateParser.ym" > "$py/p.ym"
+(cd "$py" && bison -y -d -o p.c p.ym 2>&1 | grep -v conflicts || true)
+sed -e 's|^#line|// #line|' -e 's/^# define YYLEX yylex (&yylval, scanner)$/# define YYLEX ({ int t = yylex(\&yylval, scanner); t == IDENTIFIER \&\& [yylval.string caseInsensitiveCompare:@"SUBQUERY"] == NSOrderedSame ? SUBQUERY : t; })/' "$py/p.c" > "$py/p.neu"
+grep -q '? SUBQUERY : t' "$py/p.neu" || { echo "Prädikat-Parser: bison-Ausgabe unerwartet" >&2; exit 1; }
+yc="$obj/patched/darling-foundation/src/NSPredicateParser.tab.c"
+cmp -s "$py/p.neu" "$yc" || cp "$py/p.neu" "$yc"
+for h in "$FND"/src/*.h; do [ -L "${yc%/*}/${h##*/}" ] || [ -e "${yc%/*}/${h##*/}" ] || ln -s "$h" "${yc%/*}/"; done
+grep -v 'src/NSPredicateParser\.tab\.c$' "$obj/fnd.list" > "$obj/fnd.list.p"; echo "$yc" >> "$obj/fnd.list.p"; mv "$obj/fnd.list.p" "$obj/fnd.list"
 compile_all "$obj/fnd" "$FND" "$obj/fnd.list" -include "$M/include/cloke_fnd_compat.h" \
   -I"$FND/include/Foundation" -DNSBUILDINGFOUNDATION=1
 # headerpad: Platz für die LC_REEXPORT_DYLIB der Swift-Overlays (/usr/lib/sov/fo.dylib, fo2.dylib), die macapps/install.sh nachträgt
