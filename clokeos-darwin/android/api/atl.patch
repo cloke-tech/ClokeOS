@@ -1,5 +1,5 @@
 diff --git a/src/api-impl/android/app/Activity.java b/src/api-impl/android/app/Activity.java
-index cefdfe0..3df6860 100644
+index cefdfe0..127b7f4 100644
 --- a/src/api-impl/android/app/Activity.java
 +++ b/src/api-impl/android/app/Activity.java
 @@ -1,7 +1,9 @@
@@ -29,7 +29,7 @@ index cefdfe0..3df6860 100644
  import android.view.ContextThemeWrapper;
  import android.view.Display;
  import android.view.KeyEvent;
-@@ -24,11 +29,15 @@ import android.view.LayoutInflater;
+@@ -24,11 +29,16 @@ import android.view.LayoutInflater;
  import android.view.Menu;
  import android.view.MenuInflater;
  import android.view.MenuItem;
@@ -41,11 +41,12 @@ index cefdfe0..3df6860 100644
  import android.view.WindowManagerImpl;
 +import android.widget.FrameLayout;
 +import android.widget.LinearLayout;
++import android.widget.EditText;
 +import android.widget.Toolbar;
  import java.io.IOException;
  import java.lang.reflect.Constructor;
  import java.lang.reflect.InvocationTargetException;
-@@ -55,6 +64,94 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -55,6 +65,94 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  	boolean destroyed = false;
  	private boolean finishing = false;
  
@@ -140,7 +141,26 @@ index cefdfe0..3df6860 100644
  	public static Activity internalCreateActivity(String className, long native_window, Intent intent) throws ReflectiveOperationException {
  		Activity activity = ATLLoadedApp.getPrimaryApplication().createActivity(className, intent);
  		activity.window.set_native_window(native_window);
-@@ -139,6 +236,8 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -69,6 +167,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+ 	 * @throws Exception
+ 	 */
+ 	private static Activity createMainActivity(String className, long native_window, String uriString) throws ReflectiveOperationException {
++		android.atl.ClokeNative.fixCharsets();
+ 		Uri uri = uriString != null ? Uri.parse(uriString) : null;
+ 		if (className == null) {
+ 			for (PackageParser.Activity activity : ATLLoadedApp.getPrimaryApplication().pkg.activities) {
+@@ -97,7 +196,9 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+ 				System.err.println("Failed to find main Activity");
+ 			System.exit(1);
+ 		}
+-		return internalCreateActivity(className, native_window, uri != null ? new Intent("android.intent.action.VIEW", uri) : new Intent());
++		// Apps fragen die Startaktion ab, etwa mit switch (getIntent().getAction())
++		Intent start = uri != null ? new Intent("android.intent.action.VIEW", uri) : new Intent("android.intent.action.MAIN").addCategory("android.intent.category.LAUNCHER");
++		return internalCreateActivity(className, native_window, start);
+ 	}
+ 
+ 	public Activity() {
+@@ -139,6 +240,8 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  	}
  
  	public final boolean requestWindowFeature(int featureId) {
@@ -149,7 +169,7 @@ index cefdfe0..3df6860 100644
  		return false; // whatever feature it is, it's probably not supported
  	}
  
-@@ -147,9 +246,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -147,9 +250,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  	protected void onCreate(Bundle savedInstanceState) {
  		Slog.i(TAG, "- onCreate - yay!");
  
@@ -160,18 +180,23 @@ index cefdfe0..3df6860 100644
  
  		return;
  	}
-@@ -163,9 +260,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -163,8 +264,13 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  		Slog.i(TAG, "- onStart - yay!");
  		window.setTitle(title);
  
 -		for (Fragment fragment : fragments) {
 -			fragment.onStart();
--		}
 +		moveFragments(Fragment.STARTED);
++
++		if (restore != null) {
++			Bundle state = restore;
++			restore = null;
++			restoreTexts(getWindow().getDecorView(), state);
++			onRestoreInstanceState(state);
+ 		}
  
  		return;
- 	}
-@@ -179,11 +274,10 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -179,11 +285,10 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  	protected void onResume() {
  		Slog.i(TAG, "- onResume - yay!");
  
@@ -185,7 +210,7 @@ index cefdfe0..3df6860 100644
  		return;
  	}
  
-@@ -195,9 +289,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -195,9 +300,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  	protected void onPause() {
  		Slog.i(TAG, "- onPause - yay!");
  
@@ -196,7 +221,7 @@ index cefdfe0..3df6860 100644
  
  		paused = true;
  		return;
-@@ -206,9 +298,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -206,9 +309,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  	protected void onStop() {
  		Slog.i(TAG, "- onStop - yay!");
  
@@ -207,7 +232,7 @@ index cefdfe0..3df6860 100644
  
  		return;
  	}
-@@ -216,9 +306,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -216,9 +317,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  	protected void onDestroy() {
  		Slog.i(TAG, "- onDestroy - yay!");
  
@@ -218,7 +243,7 @@ index cefdfe0..3df6860 100644
  
  		destroyed = true;
  		return;
-@@ -246,7 +334,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -246,7 +345,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  
  		root_view = getLayoutInflater().inflate(layoutResID, null, false);
  
@@ -227,7 +252,7 @@ index cefdfe0..3df6860 100644
  		onContentChanged();
  	}
  
-@@ -255,18 +343,52 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -255,18 +354,52 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  	}
  
  	public void setContentView(View view) {
@@ -283,7 +308,7 @@ index cefdfe0..3df6860 100644
  	}
  
  	public Window getWindow() {
-@@ -426,7 +548,11 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -426,7 +559,11 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  		if (featureId == Window.FEATURE_OPTIONS_PANEL) {
  			// HACK: catch non critical error occuring in Open Sudoku app
  			try {
@@ -296,7 +321,7 @@ index cefdfe0..3df6860 100644
  			} catch (Exception e) {
  				e.printStackTrace();
  				return false;
-@@ -451,7 +577,11 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -451,7 +588,11 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  	@Override
  	public boolean onPreparePanel(int featureId, View view, Menu menu) {
  		if (featureId == Window.FEATURE_OPTIONS_PANEL && menu != null) {
@@ -309,7 +334,7 @@ index cefdfe0..3df6860 100644
  		}
  		return true;
  	}
-@@ -459,7 +589,12 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -459,7 +600,12 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  	@Override
  	public boolean onMenuItemSelected(int featureId, MenuItem item) {
  		if (featureId == Window.FEATURE_OPTIONS_PANEL) {
@@ -323,7 +348,7 @@ index cefdfe0..3df6860 100644
  		}
  		return false;
  	}
-@@ -479,10 +614,15 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -479,10 +625,15 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  
  	public void setTitle(CharSequence title) {
  		this.title = title;
@@ -340,7 +365,7 @@ index cefdfe0..3df6860 100644
  	}
  
  	public CharSequence getTitle() {
-@@ -491,6 +631,8 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -491,6 +642,8 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  
  	public void onBackPressed() {
  		System.out.println("onBackPressed() called");
@@ -349,7 +374,51 @@ index cefdfe0..3df6860 100644
  		finish();
  	}
  
-@@ -652,6 +794,52 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+@@ -508,6 +661,26 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+ 		return false;
+ 	}
+ 
++	private Bundle restore; // Zustand vor recreate()
++
++	/** Textfelder mit id behalten ihren Text wie auf einem Gerät */
++	private static void saveTexts(View view, Bundle state) {
++		if (view instanceof EditText && view.getId() > 0)
++			state.putString("clokeos:text:" + view.getId(), ((EditText)view).getText().toString());
++		if (view instanceof ViewGroup)
++			for (int i = 0; i < ((ViewGroup)view).getChildCount(); i++)
++				saveTexts(((ViewGroup)view).getChildAt(i), state);
++	}
++
++	private static void restoreTexts(View view, Bundle state) {
++		String text = view instanceof EditText ? state.getString("clokeos:text:" + view.getId()) : null;
++		if (text != null)
++			((EditText)view).setText(text);
++		if (view instanceof ViewGroup)
++			for (int i = 0; i < ((ViewGroup)view).getChildCount(); i++)
++				restoreTexts(((ViewGroup)view).getChildAt(i), state);
++	}
++
+ 	public void recreate() {
+ 		finishing = true;
+ 		try {
+@@ -516,8 +689,15 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+ 			new Handler().post(new Runnable() {
+ 				@Override
+ 				public void run() {
++					Bundle state = new Bundle();
++					onSaveInstanceState(state);
++					saveTexts(getWindow().getDecorView(), state);
+ 					nativeFinish(0);
+-					nativeStartActivity(activity);
++					activity.restore = state;
++					if (android.atl.ClokeNative.available())
++						android.atl.ClokeNative.startActivity(Activity.class, activity, state);
++					else
++						nativeStartActivity(activity);
+ 				}
+ 			});
+ 		} catch (ReflectiveOperationException e) {
+@@ -652,6 +832,52 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
  	}
  
  	public ActionBar getActionBar() {
@@ -498,31 +567,193 @@ index 1d28b91..dcc9bb7 100644
  		return false;
  	}
 diff --git a/src/api-impl/android/widget/HorizontalScrollView.java b/src/api-impl/android/widget/HorizontalScrollView.java
-index aecddf8..6721e60 100644
+index aecddf8..5b697db 100644
 --- a/src/api-impl/android/widget/HorizontalScrollView.java
 +++ b/src/api-impl/android/widget/HorizontalScrollView.java
-@@ -17,5 +17,9 @@ public class HorizontalScrollView extends FrameLayout {
+@@ -1,21 +1,100 @@
+ package android.widget;
  
- 	public void smoothScrollTo(int x, int y) {}
++import android.atl.ClokeNative;
+ import android.content.Context;
++import android.content.res.TypedArray;
+ import android.util.AttributeSet;
++import android.view.View;
++import android.view.ViewGroup;
++import com.android.internal.R;
  
-+	public boolean fullScroll(int direction) {
-+		return true;
+ public class HorizontalScrollView extends FrameLayout {
+-
+ 	public HorizontalScrollView(Context context) {
+ 		super(context);
++		init(context, null);
+ 	}
+ 
+ 	public HorizontalScrollView(Context context, AttributeSet attributeSet) {
+ 		super(context, attributeSet);
++		init(context, attributeSet);
 +	}
 +
- 	public void setFillViewport(boolean fillViewport) {}
++	@Override
++	protected long native_constructor(Context context, AttributeSet attrs) {
++		return ClokeNative.horizontalScroller();
++	}
++
++	@Override
++	protected void native_addView(long widget, long child, int index, ViewGroup.LayoutParams params) {
++		ClokeNative.scrollerChild(widget, child);
++	}
++
++	@Override
++	protected void native_removeView(long widget, long child) {
++		ClokeNative.scrollerChild(widget, 0);
++	}
++
++	@Override
++	protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
++		int width = 0;
++		int height = 0;
++		if (getChildCount() > 0) {
++			View child = getChildAt(0);
++			ViewGroup.LayoutParams lp = child.getLayoutParams();
++			int childHeightMeasureSpec = getChildMeasureSpec(heightMeasureSpec, 0, lp.height);
++			child.measure(MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED), childHeightMeasureSpec);
++			width = child.getMeasuredWidth();
++			height = child.getMeasuredHeight();
++			int room = MeasureSpec.getSize(widthMeasureSpec);
++			if (fill && MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED && width < room)
++				child.measure(MeasureSpec.makeMeasureSpec(room, MeasureSpec.EXACTLY), childHeightMeasureSpec);
++		}
++		setMeasuredDimension(resolveSize(width, widthMeasureSpec), resolveSize(height, heightMeasureSpec));
+ 	}
+ 
+ 	public void setHorizontalScrollBarEnabled(boolean enabled) {}
+ 
+-	public void smoothScrollTo(int x, int y) {}
++	private boolean fill;
++
++	private void init(Context context, AttributeSet attrs) {
++		if (attrs != null) {
++			TypedArray a = context.obtainStyledAttributes(attrs, R.styleable.HorizontalScrollView, 0, 0);
++			fill = a.getBoolean(R.styleable.HorizontalScrollView_fillViewport, false);
++			a.recycle();
++		}
++		if (ClokeNative.available())
++			ClokeNative.watchScroll(widget, new ClokeNative.ScrollListener() {
++				@Override
++				public void scrolled(int x, int y) {
++					int oldX = getScrollX(), oldY = getScrollY();
++					HorizontalScrollView.super.scrollTo(x, y);
++					onScrollChanged(x, y, oldX, oldY);
++					ClokeNative.tellScrollObservers(HorizontalScrollView.this);
++				}
++			});
++	}
++
++	@Override
++	public void scrollTo(int x, int y) {
++		if (ClokeNative.available())
++			ClokeNative.scrollTo(widget, x, y);
++	}
++
++	public void setFillViewport(boolean fillViewport) {
++		fill = fillViewport;
++		requestLayout();
++	}
+ 
+-	public void setFillViewport(boolean fillViewport) {}
++	public final void smoothScrollTo(int x, int y) {
++		scrollTo(x, y);
++	}
++
++	public final void smoothScrollBy(int x, int y) {
++		scrollTo(getScrollX() + x, getScrollY() + y);
++	}
++
++	public boolean fullScroll(int direction) {
++		scrollTo(direction == View.FOCUS_LEFT ? 0 : getChildCount() > 0 ? getChildAt(0).getWidth() : 0, getScrollY());
++		return true;
++	}
  }
 diff --git a/src/api-impl/android/widget/ScrollView.java b/src/api-impl/android/widget/ScrollView.java
-index 990fe0b..edaa0c8 100644
+index 990fe0b..65dbc2c 100644
 --- a/src/api-impl/android/widget/ScrollView.java
 +++ b/src/api-impl/android/widget/ScrollView.java
-@@ -39,6 +39,10 @@ public class ScrollView extends FrameLayout {
+@@ -1,17 +1,22 @@
+ package android.widget;
  
- 	public void setFillViewport(boolean fillViewport) {}
++import android.atl.ClokeNative;
+ import android.content.Context;
++import android.content.res.TypedArray;
+ import android.util.AttributeSet;
+ import android.view.View;
+ import android.view.ViewGroup;
++import com.android.internal.R;
  
-+	public final void smoothScrollTo(int x, int y) {}
+ public class ScrollView extends FrameLayout {
+ 	public ScrollView(Context context, AttributeSet attrs) {
+ 		super(context, attrs);
++		init(context, attrs);
+ 	}
+ 
+ 	public ScrollView(Context context) {
+ 		super(context);
++		init(context, null);
+ 	}
+ 
+ 	@Override
+@@ -33,13 +38,54 @@ public class ScrollView extends FrameLayout {
+ 			child.measure(childWidthMeasureSpec, childHeightMeasureSpec);
+ 			width = child.getMeasuredWidth();
+ 			height = child.getMeasuredHeight();
++			int room = MeasureSpec.getSize(heightMeasureSpec);
++			if (fill && MeasureSpec.getMode(heightMeasureSpec) != MeasureSpec.UNSPECIFIED && height < room)
++				child.measure(childWidthMeasureSpec, MeasureSpec.makeMeasureSpec(room, MeasureSpec.EXACTLY));
+ 		}
+ 		setMeasuredDimension(resolveSize(width, widthMeasureSpec), resolveSize(height, heightMeasureSpec));
+ 	}
+ 
+-	public void setFillViewport(boolean fillViewport) {}
++	private boolean fill;
 +
-+	public final void smoothScrollBy(int x, int y) {}
++	private void init(Context context, AttributeSet attrs) {
++		if (attrs != null) {
++			TypedArray a = context.obtainStyledAttributes(attrs, R.styleable.ScrollView, 0, 0);
++			fill = a.getBoolean(R.styleable.ScrollView_fillViewport, false);
++			a.recycle();
++		}
++		if (ClokeNative.available())
++			ClokeNative.watchScroll(widget, new ClokeNative.ScrollListener() {
++				@Override
++				public void scrolled(int x, int y) {
++					int oldX = getScrollX(), oldY = getScrollY();
++					ScrollView.super.scrollTo(x, y);
++					onScrollChanged(x, y, oldX, oldY);
++					ClokeNative.tellScrollObservers(ScrollView.this);
++				}
++			});
++	}
 +
++	@Override
++	public void scrollTo(int x, int y) {
++		if (ClokeNative.available())
++			ClokeNative.scrollTo(widget, x, y);
++	}
++
++	public void setFillViewport(boolean fillViewport) {
++		fill = fillViewport;
++		requestLayout();
++	}
++
++	public final void smoothScrollTo(int x, int y) {
++		scrollTo(x, y);
++	}
++
++	public final void smoothScrollBy(int x, int y) {
++		scrollTo(getScrollX() + x, getScrollY() + y);
++	}
+ 
  	public boolean fullScroll(int direction) {
++		scrollTo(getScrollX(), direction == View.FOCUS_UP ? 0 : getChildCount() > 0 ? getChildAt(0).getHeight() : 0);
  		return true;
  	}
+ }

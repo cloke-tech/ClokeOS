@@ -1,6 +1,7 @@
 // ClokeOS: ersetzt ATLs leere Klasse. Die Leiste selbst ist eine android.widget.Toolbar über dem Inhalt der Activity.
 package android.app;
 
+import android.atl.BarIcon;
 import android.content.Context;
 import android.content.res.TypedArray;
 import android.graphics.drawable.ColorDrawable;
@@ -100,7 +101,7 @@ public class ActionBar {
 
 	private void apply(int changed) {
 		if ((changed & DISPLAY_HOME_AS_UP) != 0)
-			toolbar.setNavigationIcon((options & DISPLAY_HOME_AS_UP) != 0 ? upIcon != null ? upIcon : new android.atl.UpArrow(color) : null);
+			toolbar.setNavigationIcon((options & DISPLAY_HOME_AS_UP) != 0 ? upIcon != null ? upIcon : new BarIcon(BarIcon.BACK, color) : null);
 		if ((changed & DISPLAY_SHOW_TITLE) != 0)
 			toolbar.showTitle((options & DISPLAY_SHOW_TITLE) != 0);
 		if ((changed & DISPLAY_SHOW_CUSTOM) != 0 && customHolder != null)

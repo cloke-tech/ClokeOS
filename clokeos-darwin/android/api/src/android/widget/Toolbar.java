@@ -1,6 +1,7 @@
 // ClokeOS: ersetzt ATLs leere Toolbar. Dient auch als Aktionsleiste einer Activity (android.app.ActionBar).
 package android.widget;
 
+import android.atl.BarIcon;
 import android.R;
 import android.atl.MenuImpl;
 import android.atl.MenuItemImpl;
@@ -303,9 +304,9 @@ public class Toolbar extends LinearLayout implements MenuImpl.Listener {
 		}
 		if (expanded != null) {
 			put(expanded.actionView, new LayoutParams(dp(220), LayoutParams.WRAP_CONTENT));
-			TextView close = new TextView(getContext()); // Aktionsansicht schließen
+			// Aktionsansicht schließen
 			final MenuItemImpl open = expanded;
-			glyph(close, "\u2715", new OnClickListener() {
+			icon(new ImageView(getContext()), new BarIcon(BarIcon.CLOSE, color), new OnClickListener() {
 				@Override
 				public void onClick(View v) {
 					open.collapseActionView();
@@ -334,12 +335,9 @@ public class Toolbar extends LinearLayout implements MenuImpl.Listener {
 			};
 			if (item.icon != null) {
 				ImageView v = new ImageView(getContext());
-				v.setImageDrawable(item.icon);
-				v.setPadding(dp(12), dp(12), dp(12), dp(12));
 				v.setAlpha(item.enabled ? 1f : .4f);
 				v.setContentDescription(item.title);
-				v.setOnClickListener(listener);
-				actions.addView(v, new LayoutParams(dp(48), dp(48)));
+				icon(v, item.icon, listener);
 			} else {
 				TextView v = new TextView(getContext());
 				v.setAlpha(item.enabled ? 1f : .4f);
@@ -347,7 +345,7 @@ public class Toolbar extends LinearLayout implements MenuImpl.Listener {
 			}
 		}
 		if (overflow)
-			glyph(new TextView(getContext()), "\u22ee", new OnClickListener() {
+			icon(new ImageView(getContext()), new BarIcon(BarIcon.MORE, color), new OnClickListener() {
 				@Override
 				public void onClick(View v) {
 					showOverflowMenu();
@@ -362,6 +360,13 @@ public class Toolbar extends LinearLayout implements MenuImpl.Listener {
 			actions.addView(view, params);
 		else
 			actions.addView(view);
+	}
+
+	private void icon(ImageView v, Drawable icon, OnClickListener listener) {
+		v.setImageDrawable(icon);
+		v.setPadding(dp(12), dp(12), dp(12), dp(12));
+		v.setOnClickListener(listener);
+		actions.addView(v, new LayoutParams(dp(48), dp(48)));
 	}
 
 	private void glyph(TextView v, String s, OnClickListener listener) {

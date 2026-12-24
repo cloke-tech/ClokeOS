@@ -457,6 +457,45 @@ class Runtime(unittest.TestCase):
             [t.join() for t in ts]
         self.assertEqual(calls, [1])
 
+    def test_additions_go_in_front_of_the_translation_layers_classes(self):
+        d, lib = tempfile.mkdtemp(), tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        self.addCleanup(shutil.rmtree, lib)
+        jar = d + A.API
+        os.makedirs(os.path.dirname(jar))
+
+        def put(**files):
+            with zipfile.ZipFile(jar, "w") as z:
+                [z.writestr(n + ".dex", b) for n, b in files.items()]
+
+        def ours(data):
+            with open(lib + "/clokeos-api.dex", "wb") as f:
+                f.write(data)
+
+        def content():
+            with zipfile.ZipFile(jar) as z:
+                return {n: z.read(n) for n in z.namelist() if n.endswith(".dex")}
+        with open(lib + "/clokeos-api.dex.txt", "w") as f:
+            f.write("commit abc\n" + hashlib.sha256(b"atl").hexdigest() + "\n")
+        with mock.patch.multiple(A, ROOT=d, LIB=lib):
+            ours(b"eins")
+            put(classes=b"atl")
+            for _ in range(2):
+                self.assertTrue(A.merge_api())
+                self.assertEqual(content(), {"classes.dex": b"eins", "classes2.dex": b"atl"})
+            ours(b"zwei")                       # neues ClokeOS, gleiche Laufzeit
+            self.assertTrue(A.merge_api())
+            self.assertEqual(content(), {"classes.dex": b"zwei", "classes2.dex": b"atl"})
+            put(classes=b"neueres atl")         # `cloke update` hat ein anderes ATL geholt
+            self.assertFalse(A.merge_api())
+            self.assertEqual(content(), {"classes.dex": b"neueres atl"})
+
+    def test_shipped_additions_name_the_build_they_belong_to(self):
+        with open(os.path.join(ANDROID, "clokeos-api.dex"), "rb") as f:
+            self.assertEqual(f.read(4), b"dex\n")
+        with open(os.path.join(ANDROID, "clokeos-api.dex.txt")) as f:
+            self.assertRegex(f.read(), r"(?m)^[0-9a-f]{64}$")
+
 
 if __name__ == "__main__":
     unittest.main()

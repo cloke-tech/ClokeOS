@@ -28,7 +28,7 @@ public class AlertDialog extends Dialog implements DialogInterface {
 
 	private final Button[] buttons = new Button[3];
 	private final LinearLayout root, list, buttonRow;
-	private final TextView message;
+	private final TextView title, message;
 	private final FrameLayout custom;
 	private final ScrollView scroll;
 	private final int color;
@@ -44,6 +44,13 @@ public class AlertDialog extends Dialog implements DialogInterface {
 		a.recycle();
 		root = column(context);
 		root.setPadding(dp(20), dp(16), dp(20), dp(12));
+		root.addView(new View(context), new LinearLayout.LayoutParams(dp(280), 0)); // Mindestbreite
+		title = new TextView(context);
+		title.setTextSize(18);
+		title.setTextColor(color);
+		title.setPadding(0, 0, 0, dp(12));
+		title.setVisibility(View.GONE);
+		root.addView(title, new LinearLayout.LayoutParams(MATCH, WRAP));
 		message = new TextView(context);
 		message.setTextSize(15);
 		message.setTextColor(color);
@@ -83,6 +90,19 @@ public class AlertDialog extends Dialog implements DialogInterface {
 		return (int)(v * getContext().getResources().getDisplayMetrics().density + .5f);
 	}
 
+	// das Fenster eines Dialogs hat unter ClokeOS keine Titelleiste
+	@Override
+	public void setTitle(CharSequence text) {
+		super.setTitle(text == null ? "" : text);
+		title.setText(text == null ? "" : text);
+		title.setVisibility(text == null || text.length() == 0 ? View.GONE : View.VISIBLE);
+	}
+
+	@Override
+	public void setTitle(int res) {
+		setTitle(getContext().getText(res));
+	}
+
 	public void setMessage(CharSequence text) {
 		message.setText(text == null ? "" : text);
 		message.setVisibility(text == null || text.length() == 0 ? View.GONE : View.VISIBLE);
@@ -115,6 +135,7 @@ public class AlertDialog extends Dialog implements DialogInterface {
 			return;
 		}
 		button.setText(text);
+		button.getLayoutParams().width = text.length() < 9 ? dp(88) : WRAP;
 		button.setOnClickListener(new View.OnClickListener() {
 			@Override
 			public void onClick(View v) {

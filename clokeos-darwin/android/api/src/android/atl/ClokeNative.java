@@ -1,0 +1,96 @@
+// ClokeOS: Zugang zu den nativen Zusätzen in libclokeos-atl.so (android/atl-native.c). Texte gehen als UTF-8 hinüber, Stellen als
+// Anzahl von Unicode-Zeichen.
+package android.atl;
+
+import android.view.View;
+import android.view.ViewTreeObserver;
+import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+
+public final class ClokeNative {
+	/** Vom nativen Code gerufen, wenn sich der Text geändert hat */
+	public interface Listener {
+		void textChanged();
+	}
+
+	/** Vom nativen Code gerufen, wenn sich der sichtbare Ausschnitt verschoben hat */
+	public interface ScrollListener {
+		void scrolled(int x, int y);
+	}
+
+	private static boolean loaded;
+
+	public static boolean available() {
+		if (!loaded) {
+			try {
+				System.load("/usr/lib/clokeos/libclokeos-atl.so");
+				loaded = true;
+			} catch (UnsatisfiedLinkError e) {
+				e.printStackTrace();
+			}
+		}
+		return loaded;
+	}
+
+	public static native long create(Object view, Listener listener);
+	private static native byte[] nativeText(long widget);
+	private static native void nativeSetText(long widget, byte[] text);
+	private static native void nativeHint(long widget, byte[] text);
+	public static native void select(long widget, int start, int end);
+	public static native long selection(long widget);
+	public static native void style(long widget, int px, boolean mono, int color, boolean hasColor);
+	public static native void wrap(long widget, boolean on);
+	public static native int offsetAt(long widget, int x, int y);
+	public static native long place(long widget, int offset);
+	public static native long horizontalScroller();
+	public static native void scrollerChild(long widget, long child);
+	public static native void watchScroll(long widget, ScrollListener listener);
+	public static native void scrollTo(long widget, int x, int y);
+	public static native void editable(long widget, boolean on);
+
+	/** wie Activity.nativeStartActivity, aber onCreate bekommt den gesicherten Zustand */
+	public static native void startActivity(Class<?> activityClass, Object activity, Object state);
+	private static native void nativeCharsets(Class<?> converter, String[] names);
+
+	/** Charset.availableCharsets() bricht in ART von Alpine ab, weil ICU auch Namen wie "x-UTF-16,version=1" nennt; die fallen weg. */
+	public static void fixCharsets() {
+		try {
+			Class<?> converter = Class.forName("libcore.icu.NativeConverter");
+			List<String> names = new ArrayList<>();
+			for (String name : (String[])converter.getMethod("getAvailableCharsetNames").invoke(null))
+				if (name.indexOf(',') < 0)
+					names.add(name);
+			if (available())
+				nativeCharsets(converter, names.toArray(new String[0]));
+		} catch (ReflectiveOperationException e) {
+			e.printStackTrace();
+		}
+	}
+
+	/** ViewTreeObserver.dispatchOnScrollChanged gehört dem Paket android.view */
+	public static void tellScrollObservers(View view) {
+		try {
+			Method m = ViewTreeObserver.class.getDeclaredMethod("dispatchOnScrollChanged");
+			m.setAccessible(true);
+			m.invoke(view.getViewTreeObserver());
+		} catch (ReflectiveOperationException e) {
+			e.printStackTrace();
+		}
+	}
+
+	public static String text(long widget) {
+		return new String(nativeText(widget), StandardCharsets.UTF_8);
+	}
+
+	public static void setText(long widget, String text) {
+		nativeSetText(widget, text.getBytes(StandardCharsets.UTF_8));
+	}
+
+	public static void hint(long widget, String text) {
+		nativeHint(widget, text.getBytes(StandardCharsets.UTF_8));
+	}
+
+	private ClokeNative() {}
+}
