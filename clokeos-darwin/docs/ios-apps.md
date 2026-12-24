@@ -96,6 +96,9 @@ touchHLE is built from its own release, unmodified (`ios/touchhle/build.sh`), an
 xtool and Swift for Linux need glibc, which Alpine does not have (`gcompat` is not enough). `/usr/bin/xtool` (`ios/xtool/xtool`)
 therefore runs them under `tux` in a small Ubuntu 24.04 base of their own, `/Library/ClokeOS/xtool`. Nothing of it is in the image.
 
+**An image built from main cannot do this yet.** The steps below need `tux` patches that are not on main (see "`tux`" below). All checks here
+ran with the patched `tux`. Without it `clokeos-swift` still downloads 1.1 GB, and the SDK installation and the build then fail.
+
 1. `sudo xtool clokeos-setup` downloads the Ubuntu base and xtool 1.26.0 (about 85 MB, checksums are in the script).
 2. `sudo xtool clokeos-swift` (arm64 only so far) adds the Swift 6.4.4 toolchain from swift.org (1.1 GB), 69 Ubuntu packages (62 MB) and LLVM's
    linker: about 3.4 GB on disk, 4.6 GB while it unpacks.
@@ -106,7 +109,8 @@ therefore runs them under `tux` in a small Ubuntu 24.04 base of their own, `/Lib
 4. `xtool dev build --ipa` in a project gives `xtool/<Name>.ipa`; a double click or `cloke install` installs it.
 
 `ios/xtool/demo` is a project to start from. xtool's own template uses SwiftUI, which ClokeOS does not have: a project has to use UIKit to run
-here (see "Swift apps"). A build takes about 95 s in the VM (one core), 60 s of it "Planning", also when nothing changed.
+here (see "Swift apps"). In the VM (one core) a first build takes about 280 s and a repeated one
+about 95 s, 60 s of it "Planning", also when nothing changed.
 
 What stood in the way, and where the answer is:
 
@@ -140,7 +144,7 @@ installer is included, and it says why an app cannot run.
 | Real open-source app | runs: Puzzles for iOS |
 | touchHLE | runs its own test app from an `.ipa` on arm64; no real game tried yet |
 | Swift apps with UIKit | run on arm64 if the image has the Swift Foundation overlay; UIKit's Swift value types are missing |
-| xtool | builds a UIKit project (`ios/xtool/demo`) into an `.ipa` on ClokeOS arm64, and that app runs; needs the `tux` patches named above |
+| xtool | builds a UIKit project (`ios/xtool/demo`) into an `.ipa` on ClokeOS arm64, and that app runs, **only with the `tux` patches that are not on main yet** |
 
 Checked in the VM (2026-12-24), last on a fresh image from `pd26/build.sh` (built with `CLOKEOS_NO_TUX=1`) and logged in as a normal
 user (uid 501): install by double click and by `cloke install`, `cloke list`, `cloke remove`, icon in Launchpad and Dock, context menu;
