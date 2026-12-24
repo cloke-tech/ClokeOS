@@ -2013,6 +2013,17 @@ static void fkReloadDir(NSString *dir) {
 	}
 }
 
+// Das Ziel verschiebt selbst, bei großen Dateien auf ein anderes Laufwerk dauert das: jede Sekunde nachsehen, bis alle weg sind
+static void fkReloadWhenGone(NSArray *paths, int tries) {
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+		NSMutableArray *left = [NSMutableArray array];
+		for (NSString *p in paths)
+			if ([[NSFileManager defaultManager] fileExistsAtPath:p]) [left addObject:p];
+		if ([left count] < [paths count]) fkReloadDir([paths[0] stringByDeletingLastPathComponent]);
+		if ([left count] && tries > 1) fkReloadWhenGone(left, tries - 1);
+	});
+}
+
 // PureDarwins AppKit: Ziehen über die Fenster aller Programme führt der Compositor (wl_data_device), auch zu Linux-Programmen
 static BOOL fkCompositorDrags(void) {
 	return [NSPasteboard respondsToSelector:NSSelectorFromString(@"_pdDragOfferPasteboard")];
@@ -2050,12 +2061,9 @@ static void fkRunCompositorDrag(FKItemsView *src, FKDragImageView *iv, NSArray *
 	gDragPaths = paths;
 	[[src window] dragImage:img at:NSMakePoint(out.x - offX, out.y + offY - size.height) offset:NSZeroSize event:ev pasteboard:pb source:src slideBack:NO];
 	gDragPaths = nil;
-	// ein fremdes Ziel kann verschoben haben, manche erst kurz nach dem Loslassen
-	NSString *dir = [paths[0] stringByDeletingLastPathComponent];
-	fkReloadDir(dir);
-	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-		if (![[NSFileManager defaultManager] fileExistsAtPath:paths[0]]) fkReloadDir(dir);
-	});
+	// ein fremdes Ziel kann verschoben haben, manche erst nach dem Loslassen
+	fkReloadDir([paths[0] stringByDeletingLastPathComponent]);
+	fkReloadWhenGone(paths, 60);
 }
 
 static void fkRunDrag(FKItemsView *src, NSEvent *ev, NSPoint startInWindow, NSInteger grabbed) {
