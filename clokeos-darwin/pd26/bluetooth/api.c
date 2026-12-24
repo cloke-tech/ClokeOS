@@ -103,8 +103,8 @@ device(struct text *t, struct dev *d)
 
 	put(t, "{\"id\":\"%s\",\"le\":false,\"kind\":\"%s\",\"name\":", addr_text(d->addr, s), kind(d));
 	quote(t, d->name[0] != 0 ? d->name : s);
-	put(t, ",\"paired\":%s,\"connected\":%s,\"state\":\"%s\",\"pairing\":%s,\"near\":%s,\"rssi\":%d,\"audio\":%s,\"playing\":%s", flag(d->bonded),
-	    flag(d->st == L_UP), states[d->st], flag(d->pairing), flag(d->seen), d->rssi, flag(d->a.attached), flag(d->a.play));
+	put(t, ",\"paired\":%s,\"connected\":%s,\"state\":\"%s\",\"pairing\":%s,\"near\":%s,\"audio\":%s,\"playing\":%s", flag(d->bonded),
+	    flag(d->st == L_UP), states[d->st], flag(d->pairing), flag(d->seen), flag(d->a.attached), flag(d->a.play));
 	if (d->error[0] != 0) {
 		put(t, ",\"error\":");
 		quote(t, d->error);
@@ -175,8 +175,8 @@ state(struct text *t)
 			continue;
 		put(t, "%s{\"id\":\"%s\",\"le\":true,\"kind\":\"input\",\"name\":", n++ > 0 ? "," : "", l->id);
 		quote(t, l->name[0] != 0 ? l->name : l->id);
-		put(t, ",\"paired\":%s,\"connected\":%s,\"state\":\"%s\",\"pairing\":%s,\"near\":%s,\"rssi\":%d", flag(l->paired), flag(l->up),
-		    l->up ? "connected" : l->pairing ? "connecting" : "idle", flag(l->pairing), flag(l->seen), l->rssi);
+		put(t, ",\"paired\":%s,\"connected\":%s,\"state\":\"%s\",\"pairing\":%s,\"near\":%s", flag(l->paired), flag(l->up),
+		    l->up ? "connected" : l->pairing ? "connecting" : "idle", flag(l->pairing), flag(l->seen));
 		if (l->error[0] != 0) {
 			put(t, ",\"error\":");
 			quote(t, l->error);
@@ -208,15 +208,34 @@ tell(struct client *c, const struct text *t)
 		drop(c);
 }
 
+// wird Bluetooth gerade gebraucht: Geräte gekoppelt, verbunden oder gesucht?
+static bool
+needed(void)
+{
+	bool any = bt_scanning;
+
+	for (int i = 0; i < MAXDEV; i++)
+		any |= devs[i].used && (devs[i].bonded || devs[i].pairing || devs[i].st != L_IDLE);
+	for (int i = 0; i < MAXLE; i++)
+		any |= les[i].used && (les[i].paired || les[i].pairing || les[i].up);
+	return any && bt_ready && bt_power && !bt_asleep;
+}
+
 static struct text last;                   // was alle zuletzt bekommen haben
 
 static void
 push(void *arg)
 {
 	struct text t = { 0 };
+	bool any = false;
 
 	(void)arg;
 	dirty = false;
+	realtek_antenna(needed());
+	for (int i = 0; i < MAX_CLIENTS; i++)
+		any |= clients[i].fd >= 0;
+	if (!any)
+		return;
 	state(&t);
 	// Suche und Empfangsstärke melden sich ständig: Nur wenn sich für die Programme etwas ändert, zeichnen sie neu
 	if (t.b != NULL && last.b != NULL && strcmp(t.b, last.b) == 0) {
@@ -233,11 +252,7 @@ push(void *arg)
 void
 api_changed(void)
 {
-	bool any = false;
-
-	for (int i = 0; i < MAX_CLIENTS; i++)
-		any |= clients[i].fd >= 0;
-	if (dirty || !any)
+	if (dirty)
 		return;
 	dirty = true;
 	bt_after(60, NULL, push);              // mehrere Änderungen auf einmal

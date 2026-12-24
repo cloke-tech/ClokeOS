@@ -114,7 +114,7 @@ struct dev {
 
 #define MAXDEV 40
 extern struct dev devs[MAXDEV];
-extern bool bt_power, bt_ready, bt_scanning, bt_classic;
+extern bool bt_power, bt_ready, bt_scanning, bt_classic, bt_asleep;
 extern uint8_t bt_addr[6];
 extern struct { struct dev *d; int kind; uint32_t code; } bt_ask;   // kind: 1 Zahl vergleichen, 2 Zahl am Gerät eintippen
 

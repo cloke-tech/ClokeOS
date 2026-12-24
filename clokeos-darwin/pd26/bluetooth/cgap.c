@@ -23,7 +23,8 @@ struct dev devs[MAXDEV];
 bool bt_power = true, bt_ready, bt_scanning, bt_classic;
 uint8_t bt_addr[6];
 __typeof__(bt_ask) bt_ask;
-static bool inquiring, asleep, le_turn, le_busy;
+bool bt_asleep;
+static bool inquiring, le_turn, le_busy;
 static struct dev *naming;
 
 void
@@ -222,10 +223,9 @@ any_bond(void)
 static void
 page_scan(void)
 {
-	uint8_t on = bt_power && !asleep && any_bond() ? 2 : 0;
+	uint8_t on = bt_power && !bt_asleep && any_bond() ? 2 : 0;
 
 	mux_cmd(0x0c1a, &on, 1, NULL, NULL);
-	realtek_antenna(bt_power && !asleep);
 }
 
 static void
@@ -680,7 +680,7 @@ peer_was_silent(struct dev *d)
 static void
 page_again(struct dev *d)
 {
-	if (d->st == L_IDLE && d->bonded && bt_ready && bt_power && !asleep)
+	if (d->st == L_IDLE && d->bonded && bt_ready && bt_power && !bt_asleep)
 		page(d);
 }
 
@@ -752,9 +752,9 @@ bt_set_power(bool on)
 void
 bt_sleep(bool on)
 {
-	if (on == asleep)
+	if (on == bt_asleep)
 		return;
-	asleep = on;
+	bt_asleep = on;
 	if (on) {
 		bt_scan(false);
 		for (int i = 0; i < MAXDEV; i++)
@@ -763,6 +763,7 @@ bt_sleep(bool on)
 	}
 	if (bt_ready)
 		page_scan();
+	api_changed();
 }
 
 // ---- Ereignisse ----
@@ -813,7 +814,7 @@ event(const uint8_t *e, int n)
 			mux_cmd(p[9] == 2 ? 0x042a : 0x040a, r, 7, NULL, NULL);
 			return;
 		}
-		if (d == NULL || !d->bonded || !bt_power || asleep) {
+		if (d == NULL || !d->bonded || !bt_power || bt_asleep) {
 			r[6] = 0x0f;
 			mux_cmd(0x040a, r, 7, NULL, NULL);
 			return;

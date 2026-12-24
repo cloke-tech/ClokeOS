@@ -87,6 +87,7 @@ async def t_pair():
     check(sim.evmask and sim.evmask[7] & 0x20 and sim.evmask[1] & 0x20 and sim.evmask[0] & 1, 'Ereignismaske enthält beide Hosts', sim.evmask.hex())
     api.do('scan on'); check(await api.until(lambda s: api.dev(A) and api.dev(B) and any(x['le'] for x in s['devices'])), 'findet Kopfhörer, Lautsprecher und Tastatur')
     check(api.dev(B)['name'] == 'Loud Speaker' and sim.names >= 1, 'fragt fehlende Namen nach'); check(not api.dev(C), 'das Telefon steht nicht zur Auswahl'); check(api.dev(A)['name'] == "Test’s AirPods", 'Name mit Sonderzeichen', api.dev(A)['name'])
+    await asyncio.sleep(1.5); n = api.n; await asyncio.sleep(2); check(api.n - n <= 1, 'schwankende Empfangsstärke allein ist keine Meldung', api.n - n)
     t = time.monotonic(); api.do('pair', A); check(await api.until(lambda s: api.dev(A)['connected']), 'koppelt', '%.1f s' % (time.monotonic() - t)); check(p.enc and p.key, 'verschlüsselt, Schlüssel ausgetauscht')
     st = open(O + '/state/classic').read(); check(p.key.hex() in st and os.stat(O + '/state/classic').st_mode & 0o777 == 0o600, 'Schlüssel gespeichert, nur für den Besitzer lesbar')
     check(await api.until(lambda s: api.dev(A)['kind'] == 'airpods' and api.dev(A)['model'] == 'AirPods Pro 2'), 'erkennt das Modell'); check(await api.until(lambda s: api.dev(A)['battery']['left'] == 80), 'Akkustände', api.dev(A).get('battery'))
@@ -246,11 +247,19 @@ def epatch(project, roms, version=0x75b8f098):
 
 async def t_firmware():
     print('Firmware für Realtek'); random.seed(3); F = O + '/fw/rtl_bt/'; shutil.rmtree(O + '/fw', ignore_errors=True); os.makedirs(F); tail = struct.pack('<I', 0x75b8f098)
-    async def run(rtl, port, name):
-        sim, d, api = await world(port, name=name, rtl=rtl); ok = await api.until(lambda s: s['classic'] and s['ready']); s = api.s; await end(sim, d, api, name); return ok, s, d.text()
-    r = Realtek(); ok, s, t = await run(r, 9330, 'ohne Datei'); check(ok and s.get('missing') == 'rtl_bt/rtl8821c_fw.bin' and not r.got, 'läuft ohne Datei und nennt sie', s.get('missing'))
+    async def run(rtl, port, name, more=None):
+        sim, d, api = await world(port, name=name, rtl=rtl, peers=(PODS,)); ok = await api.until(lambda s: s['classic'] and s['ready']); s = api.s
+        if more: await more(sim, d, api)
+        await end(sim, d, api, name); return ok, s, d.text()
+    says = lambda d: [l.split('antenna ')[1] for l in d.text().split('\n') if 'antenna ' in l]
+    async def alone(sim, d, api): api.do('scan on'); await asyncio.sleep(.4); check(says(d) == [], 'Antenne ohne Firmware nie geteilt', says(d))
+    async def shared(sim, d, api):
+        check(says(d) == [], 'Antenne bleibt beim WLAN, solange nichts gekoppelt ist', says(d)); api.do('scan on'); await asyncio.sleep(.4); api.do('scan off'); await asyncio.sleep(.4)
+        check(says(d) == ['shared with Wi-Fi', 'left to Wi-Fi'], 'geteilt nur während der Suche', says(d)); await pair(sim, api); await asyncio.sleep(.3); check(says(d)[2:] == ['shared with Wi-Fi'], 'geteilt mit gekoppeltem Gerät', says(d)[2:])
+        api.do('power off'); await asyncio.sleep(.5); check(says(d)[3:] == ['left to Wi-Fi'], 'Bluetooth aus: Antenne zurück', says(d)[3:])
+    r = Realtek(); ok, s, t = await run(r, 9330, 'ohne Datei', alone); check(ok and s.get('missing') == 'rtl_bt/rtl8821c_fw.bin' and not r.got, 'läuft ohne Datei und nennt sie', s.get('missing'))
     f, d = epatch(10, {1: 5000, 2: 40000, 3: 6000}); open(F + 'rtl8821c_fw.bin', 'wb').write(f); open(F + 'rtl8821c_config.bin', 'wb').write(b'\x55\xab\x23\x87\0\0')
-    r = Realtek(rom=1); ok, s, t = await run(r, 9331, 'geladen'); check(ok and 'missing' not in s and bytes(r.got) == d[2][:-4] + tail + b'\x55\xab\x23\x87\0\0', 'richtige Verbesserung mit Einstellungen übertragen', len(r.got))
+    r = Realtek(rom=1); ok, s, t = await run(r, 9331, 'geladen', shared); check(ok and 'missing' not in s and bytes(r.got) == d[2][:-4] + tail + b'\x55\xab\x23\x87\0\0', 'richtige Verbesserung mit Einstellungen übertragen', len(r.got))
     r = Realtek(rom=1, loaded=True); ok, s, t = await run(r, 9332, 'schon geladen'); check(ok and r.drops == 1 and bytes(r.got[:-10]) == d[2][:-4], 'nach einem Neustart des Dienstes noch einmal')
     r = Realtek(rom=6); ok, s, t = await run(r, 9333, 'fremdes ROM'); check(ok and not r.got and 'nothing for ROM' in t, 'unbekannte ROM-Fassung: läuft ohne')
     r = Realtek(rom=1, refuse=20); ok, s, t = await run(r, 9334, 'abgelehnt'); check(ok and 'refused' in t, 'abgelehntes Stück: läuft ohne')

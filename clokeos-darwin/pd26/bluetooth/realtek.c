@@ -173,7 +173,6 @@ realtek_setup(uint8_t *v)
 			return 0;
 		}
 	}
-	shares_antenna = c->wifi;
 	int k = hci_raw_cmd(0xfc6d, NULL, 0, r, sizeof(r), 2000);
 	if (k == -ENXIO || k == -EOVERFLOW)
 		return k;
@@ -207,16 +206,24 @@ realtek_setup(uint8_t *v)
 		int m = hci_raw_cmd(0x1001, NULL, 0, r, sizeof(r), 2000);
 		if (m == -ENXIO || m == -EOVERFLOW)
 			return m;
+		shares_antenna = c->wifi;
 		pdbt_log("realtek: %s, ROM %u, %zu bytes loaded, now %04x%04x\n", c->name, rom, pn, m >= 9 ? LE16(r + 7) : 0, m >= 9 ? LE16(r + 2) : 0);
 	}
 	return 0;
 }
 
-// Bluetooth läuft: Das WLAN derselben Karte soll die Antenne teilen (rtw88 liest das alle zwei Sekunden, wifi-fixes.py)
+// Das WLAN derselben Karte soll die Antenne teilen (rtw88 liest das alle zwei Sekunden, wifi-fixes.py). Nur wenn der Bluetooth-Teil seine
+// Firmware hat und gebraucht wird: Geteilt bekommt das WLAN weniger, und wer kein Bluetooth-Gerät hat, soll davon nichts merken
 void
-realtek_antenna(bool on)
+realtek_antenna(bool needed)
 {
-	int v = on && shares_antenna;
+	static int before = -1;
+	int v = needed && shares_antenna;
 
+	if (v == before)
+		return;
+	if (before >= 0)
+		pdbt_log("realtek: antenna %s\n", v ? "shared with Wi-Fi" : "left to Wi-Fi");
+	before = v;
 	(void)sysctlbyname("kern.pd_btcoex", NULL, NULL, &v, sizeof(v));
 }

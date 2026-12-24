@@ -61,6 +61,7 @@ pd_antenna_check(struct rtw_dev *rtwdev)
 	rtw_info(rtwdev, "antenna: %s\\n", pd_wifi_only ? "Wi-Fi alone" : "shared with Bluetooth");
 	rtw_coex_power_on_setting(rtwdev);
 	rtw_coex_init_hw_config(rtwdev, pd_wifi_only);
+	rtwdev->coex.freeze = false;
 	rtw_coex_wl_status_change_notify(rtwdev, 0);
 }
 

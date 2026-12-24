@@ -417,9 +417,9 @@ class Sim:
         if q.initiator: self.later(0.02, q.secured) if hasattr(q, 'secured') else None
     def adverts(self):
         if not self.w: return
-        ad = b'\x02\x01\x06\x03\x03\x12\x18\x03\x19\xc1\x03'; nm = b'\x0eSim Keyboard X'; a = addr('c2:11:22:33:44:55')
+        ad = b'\x02\x01\x06\x03\x03\x12\x18\x03\x19\xc1\x03'; nm = b'\x0eSim Keyboard X'; a = addr('c2:11:22:33:44:55'); far = lambda: bytes([random.randrange(170, 220)])
         if self.keyboard:
-            self.event(0x3e, b'\x02\x01\x00\x01' + a + bytes([len(ad)]) + ad + b'\xc8'); self.event(0x3e, b'\x02\x01\x04\x01' + a + bytes([len(nm)]) + nm + b'\xc8')
+            self.event(0x3e, b'\x02\x01\x00\x01' + a + bytes([len(ad)]) + ad + far()); self.event(0x3e, b'\x02\x01\x04\x01' + a + bytes([len(nm)]) + nm + far())
         self.event(0x3e, b'\x02\x01\x03\x01' + addr('55:00:11:22:33:44') + b'\x07\x06\xff\x4c\x00\x10\x01\x02\xb0')
         self.lescan = self.later(0.12, self.adverts)
     async def inquiry(self, n):
@@ -428,7 +428,7 @@ class Sim:
             for q in self.peers:
                 if not (q.reach and q.visible) or q.handle is not None: continue
                 eir = (bytes([len(q.name.encode()) + 1, 9]) + q.name.encode() if q.eirname else b'') + (b'\x03\x03\x0b\x11' if isinstance(q, Headphones) else b'')
-                self.event(0x2f, b'\x01' + q.addr + b'\x01\0' + q.cod.to_bytes(3, 'little') + b'\x34\x12' + b'\xc4' + eir.ljust(240, b'\0'))
+                self.event(0x2f, b'\x01' + q.addr + b'\x01\0' + q.cod.to_bytes(3, 'little') + b'\x34\x12' + bytes([random.randrange(170, 220)]) + eir.ljust(240, b'\0'))
             await asyncio.sleep(0.3)
         self.inq = None; self.event(1, b'\0')
     speed = 0.2
