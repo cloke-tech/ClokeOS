@@ -130,7 +130,8 @@ notifications are untested, one window per app.
 
 **x86_64** (2026-12-24, VM without hardware acceleration, uid 501 in the installer's desktop session; not on a real PC): `cloke doctor`
 says that ART runs; an installation cut off by a power loss was completed by running `cloke install` again; Currency shows live rates
-and takes mouse and keyboard; Apple Flinger with its x86_64 library reaches its menu, with the same wrong letters as on arm64. Starting takes one to
+and takes mouse and keyboard; Apple Flinger with its x86_64 library reaches its menu, with the same wrong letters as on arm64; Editor with ClokeOS's additions starts and takes text over several lines. A runtime that had lost WebKit while loading was noticed by
+`cloke doctor` and completed by the next installation. Starting takes one to
 three minutes under emulation. Not tested on x86_64: sound, NewPipe, clipboard, the App Store card, and an image built by `pd26/build.sh`
 (the parts were put into a finished image). `cloke` refuses apps that only have arm64 native code and says why; running them would need an arm64 translator.
 
