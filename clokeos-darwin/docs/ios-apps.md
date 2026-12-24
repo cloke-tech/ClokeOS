@@ -78,6 +78,23 @@ touchHLE is built from its own release, unmodified (`ios/touchhle/build.sh`), an
   a note and will often not start.
 * touchHLE does not accept contributions written by AI. Nothing from this work may be sent there, neither patches nor reports.
 
+## xtool
+
+xtool and Swift for Linux need glibc, which Alpine does not have (`gcompat` is not enough). `/usr/bin/xtool` (`ios/xtool/xtool`)
+therefore runs them under `tux` in a small Ubuntu 24.04 base of their own, `/Library/ClokeOS/xtool`. Nothing of it is in the image.
+
+1. `sudo xtool clokeos-setup` downloads the Ubuntu base and xtool 1.26.0 (about 85 MB, checksums are in the script).
+2. `xtool new Hello --skip-setup` creates a project, also as a normal user.
+3. `xtool dev build --ipa` then asks for `Xcode.xip`. The user downloads it from Apple, signs in and accepts Apple's licence in person.
+   ClokeOS neither ships nor downloads it.
+
+Still to do: step 3 also needs the Swift toolchain for Linux (6.4.4, 1.1 GB, from swift.org) in `/Library/ClokeOS/xtool/opt/swift` and
+its Ubuntu packages. xtool's project template uses SwiftUI, which ClokeOS does not have: a project has to use UIKit to run here.
+
+Programs with a real glibc found no host names under `tux`: it answered netlink queries with process id 0 and refused `IP_RECVERR`.
+Both are fixed in a patch handed to the `tux` work; without it xtool runs, but cannot reach the network. In Ubuntu's `apt` the signature
+check still fails under `tux` ("could not determine key fingerprint"); do not switch it off, install packages by checksum instead.
+
 ## Building
 
 `ios/build.sh` compiles against UIKit's headers from the Command Line Tools (Mac Catalyst part, `ios/testsdk.py` builds the
@@ -93,7 +110,7 @@ installer is included, and it says why an app cannot run.
 | UIKit test app from an `.ipa` (`ios/demo`) | runs, checked in the arm64 VM (HVF) |
 | Real open-source app | runs: Puzzles for iOS |
 | touchHLE | runs its own test app from an `.ipa` on arm64; no real game tried yet |
-| xtool | open |
+| xtool | runs under `tux`, creates projects; building needs the Swift toolchain and the user's `Xcode.xip`, not tried yet |
 
 Checked in the VM (2026-12-24), last on a fresh image from `pd26/build.sh` (built with `CLOKEOS_NO_TUX=1`) and logged in as a normal
 user (uid 501): install by double click and by `cloke install`, `cloke list`, `cloke remove`, icon in Launchpad and Dock, context menu;
@@ -114,8 +131,8 @@ storyboards load and were used as a test.
 
 ## Known gaps
 
-* touchHLE: no commercial game tested (none is free), sound not tested, no graphics acceleration. Its window opens in the top left corner;
-  there the compositor does not react to the traffic lights until the window is moved away from the screen edge.
+* touchHLE: no commercial game tested (none is free), sound not tested, no graphics acceleration; the x86_64 build
+  compiles but was not started. Its window opens in the top left corner; there the compositor does not react to the traffic lights until the window is moved away from the screen edge.
 * No WebKit, NSURLSession, CoreLocation, CoreData, AVFoundation, Metal, OpenGL ES, GameKit, StoreKit, SwiftUI.
 * UIKit: no on-screen keyboard (the Mac keyboard types), no printing, no drag and drop between apps, no `UIDynamicAnimator`,
   curl pages scroll instead. Classes that exist only as empty shells are logged when used.
