@@ -91,12 +91,21 @@ s/^#import <AppKit\/NSButtonImageSource\.h>$/#import <AppKit\/NSBezierPath.h>\
 # … er misst immer 13 x 13 und sitzt mittig im Rahmen
 /^- \(NSSize\) cellSize \{$/,/^\}$/s/^    NSSize result = NSMakeSize\(0, 0\);$/&\
     if (_bezelStyle == NSDisclosureBezelStyle)\
-        return NSMakeSize(13, 13);/
+        return NSMakeSize(13, 13);\
+    if (ClkButtonSize(self, \&result))\
+        return result;/
 /^    case NSImageOnly:$/,/^        break;$/s/^        drawTitle = NO;$/&\
         if (_bezelStyle == NSDisclosureBezelStyle)\
             imageOrigin = NSMakePoint(floor(NSMidX(frame) - imageSize.width \/ 2), floor(NSMidY(frame) - imageSize.height \/ 2));/
 # ClokeOS: Textattribute über das bei Apple private -_textAttributes, das Programme überschreiben (macapps/appkit/modern.m)
 s/^#import <AppKit\/NSWindow.h>$/&\
-@class NSCell, NSDictionary;\
+@class NSCell, NSDictionary, NSButtonCell;\
+BOOL ClkButtonSize(NSButtonCell *c, NSSize *out);\
 NSDictionary *ClkCellAttributes(NSCell *cell, NSDictionary *own);/
 /^- \(NSAttributedString \*\) attributed(Alternate)?Title \{$/,/^\}$/s/attributes: attributes\]/attributes: ClkCellAttributes(self, attributes)]/
+# ClokeOS: Bit 3 des Rahmenstils ging durch die Rangfolge von >> und & verloren (Hilfeknopf 9 wurde 1, texturedRounded 11 wurde 3, roundRect 12 wurde 4);
+# neuere Archive nennen den Stil zusätzlich als NSBezelStyle
+s/(^|\n)    _bezelStyle = \(flags2 & 0x7\) \| \(flags2 & 0x20 >> 2\);/\1    _bezelStyle = (flags2 \& 0x7) | ((flags2 \& 0x20) >> 2);/
+s/(^|\n)        \[self _applyButtonCellAppleFlags: flags flags2: flags2\];/&\
+        if ([keyed containsValueForKey: @"NSBezelStyle"] \&\& [keyed decodeIntForKey: @"NSBezelStyle"] > 0)\
+            _bezelStyle = [keyed decodeIntForKey: @"NSBezelStyle"];/

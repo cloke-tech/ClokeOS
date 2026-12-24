@@ -74,12 +74,51 @@ NSColor *ClkAccentColor(void) { return CLAccent(); }   /* Farbtabelle in appeara
 
 #pragma mark Knöpfe
 
+/* Eigengröße eines Knopfs mit Rahmen je Stil und Größe, auf dem Mac gemessen (macOS 27: compat-Test bsz, 14 Stile × 3 Größen × 4 Inhalte) */
+BOOL ClkButtonSize(NSButtonCell *c, NSSize *out) {
+    static const CGFloat H[3] = {24, 20, 16}, pad[3] = {8, 6, 2}, wide[3] = {24, 20, 16}, pw8[3] = {8, 6, 6}, h8[3] = {25, 19, 16}, pw11[3] = {12, 10, 8}, h11[3] = {23, 19, 16};
+    if (![c isBordered] || [c isKindOfClass: [NSMenuItemCell class]] || [c isKindOfClass: [NSPopUpButtonCell class]]) return NO;
+    int z = [c controlSize] == NSSmallControlSize ? 1 : [c controlSize] == NSMiniControlSize ? 2 : 0, style = (int) [c bezelStyle], pos = [c imagePosition];
+    if (style == 9 || style == 14) { *out = NSMakeSize(H[z], H[z]); return YES; }
+    NSAttributedString *t = pos == NSImageOnly || ![[c title] length] ? nil : style == 15
+        ? [[[NSAttributedString alloc] initWithString: [c title] attributes: @{NSFontAttributeName: [NSFont boldSystemFontOfSize: 11]}] autorelease] : [c attributedTitle];
+    NSSize ts = t ? [t size] : NSZeroSize, im = [c image] && pos != NSNoImage ? [[c image] size] : NSZeroSize;
+    BOOL old = style == 6 || style == 8 || style == 10 || style == 11;   /* alte Zellen: Text ganzzahlig mit 2 Punkt Rand je Seite, 6 vor dem Bild */
+    CGFloat tw = !t ? 0 : old ? ceil(ts.width - .001) + 4 : ceil(ts.width * 2 - .001) / 2, th = t ? floor(ts.height + .5) : 0, w, h;
+    if (t && im.width > 0 && pos != NSImageOverlaps) {
+        if (pos == NSImageAbove || pos == NSImageBelow) { w = MAX(tw, im.width); h = th + 2 + im.height; }
+        else { w = tw + im.width + (old ? 6 : 2); h = MAX(th, im.height); }
+    } else { w = MAX(tw, im.width); h = MAX(th, im.height); }
+    switch (style) {
+    case 1: case 12: case 13: *out = NSMakeSize(MAX(w, 10) + wide[z], H[z]); return YES;
+    case 2: case 16: *out = NSMakeSize(MAX(w, 10) + wide[z], MAX(h, 10) + pad[z]); return YES;
+    case 7: *out = NSMakeSize(MAX(w, 10) + pad[z], MAX(h, 10) + pad[z]); return YES;
+    case 15: *out = NSMakeSize(MAX(w, 10) + 8, MAX(h, 10) + 4); return YES;
+    case 6: *out = NSMakeSize(w + 6, h + 6); return YES;
+    case 10: *out = NSMakeSize(w + 2, h + 6); return YES;
+    case 8: *out = NSMakeSize(w + pw8[z], MAX(h8[z], im.height + 4)); return YES;
+    case 11: *out = NSMakeSize(w + pw11[z], MAX(h11[z], im.height)); return YES;
+    }
+    return NO;
+}
+/* so weit ragt der Rahmen dieser Stile (Platz für den Schatten) über das sichtbare Rechteck hinaus */
+NSEdgeInsets ClkButtonInsets(NSButtonCell *c) {
+    if ([c isBordered] && ![c isKindOfClass: [NSMenuItemCell class]] && ![c isKindOfClass: [NSPopUpButtonCell class]])
+        switch ((int) [c bezelStyle]) {
+        case 8: return NSEdgeInsetsMake(2, 2, 3, 2);
+        case 10: return NSEdgeInsetsMake(1, 0, 1, 0);
+        case 11: return NSEdgeInsetsMake(1, 1, 2, 1);
+        }
+    return NSEdgeInsetsMake(0, 0, 0, 0);
+}
+
 @interface NSButtonCell (ClkGlassPriv)
 - (NSRect) getControlSizeAdjustment: (BOOL) flipped;
 - (BOOL) isVisuallyHighlighted;
 @end
 
 @implementation NSButtonCell (ClkGlass)
+- (BOOL) isOpaque { return NO; }   /* runde Ecken und Glas: was dahinter liegt, gehört dazu */
 - (void) drawBezelWithFrame: (NSRect) f inView: (NSView *) v {
     NSRect adj = [self getControlSizeAdjustment: [v isFlipped]];
     f.size.width -= adj.size.width;
@@ -91,6 +130,10 @@ NSColor *ClkAccentColor(void) { return CLAccent(); }   /* Farbtabelle in appeara
     if (![self isBordered]) {
         if (style == 1 || style == 0) [[v graphicsStyle] drawUnborderedButtonInRect: f defaulted: NO];
         return;
+    }
+    if (NSHeight(f) > 14) {
+        NSEdgeInsets in = ClkButtonInsets(self);
+        f = NSMakeRect(NSMinX(f) + in.left, NSMinY(f) + ([v isFlipped] ? in.top : in.bottom), NSWidth(f) - in.left - in.right, NSHeight(f) - in.top - in.bottom);
     }
     if (NSWidth(f) < 2 || NSHeight(f) < 2) return;
     BOOL down = ([self highlightsBy] & NSPushInCellMask) && [self isHighlighted], on = [self isVisuallyHighlighted] && !down;

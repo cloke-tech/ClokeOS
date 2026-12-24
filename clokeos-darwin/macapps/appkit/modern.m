@@ -203,16 +203,28 @@ extern NSColor *CLKAssetColor(NSString *name, NSBundle *bundle);
 extern NSImage *CLKAssetImage(NSString *name, NSBundle *bundle);
 static id c_named_bundle(Class cls, SEL s, NSString *name, NSBundle *bundle) {
     if (![name isKindOfClass: [NSString class]]) return nil;
-    NSArray *c = lookup_color(named_colors(bundle ?: [NSBundle mainBundle]), name);
-    if (!c && bundle) c = lookup_color(named_colors([NSBundle mainBundle]), name);
-    if (!c) {
-        NSColor *car = CLKAssetColor(name, bundle);
-        if (car) return car;
-        if (getenv("CLOKE_TRACE")) fprintf(stderr, "[clokeos-trace] colorNamed: %s bundle %s -> nil\n", [name UTF8String],
-                                           [[bundle bundleIdentifier] UTF8String] ?: "main");
-        return nil;
+    /* zuerst der echte Katalog: nur er kennt hell und dunkel. Die auf dem Mac ausgelesene Assets.colors.plist (carcolors.py) hat je Farbe einen
+     * Wert und dient für Namen, die der Katalogleser nicht findet. Das Ergebnis je Bündel, Name und Darstellung wird gemerkt. */
+    static NSMutableDictionary *seen;
+    BOOL night = ((BOOL (*)(id, SEL)) objc_msgSend)(objc_getClass("NSAppearance"), sel_registerName("_clokeIsDark"));
+    NSString *key = [NSString stringWithFormat: @"%d %@ %@", night, name, bundle ? [bundle bundlePath] : @""];
+    @synchronized([NSColor class]) {
+        id old = seen[key];
+        if (old) return old == [NSNull null] ? nil : [[old retain] autorelease];
     }
-    return [NSColor colorWithCalibratedRed: [c[0] doubleValue] green: [c[1] doubleValue] blue: [c[2] doubleValue] alpha: [c[3] doubleValue]];
+    NSColor *found = CLKAssetColor(name, bundle);
+    if (!found) {
+        NSArray *c = lookup_color(named_colors(bundle ?: [NSBundle mainBundle]), name);
+        if (!c && bundle) c = lookup_color(named_colors([NSBundle mainBundle]), name);
+        if (c) found = [NSColor colorWithCalibratedRed: [c[0] doubleValue] green: [c[1] doubleValue] blue: [c[2] doubleValue] alpha: [c[3] doubleValue]];
+        else if (getenv("CLOKE_TRACE"))
+            fprintf(stderr, "[clokeos-trace] colorNamed: %s bundle %s -> nil\n", [name UTF8String], [[bundle bundleIdentifier] UTF8String] ?: "main");
+    }
+    @synchronized([NSColor class]) {
+        if (!seen) seen = [NSMutableDictionary new];
+        seen[key] = found ?: (id) [NSNull null];
+    }
+    return found;
 }
 static id c_named_main(Class cls, SEL s, NSString *name) { return c_named_bundle(cls, s, name, nil); }
 

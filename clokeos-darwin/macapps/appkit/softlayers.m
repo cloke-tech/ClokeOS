@@ -323,6 +323,9 @@ static char k_shown;
 static BOOL display_by_delegate(CALayer *l) {
     id d = [l delegate];
     if (d == nil || ![d respondsToSelector: @selector(displayLayer:)]) return NO;
+    /* Cocotrons NSView hat selbst ein displayLayer: (für den OpenGL-Weg), das den ganzen Unterbaum noch einmal zeichnet: Schrift wurde doppelt
+     * gemalt und dadurch fett. Nur eine eigene Fassung des Programms zählt. */
+    if ([d isKindOfClass: [NSView class]] && !overrides([d class], @selector(displayLayer:), [NSView class])) return NO;
     NSValue *was = objc_getAssociatedObject(l, &k_shown);
     NSSize now = NSSizeFromCGSize([l bounds].size);
     if (was == nil || !NSEqualSizes([was sizeValue], now)) {

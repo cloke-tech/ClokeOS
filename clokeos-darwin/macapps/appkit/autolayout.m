@@ -366,9 +366,21 @@ static CGFloat size_by_control(NSView *v, CGFloat regular, CGFloat small, CGFloa
 }
 @end
 
+BOOL ClkButtonSize(NSButtonCell *c, NSSize *out);   /* glass.m */
+NSEdgeInsets ClkButtonInsets(NSButtonCell *c);
 @implementation NSButton (CLKAutoLayout)
+- (NSEdgeInsets) alignmentRectInsets {
+    id c = [self cell];
+    return [c isKindOfClass: [NSButtonCell class]] ? ClkButtonInsets(c) : NSEdgeInsetsMake(0, 0, 0, 0);
+}
 - (NSSize) intrinsicContentSize {
     NSButtonCell *c = [self cell];
+    NSSize known;
+    if ([c isKindOfClass: [NSButtonCell class]] && [c methodForSelector: @selector(cellSize)] == [NSButtonCell instanceMethodForSelector: @selector(cellSize)] &&
+        ClkButtonSize(c, &known)) {
+        NSEdgeInsets in = ClkButtonInsets(c);
+        return NSMakeSize(MAX(0, known.width - in.left - in.right), MAX(0, known.height - in.top - in.bottom));
+    }
     int k = ctl_kind(self);
     NSString *t = [c title];
     CGFloat tw = [t length] ? half_up([[c attributedTitle] size].width) : 0;
