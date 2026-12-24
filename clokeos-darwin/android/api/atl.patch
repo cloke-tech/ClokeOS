@@ -824,6 +824,24 @@ index a3a52cd..567c15f 100644
 +		startForeground(id, notification);
 +	}
  }
+diff --git a/src/api-impl/android/atl/GskCanvas.java b/src/api-impl/android/atl/GskCanvas.java
+index c31eff1..ff3b78f 100644
+--- a/src/api-impl/android/atl/GskCanvas.java
++++ b/src/api-impl/android/atl/GskCanvas.java
+@@ -68,7 +68,12 @@ public class GskCanvas extends DisplayListCanvas {
+ 	@Override
+ 	public void concat(Matrix matrix) {
+ 		if (matrix != null) {
+-			native_concat(snapshot, matrix.native_instance);
++			float[] v = new float[9];
++			matrix.getValues(v);
++			if (v[Matrix.MPERSP_0] == 0 && v[Matrix.MPERSP_1] == 0 && v[Matrix.MPERSP_2] == 1)
++				ClokeNative.concat(snapshot, v[Matrix.MSCALE_X], v[Matrix.MSKEW_Y], v[Matrix.MSKEW_X], v[Matrix.MSCALE_Y], v[Matrix.MTRANS_X], v[Matrix.MTRANS_Y]);
++			else
++				native_concat(snapshot, matrix.native_instance);
+ 			state_stack.peek().preConcat(matrix);
+ 		}
+ 	}
 diff --git a/src/api-impl/android/content/ContentResolver.java b/src/api-impl/android/content/ContentResolver.java
 index 8061311..e369f6d 100644
 --- a/src/api-impl/android/content/ContentResolver.java
