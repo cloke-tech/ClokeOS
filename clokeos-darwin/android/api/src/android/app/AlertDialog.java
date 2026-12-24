@@ -31,7 +31,8 @@ public class AlertDialog extends Dialog implements DialogInterface {
 	private final LinearLayout root, list, buttonRow;
 	private final TextView message;
 	private final FrameLayout custom;
-	private final ScrollView scroll;
+	private final ScrollView scroll, messageScroll;
+	private final View width;
 	private final int color;
 
 	public AlertDialog(Context context) {
@@ -45,13 +46,16 @@ public class AlertDialog extends Dialog implements DialogInterface {
 		a.recycle();
 		root = column(context);
 		root.setPadding(dp(20), dp(16), dp(20), dp(4));
-		root.addView(new View(context), new LinearLayout.LayoutParams(dp(280), 0)); // Mindestbreite
+		width = new View(context); // Mindestbreite
+		root.addView(width, new LinearLayout.LayoutParams(dp(280), 0));
 		message = new TextView(context);
 		message.setTextSize(15);
 		message.setTextColor(color);
 		message.setPadding(0, 0, 0, dp(12));
-		message.setVisibility(View.GONE);
-		root.addView(message, new LinearLayout.LayoutParams(MATCH, WRAP));
+		messageScroll = new ScrollView(context);
+		messageScroll.setVisibility(View.GONE);
+		messageScroll.addView(message, new FrameLayout.LayoutParams(dp(280), WRAP));
+		root.addView(messageScroll, new LinearLayout.LayoutParams(dp(280), WRAP));
 		custom = new FrameLayout(context);
 		custom.setVisibility(View.GONE);
 		root.addView(custom, new LinearLayout.LayoutParams(MATCH, WRAP));
@@ -96,7 +100,13 @@ public class AlertDialog extends Dialog implements DialogInterface {
 
 	public void setMessage(CharSequence text) {
 		message.setText(text == null ? "" : text);
-		message.setVisibility(text == null || text.length() == 0 ? View.GONE : View.VISIBLE);
+		int length = text == null ? 0 : text.length(), w = dp(length > 90 ? 360 : 280);
+		messageScroll.setVisibility(length == 0 ? View.GONE : View.VISIBLE);
+		width.getLayoutParams().width = w;
+		message.getLayoutParams().width = w;
+		// Breite und Höhe fest, weil GTK den Text sonst für eine andere Breite misst; sehr lange Texte scrollen
+		messageScroll.getLayoutParams().width = w;
+		messageScroll.getLayoutParams().height = length > 500 ? dp(280) : WRAP;
 	}
 
 	public void setIcon(int res) {}
