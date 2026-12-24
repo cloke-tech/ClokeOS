@@ -53,18 +53,20 @@ static void t_commit(id self, SEL c) {
 #pragma mark NSScrollView: schwebende Ansichten
 
 /* addFloatingSubview:forAxis: Die Ansicht steht in den Koordinaten des Dokuments in einem Behälter über der Clip-Ansicht. Quer zur Achse läuft sie mit,
- * entlang der Achse bleibt sie stehen (1 waagerecht, 2 senkrecht). Der Behälter fängt keine Klicks. */
-@interface ClkFloatingView : NSView { @public NSInteger axis; __unsafe_unretained NSScrollView *scroll; }
+ * entlang der Achse bleibt sie stehen (1 waagerecht, 2 senkrecht). Der Behälter fängt keine Klicks. Er bekommt seine Größe erst beim tile der
+ * Scroll-Ansicht, und zwar die, die AppKit der Clip-Ansicht gibt (nicht die, auf die eine Unterklasse sie danach verschiebt), und passt seine
+ * Kinder nicht an (compat-Test flo). Auf dem Mac beginnt er innerhalb von contentInsets und zeigt auch, was darüber hinausragt (Logics Legende
+ * links vom Mischpult); unsere Ansichten beschneiden immer, deshalb deckt er hier die ganze Fläche mit entsprechend verschobenem Ursprung ab. */
+@interface ClkFloatingView : NSView { @public NSPoint start; NSInteger axis; __unsafe_unretained NSScrollView *scroll; }
 @end
 @implementation ClkFloatingView
 - (BOOL) isFlipped { return [[scroll documentView] isFlipped]; }
 - (BOOL) isOpaque { return NO; }
 - (NSView *) hitTest: (NSPoint) p { NSView *v = [super hitTest: p]; return v == self ? nil : v; }
+- (void) resizeSubviewsWithOldSize: (NSSize) s {}
 - (void) place {
-    NSClipView *clip = [scroll contentView];
-    NSRect f = [clip frame], b = [clip bounds];
-    if (!NSEqualRects(f, [self frame])) [self setFrame: f];
-    NSPoint o = NSMakePoint(axis & 1 ? 0 : b.origin.x, axis & 2 ? 0 : b.origin.y);
+    NSRect b = [[scroll contentView] bounds];
+    NSPoint o = NSMakePoint((axis & 1 ? 0 : b.origin.x) - start.x, (axis & 2 ? 0 : b.origin.y) - start.y);
     if (!NSEqualPoints(o, [self bounds].origin)) { [self setBoundsOrigin: o]; [self setNeedsDisplay: YES]; }
 }
 @end
@@ -72,7 +74,16 @@ static char k_float;
 static void floats(NSScrollView *s) { for (ClkFloatingView *f in objc_getAssociatedObject(s, &k_float)) [f place]; }
 static IMP o_reflect, o_tile;
 static void s_reflect(NSScrollView *self, SEL c, NSClipView *v) { ((void (*)(id, SEL, id)) o_reflect)(self, c, v); floats(self); }
-static void s_tile(NSScrollView *self, SEL c) { ((void (*)(id, SEL)) o_tile)(self, c); floats(self); }
+static void s_tile(NSScrollView *self, SEL c) {
+    ((void (*)(id, SEL)) o_tile)(self, c);
+    NSRect r = [[self contentView] frame];
+    NSRect full = NSUnionRect(r, NSMakeRect(0, 0, NSMaxX(r), NSMaxY(r)));
+    for (ClkFloatingView *f in objc_getAssociatedObject(self, &k_float)) {
+        f->start = NSMakePoint(r.origin.x - full.origin.x, r.origin.y - full.origin.y);
+        if (!NSEqualRects(full, [f frame])) [f setFrame: full];
+    }
+    floats(self);
+}
 @implementation NSScrollView (ClkGaps)
 - (void) addFloatingSubview: (NSView *) v forAxis: (NSInteger) axis {
     NSMutableArray *a = objc_getAssociatedObject(self, &k_float);
@@ -80,7 +91,7 @@ static void s_tile(NSScrollView *self, SEL c) { ((void (*)(id, SEL)) o_tile)(sel
     ClkFloatingView *f = nil;
     for (ClkFloatingView *x in a) if (x->axis == axis) f = x;
     if (!f) {
-        f = [[[ClkFloatingView alloc] initWithFrame: [[self contentView] frame]] autorelease];
+        f = [[[ClkFloatingView alloc] initWithFrame: NSZeroRect] autorelease];
         f->axis = axis; f->scroll = self;
         [a addObject: f];
         [self addSubview: f positioned: NSWindowAbove relativeTo: [self contentView]];
