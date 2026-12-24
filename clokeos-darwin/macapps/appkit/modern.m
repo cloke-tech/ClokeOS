@@ -83,7 +83,10 @@ static id f_mono_weight(Class c, SEL s, CGFloat size, CGFloat weight) {
 }
 static id f_text_style(Class c, SEL s, id style, id options) {
     static const struct { const char *name; CGFloat size; int bold; } st[] = {
-        { "NSCTFontUIFontBody", 13, 0 }, { "NSCTFontUIFontHeadline", 13, 1 }, { "NSCTFontUIFontSubheadline", 11, 0 },
+        { "UICTFontTextStyleTitle0", 26, 0 }, { "UICTFontTextStyleTitle1", 22, 0 }, { "UICTFontTextStyleTitle2", 17, 0 },
+        { "UICTFontTextStyleTitle3", 15, 0 }, { "UICTFontTextStyleHeadline", 13, 1 }, { "UICTFontTextStyleSubhead", 11, 0 },
+        { "UICTFontTextStyleCallout", 12, 0 }, { "UICTFontTextStyleFootnote", 10, 0 }, { "UICTFontTextStyleCaption1", 10, 0 },
+        { "UICTFontTextStyleCaption2", 10, 0 }, { "NSCTFontUIFontBody", 13, 0 }, { "NSCTFontUIFontHeadline", 13, 1 }, { "NSCTFontUIFontSubheadline", 11, 0 },
         { "NSCTFontUIFontCallout", 12, 0 }, { "NSCTFontUIFontFootnote", 10, 0 }, { "NSCTFontUIFontCaption1", 10, 0 },
         { "NSCTFontUIFontCaption2", 10, 0 }, { "NSCTFontUIFontTitle1", 22, 0 }, { "NSCTFontUIFontTitle2", 17, 0 },
         { "NSCTFontUIFontTitle3", 15, 0 }, { "NSCTFontUIFontLargeTitle", 26, 0 } };
