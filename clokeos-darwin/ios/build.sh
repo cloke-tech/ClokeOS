@@ -85,9 +85,38 @@ if ! cmp -s "$gen/have.neu" "$gen/have.txt" || [ ! -f "$gen/fertig" ] || [ "$her
   touch "$gen/fertig"
 fi
 compile uk ios "$gen"/gen_{const,class,table}.m "$gen/gen_func.c"
-framework UIKit uk "${sys[@]}" "$dst/QuartzCore.framework/QuartzCore" "$dst/UIKitHost.framework/UIKitHost" "$fw/ImageIO.framework/ImageIO" "$pd/libz.1.dylib" "$fw/Onyx2D.framework/Onyx2D" -Wl,-not_for_dyld_shared_cache
+# Swift-Teil (ios/swift): gehört seit iOS 16 zu UIKit selbst. Die Swift-Laufzeit ist schwach gelinkt (Listen aus den benutzten Namen):
+# in einem Image ohne sie laufen Objective-C-Programme weiter.
+swo=()
+if [ "$A" = arm64 ]; then
+  echo "UIKit (Swift)"; csdk="$(cd "$(xcrun --sdk macosx --show-sdk-path)" && pwd -P)"; S="$obj/swift"; mkdir -p "$S"
+  IOS+=(-I"$here/swift/include"); compile swift ios "$here/swift/UKSwift.m"
+  if [ ! -f "$S/UIKit.o" ] || [ -n "$(find "$here/swift" -newer "$S/UIKit.o" -type f)" ]; then
+    xcrun swiftc -parse-as-library -O -enable-library-evolution -module-name UIKit -import-underlying-module -I "$here/swift/include" \
+      -target arm64-apple-ios14.0-macabi -sdk "$csdk" -Fsystem "$csdk/System/iOSSupport/System/Library/Frameworks" -runtime-compatibility-version none \
+      -Xfrontend -disable-all-autolinking -file-prefix-map "$here/"= -c "$here/swift/UIKit.swift" -o "$S/UIKit.neu" 2> "$S/swift.log" \
+      || { grep error: "$S/swift.log" >&2; exit 1; }
+    mv "$S/UIKit.neu" "$S/UIKit.o"; python3 -I "$here/machoplat.py" "$S/UIKit.o"
+  fi
+  nm -u "$S/UIKit.o" | sed -n 's/^\(__swift_FORCE_LOAD_.*\)$/.globl "\1"\n.private_extern "\1"\n"\1":/p' > "$S/force.s"
+  { echo .data; cat "$S/force.s"; echo .quad 0; } | clang -target arm64-apple-macos11.0 -c -x assembler - -o "$S/force.o"
+  liste() {   # <Bibliothek> <Muster>: .tbd mit den von uns benutzten Namen
+    { printf -- '--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos ]\ninstall-name: /usr/lib/swift/libswift%s.dylib\ncompatibility-version: 0\nexports:\n  - targets: [ arm64-macos ]\n    symbols: [ ' "$1"
+      nm -u "$S/UIKit.o" | grep -v FORCE_LOAD | grep -E "$2" | sed "s/.*/'&'/" | paste -sd, -; printf ' ]\n...\n'; } > "$S/$1.tbd"
+    swo+=("-Wl,-weak_library,$S/$1.tbd")
+  }
+  liste Core '^(__?swift|_\$s(SQ|Ss))'; liste Foundation '^_\$s(.*10Foundation|12CoreGraphics)'
+  swo+=("$S/UIKit.o" "$S/UKSwift.m.o" "$S/force.o")
+fi
+framework UIKit uk "${sys[@]}" ${swo[@]+"${swo[@]}"} "$dst/QuartzCore.framework/QuartzCore" "$dst/UIKitHost.framework/UIKitHost" "$fw/ImageIO.framework/ImageIO" "$pd/libz.1.dylib" "$fw/Onyx2D.framework/Onyx2D" -Wl,-not_for_dyld_shared_cache
 # IOSLibs: libobjc und libSystem mit Zusätzen; clokeos-ipa schreibt die Pfade der Programme darauf um (ios/shim)
 echo IOSLibs; libs="$out/IOSLibs"; mkdir -p "$libs"
+# Programme für iOS 13 bis 15 holen Swifts Foundation und UIKit aus eigenen Bibliotheken: beide reichen nur weiter
+if [ "$A" = arm64 ]; then
+  echo > "$obj/leer.c"; clang -target arm64-apple-macos11.0 -c "$obj/leer.c" -o "$obj/leer.o"
+  "${LD[@]}" -o "$libs/libswiftFoundation.dylib" "$obj/leer.o" -install_name /usr/lib/swift/libswiftFoundation.dylib -compatibility_version 1 -current_version 1300 -Wl,-reexport_library,"$fw/Foundation.framework/Foundation" "$pd/libSystem.B.dylib"
+  "${LD[@]}" -o "$libs/libswiftUIKit.dylib" "$obj/leer.o" -install_name /usr/lib/swift/libswiftUIKit.dylib -compatibility_version 1 -current_version 1300 -Wl,-reexport_library,"$dst/UIKit.framework/UIKit" "$pd/libSystem.B.dylib"
+fi
 [ "$A" != arm64 ] || clang -target arm64-apple-macos11.0 -c "$here/shim/objc.s" -o "$obj/objc_shim.o"
 [ "$A" = arm64 ] || clang -target "$A-apple-macos11.0" -c -x c - -o "$obj/objc_shim.o" <<< 'void *objc_retainAutoreleasedReturnValue(void *); void *objc_claimAutoreleasedReturnValue(void *o) { return objc_retainAutoreleasedReturnValue(o); }'
 "${LD[@]}" -o "$libs/libobjc.I.dylib" "$obj/objc_shim.o" -install_name /usr/lib/libobjc.I.dylib -compatibility_version 1 -current_version 900 -Wl,-reexport_library,"$pd/libobjc.A.dylib" "$pd/libSystem.B.dylib" 2>/dev/null

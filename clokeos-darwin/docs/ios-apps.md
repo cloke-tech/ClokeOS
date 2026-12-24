@@ -59,6 +59,19 @@ call chain there.
 Windows open at 375x667 (iPhone) or 1024x768 (iPad only); `CLOKEOS_IOS_SIZE=1000x640` overrides that. Right click opens a context
 menu, Option-drag is a second, mirrored finger. `CLOKEOS_IOS_TRACE=1` logs touches.
 
+## Swift apps
+
+Swift apps with UIKit run (arm64, checked with `ios/swift/demo.swift`, built with Xcode 27.3 for iOS 15 and iOS 17: window, buttons,
+`JSONEncoder`, `UIAction`, `UIMenu`, bar button). They need the Swift Foundation overlay in the image (`swift/pd26-overlay.sh`,
+docs/pd26.md "Swift apps on arm64"); an image built without it still runs Objective-C apps, Swift apps then lack symbols.
+
+Since iOS 16 the Swift part of UIKit lives in UIKit itself. `ios/swift/UIKit.swift` has the beginning of it: `UIApplicationMain`,
+`UIAction`, `UIMenu`, `UIButton(type:primaryAction:)`, two `UIBarButtonItem` initialisers and `==` for insets and offsets. The Swift runtime
+is linked weakly. `libswiftUIKit` and `libswiftFoundation` in `IOSLibs` pass older apps (iOS 13 to 15) on to UIKit and Foundation.
+
+Missing: the Swift value types (`UIButton.Configuration`, `UIListContentConfiguration`, `UICellAccessory`, diffable data sources, traits,
+`UIHostingConfiguration`), `Codable` for insets, SwiftUI. The installer names every symbol an app misses.
+
 ## Old 32-bit apps (touchHLE)
 
 touchHLE is built from its own release, unmodified (`ios/touchhle/build.sh`), and sits in the Linux tree at
@@ -89,7 +102,7 @@ therefore runs them under `tux` in a small Ubuntu 24.04 base of their own, `/Lib
    ClokeOS neither ships nor downloads it.
 
 Still to do: step 3 also needs the Swift toolchain for Linux (6.4.4, 1.1 GB, from swift.org) in `/Library/ClokeOS/xtool/opt/swift` and
-its Ubuntu packages. xtool's project template uses SwiftUI, which ClokeOS does not have: a project has to use UIKit to run here.
+its Ubuntu packages. xtool's project template uses SwiftUI, which ClokeOS does not have: a project has to use UIKit to run here (see "Swift apps").
 
 Programs with a real glibc found no host names under `tux`: it answered netlink queries with process id 0 and refused `IP_RECVERR`.
 Both are fixed in a patch handed to the `tux` work; without it xtool runs, but cannot reach the network. In Ubuntu's `apt` the signature
@@ -110,6 +123,7 @@ installer is included, and it says why an app cannot run.
 | UIKit test app from an `.ipa` (`ios/demo`) | runs, checked in the arm64 VM (HVF) |
 | Real open-source app | runs: Puzzles for iOS |
 | touchHLE | runs its own test app from an `.ipa` on arm64; no real game tried yet |
+| Swift apps with UIKit | run on arm64 if the image has the Swift Foundation overlay; UIKit's Swift value types are missing |
 | xtool | runs under `tux`, creates projects; building needs the Swift toolchain and the user's `Xcode.xip`, not tried yet |
 
 Checked in the VM (2026-12-24), last on a fresh image from `pd26/build.sh` (built with `CLOKEOS_NO_TUX=1`) and logged in as a normal
