@@ -594,7 +594,11 @@ static long do_ioctl(int fd, unsigned long req, void *arg)
 	case 0x540E: return E(ioctl(fd, TIOCSCTTY, 0));
 	case 0x5422: return E(ioctl(fd, TIOCNOTTY, 0));
 	case 0x5429: { return -tux_errno(ENOTTY);   /* tcgetsid fehlt in PureDarwins libSystem */ }
-	case 0x541B: return E(ioctl(fd, FIONREAD, arg));
+	case 0x541B: {
+		int n = tux_ino_pending(fd);
+		if (n >= 0) { *(int *)arg = n; return 0; }
+		return E(ioctl(fd, FIONREAD, arg));
+	}
 	case 0x5421: return E(ioctl(fd, FIONBIO, arg));
 	case 0x5450: return E(fcntl(fd, F_SETFD, 0));            // FIONCLEX
 	case 0x5451: return E(fcntl(fd, F_SETFD, FD_CLOEXEC));   // FIOCLEX

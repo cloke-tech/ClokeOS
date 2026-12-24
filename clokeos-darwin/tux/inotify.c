@@ -1,7 +1,10 @@
 // tux – inotify über kqueue (EVFILT_VNODE). Der inotify-Deskriptor ist ein kqueue (damit epoll/poll ihn sehen); jede
 // Überwachung hält die Datei offen. Änderungen in Ordnern meldet Darwin nur als "Ordner geändert": tux vergleicht dann
 // die Namensliste mit dem Stand davor und macht daraus IN_CREATE und IN_DELETE (ein Umbenennen erscheint als Löschen
-// plus Anlegen, ohne cookie).
+// plus Anlegen, ohne cookie; wer nur IN_MOVED_* überwacht, bekommt diese).
+// Lesbar heißt unter Linux: read() liefert etwas. GLib bricht sonst ab (ik_source_dispatch: assertion iks->is_bored). Meldet der kqueue
+// etwas, woraus kein Ereignis entsteht, liefert read() darum ein IN_IGNORED ohne Überwachung (wd -1), das jedes Programm übergeht. Bleibt in
+// der Schlange etwas liegen, hält ein ausgelöster EVFILT_USER den Deskriptor lesbar.
 #include "tux.h"
 #include <dirent.h>
 #include <errno.h>
@@ -46,6 +49,7 @@ typedef struct ino {
 	watch *w; int nw, capw;
 	int next_wd;
 	uint8_t *q; size_t qlen, qcap;   // erzeugte, noch nicht gelesene Ereignisse
+	int marked;               // EVFILT_USER ist ausgelöst
 } ino;
 
 static ino *tab[MAXFD];
@@ -61,6 +65,27 @@ static void push(ino *o, int wd, uint32_t mask, const char *name)
 	memset(p + 16, 0, pad);
 	if (nl) memcpy(p + 16, name, nl);
 	o->qlen += need;
+}
+
+// der Deskriptor soll genau dann von selbst lesbar sein, wenn etwas in der Schlange liegt
+static void mark(int fd, ino *o)
+{
+	struct kevent k;
+	if (!!o->qlen == o->marked) return;
+	o->marked = !!o->qlen;
+	EV_SET(&k, 0, EVFILT_USER, o->marked ? EV_ADD | EV_ENABLE : EV_DELETE, o->marked ? NOTE_TRIGGER : 0, 0, NULL);
+	kevent(fd, &k, 1, NULL, 0, NULL);
+}
+
+static void observe(int fd, watch *w)
+{
+	uint32_t m = w->mask, f = 0;
+	struct kevent k;
+	if (m & (w->isdir ? IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO : IN_MODIFY)) f |= NOTE_WRITE | NOTE_EXTEND;
+	if (m & IN_ATTRIB) f |= NOTE_ATTRIB;
+	if (m & IN_MOVE_SELF) f |= NOTE_RENAME;
+	EV_SET(&k, w->fd, EVFILT_VNODE, EV_ADD | EV_CLEAR | EV_ENABLE, f | NOTE_DELETE, 0, (void *)(intptr_t)w->wd);
+	kevent(fd, &k, 1, NULL, 0, NULL);
 }
 
 static void free_names(watch *w)
@@ -127,6 +152,8 @@ long tux_inotify_add(int fd, const char *guest_path, uint32_t mask)
 		if (fstat(o->w[i].fd, &s2) == 0 && s2.st_ino == st.st_ino && s2.st_dev == st.st_dev) {
 			o->w[i].mask = (mask & IN_MASK_ADD) ? (o->w[i].mask | mask) : mask;
 			int wd = o->w[i].wd;
+			if (isdir && !o->w[i].names) scan_names(&o->w[i], &o->w[i].names, &o->w[i].nnames);
+			observe(fd, &o->w[i]);
 			pthread_mutex_unlock(&lk);
 			close(wf);
 			return wd;
@@ -140,10 +167,7 @@ long tux_inotify_add(int fd, const char *guest_path, uint32_t mask)
 	w->mask = mask;
 	w->isdir = isdir;
 	if (isdir) scan_names(w, &w->names, &w->nnames);
-	struct kevent k;
-	EV_SET(&k, wf, EVFILT_VNODE, EV_ADD | EV_CLEAR | EV_ENABLE,
-	    NOTE_WRITE | NOTE_EXTEND | NOTE_ATTRIB | NOTE_DELETE | NOTE_RENAME | NOTE_LINK, 0, (void *)(intptr_t)w->wd);
-	kevent(fd, &k, 1, NULL, 0, NULL);
+	observe(fd, w);
 	int wd = w->wd;
 	pthread_mutex_unlock(&lk);
 	return wd;
@@ -161,6 +185,7 @@ long tux_inotify_rm(int fd, int wd)
 			free_names(&o->w[i]);
 			push(o, wd, IN_IGNORED, NULL);
 			o->w[i] = o->w[--o->nw];
+			mark(fd, o);
 			ret = 0;
 			break;
 		}
@@ -187,6 +212,7 @@ int tux_ino_read(int fd, void *buf, size_t n, long *ret)
 			memcpy(buf, o->q, take);
 			memmove(o->q, o->q + take, o->qlen - take);
 			o->qlen -= take;
+			mark(fd, o);
 			pthread_mutex_unlock(&lk);
 			*ret = (long)take;
 			return 1;
@@ -201,6 +227,7 @@ int tux_ino_read(int fd, void *buf, size_t n, long *ret)
 		if (k == 0) { *ret = -tux_errno(EAGAIN); return 1; }
 		pthread_mutex_lock(&lk);
 		for (int i = 0; i < k; i++) {
+			if (kev[i].filter != EVFILT_VNODE) continue;
 			int wd = (int)(intptr_t)kev[i].udata;
 			watch *w = NULL;
 			for (int j = 0; j < o->nw; j++) if (o->w[j].wd == wd) w = &o->w[j];
@@ -211,9 +238,9 @@ int tux_ino_read(int fd, void *buf, size_t n, long *ret)
 				int nn;
 				scan_names(w, &now, &nn);
 				for (int a = 0; a < nn; a++)
-					if (!has(w->names, w->nnames, now[a]) && (m & IN_CREATE)) push(o, w->wd, IN_CREATE, now[a]);
+					if (!has(w->names, w->nnames, now[a]) && (m & (IN_CREATE | IN_MOVED_TO))) push(o, w->wd, m & IN_CREATE ? IN_CREATE : IN_MOVED_TO, now[a]);
 				for (int a = 0; a < w->nnames; a++)
-					if (!has(now, nn, w->names[a]) && (m & IN_DELETE)) push(o, w->wd, IN_DELETE, w->names[a]);
+					if (!has(now, nn, w->names[a]) && (m & (IN_DELETE | IN_MOVED_FROM))) push(o, w->wd, m & IN_DELETE ? IN_DELETE : IN_MOVED_FROM, w->names[a]);
 				free_names(w);
 				w->names = now;
 				w->nnames = nn;
@@ -230,13 +257,19 @@ int tux_ino_read(int fd, void *buf, size_t n, long *ret)
 				*w = o->w[--o->nw];
 			}
 		}
+		if (!o->qlen && nb) push(o, -1, IN_IGNORED, NULL);   // siehe oben; blockierend einfach weiter warten
 		pthread_mutex_unlock(&lk);
-		// nichts Brauchbares daraus entstanden: noch einmal warten (blockierend) oder EAGAIN
-		pthread_mutex_lock(&lk);
-		int empty = o->qlen == 0;
-		pthread_mutex_unlock(&lk);
-		if (empty && nb) { *ret = -tux_errno(EAGAIN); return 1; }
 	}
+}
+
+// FIONREAD: Bytes in der Schlange; -1, wenn fd kein inotify-Deskriptor ist
+int tux_ino_pending(int fd)
+{
+	if (fd < 0 || fd >= MAXFD || !tab[fd]) return -1;
+	pthread_mutex_lock(&lk);
+	int n = tab[fd] ? (int)tab[fd]->qlen : -1;
+	pthread_mutex_unlock(&lk);
+	return n;
 }
 
 void tux_ino_dup(int oldfd, int newfd)
