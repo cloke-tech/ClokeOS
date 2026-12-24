@@ -40,6 +40,8 @@ static NSArray *pages(void)
     battery = PDBattery() != nil;
     all = [@[
         @[ @"wifi", @"Wi-Fi", @"wifi", @"blue", @"", @[ T(@"Known Networks"), T(@"Other Networks"), T(@"Forget"), T(@"Signal") ] ],
+        @[ @"bluetooth", @"Bluetooth", @"bluetooth", @"blue", @"", @[ @"AirPods", T(@"Headphones"), T(@"Noise Control"), T(@"Spatial Audio") ] ],
+        @[ @"device", @"", @"bluetooth", @"blue", @"bluetooth", @[] ],      // Seite eines Geräts, der Name kommt von dort
         @[ @"network", T(@"Network"), @"globe", @"blue", @"", @[ T(@"Ethernet"), T(@"IP address"), @"DNS" ] ],
         @[ @"power", battery ? T(@"Battery") : T(@"Energy"), battery ? @"battery-full" : @"zap", battery ? @"green" : @"orange", @"",
            @[ T(@"Low Power Mode"), T(@"When the lid is closed"), T(@"Power button"), T(@"Sleep"), T(@"Battery health") ] ],
@@ -75,7 +77,7 @@ static NSArray *pages(void)
 // die Gruppen der Seitenleiste
 static NSArray *sidebar(void)
 {
-    return @[ @[ @"wifi", @"network", @"power" ],
+    return @[ @[ @"wifi", @"bluetooth", @"network", @"power" ],
               @[ @"general", @"accessibility", @"appearance", @"menubar", @"dock", @"displays", @"graphics", @"wallpaper" ],
               @[ @"sound" ],
               @[ @"lock", @"password", @"users" ],
@@ -194,6 +196,8 @@ static NSArray *renderChoices;
             [self loadFingers];
     } else if ([pane isEqualToString:@"power"] || [pane isEqualToString:@"lock"]) {
         [self loadPower];
+    } else if ([pane isEqualToString:@"bluetooth"] || [pane isEqualToString:@"device"]) {
+        [self loadBluetooth];
     } else if ([pane isEqualToString:@"wallpaper"]) {
         [self loadWallpapers];
     } else if ([pane isEqualToString:@"storage"]) {
@@ -208,6 +212,7 @@ static NSArray *renderChoices;
         [_displayModes release];
         _displayModes = (NSArray *)CGDisplayCopyAllDisplayModes(CGMainDisplayID(), NULL);
     }
+    [self bluetoothWatch:nil];
     [[CKGraphics shared] watch:[pane isEqualToString:@"graphics"]];
     if ([pane isEqualToString:@"graphics"])
         [[CKGraphics shared] refresh];
@@ -274,7 +279,7 @@ static NSArray *renderChoices;
 // Kennungen, die andere Programme und ältere Aufrufe benutzen, gelten weiter
 - (void)showPane:(NSString *)pane
 {
-    NSString *new = @{ @"input": @"mouse", @"battery": @"power", @"bluetooth": @"network" }[pane];
+    NSString *new = @{ @"input": @"mouse", @"battery": @"power" }[pane];
 
     pane = new ?: pane;
     if (paneInfo(pane) == nil)
@@ -1641,7 +1646,7 @@ static NSString *upTool(void)
     SEL drawer;
 
     if (drawers == nil)
-        drawers = [@{ @"wifi": @"drawWiFiAt:", @"network": @"drawNetworkAt:", @"power": @"drawPowerAt:", @"general": @"drawGeneralAt:",
+        drawers = [@{ @"wifi": @"drawWiFiAt:", @"bluetooth": @"drawBluetoothAt:", @"device": @"drawDeviceAt:", @"network": @"drawNetworkAt:", @"power": @"drawPowerAt:", @"general": @"drawGeneralAt:",
                       @"accessibility": @"drawAccessibilityAt:", @"appearance": @"drawAppearanceAt:", @"menubar": @"drawMenuBarAt:",
                       @"dock": @"drawDockAt:", @"displays": @"drawDisplaysAt:", @"graphics": @"drawGraphicsAt:", @"wallpaper": @"drawWallpaperAt:",
                       @"sound": @"drawSoundAt:", @"lock": @"drawLockAt:", @"password": @"drawPasswordAt:", @"users": @"drawUsersAt:",
@@ -1845,7 +1850,7 @@ static BOOL matches(NSString *text, NSString *filter)
 {
     NSRect b = [self bounds], c = NSMakeRect(SIDE_W + 14, (TB_H - 32) / 2, 66, 32);
     NSDictionary *a = attrs(@"Inter-SemiBold", 15, ink());
-    NSString *name = fitted(paneInfo(_pane)[1], a, NSWidth(b) - NSMaxX(c) - 28);
+    NSString *name = fitted([_pane isEqualToString:@"device"] ? CKBluetoothTitle() : paneInfo(_pane)[1], a, NSWidth(b) - NSMaxX(c) - 28);
 
     [content() setFill];
     NSRectFill(NSMakeRect(SIDE_W, 0, NSWidth(b) - SIDE_W, TB_H));

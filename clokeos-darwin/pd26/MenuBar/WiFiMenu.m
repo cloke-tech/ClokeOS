@@ -8,16 +8,22 @@
  */
 
 #import "WiFiMenu.h"
+#import "CLGlass.h"
 #import "PDWiFiUI.h"
 #import "MenuBarView.h"
 
 #define MenuW 292
 #define Inset 5
+#define GlassR 14       // ClokeOS: Ecken des Fensters, die Markierung liegt konzentrisch darin
 #define HeadH 32
 #define NetH 34
 #define TitleH 24
 #define ItemH 24
 #define SepH 11
+
+@interface NSWindow (PDBlur)
+- (void)_setBackgroundBlurInset:(CGFloat)inset radius:(CGFloat)radius;
+@end
 
 static NSColor *c(int r, int g, int b, CGFloat a)
 {
@@ -159,14 +165,11 @@ static NSDictionary *t(NSString *face, CGFloat size, NSColor *colour)
     PDWiFi *w = [PDWiFi shared];
     NSColor *ink = dark() ? c(0xee, 0xee, 0xee, 1) : c(0x1b, 0x1b, 0x1b, 1);
     NSColor *muted = c(0x8a, 0x8a, 0x8a, 1), *accent = PDSystemAccent();
-    NSBezierPath *frame = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(b, 0.5, 0.5) xRadius:8 yRadius:8];
 
     [[NSColor clearColor] set];
     NSRectFillUsingOperation(b, NSCompositeCopy);
-    [(dark() ? c(44, 44, 46, 0.96) : c(250, 247, 245, 0.97)) setFill];
-    [frame fill];
-    [(dark() ? c(255, 255, 255, 0.12) : c(0, 0, 0, 0.12)) setStroke];
-    [frame stroke];
+    // ClokeOS: Glas wie das Kontrollzentrum, die Unschärfe dahinter macht der Compositor
+    CLDrawPanel(b, GlassR, nil, dark() ? .62 : .60, dark() ? CLDark : 0);
 
     for (NSUInteger k = 0; k < [_items count]; k++) {
         WiFiItem *i = _items[k];
@@ -176,7 +179,7 @@ static NSDictionary *t(NSString *face, CGFloat size, NSColor *colour)
 
         if (hot) {
             [accent setFill];
-            [[NSBezierPath bezierPathWithRoundedRect:r xRadius:5 yRadius:5] fill];
+            [[NSBezierPath bezierPathWithRoundedRect:r xRadius:GlassR - Inset yRadius:GlassR - Inset] fill];
         }
         if ([i->kind isEqualToString:@"head"]) {
             NSRect sw = [self switchRect:i];
@@ -339,6 +342,8 @@ static NSDictionary *t(NSString *face, CGFloat size, NSColor *colour)
         [_panel setLevel:NSModalPanelWindowLevel];
         [_panel setOpaque:NO];
         [_panel setBackgroundColor:[NSColor clearColor]];
+        if ([_panel respondsToSelector:@selector(_setBackgroundBlurInset:radius:)])
+            [(id)_panel _setBackgroundBlurInset:0 radius:GlassR];
         [_panel setAcceptsMouseMovedEvents:YES];
         _view = [[WiFiMenuView alloc] initWithFrame:NSMakeRect(0, 0, MenuW, 100)];
         _view->_owner = self;

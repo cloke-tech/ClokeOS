@@ -43,11 +43,12 @@ cc_mac() {   # <ausgabe> <quellen...>: Objective-C mit ARC für die Architektur 
 # PDs libSystem hat ___chkstk_darwin für arm64 nicht: große Stapelrahmen (WLAN-Listen, Einstellungen) würden ins Leere springen
 xcrun clang -arch $A -mmacosx-version-min=$MINV -c "$top/libcompat/chkstk.S" -o "$stage/chkstk.o"
 # Knöpfe, Felder und Flächen aus Liquid Glass, Zeichen und farbige Symbole (pd26/glass) für die selbst gezeichneten Programme, ohne ARC
-for g in CLGlass CLSymbols CLIcons CLAgent CLField CLAsk; do
+for g in CLGlass CLSymbols CLIcons CLAgent CLField CLAsk CLBluetooth; do
   xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -fno-objc-arc -Wno-deprecated-declarations -Wno-unguarded-availability-new \
     -I"$here/include" -include "$here/include/pdprivate.h" -c "$here/glass/$g.m" -o "$stage/glass-$g.o"
 done
-xcrun ld -r -arch $A "$stage"/glass-CL{Glass,Symbols,Icons,Agent,Field,Ask}.o -o "$stage/CLGlass.o"
+# als Archiv, nicht mit "ld -r": Apples Linker verwechselt dabei auf x86_64 Texte mit Umlauten und Sonderzeichen (alle zeigen auf den ersten)
+xcrun libtool -static -o "$stage/CLGlass.a" "$stage"/glass-CL{Glass,Symbols,Icons,Agent,Field,Ask,Bluetooth}.o
 
 echo "Thema"
 # Liquid Glass für alle Programme mit PDs AppKit (pd26/theme). Als Default.theme gilt es ohne Voreinstellung, auch nach einem Update.
@@ -60,7 +61,7 @@ xcrun clang -arch $A -mmacosx-version-min=$MINV -bundle -O2 -fno-objc-arc -Wno-d
   -framework AppKit -framework Foundation -o "$th/Glass.bundle/Contents/MacOS/Glass"
 
 echo "Dock"
-cc_mac "$stage/bin/Dock" "$here/Dock/main.m" "$stage/CLGlass.o" "$stage/chkstk.o"
+cc_mac "$stage/bin/Dock" "$here/Dock/main.m" -Wl,-force_load,"$stage/CLGlass.a" "$stage/chkstk.o"
 
 echo "MenuBar"
 # PureDarwins WLAN-Teile (wifiutil, PDWiFiUI.m, pdwifi.c) aus demselben Stand wie der Kernel (nix.sh), wie dort in die Leiste gebaut; ohne ARC
@@ -72,7 +73,7 @@ xcrun clang -arch $A -mmacosx-version-min=$MINV -I"$w" -c "$w/pdwifi.c" -o "$sta
 xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -fno-stack-protector -Wl,-bind_at_load -I"$w" "$w/wifiutil.c" "$w/pdwifi.c" "$stage/chkstk.o" -o "$stage/bin/wifiutil"
 # Untermenüs neben dem Menü (sonst im Thema, das es mit dem AppKit der arm64-Basis noch nicht gibt), ohne ARC
 xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -fno-objc-arc -Wno-deprecated-declarations -c "$here/theme/CLSubmenu.m" -o "$stage/CLSubmenu.o"
-cc_mac "$stage/bin/MenuBar" "$here"/MenuBar/*.m "$stage/CLGlass.o" "$stage/CLSubmenu.o" "$stage/PDWiFiUI.o" "$stage/pdwifi.o" "$stage/chkstk.o" -I"$w" -framework IOKit -framework CoreAudio
+cc_mac "$stage/bin/MenuBar" "$here"/MenuBar/*.m -Wl,-force_load,"$stage/CLGlass.a" "$stage/CLSubmenu.o" "$stage/PDWiFiUI.o" "$stage/pdwifi.o" "$stage/chkstk.o" -I"$w" -framework IOKit -framework CoreAudio
 mb="$stage/menubar"; rm -rf "$mb"; mkdir -p "$mb"
 r() { swift "$here/MenuBar/art/render.swift" "$here/MenuBar/art/$1.svg" "$mb/$2" "$3"; }
 r logo beak.png 16; r logo beak@2x.png 32; r spot search.png 16; r spot search@2x.png 32; r cc cc.png 16; r cc cc@2x.png 32
@@ -80,12 +81,12 @@ r logo-gradient beak-large.png 192; r spot search-large.png 44
 
 echo "Launchpad"
 lp="$stage/Launchpad.app/Contents"; rm -rf "$stage/Launchpad.app"; mkdir -p "$lp/MacOS" "$lp/Resources"
-cc_mac "$lp/MacOS/Launchpad" "$here/Launchpad/main.m" "$stage/CLGlass.o" "$stage/chkstk.o"
+cc_mac "$lp/MacOS/Launchpad" "$here/Launchpad/main.m" -Wl,-force_load,"$stage/CLGlass.a" "$stage/chkstk.o"
 cp "$here/Launchpad/Info.plist" "$lp/"
 
 echo "App Store"
 st="$stage/App Store.app/Contents"; rm -rf "$stage/App Store.app"; mkdir -p "$st/MacOS" "$st/Resources"
-cc_mac "$st/MacOS/App Store" "$here/Store/main.m" "$stage/CLGlass.o" "$stage/chkstk.o"
+cc_mac "$st/MacOS/App Store" "$here/Store/main.m" -Wl,-force_load,"$stage/CLGlass.a" "$stage/chkstk.o"
 cp "$here/Store/Info.plist" "$st/"
 
 echo "Anmeldung"
@@ -94,7 +95,7 @@ lw="$stage/loginwindow.app/Contents"; rm -rf "$stage/loginwindow.app"; mkdir -p 
 xcrun clang -arch $A -mmacosx-version-min=$MINV -c "$here/loginwindow/pdaccounts.c" -o "$stage/pdaccounts.o"
 for c in pdaccounts_client fp_client; do xcrun clang -arch $A -mmacosx-version-min=$MINV -c "$here/loginwindow/$c.c" -o "$stage/$c.o"; done
 xcrun clang -arch $A -mmacosx-version-min=$MINV -fno-objc-arc -fblocks -Wno-deprecated-declarations -Wno-unguarded-availability-new \
-  -Wno-objc-method-access -I"$here/include" -I"$here/glass" -include "$here/include/pdprivate.h" "$here"/loginwindow/{main,setup,l10n}.m "$stage/CLGlass.o" "$stage/chkstk.o" "$stage/pdaccounts.o" "$stage/pdaccounts_client.o" "$stage/fp_client.o" \
+  -Wno-objc-method-access -I"$here/include" -I"$here/glass" -include "$here/include/pdprivate.h" "$here"/loginwindow/{main,setup,l10n}.m -Wl,-force_load,"$stage/CLGlass.a" "$stage/chkstk.o" "$stage/pdaccounts.o" "$stage/pdaccounts_client.o" "$stage/fp_client.o" \
   -framework AppKit -framework Foundation -framework SystemConfiguration -framework IOKit -o "$lw/MacOS/loginwindow"
 cp "$here/loginwindow/Info.plist" "$lw/"
 
@@ -104,12 +105,27 @@ xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -Wall -Wno-deprecated-declar
 xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -Wall -I"$here/include" "$here/power/caffeinate.c" -o "$stage/caffeinate"
 xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -Wall -I"$here/MenuBar/wifi" "$here/power/cloke-netwatch.c" "$here/MenuBar/wifi/pdwifi.c" -o "$stage/cloke-netwatch"
 
+echo "Bluetooth"
+# Kopfhörer und AirPods (pd26/bluetooth, Fork von PureDarwins pdbluetoothd) und der Tondienst, der sie als Ausgang führt (pd26/coreaudiod)
+bluetooth_parts() {
+  local cc="xcrun clang -arch $A -mmacosx-version-min=$MINV" o="$stage/bluetooth"
+  mkdir -p "$o"; rm -f "$o/pdbluetoothd"
+  xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -Wall -Wno-deprecated-declarations -Wno-unguarded-availability-new "$here/coreaudiod/coreaudiod.c" "$stage/chkstk.o" -framework IOKit -framework CoreFoundation -o "$o/coreaudiod"
+  codesign -f -s - --entitlements "$here/coreaudiod/coreaudiod.entitlements" "$o/coreaudiod" 2>/dev/null
+  if ! "$here/bluetooth/fetch.sh"; then echo "  übersprungen: NimBLE und Mbed TLS nicht erreichbar, PureDarwins Dienst bleibt"; return 0; fi
+  CLOKEOS_BT_CC="$cc" "$here/bluetooth/build.sh" "$o" -Wno-unguarded-availability-new
+  codesign -f -s - --entitlements "$here/bluetooth/pdbluetoothd.entitlements" "$o/pdbluetoothd" 2>/dev/null
+  mkdir -p "$o/licenses"; cp "${BT_SRC:-$HOME/ClokeOS-work/pd26/bt-src}/nimble/LICENSE" "$o/licenses/NimBLE-LICENSE"
+  cp "${BT_SRC:-$HOME/ClokeOS-work/pd26/bt-src}/nimble/NOTICE" "$o/licenses/NimBLE-NOTICE"; cp "${BT_SRC:-$HOME/ClokeOS-work/pd26/bt-src}/mbedtls/LICENSE" "$o/licenses/MbedTLS-LICENSE"
+}
+bluetooth_parts
+
 echo "Einstellungen"
 # ClokeOS-Fassung von PureDarwins Settings (pd26/Settings, ohne ARC wie das Original): ersetzt /Applications/Settings.app
 se="$stage/Settings.app/Contents"; rm -rf "$stage/Settings.app"; mkdir -p "$se/MacOS" "$se/Resources"
 xcrun clang -arch $A -mmacosx-version-min=$MINV -fno-objc-arc -fblocks -Wno-deprecated-declarations -Wno-unguarded-availability-new \
   -Wno-objc-method-access -I"$here/Settings" -I"$here/include" -I"$here/glass" -I"$here/loginwindow" -I"$here/MenuBar/wifi" -include "$here/include/pdprivate.h" \
-  "$here"/Settings/{main,SettingsView,Kit,PowerPanes,LookPanes,InputPanes,GeneralPanes,SettingsData,AccountSheet,SoundPane,GraphicsPane,RunTool}.m "$stage/CLGlass.o" "$stage/chkstk.o" "$stage/PDWiFiUI.o" "$stage/pdwifi.o" "$stage/pdaccounts_client.o" "$stage/fp_client.o" \
+  "$here"/Settings/{main,SettingsView,Kit,PowerPanes,LookPanes,InputPanes,GeneralPanes,SettingsData,AccountSheet,SoundPane,GraphicsPane,BluetoothPane,RunTool}.m -Wl,-force_load,"$stage/CLGlass.a" "$stage/chkstk.o" "$stage/PDWiFiUI.o" "$stage/pdwifi.o" "$stage/pdaccounts_client.o" "$stage/fp_client.o" \
   -framework AppKit -framework Foundation -framework IOKit -framework CoreAudio -framework SystemConfiguration -framework Carbon -Wl,-bind_at_load -o "$se/MacOS/Settings"
 cp "$here/Settings/Info.plist" "$se/"
 for l in "$here"/Settings/*.lproj; do mkdir -p "$se/Resources/$(basename "$l")"; cp "$l"/*.strings "$se/Resources/$(basename "$l")/"; done
@@ -149,7 +165,7 @@ app_mac() {   # <ordner> <name des Programms> [weitere Quellen und Schalter...]
   local d="$1" n="$2"; shift 2
   xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -fno-objc-arc -fblocks -Wno-deprecated-declarations -Wno-unguarded-availability-new \
     -Wno-objc-method-access -I"$here/include" -I"$here/glass" -I"$here/apps/UtilityKit" -include "$here/include/pdprivate.h" "$here/apps/$d"/*.m "$@" \
-    "$stage/PDUtility.o" "$stage/CLGlass.o" "$stage/chkstk.o" -framework AppKit -framework Foundation -framework CoreText -framework IOKit -o "$stage/apps/$n"
+    "$stage/PDUtility.o" -Wl,-force_load,"$stage/CLGlass.a" "$stage/chkstk.o" -framework AppKit -framework Foundation -framework CoreText -framework IOKit -o "$stage/apps/$n"
 }
 pids=()
 for a in Activity Calculator Disks ImageViewer Logs Screenshot TextEditor; do app_mac $a $a & pids+=($!); done
@@ -165,7 +181,7 @@ echo "Installer"
 # „ClokeOS installieren“ (pd26/Installer, PDs Installer umbenannt) über pdinstall; startet auf dem Installationsmedium
 ins="$stage/Install ClokeOS.app/Contents"; rm -rf "$stage/Install ClokeOS.app"; mkdir -p "$ins/MacOS" "$ins/Resources"
 xcrun clang -arch x86_64 -mmacosx-version-min=10.15 -fno-objc-arc -fblocks -Wno-deprecated-declarations -Wno-unguarded-availability-new \
-  -Wno-objc-method-access -I"$here/include" -I"$here/glass" -I"$here/MenuBar/wifi" -include "$here/include/pdprivate.h" "$here/Installer/main.m" "$stage/CLGlass.o" \
+  -Wno-objc-method-access -I"$here/include" -I"$here/glass" -I"$here/MenuBar/wifi" -include "$here/include/pdprivate.h" "$here/Installer/main.m" -Wl,-force_load,"$stage/CLGlass.a" \
   "$stage/PDWiFiUI.o" "$stage/pdwifi.o" -framework AppKit -framework Foundation -framework IOKit -o "$ins/MacOS/Installer"
 cp "$here/Installer/Info.plist" "$ins/"; cp -R "$here/Installer/en.lproj" "$here/Installer/de.lproj" "$ins/Resources/"
 for n in beak-white beak-mark beak-grey; do cp "$stage/menubar/beak-large.png" "$ins/Resources/$n.png"; done
@@ -256,6 +272,8 @@ APPS
 cp "$ic/apps/settings.png" "$se/Resources/AppIcon.png"; cp "$ic/apps/launchpad.png" "$lp/Resources/AppIcon.png"
 [ "$A" = arm64 ] || cp "$ic/apps/installer.png" "$ins/Resources/AppIcon.png"
 [ ! -d "$stage/Web.app" ] || args+=("$stage/Web.app=/Applications/Web.app")
+args+=("$stage/bluetooth/coreaudiod=/usr/sbin/coreaudiod")
+[ ! -x "$stage/bluetooth/pdbluetoothd" ] || args+=("$stage/bluetooth/pdbluetoothd=/usr/sbin/pdbluetoothd" "$stage/bluetooth/btutil=/usr/bin/btutil" "$stage/bluetooth/licenses=/usr/share/doc/pdbluetoothd")
 args+=("$here/session/gtk-3.0.ini=/etc/gtk-3.0/settings.ini")
 args+=("$stage/Launchpad.app=/System/Applications/Launchpad.app" "$stage/Settings.app=/Applications/Settings.app")
 args+=("$stage/compositor/neuswc=/bin/neuswc" "$stage/compositor/pddecor=/System/Library/CoreServices/pddecor.app/Contents/MacOS/pddecor")

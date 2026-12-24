@@ -708,7 +708,8 @@ static NSAppearance *backdropAppearance(void)
         PDDrawWiFiGlyph(r, wifi.current ? [wifi.current bars] : 0, [color colorWithAlphaComponent:wifi.powered ? 1 : 0.35], NO);
     } else if ([name isEqualToString:@"volume"]) {
         BOOL silent = [[SoundMenu shared] silent];
-        CLDrawSymbol(silent ? @"volume-x" : [[SoundMenu shared] level] < .4 ? @"volume-1" : @"volume-2", NSInsetRect(r, -1, -1),
+        NSString *worn = [[SoundMenu shared] outputSymbol];
+        CLDrawSymbol(worn ?: (silent ? @"volume-x" : [[SoundMenu shared] level] < .4 ? @"volume-1" : @"volume-2"), NSInsetRect(r, -1, -1),
                      silent ? [color colorWithAlphaComponent:.5] : color, CLSymbolFill, 2);
     } else
         CLDrawSymbol([name isEqualToString:@"cc"] ? @"control-center" : name, NSInsetRect(r, -.5, -.5), color, CLSymbolLine, 2.2);
