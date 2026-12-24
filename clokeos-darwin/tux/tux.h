@@ -87,6 +87,7 @@ tux_thr *tux_cur(void);
 tux_thr *tux_thread_new(void);
 void tux_thread_attach(tux_thr *t);
 void tux_threads_init(void);
+char tux_thread_state(int tid);
 void tux_threads_after_fork(void);
 // vfork.c: CLONE_VM|CLONE_VFORK als Thread im selben Speicher, execve über posix_spawn
 long tux_vfork_clone(tux_regs *r, unsigned long fl, uint64_t stack, uint64_t ptid);

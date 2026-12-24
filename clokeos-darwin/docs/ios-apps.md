@@ -96,8 +96,8 @@ touchHLE is built from its own release, unmodified (`ios/touchhle/build.sh`), an
 xtool and Swift for Linux need glibc, which Alpine does not have (`gcompat` is not enough). `/usr/bin/xtool` (`ios/xtool/xtool`)
 therefore runs them under `tux` in a small Ubuntu 24.04 base of their own, `/Library/ClokeOS/xtool`. Nothing of it is in the image.
 
-**An image built from main cannot do this yet.** The steps below need `tux` patches that are not on main (see "`tux`" below). All checks here
-ran with the patched `tux`. Without it `clokeos-swift` still downloads 1.1 GB, and the SDK installation and the build then fail.
+**It needs `tux` from 2026-12-24 or later.** With an older one `clokeos-swift` still downloads 1.1 GB, and the SDK installation and the build then
+fail. The checks here ran with the first version of these `tux` fixes; the build was not repeated with the version on main (see "`tux`" below).
 
 1. `sudo xtool clokeos-setup` downloads the Ubuntu base and xtool 1.26.0 (about 85 MB, checksums are in the script).
 2. `sudo xtool clokeos-swift` (arm64 only so far) adds the Swift 6.4.4 toolchain from swift.org (1.1 GB), 69 Ubuntu packages (62 MB) and LLVM's
@@ -120,10 +120,10 @@ What stood in the way, and where the answer is:
   Alpine edge (signature checked by `apk`) with its own musl. `ios/xtool/ld64.lld` starts it and `ios/xtool/llvm-lib` replaces Apple's
   `libtool -static`; the starter puts both into the installed SDK. When Alpine edge moves on, change the package name there. `dsymutil` has the same
   address problem and is not replaced: no `.dSYM`.
-* **`tux`.** Five faults, all needed for a build, are fixed in patches handed to the `tux` work (`tux-*.patch` in the notes folder), **not on main**:
+* **`tux`.** Five faults, all fixed on main since 2026-12-24, `tux/tests/tuxtest.py` checks them:
   netlink answers with process id 0 and refused `IP_RECVERR` (no host names in glibc programs); `close_range` of a vfork child closed the parent's
-  files; a `close` on an epoll file in a vfork child made the start fail; `/proc/<tid>/stat` was missing (Swift's libdispatch aborts); `sendfile`
-  ignored its offset (Foundation's file copy never ended).
+  files; a `close` on an epoll file in a vfork child made the start fail; `/proc/<tid>/stat` was missing (Swift's libdispatch aborts; a real process
+  with the same number comes first); `sendfile` ignored its offset (Foundation's file copy never ended).
 * **Failed starts are remembered.** swift-build keeps tool errors in `.build`: after a change to `tux` or the toolchain delete `.build` first.
 * `dpkg` crashes under `tux` and Ubuntu's `apt` cannot check signatures there ("could not determine key fingerprint"). Do not switch the check off:
   `ios/xtool/debs.py` checks Ubuntu's signature on the Mac and writes `debs-arm64.txt` with checksums, `undeb.py` unpacks.
@@ -144,7 +144,7 @@ installer is included, and it says why an app cannot run.
 | Real open-source app | runs: Puzzles for iOS |
 | touchHLE | runs its own test app from an `.ipa` on arm64; no real game tried yet |
 | Swift apps with UIKit | run on arm64 if the image has the Swift Foundation overlay; UIKit's Swift value types are missing |
-| xtool | builds a UIKit project (`ios/xtool/demo`) into an `.ipa` on ClokeOS arm64, and that app runs, **only with the `tux` patches that are not on main yet** |
+| xtool | builds a UIKit project (`ios/xtool/demo`) into an `.ipa` on ClokeOS arm64, and that app runs (needs `tux` from 2026-12-24 or later) |
 
 Checked in the VM (2026-12-24), last on a fresh image from `pd26/build.sh` (built with `CLOKEOS_NO_TUX=1`) and logged in as a normal
 user (uid 501): install by double click and by `cloke install`, `cloke list`, `cloke remove`, icon in Launchpad and Dock, context menu;

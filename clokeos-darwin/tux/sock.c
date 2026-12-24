@@ -256,6 +256,7 @@ long tux_setsockopt(int fd, long level, long name, const void *val, socklen_t le
 {
 	if (level == 1 && (name == 16 || name == 12 || name == 38 || name == 35)) return 0;   // PASSCRED & Co. gibt es nicht
 	if (level == 6 && (name == 3 || name == 12 || name == 13 || name == 18)) return 0;     // CORK, QUICKACK, ...
+	if ((level == 0 && name == 11) || (level == 41 && name == 25)) return 0;   // IP(V6)_RECVERR: glibc fragt sonst keinen Namensserver
 	if (level == 1 && name == 13 && tux_fdx_kind(fd) == K_SEQPKT) return 0;   // SO_LINGER: trägt das Kennzeichen
 	if (level == 1 && (name == 26 || name == 27 || name == 33) && tux_uevent_is(fd)) return 0;   // Filter: libudev prüft selbst noch einmal
 	int dl, dn;
@@ -614,7 +615,8 @@ static void nl_hdr(nlbuf *o, size_t start, uint16_t type, uint16_t flags, uint32
 	memcpy(p + 4, &type, 2);
 	memcpy(p + 6, &flags, 2);
 	memcpy(p + 8, &seq, 4);
-	memset(p + 12, 0, 4);
+	uint32_t pid = (uint32_t)getpid();   // wie tux_getsockname; glibc (getaddrinfo) übergeht Antworten mit anderer Kennung und wartet ewig
+	memcpy(p + 12, &pid, 4);
 }
 static uint32_t flags_d2l(unsigned f)
 {
