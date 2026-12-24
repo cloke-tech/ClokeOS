@@ -1,4 +1,4 @@
 #!/bin/sh
 # Ersatz für xtools ld64.lld auf arm64: LLVMs Linker aus Alpine mit eigenem musl (Grund in ios/xtool/xtool, "clokeos-swift")
 d=/opt/lld
-exec $d/lib/ld-musl-aarch64.so.1 --library-path $d/lib:$d/usr/lib:$d/usr/lib/llvm21/lib --argv0 ld64.lld $d/usr/bin/lld "$@"
+exec $d/lib/ld-musl-aarch64.so.1 --library-path $d/lib:$d/usr/lib:$d/usr/lib/llvm23/lib --argv0 ld64.lld $d/usr/bin/lld "$@"

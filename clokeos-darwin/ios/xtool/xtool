@@ -41,9 +41,11 @@ if [ "$1" = clokeos-swift ]; then
   python3 "$L/undeb.py" "$R" "$t"/debs/*.deb
   tux -r "$R" -C / /sbin/ldconfig
   # Linker: Swifts eigener lehnt iOS ab, xtools liegt fest unter 4 GiB, wo Darwin auf arm64 nichts zulässt. LLVMs aus Alpine
-  # (apk prüft die Signatur) kann beides; er bekommt seine musl-Bibliotheken nach /opt/lld
+  # (apk prüft die Signatur) kann beides; er bekommt seine musl-Bibliotheken nach /opt/lld. Erst Fassung 23 kennt den
+  # Prozessornamen arm64e.x1 aus dem SDK von Xcode 27, und die gibt es nur in Alpine edge
   m=/private/tmp/xtool-lld.$$; mkdir "$m"
-  tux -r /TUX -C / /sbin/apk --root "$m" --initdb --arch $xa --keys-dir /etc/apk/keys --repositories-file /etc/apk/repositories --no-scripts add lld21
+  tux -r /TUX -C / /sbin/apk --root "$m" --initdb --arch $xa --keys-dir /etc/apk/keys --repositories-file /dev/null \
+    -X https://dl-cdn.alpinelinux.org/alpine/edge/main --no-scripts add lld23
   (cd "$m" && tar cf - lib usr/bin usr/lib) | (cd "$t/lld" && tar xpf -); rm -rf "$m"
   hol "https://download.swift.org/swift-$SW-release/ubuntu2404-$xa/swift-$SW-RELEASE/swift-$SW-RELEASE-ubuntu24.04-$xa.tar.gz" \
     7c3c966b31d94e26f526cf47d930b2915f7c1019e1090a84051b02eae689c211 "$t/swift.tgz"
@@ -55,9 +57,10 @@ if [ "$1" = clokeos-swift ]; then
 fi
 # Zwei Werkzeuge aus xtools SDK liegen fest unter 4 GiB: auf arm64 durch laufende ersetzen (nach jedem "xtool sdk install" neu)
 T="$HOME/.swiftpm/swift-sdks/darwin.artifactbundle/toolset/bin"
-if [ $a = arm64 ] && [ -d "$T/orig" ] && ! cmp -s "$L/llvm-lib" "$T/llvm-lib"; then
-  rm -f "$T/llvm-lib" "$T/orig/ld64.lld"; cp "$L/llvm-lib" "$T/llvm-lib"; cp "$L/ld64.lld" "$T/orig/ld64.lld"
-  chmod 755 "$T/llvm-lib" "$T/orig/ld64.lld"
+if [ $a = arm64 ] && [ -d "$T/orig" ]; then
+  for f in llvm-lib orig/ld64.lld; do
+    cmp -s "$L/${f##*/}" "$T/$f" || { rm -f "$T/$f"; cp "$L/${f##*/}" "$T/$f"; chmod 755 "$T/$f"; }
+  done
 fi
 export SWIFT_BACKTRACE="${SWIFT_BACKTRACE:-enable=no}"
 PATH=/opt/swift/usr/bin:/usr/bin:/bin exec /usr/bin/tux -r "$R" -C "$PWD" /opt/xtool/usr/bin/xtool "$@"
