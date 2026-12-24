@@ -825,7 +825,7 @@ index a3a52cd..567c15f 100644
 +	}
  }
 diff --git a/src/api-impl/android/content/ContentResolver.java b/src/api-impl/android/content/ContentResolver.java
-index 8061311..5719987 100644
+index 8061311..e369f6d 100644
 --- a/src/api-impl/android/content/ContentResolver.java
 +++ b/src/api-impl/android/content/ContentResolver.java
 @@ -79,6 +79,11 @@ public class ContentResolver {
@@ -840,7 +840,37 @@ index 8061311..5719987 100644
  	public OutputStream openOutputStream(Uri uri) throws FileNotFoundException {
  		ParcelFileDescriptor fd = openFileDescriptor(uri, "w");
  		return fd != null ? new ParcelFileDescriptor.AutoCloseOutputStream(fd) : null;
-@@ -138,7 +143,7 @@ public class ContentResolver {
+@@ -86,9 +91,14 @@ public class ContentResolver {
+ 
+ 	public Cursor query(Uri uri, String[] projection, Bundle queryArgs, CancellationSignal cancellationSignal) {
+ 		if ("file".equals(uri.getScheme())) {
++			if (projection == null)
++				projection = new String[] {"_display_name", "mime_type", "_size"};
+ 			MatrixCursor cursor = new MatrixCursor(projection);
+ 			Object[] row = new Object[projection.length];
+ 			native_query_file_info(uri.getPath(), projection, row);
++			for (int i = 0; i < projection.length; i++)
++				if ("_size".equals(projection[i]))
++					row[i] = new java.io.File(uri.getPath()).length();
+ 			cursor.addRow(row);
+ 			return cursor;
+ 		} else {
+@@ -102,10 +112,13 @@ public class ContentResolver {
+ 			return provider.query(uri, projection, selection, selectionArgs, sortOrder);
+ 		} else if ("file".equals(uri.getScheme())) {
+ 			if (projection == null)
+-				projection = new String[] {"_display_name", "mime_type"};
++				projection = new String[] {"_display_name", "mime_type", "_size"};
+ 			MatrixCursor cursor = new MatrixCursor(projection);
+ 			Object[] row = new Object[projection.length];
+ 			native_query_file_info(uri.getPath(), projection, row);
++			for (int i = 0; i < projection.length; i++)
++				if ("_size".equals(projection[i]))
++					row[i] = new java.io.File(uri.getPath()).length();
+ 			cursor.addRow(row);
+ 			return cursor;
+ 		} else {
+@@ -138,7 +151,7 @@ public class ContentResolver {
  		if (provider != null)
  			return provider.getType(uri);
  		else
@@ -933,6 +963,183 @@ index 82e5453..c0446bb 100644
  	}
  
  	/**
+diff --git a/src/api-impl/android/graphics/drawable/Animatable2.java b/src/api-impl/android/graphics/drawable/Animatable2.java
+index 94b9c8b..b2f052c 100644
+--- a/src/api-impl/android/graphics/drawable/Animatable2.java
++++ b/src/api-impl/android/graphics/drawable/Animatable2.java
+@@ -1,6 +1,16 @@
+ package android.graphics.drawable;
+ 
+-public interface Animatable2 {
++public interface Animatable2 extends Animatable {
+ 
+-	abstract static class AnimationCallback {}
++	void registerAnimationCallback(AnimationCallback callback);
++
++	boolean unregisterAnimationCallback(AnimationCallback callback);
++
++	void clearAnimationCallbacks();
++
++	abstract static class AnimationCallback {
++		public void onAnimationStart(Drawable drawable) {}
++
++		public void onAnimationEnd(Drawable drawable) {}
++	}
+ }
+diff --git a/src/api-impl/android/graphics/drawable/AnimatedVectorDrawable.java b/src/api-impl/android/graphics/drawable/AnimatedVectorDrawable.java
+index 99322a7..1a59792 100644
+--- a/src/api-impl/android/graphics/drawable/AnimatedVectorDrawable.java
++++ b/src/api-impl/android/graphics/drawable/AnimatedVectorDrawable.java
+@@ -1,14 +1,129 @@
+ package android.graphics.drawable;
+ 
+-public class AnimatedVectorDrawable extends Drawable implements Animatable2 {
++import android.content.res.Resources;
++import android.content.res.Resources.Theme;
++import android.content.res.TypedArray;
++import android.content.res.XmlResourceParser;
++import android.os.Handler;
++import android.os.Looper;
++import android.util.AttributeSet;
++import android.util.Xml;
++import java.io.IOException;
++import java.util.ArrayList;
++import java.util.List;
++import org.xmlpull.v1.XmlPullParser;
++import org.xmlpull.v1.XmlPullParserException;
+ 
+-	public void registerAnimationCallback(Animatable2.AnimationCallback callback) {}
++/** Zeigt das Bild und springt bei start() in den Endzustand; der Weg dorthin wird nicht gezeichnet. */
++public class AnimatedVectorDrawable extends VectorDrawable implements Animatable2 {
++	private static final int[] VECTOR = {android.R.attr.drawable};
++	private static final int[] TARGET = {android.R.attr.name, android.R.attr.animation};                                 // aufsteigend nach Nummer
++	private static final int[] ANIMATOR = {android.R.attr.repeatCount, android.R.attr.valueTo, android.R.attr.propertyName};
+ 
+-	public boolean unregisterAnimationCallback(Animatable2.AnimationCallback callback) {
+-		return false;
++	private final List<Object[]> ends = new ArrayList<>(); // Ziel, Eigenschaft, Endwert
++	private final List<AnimationCallback> callbacks = new ArrayList<>();
++	private Resources resources;
++	private Theme theme;
++	private int vector;
++
++	@Override
++	public void inflate(Resources r, XmlPullParser parser, AttributeSet attrs, Theme theme) throws XmlPullParserException, IOException {
++		resources = r;
++		this.theme = theme;
++		TypedArray a = Resources.obtainAttributes(r, theme, attrs, VECTOR);
++		vector = a.getResourceId(0, 0);
++		a.recycle();
++		reset();
++		int depth = parser.getDepth();
++		for (int type; (type = parser.next()) != XmlPullParser.END_DOCUMENT && (type != XmlPullParser.END_TAG || parser.getDepth() > depth);) {
++			if (type != XmlPullParser.START_TAG || !"target".equals(parser.getName()))
++				continue;
++			a = Resources.obtainAttributes(r, theme, attrs, TARGET);
++			String name = a.getString(0);
++			int animation = a.getResourceId(1, 0);
++			a.recycle();
++			if (name != null && animation != 0)
++				readAnimation(name, animation);
++		}
++	}
++
++	private void readAnimation(String target, int id) throws XmlPullParserException, IOException {
++		try (XmlResourceParser parser = resources.getXml(id)) {
++			AttributeSet attrs = Xml.asAttributeSet(parser);
++			for (int type; (type = parser.next()) != XmlPullParser.END_DOCUMENT;) {
++				if (type != XmlPullParser.START_TAG)
++					continue;
++				TypedArray a = Resources.obtainAttributes(resources, theme, attrs, ANIMATOR);
++				String property = a.getString(2);
++				if (property != null && a.hasValue(1) && a.getInt(0, 0) >= 0) { // endlose haben keinen Endzustand
++					Object end;
++					if (property.equals("pathData"))
++						end = a.getString(1);
++					else if (property.endsWith("Color"))
++						end = a.getColor(1, 0);
++					else
++						end = a.getFloat(1, 0);
++					ends.add(new Object[] {target, property, end});
++				}
++				a.recycle();
++			}
++		}
+ 	}
+ 
+-	public void start() {}
++	/** Zurück zum Anfangsbild */
++	public void reset() {
++		if (vector == 0)
++			return;
++		try (XmlResourceParser parser = resources.getXml(vector)) {
++			int type;
++			while ((type = parser.next()) != XmlPullParser.START_TAG && type != XmlPullParser.END_DOCUMENT)
++				;
++			super.inflate(resources, parser, Xml.asAttributeSet(parser), theme);
++			setAllowCaching(false);
++			invalidateSelf();
++		} catch (XmlPullParserException | IOException e) {
++			throw new Resources.NotFoundException("animated-vector: " + e);
++		}
++	}
++
++	/** Dieses Bild hat einen eigenen Zustand und darf nicht als VectorDrawable aus dem Speicher der Resources kommen */
++	@Override
++	public ConstantState getConstantState() { return null; }
++
++	@Override
++	public Drawable mutate() { return this; }
+ 
++	@Override
++	public void start() {
++		for (Object[] end : ends)
++			atl_set((String)end[0], (String)end[1], end[2]);
++		invalidateSelf();
++		final List<AnimationCallback> now = new ArrayList<>(callbacks);
++		if (now.isEmpty())
++			return;
++		new Handler(Looper.getMainLooper()).post(new Runnable() {
++			@Override
++			public void run() {
++				for (AnimationCallback callback : now) {
++					callback.onAnimationStart(AnimatedVectorDrawable.this);
++					callback.onAnimationEnd(AnimatedVectorDrawable.this);
++				}
++			}
++		});
++	}
++
++	@Override
+ 	public void stop() {}
++
++	@Override
++	public boolean isRunning() { return false; }
++
++	@Override
++	public void registerAnimationCallback(AnimationCallback callback) { callbacks.add(callback); }
++
++	@Override
++	public boolean unregisterAnimationCallback(AnimationCallback callback) { return callbacks.remove(callback); }
++
++	@Override
++	public void clearAnimationCallbacks() { callbacks.clear(); }
+ }
+diff --git a/src/api-impl/android/graphics/drawable/Drawable.java b/src/api-impl/android/graphics/drawable/Drawable.java
+index 392415c..fe17224 100644
+--- a/src/api-impl/android/graphics/drawable/Drawable.java
++++ b/src/api-impl/android/graphics/drawable/Drawable.java
+@@ -315,7 +315,9 @@ public class Drawable {
+ 				return drawable;
+ 			}
+ 			case "animated-vector": {
+-				return new AnimatedVectorDrawable();
++				AnimatedVectorDrawable drawable = new AnimatedVectorDrawable();
++				drawable.inflate(resources, parser, attrs, theme);
++				return drawable;
+ 			}
+ 		}
+ 
 diff --git a/src/api-impl/android/graphics/drawable/DrawableContainer.java b/src/api-impl/android/graphics/drawable/DrawableContainer.java
 index b994069..791d0e2 100644
 --- a/src/api-impl/android/graphics/drawable/DrawableContainer.java
@@ -986,6 +1193,57 @@ index 03bcd93..bdec1ac 100644
  		int addStateSet(int[] stateSet, Drawable drawable) {
  			final int pos = addChild(drawable);
  			mStateSets[pos] = stateSet;
+diff --git a/src/api-impl/android/graphics/drawable/VectorDrawable.java b/src/api-impl/android/graphics/drawable/VectorDrawable.java
+index b184b5c..d838133 100644
+--- a/src/api-impl/android/graphics/drawable/VectorDrawable.java
++++ b/src/api-impl/android/graphics/drawable/VectorDrawable.java
+@@ -884,6 +884,46 @@ public class VectorDrawable extends Drawable {
+ 		mMutated = false;
+ 	}
+ 
++	/** Für AnimatedVectorDrawable: Eigenschaft einer Gruppe, eines Pfads oder des Bilds setzen; Unbekanntes bleibt, wie es ist */
++	void atl_set(String target, String property, Object value) {
++		Object t = getTargetByName(target);
++		if (property.equals("pathData")) {
++			PathParser.PathDataNode[] nodes = PathParser.createNodesFromPathData((String)value);
++			if (t instanceof VPath && nodes != null)
++				((VPath)t).mNodes = nodes;
++		} else if (value instanceof Integer) {
++			if (t instanceof VFullPath && property.equals("fillColor"))
++				((VFullPath)t).setFillColor((Integer)value);
++			else if (t instanceof VFullPath && property.equals("strokeColor"))
++				((VFullPath)t).setStrokeColor((Integer)value);
++		} else if (t instanceof VGroup) {
++			VGroup g = (VGroup)t;
++			float f = (Float)value;
++			switch (property) {
++				case "rotation": g.setRotation(f); break;
++				case "pivotX": g.setPivotX(f); break;
++				case "pivotY": g.setPivotY(f); break;
++				case "scaleX": g.setScaleX(f); break;
++				case "scaleY": g.setScaleY(f); break;
++				case "translateX": g.setTranslateX(f); break;
++				case "translateY": g.setTranslateY(f); break;
++			}
++		} else if (t instanceof VFullPath) {
++			VFullPath p = (VFullPath)t;
++			float f = (Float)value;
++			switch (property) {
++				case "strokeWidth": p.setStrokeWidth(f); break;
++				case "strokeAlpha": p.setStrokeAlpha(f); break;
++				case "fillAlpha": p.setFillAlpha(f); break;
++				case "trimPathStart": p.setTrimPathStart(f); break;
++				case "trimPathEnd": p.setTrimPathEnd(f); break;
++				case "trimPathOffset": p.setTrimPathOffset(f); break;
++			}
++		} else if (t instanceof VPathRenderer && property.equals("alpha")) {
++			((VPathRenderer)t).setAlpha((Float)value);
++		}
++	}
++
+ 	Object getTargetByName(String name) {
+ 		return mVectorState.mVPathRenderer.mVGTargetsMap.get(name);
+ 	}
 diff --git a/src/api-impl/android/media/AudioAttributes.java b/src/api-impl/android/media/AudioAttributes.java
 index 33ea2bc..d9c232c 100644
 --- a/src/api-impl/android/media/AudioAttributes.java
