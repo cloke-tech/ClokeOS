@@ -55,7 +55,10 @@ def sp_epoll():   # close auf epoll (kqueue), auf eine mit O_CLOEXEC und eine sc
     r = sp_out("echo x", lambda r, w: [(os.POSIX_SPAWN_CLOSE, ep.fileno()), (os.POSIX_SPAWN_CLOSE, f), (os.POSIX_SPAWN_CLOSE, r), (os.POSIX_SPAWN_CLOSE, w)])
     ep.poll(0); os.fstat(f); os.close(f); return eq(r, (0, b"x\n"))
 t("posix_spawn: close auf epoll, Elternprozess behält alles", sp_epoll)
-def sp_dup():   # dup2 auf eine Kennung, dann schließen; Reihenfolge zählt
+def sp_dup():   # dup2 auf eine Kennung, dann schließen; Reihenfolge zählt. 8 und 9 dürfen im Elternprozess nicht offen sein
+    for x in (8, 9):
+        try: os.close(x)
+        except OSError: pass
     f = os.open("/etc/passwd", 0); os.set_inheritable(f, True)
     r = sp_out("echo a >&8; (echo b >&9) 2>/dev/null || echo zu", lambda r, w: [(os.POSIX_SPAWN_DUP2, w, 8), (os.POSIX_SPAWN_DUP2, w, 9), (os.POSIX_SPAWN_CLOSE, 9), (os.POSIX_SPAWN_CLOSE, f)]); os.close(f); return eq(r, (0, b"a\nzu\n"))
 t("posix_spawn: dup2 und close in Reihenfolge", sp_dup)

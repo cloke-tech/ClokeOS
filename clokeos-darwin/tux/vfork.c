@@ -72,6 +72,14 @@ static void act(struct tux_vfork *vf, char op, int a, int b)
 	vf->act[vf->nact++].b = b;
 }
 
+// Ist fd aus Sicht des Kindes offen? Ein dup2 des Kindes steht nur als Aktion da, in der gemeinsamen Tabelle fehlt das Ziel
+static int child_has(struct tux_vfork *vf, int fd)
+{
+	if (in(vf->closed, vf->nclosed, fd) >= 0) return 0;
+	for (int k = 0; k < vf->nact; k++) if (vf->act[k].op == 'd' && vf->act[k].b == fd) return 1;
+	return fcntl(fd, F_GETFD) >= 0;
+}
+
 static void child_close(struct tux_vfork *vf, int fd)
 {
 	act(vf, 'c', fd, 0);
@@ -210,7 +218,7 @@ int tux_vfork_syscall(tux_regs *r, long *ret)
 	if (nr == N_close) {
 		// auch selbst geöffnete fds nur in der Sicht schließen: ein dup2 davon steht womöglich noch als Aktion aus
 		int fd = (int)a[0];
-		if (in(vf->closed, vf->nclosed, fd) >= 0 || fcntl(fd, F_GETFD) < 0) { *ret = -tux_errno(EBADF); return 1; }
+		if (!child_has(vf, fd)) { *ret = -tux_errno(EBADF); return 1; }
 		child_close(vf, fd);
 		*ret = 0;
 		return 1;
@@ -219,7 +227,7 @@ int tux_vfork_syscall(tux_regs *r, long *ret)
 		// Swifts Subprocess schließt vor execve alles ab fd 3: ausgeführt träfe das den Elternprozess (gemeinsame Tabelle)
 		if (a[0] > a[1]) { *ret = -tux_errno(EINVAL); return 1; }
 		for (unsigned long f = a[0]; f <= a[1] && f < MAXFD; f++) {
-			if (fcntl((int)f, F_GETFD) < 0 || in(vf->closed, vf->nclosed, (int)f) >= 0) continue;
+			if (!child_has(vf, (int)f)) continue;
 			child_close(vf, (int)f);
 		}
 		*ret = 0;
@@ -227,7 +235,7 @@ int tux_vfork_syscall(tux_regs *r, long *ret)
 	}
 	if (nr == N_dup2 || nr == N_dup3) {
 		int from = (int)a[0], to = (int)a[1];
-		if (in(vf->closed, vf->nclosed, from) >= 0 || fcntl(from, F_GETFD) < 0) { *ret = -tux_errno(EBADF); return 1; }
+		if (!child_has(vf, from)) { *ret = -tux_errno(EBADF); return 1; }
 		if (from == to) {
 			if (nr == N_dup3) { *ret = -tux_errno(EINVAL); return 1; }
 			act(vf, 'i', from, 0);   // dup2(fd, fd) hebt O_CLOEXEC auf
