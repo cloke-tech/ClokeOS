@@ -98,7 +98,7 @@ therefore runs them under `tux` in a small Ubuntu 24.04 base of their own, `/Lib
 
 1. `sudo xtool clokeos-setup` downloads the Ubuntu base and xtool 1.26.0 (about 85 MB, checksums are in the script).
 2. `xtool new Hello --skip-setup` creates a project, also as a normal user.
-3. `xtool dev build --ipa` then asks for `Xcode.xip`. The user downloads it from Apple, signs in and accepts Apple's licence in person.
+3. `xtool dev build --ipa` then asks for `Xcode.xip` (an installed `Xcode.app` works too, says its help). The user downloads it from Apple, signs in and accepts Apple's licence in person.
    ClokeOS neither ships nor downloads it.
 
 Still to do: step 3 also needs the Swift toolchain for Linux (6.4.4, 1.1 GB, from swift.org) in `/Library/ClokeOS/xtool/opt/swift` and
@@ -134,7 +134,7 @@ narrow and wide, page view controller; compiled storyboards with static tables a
 
 **touchHLE** (2026-12-24, arm64, normal user): touchHLE's `TestApp` as an `.ipa`, installed by double click and by `cloke`, started from
 Launchpad; window with OpenGL ES 1.1 (Mesa, in software), clicks, Dock icon, quit, removal. Its command-line tests pass, 105 of 105, and
-`ios/touchhle/cxxtest.cpp` (exceptions, streams, strings, RTTI, 64-bit arithmetic, threads) passes 26 of 26 with the libraries built here.
+`ios/touchhle/cxxtest.cpp` (exceptions, streams, strings, RTTI, 64-bit arithmetic, threads) passes 26 of 26 with the libraries built here, as armv6 and as armv7.
 
 **Puzzles** ([ghewgill/puzzles](https://github.com/ghewgill/puzzles), unmodified): list, playing, undo, game and type menus,
 seed entry, saved game. Missing: WebKit (`WKWebView`, the help page stays empty) and `AudioServicesPlaySystemSound` (no sound).
