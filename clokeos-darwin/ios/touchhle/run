@@ -1,0 +1,13 @@
+#!/bin/sh
+# run <Programm.app> <Bundle-ID> [Optionen]: touchHLE im Linux-Baum starten (docs/ios-apps.md). Die Hüllen in /Applications rufen dies auf.
+# touchHLE sucht seine Teile im aktuellen Ordner und legt dort die Daten der App ab (touchHLE_sandbox): jede App bekommt ihren
+# Datenordner wie die 64-Bit-Programme, die Teile sind Links hierher.
+here=/usr/lib/touchhle; app="$1" d="$HOME/Library/Containers/$2/Data/touchHLE"; shift 2
+mkdir -p "$d/touchHLE_dylibs" "$d/touchHLE_apps" && cd "$d" || exit 1
+for f in touchHLE_fonts touchHLE_default_options.txt OPTIONS_HELP.txt; do ln -sfn "$here/$f" "$f"; done
+[ -e touchHLE_options.txt ] || printf '# Eigene Optionen, siehe OPTIONS_HELP.txt\n' > touchHLE_options.txt
+# Bibliotheken: die mitgelieferten, dazu eigene des Benutzers (ersetzen gleichnamige)
+for f in "$here"/touchHLE_dylibs/*.dylib "$HOME/Library/Application Support/touchHLE/dylibs"/*.dylib; do
+  [ -e "$f" ] && ln -sfn "$f" "touchHLE_dylibs/${f##*/}"
+done
+exec "$here/touchHLE" "$@" "$app"
