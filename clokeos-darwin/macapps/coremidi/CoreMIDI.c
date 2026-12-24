@@ -179,6 +179,7 @@ static void deliverNotes(Note *n, int count) {
 }
 
 // meldet allen Clients außer dem Besitzer, dass ein Endpunkt hinzukam oder wegfiel, danach SetupChanged
+static CFRunLoopRef noteLoop;
 static void announce(MIDIObjectRef obj, MIDIObjectType type, int added) {
 	int n = 0;
 	pthread_mutex_lock(&lk);
@@ -190,8 +191,9 @@ static void announce(MIDIObjectRef obj, MIDIObjectType type, int added) {
 	}
 	pthread_mutex_unlock(&lk);
 	if (!k) { free(v); return; }
-	CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{ deliverNotes(v, k); free(v); });
-	CFRunLoopWakeUp(CFRunLoopGetMain());
+	CFRunLoopRef rl = noteLoop ? noteLoop : CFRunLoopGetMain();
+	CFRunLoopPerformBlock(rl, kCFRunLoopCommonModes, ^{ deliverNotes(v, k); free(v); });
+	CFRunLoopWakeUp(rl);
 }
 
 // ---------------------------------------------------------------- MIDI 1.0 <-> UMP
@@ -610,10 +612,27 @@ static OSStatus clientCreate(CFStringRef name, MIDINotifyProc proc, void *ref, M
 	tr("MIDIClientCreate -> %#x", (unsigned)*out);
 	return noErr;
 }
+static void nichts(void *info) {}
+/* Wie bei Apple: Benachrichtigungen kommen in der Schleife an, in der zuerst ein Client entstand, und CoreMIDI hängt dort eine Quelle ein. Logic Pro
+ * verlässt sich darauf: Sein MIDI-Thread ruft endlos runUntilDate:, das ohne Quelle sofort zurückkommt (ein Kern lief dauernd auf 100 %). */
+static void hookLoop(void) {
+	static pthread_once_t once = PTHREAD_ONCE_INIT;
+	extern void hookLoopOnce(void);
+	pthread_once(&once, hookLoopOnce);
+}
+__attribute__((visibility("hidden"))) void hookLoopOnce(void) {
+	CFRunLoopSourceContext c = { .version = 0, .perform = nichts };
+	CFRunLoopSourceRef q = CFRunLoopSourceCreate(NULL, 0, &c);
+	noteLoop = (CFRunLoopRef)CFRetain(CFRunLoopGetCurrent());
+	CFRunLoopAddSource(noteLoop, q, kCFRunLoopCommonModes);
+	CFRelease(q);
+}
 EXPORT OSStatus MIDIClientCreate(CFStringRef name, MIDINotifyProc notifyProc, void *notifyRefCon, MIDIClientRef *outClient) {
+	hookLoop();
 	return clientCreate(name, notifyProc, notifyRefCon, NULL, outClient);
 }
 EXPORT OSStatus MIDIClientCreateWithBlock(CFStringRef name, MIDIClientRef *outClient, MIDINotifyBlock notifyBlock) {
+	hookLoop();
 	return clientCreate(name, NULL, NULL, notifyBlock, outClient);
 }
 

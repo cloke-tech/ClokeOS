@@ -83,3 +83,16 @@ s/^    NSLog\(@"NSFont decoding done\\n"\);$//
 /^\+ \(NSFont \*\) paletteFontOfSize:/,/^\}/s/12\.0 : size/11.0 : size/
 /^\+ \(NSFont \*\) toolTipsFontOfSize:/,/^\}/s/10\. : size/11.0 : size/
 /^\+ \(NSFont \*\) userFixedPitchFontOfSize:/,/^\}/s/12\.0 : size/11.0 : size/
+# fontWithName:size: gibt wie macOS nil für unbekannte Namen (appkit/fontnames.m); NSFont selbst nimmt weiter die Fassung mit Ersatzschrift
+s/\[NSFont fontWithName:/[NSFont _clkFontWithName:/
+/^\+ \(NSFont \*\) fontWithName: \(NSString \*\) name size: \(CGFloat\) size \{$/{
+i\
++ (NSFont *) fontWithName: (NSString *) name size: (CGFloat) size {\
+    extern BOOL ClkFontNameKnown(NSString *name);\
+    if (name != nil \&\& !ClkFontNameKnown(name))\
+        return nil;\
+    return [self _clkFontWithName: name size: size];\
+}\
+
+s/fontWithName/_clkFontWithName/
+}
