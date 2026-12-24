@@ -2493,6 +2493,15 @@ handle_lock(void *data, uint32_t time, uint32_t value, uint32_t state)
 	}
 }
 
+// Umschalt-Command-3 fotografiert den ganzen Bildschirm, 4 und 5 öffnen das Bildschirmfoto-Programm; die Leiste startet es
+static void
+handle_screenshot(void *data, uint32_t time, uint32_t value, uint32_t state)
+{
+	if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+		notify_post(data ? "org.clokeos.screenshot.screen" : "org.clokeos.screenshot");
+	}
+}
+
 static void
 handle_switch_vt(void *data, uint32_t time, uint32_t value, uint32_t state)
 {
@@ -2603,6 +2612,9 @@ compositor_initialize(void)
 
 	swc_add_binding(SWC_BINDING_KEY, SWC_MOD_LOGO, XKB_KEY_space, &handle_lookout, NULL);
 	swc_add_binding(SWC_BINDING_KEY, SWC_MOD_CTRL | SWC_MOD_LOGO, XKB_KEY_q, &handle_lock, NULL);
+	swc_add_binding(SWC_BINDING_KEY, SWC_MOD_SHIFT | SWC_MOD_LOGO, XKB_KEY_3, &handle_screenshot, &compositor);
+	swc_add_binding(SWC_BINDING_KEY, SWC_MOD_SHIFT | SWC_MOD_LOGO, XKB_KEY_4, &handle_screenshot, NULL);
+	swc_add_binding(SWC_BINDING_KEY, SWC_MOD_SHIFT | SWC_MOD_LOGO, XKB_KEY_5, &handle_screenshot, NULL);
 
 	for (keysym = XKB_KEY_XF86Switch_VT_1; keysym <= XKB_KEY_XF86Switch_VT_12;
 	     ++keysym) {

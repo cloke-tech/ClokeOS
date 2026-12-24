@@ -567,7 +567,7 @@ static bool audioRuns(void)
 
 // Hält jemand den Rechner wach (clokeawake.h: caffeinate, Installationen, Filme aus Linux-Programmen)? 's' fragt nach allem,
 // 'd' nur nach dem, was auch den Bildschirm braucht. show nennt alle, für "status"
-static bool held(char kind, bool show)
+static bool held(char kind, int show)
 {
     DIR *dir = opendir(CLOKE_AWAKE_DIR);
     struct dirent *e;
@@ -595,7 +595,9 @@ static bool held(char kind, bool show)
             continue;
         text[n] = '\0';
         text[strcspn(text, "\n")] = '\0';
-        if (show)
+        if (show == 2)
+            printf("%c\t%d\t%s\n", text[0], pid, n > 2 ? text + 2 : "");
+        else if (show)
             printf("Wach gehalten%s von %d: %s\n", text[0] == 'd' ? " (auch der Bildschirm)" : "", pid, n > 2 ? text + 2 : "");
         yes |= text[0] == 'd' || (kind == 's' && text[0] == 's');
     }
@@ -724,6 +726,12 @@ int main(int argc, char **argv)
         return status(), 0;
     if (argc > 1 && strcmp(argv[1], "get") == 0)
         return values(), 0;
+    if (argc > 1 && strcmp(argv[1], "awake") == 0) {
+        if (audioRuns())
+            printf("d\t0\tAudio playback\n");
+        held('s', 2);
+        return 0;
+    }
     if (argc > 2 && strcmp(argv[1], "set") == 0)
         return setOptions(argv + 2);
     if (argc > 1 && strcmp(argv[1], "sleep") == 0)
@@ -735,7 +743,7 @@ int main(int argc, char **argv)
     if (argc > 2 && strcmp(argv[1], "idle") == 0)
         return measure(atoi(argv[2]));
     if (argc > 1 || geteuid() != 0)
-        return fprintf(stderr, "cloke-powerd [status | get | set NAME=Zahl … | sleep | lock | lid 0|1|-1 | idle <Sekunden>], als Dienst nur für root\n"), 64;
+        return fprintf(stderr, "cloke-powerd [status | get | awake | set NAME=Zahl … | sleep | lock | lid 0|1|-1 | idle <Sekunden>], als Dienst nur für root\n"), 64;
 
     openlog("cloke-powerd", LOG_PID, LOG_DAEMON);
     signal(SIGPIPE, SIG_IGN);

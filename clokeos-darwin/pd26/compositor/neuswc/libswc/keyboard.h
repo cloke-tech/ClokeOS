@@ -103,6 +103,9 @@ struct wl_resource *
 keyboard_bind(struct keyboard *keyboard, struct wl_client *client,
               uint32_t version, uint32_t id);
 void
+keyboard_repeat_changed(struct keyboard *keyboard);
+
+void
 keyboard_handle_key(struct keyboard *keyboard, uint32_t time, uint32_t key,
                     uint32_t state);
 

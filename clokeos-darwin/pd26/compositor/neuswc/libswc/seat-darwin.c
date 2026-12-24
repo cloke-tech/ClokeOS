@@ -24,6 +24,7 @@
 #include "compositor.h"
 #include "data_device.h"
 #include "event.h"
+#include "input_conf.h"
 #include "internal.h"
 #include "keyboard.h"
 #include "pointer.h"
@@ -386,21 +387,19 @@ handle_hid_value(void *context, IOReturn result, void *sender,
 	integer = IOHIDValueGetIntegerValue(value);
 	time = get_time();
 	publish_last_input();
+	input_conf_poll(time);
 
 	if (page == HID_PAGE_KEYBOARD && usage < 256 && hid_to_evdev[usage]) {
-		keyboard_handle_key(seat->base.keyboard, time, hid_to_evdev[usage],
-		                    integer ? WL_KEYBOARD_KEY_STATE_PRESSED
-		                            : WL_KEYBOARD_KEY_STATE_RELEASED);
+		uint16_t key = input_conf_key(usage, hid_to_evdev[usage], integer != 0);
+
+		if (key)
+			keyboard_handle_key(seat->base.keyboard, time, key,
+			                    integer ? WL_KEYBOARD_KEY_STATE_PRESSED
+			                            : WL_KEYBOARD_KEY_STATE_RELEASED);
 		return;
 	}
 	if (page == HID_PAGE_BUTTON && usage > 0 && usage <= 16) {
-		uint32_t button = 0x110 + usage - 1;
-		if (usage == 2) {
-			button = 0x111;
-		} else if (usage == 3) {
-			button = 0x112;
-		}
-		pointer_handle_button(seat->base.pointer, time, button,
+		pointer_handle_button(seat->base.pointer, time, input_conf_button(usage - 1, integer != 0),
 		                      integer ? WL_POINTER_BUTTON_STATE_PRESSED
 		                              : WL_POINTER_BUTTON_STATE_RELEASED);
 		pointer_handle_frame(seat->base.pointer);
@@ -416,10 +415,12 @@ handle_hid_value(void *context, IOReturn result, void *sender,
 		pointer_handle_relative_motion(seat->base.pointer, time, 0,
 		                               wl_fixed_from_int(integer));
 	} else if (usage == HID_USAGE_WHEEL) {
+		int turn = input_conf_wheel((int)integer);
+
 		pointer_handle_axis(seat->base.pointer, time,
 		                    WL_POINTER_AXIS_VERTICAL_SCROLL,
 		                    WL_POINTER_AXIS_SOURCE_WHEEL,
-		                    wl_fixed_from_int(-integer * 10), -integer * 120);
+		                    wl_fixed_from_double(turn / 12.0), turn);
 	}
 	pointer_handle_frame(seat->base.pointer);
 }
@@ -597,10 +598,12 @@ dispatch_run_loop_body(struct seat *seat)
 	while (seat->keyboard_fd >= 0 &&
 	       read(seat->keyboard_fd, &keyboard_event, sizeof(keyboard_event)) ==
 	           sizeof(keyboard_event)) {
-		uint16_t key = hid_to_evdev[keyboard_event.usage];
+		uint16_t key;
 
 		any = true;
 		publish_last_input();
+		input_conf_poll(get_time());
+		key = input_conf_key(keyboard_event.usage, hid_to_evdev[keyboard_event.usage], keyboard_event.down);
 		if (key) {
 			keyboard_handle_key(seat->base.keyboard, get_time(), key,
 			                    keyboard_event.down
@@ -617,6 +620,7 @@ dispatch_run_loop_body(struct seat *seat)
 
 		any = true;
 		publish_last_input();
+		input_conf_poll(time);
 		if (mouse_event.flags & PD_HID_MOUSE_ABSOLUTE) {
 			pixman_box32_t *box = pixman_region32_extents(&seat->base.pointer->region);
 			uint16_t abs_x;
@@ -633,7 +637,7 @@ dispatch_run_loop_body(struct seat *seat)
 		for (bit = 0; bit < 3; ++bit) {
 			if (changed & (1u << bit)) {
 				pointer_handle_button(
-				    seat->base.pointer, time, 0x110 + bit,
+				    seat->base.pointer, time, input_conf_button(bit, mouse_event.buttons & (1u << bit)),
 				    mouse_event.buttons & (1u << bit)
 				        ? WL_POINTER_BUTTON_STATE_PRESSED
 				        : WL_POINTER_BUTTON_STATE_RELEASED);
@@ -641,11 +645,12 @@ dispatch_run_loop_body(struct seat *seat)
 		}
 		seat->mouse_buttons = mouse_event.buttons;
 		if (mouse_event.wheel) {
+			int turn = input_conf_wheel(mouse_event.wheel);
+
 			pointer_handle_axis(seat->base.pointer, time,
 			                    WL_POINTER_AXIS_VERTICAL_SCROLL,
 			                    WL_POINTER_AXIS_SOURCE_WHEEL,
-			                    wl_fixed_from_int(-mouse_event.wheel * 10),
-			                    -mouse_event.wheel * 120);
+			                    wl_fixed_from_double(turn / 12.0), turn);
 		}
 		pointer_handle_frame(seat->base.pointer);
 	}

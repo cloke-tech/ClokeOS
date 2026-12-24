@@ -32,6 +32,7 @@
 #include "fb.h"
 #endif
 #include "internal.h"
+#include "input_conf.h"
 #ifdef ENABLE_DRM
 #include "plane.h"
 #endif
@@ -237,10 +238,66 @@ update(struct view *view)
 	return true;
 }
 
+static inline void update_cursor(struct pointer *pointer);
+
+// Bedienungshilfe „Zeigergröße“: so weit, wie das Bild vergrößert noch in den Speicher des Zeigers (64 x 64) passt
+static double
+cursor_scale(struct pointer *pointer, struct wld_buffer *buffer)
+{
+	double scale = input_conf_pointer_size();
+
+	if (!buffer || buffer->width == 0 || buffer->height == 0)
+		return pointer->cursor.scale;
+	scale = MIN(scale, (double)pointer->cursor.buffer->width / buffer->width);
+	scale = MIN(scale, (double)pointer->cursor.buffer->height / buffer->height);
+	return MAX(scale, 1);
+}
+
+static void
+scale_hotspot(struct pointer *pointer)
+{
+	pointer->cursor.hotspot.x = (int32_t)lround(pointer->cursor.natural.x * pointer->cursor.scale);
+	pointer->cursor.hotspot.y = (int32_t)lround(pointer->cursor.natural.y * pointer->cursor.scale);
+}
+
+// vergrößert das Bild oben links im Zeigerspeicher an Ort und Stelle; die Farben enthalten ihre Deckkraft schon, darf man also mitteln
+static void
+enlarge(struct wld_buffer *target, uint32_t w, uint32_t h, double scale)
+{
+	static uint32_t from[64 * 64];
+	uint32_t tw = MIN(target->width, (uint32_t)ceil(w * scale)), th = MIN(target->height, (uint32_t)ceil(h * scale));
+
+	if (w == 0 || h == 0 || w * h > ARRAY_LENGTH(from) || !wld_map(target))
+		return;
+	for (uint32_t y = 0; y < h; y++)
+		memcpy(from + y * w, (uint8_t *)target->map + (size_t)y * target->pitch, w * 4);
+	for (uint32_t y = 0; y < th; y++) {
+		uint32_t *line = (uint32_t *)((uint8_t *)target->map + (size_t)y * target->pitch);
+		double sy = MAX((y + .5) / scale - .5, 0);
+		uint32_t y0 = MIN((uint32_t)sy, h - 1), y1 = MIN(y0 + 1, h - 1), fy = (uint32_t)((sy - y0) * 256);
+
+		for (uint32_t x = 0; x < tw; x++) {
+			double sx = MAX((x + .5) / scale - .5, 0);
+			uint32_t x0 = MIN((uint32_t)sx, w - 1), x1 = MIN(x0 + 1, w - 1), fx = (uint32_t)((sx - x0) * 256);
+			uint32_t a = from[y0 * w + x0], b = from[y0 * w + x1], c = from[y1 * w + x0], d = from[y1 * w + x1], out = 0;
+
+			for (int shift = 0; shift < 32; shift += 8) {
+				uint32_t top = (a >> shift & 0xff) * (256 - fx) + (b >> shift & 0xff) * fx;
+				uint32_t low = (c >> shift & 0xff) * (256 - fx) + (d >> shift & 0xff) * fx;
+
+				out |= ((top * (256 - fy) + low * fy) >> 16) << shift;
+			}
+			line[x] = out;
+		}
+	}
+	wld_unmap(target);
+}
+
 static int
 attach(struct view *view, struct wld_buffer *buffer)
 {
 	struct pointer *pointer = wl_container_of(view, pointer, cursor.view);
+	double scale;
 	struct surface *surface = pointer->cursor.surface;
 #ifdef ENABLE_DRM
 	struct screen *screen;
@@ -261,6 +318,14 @@ attach(struct view *view, struct wld_buffer *buffer)
 	}
 
 	wld_flush(swc.shm->renderer);
+	scale = cursor_scale(pointer, buffer);
+	if (scale != pointer->cursor.scale) {
+		pointer->cursor.scale = scale;
+		scale_hotspot(pointer);
+		update_cursor(pointer);
+	}
+	if (buffer && scale > 1)
+		enlarge(pointer->cursor.buffer, buffer->width, buffer->height, scale);
 
 #if defined(PD_VIRTIO_CURSOR) || defined(ENABLE_DARWIN_FB)
 	if (buffer)
@@ -280,7 +345,7 @@ attach(struct view *view, struct wld_buffer *buffer)
 
 	/* TODO: Send an early release to the buffer */
 
-	if (view_set_size_from_buffer(view, buffer)) {
+	if (view_set_size(view, buffer ? (uint32_t)ceil(buffer->width * scale) : 0, buffer ? (uint32_t)ceil(buffer->height * scale) : 0)) {
 		view_update_screens(view);
 	}
 
@@ -363,6 +428,20 @@ update_cursor(struct pointer *pointer)
 	        y = wl_fixed_to_int(pointer->y) - pointer->cursor.hotspot.y;
 
 	view_move(&pointer->cursor.view, x, y);
+}
+
+void
+pointer_size_changed(struct pointer *pointer)
+{
+	struct view *view = &pointer->cursor.view;
+	struct surface *surface = pointer->cursor.surface;
+
+	if (!view->buffer)
+		return;
+	if (surface)
+		pixman_region32_union_rect(&surface->state.damage, &surface->state.damage, 0, 0, view->buffer->width, view->buffer->height);
+	attach(view, view->buffer);
+	update_cursor(pointer);
 }
 
 static void
@@ -496,8 +575,9 @@ pointer_set_cursor(struct pointer *pointer, uint32_t id)
 		WARNING("Failed to create cursor buffer\n");
 	}
 	pointer->cursor.internal_buffer = buffer;
-	pointer->cursor.hotspot.x = cursor->hotspot_x;
-	pointer->cursor.hotspot.y = cursor->hotspot_y;
+	pointer->cursor.natural.x = cursor->hotspot_x;
+	pointer->cursor.natural.y = cursor->hotspot_y;
+	scale_hotspot(pointer);
 	update_cursor(pointer);
 	view_attach(&pointer->cursor.view, buffer);
 }
@@ -638,6 +718,7 @@ pointer_initialize(struct pointer *pointer)
 
 	view_initialize(&pointer->cursor.view, &view_impl);
 	pointer->cursor.surface = NULL;
+	pointer->cursor.scale = 1;
 	pointer->cursor.destroy_listener.notify = &handle_cursor_surface_destroy;
 	pointer->cursor.buffer = wld_create_buffer(
 	    swc.backend->context, swc.backend->cursor_width,
@@ -743,8 +824,9 @@ set_cursor(struct wl_client *client, struct wl_resource *resource,
 	surface =
 	    surface_resource ? wl_resource_get_user_data(surface_resource) : NULL;
 	pointer->cursor.surface = surface;
-	pointer->cursor.hotspot.x = hotspot_x;
-	pointer->cursor.hotspot.y = hotspot_y;
+	pointer->cursor.natural.x = hotspot_x;
+	pointer->cursor.natural.y = hotspot_y;
+	scale_hotspot(pointer);
 
 	if (surface) {
 		surface_set_view(surface, &pointer->cursor.view);

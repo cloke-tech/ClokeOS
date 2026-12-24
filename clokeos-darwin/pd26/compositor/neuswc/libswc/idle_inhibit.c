@@ -27,7 +27,7 @@ change(struct inhibitor *inhibitor, bool counts)
 	inhibitor->counts = counts;
 	count += counts ? 1 : -1;
 	if (count > 0 && !hold[0])
-		cloke_awake_hold(hold, sizeof(hold), 'd', "Film");
+		cloke_awake_hold(hold, sizeof(hold), 'd', "Video playback");
 	else if (count == 0)
 		cloke_awake_release(hold);
 }

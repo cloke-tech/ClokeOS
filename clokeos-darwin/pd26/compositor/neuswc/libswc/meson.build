@@ -42,6 +42,7 @@ libswc_src = files(
   'view.c',
   'viewporter.c',
   'idle_inhibit.c',
+  'input_conf.c',
   'wayland_buffer.c',
   'window.c',
   'xdg_decoration.c',

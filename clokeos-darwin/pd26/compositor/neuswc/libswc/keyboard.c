@@ -520,6 +520,21 @@ keyboard_bind(struct keyboard *keyboard,
 	return client_resource;
 }
 
+// neue Wiederholrate aus den Einstellungen, für alle laufenden Programme (input_conf.c)
+void
+keyboard_repeat_changed(struct keyboard *keyboard)
+{
+	struct wl_list *lists[] = { &keyboard->focus.active, &keyboard->focus.inactive };
+	struct wl_resource *resource;
+
+	for (size_t i = 0; i < ARRAY_LENGTH(lists); i++) {
+		wl_resource_for_each(resource, lists[i]) {
+			if (wl_resource_get_version(resource) >= 4)
+				wl_keyboard_send_repeat_info(resource, swc_repeat_rate, swc_repeat_delay);
+		}
+	}
+}
+
 void
 keyboard_handle_key(struct keyboard *keyboard,
                     uint32_t time,

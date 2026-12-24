@@ -1604,7 +1604,7 @@ def stay_awake(why):
 
 
 def cmd_install(a):
-    stay_awake("cloke install")
+    stay_awake("Installing apps")
     if a.name.lower().endswith(".apk") and os.path.isfile(a.name):
         return install_apk_file(os.path.abspath(a.name))
     if a.name.lower().endswith(".ipa"):
@@ -1642,7 +1642,7 @@ def cmd_install(a):
 
 
 def cmd_remove(a):
-    stay_awake("cloke remove")
+    stay_awake("Removing apps")
     rows = all_state()
     rows = [r for r in rows if getattr(a, "from_", None) in (None, r["backend"])]
     # die genaue Kennung zählt vor dem Namen: Android-Apps heißen oft gleich ("Notes")

@@ -120,7 +120,7 @@ def stay_awake(why):
 
 
 def download():
-    stay_awake("Softwareupdate")
+    stay_awake("Software Update")
     m = manifest()
     if "update" in m["images"]:
         m["images"] = {"update": m["images"]["update"]}
@@ -210,7 +210,7 @@ def install_kernel():
 
 
 def boot():
-    stay_awake("Softwareupdate")
+    stay_awake("Software Update")
     try:
         boot_()
     finally:

@@ -64,7 +64,8 @@ struct pointer {
 
 		struct {
 			int32_t x, y;
-		} hotspot;
+		} hotspot, natural; /* natural: wie das Bild ihn nennt, hotspot: im vergrößerten Bild */
+		double scale;
 	} cursor;
 
 	struct wl_array buttons;
@@ -129,6 +130,8 @@ pointer_hold_motion(struct pointer *pointer);
 void
 pointer_send_held_motion(struct pointer *pointer);
 void pointer_show_cursor(struct pointer *pointer, bool show);
+// Zeigergröße aus den Einstellungen geändert (input_conf.c)
+void pointer_size_changed(struct pointer *pointer);
 
 void
 pointer_warp(struct pointer *pointer, wl_fixed_t x, wl_fixed_t y);
