@@ -712,11 +712,37 @@ static void reopen(NSApplication *app, SEL cmd)
 
 static void (*sendToWindow)(id, SEL, NSEvent *);
 
+// Kopieren und Ausschneiden im Kennwortfeld: der Text bleibt dort
+static void keepSecret(id self, SEL cmd, id sender)
+{
+    NSBeep();
+}
+
 static void windowEvent(NSWindow *self, SEL cmd, NSEvent *event)
 {
     NSMutableArray *list = nil;
     id hit;
 
+    // ⌘-Tasten, die kein Menü genommen hat: im Textfeld wirken sie trotzdem (Dialoge, Programme ohne „Bearbeiten“) und schreiben nie ein Zeichen
+    if ([event type] == NSKeyDown && ([event modifierFlags] & (NSCommandKeyMask | NSControlKeyMask | NSAlternateKeyMask)) == NSCommandKeyMask &&
+        [[self firstResponder] isKindOfClass:[NSText class]]) {
+        NSString *key = [[event charactersIgnoringModifiers] lowercaseString];
+        BOOL shift = ([event modifierFlags] & NSShiftKeyMask) != 0;
+        SEL action = [key isEqualToString:@"a"] ? @selector(selectAll:) : [key isEqualToString:@"c"] ? @selector(copy:) :
+                     [key isEqualToString:@"x"] ? @selector(cut:) : [key isEqualToString:@"v"] ? @selector(paste:) :
+                     [key isEqualToString:@"z"] ? (shift ? @selector(redo:) : @selector(undo:)) : NULL;
+
+        if (action != NULL)
+            [NSApp sendAction:action to:nil from:self];
+        if (action != NULL || ([key length] == 1 && [key characterAtIndex:0] >= 0x20 && [key characterAtIndex:0] < 0x7f))
+            return;
+    }
+    // ⇧Tab kennt PDs Textsystem nicht: zurück zum vorigen Feld
+    if ([event type] == NSKeyDown && [[self firstResponder] isKindOfClass:[NSTextView class]] && [(NSTextView *)[self firstResponder] isFieldEditor] &&
+        ([[event characters] isEqualToString:@"\x19"] || (([event modifierFlags] & NSShiftKeyMask) && [[event characters] isEqualToString:@"\t"]))) {
+        [[self firstResponder] doCommandBySelector:@selector(insertBacktab:)];
+        return;
+    }
     if ([event type] != NSMouseExited) {
         sendToWindow(self, cmd, event);
         return;
@@ -822,6 +848,8 @@ static void orderToFront(NSWindow *self, SEL cmd, id sender)
     menuDraw = (void *)swap(@"NSMenuView", @"drawRect:", (IMP)drawMenu);
     swap(@"NSMenuView", @"_drawMenuItem:inRect:selected:", (IMP)drawMenuItem);
     sendToWindow = (void *)swap(@"NSWindow", @"sendEvent:", (IMP)windowEvent);
+    class_addMethod(NSClassFromString(@"NSSecureTextView"), @selector(copy:), (IMP)keepSecret, "v@:@");
+    class_addMethod(NSClassFromString(@"NSSecureTextView"), @selector(cut:), (IMP)keepSecret, "v@:@");
     viewsNeed = (void *)swap(@"NSWindow", @"setViewsNeedDisplay:", (IMP)viewsNeedDisplay);
     submenuOpen = (void *)swap(@"NSMenuView", @"openSubmenuAtIndex:", (IMP)openSubmenu);
     frontOrder = (void *)swap(@"NSWindow", @"orderFront:", (IMP)orderToFront);

@@ -58,6 +58,7 @@ uint32_t notify_cancel(int token);
     NSWindow *_window;
     MenuBarView *_view;
     NSTimer *_follow;
+    NSMutableDictionary *_ends;     // Programm -> meldet sein Ende
     // ClokeOS NT-Modus: Menüleiste am aktiven Fenster statt oben
     NSWindow *_ntWindow;
     MenuBarView *_ntView;
@@ -146,7 +147,14 @@ static void photographScreen(void)
     }
 
     [_view tick:nil];   // stellt sich von da an selbst
-    [NSTimer scheduledTimerWithTimeInterval:3 target:self selector:@selector(dropExitedClients:) userInfo:nil repeats:YES];
+    // was die Leiste startet (Einstellungen, Bildschirmfoto), sind ihre Kinder: wie im Dock abholen, nicht SIG_IGN
+    static dispatch_source_t ended;
+    ended = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGCHLD, 0, dispatch_get_main_queue());
+    dispatch_source_set_event_handler(ended, ^{
+        while (waitpid(-1, NULL, WNOHANG) > 0)
+            ;
+    });
+    dispatch_resume(ended);
     // der Bildschirm ist wieder an (cloke-powerd): die Uhr stand so lange
     int powerNotify;
     notify_register_dispatch("org.clokeos.powerstate", &powerNotify, dispatch_get_main_queue(), ^(int t) {
@@ -208,22 +216,39 @@ static void photographScreen(void)
 }
 
 // an app that exits without a word, killed or crashed, takes its menus with it
-- (void)dropExitedClients:(NSTimer *)timer
+// ClokeOS: der Kernel meldet das Ende, statt alle drei Sekunden nachzusehen; so gelten auch Zombies nicht mehr als lebendig
+- (void)watchClient:(NSString *)client
 {
     NSString *prefix = [PDMenuClientNameFormat stringByReplacingOccurrencesOfString:@"%d" withString:@""];
+    pid_t pid = [client hasPrefix:prefix] ? (pid_t)[[client substringFromIndex:[prefix length]] intValue] : 0;
+    dispatch_source_t end;
 
-    for (NSString *client in [_menus allKeys]) {
-        pid_t pid = [client hasPrefix:prefix] ? (pid_t)[[client substringFromIndex:[prefix length]] intValue] : 0;
+    if (pid <= 0 || _ends[client] != nil)
+        return;
+    end = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC, pid, DISPATCH_PROC_EXIT, dispatch_get_main_queue());
+    if (end == nil)
+        return;
+    if (_ends == nil)
+        _ends = [[NSMutableDictionary alloc] init];
+    _ends[client] = end;
+    dispatch_source_set_event_handler(end, ^{ [self dropClient:client]; });
+    dispatch_resume(end);
+    // schon vorbei, bevor jemand hinsah
+    if (kill(pid, 0) != 0 && errno == ESRCH)
+        dispatch_async(dispatch_get_main_queue(), ^{ [self dropClient:client]; });
+}
 
-        if (pid <= 0 || kill(pid, 0) == 0 || errno != ESRCH)
-            continue;
-        [_menus removeObjectForKey:client];
-        [_windows removeObjectsForKeys:[_windows allKeysForObject:client]];
-        if ([_active isEqualToString:client]) {
-            _active = nil;
-            _activeWindow = nil;
-            [self showActive];
-        }
+- (void)dropClient:(NSString *)client
+{
+    if (_ends[client] != nil)
+        dispatch_source_cancel(_ends[client]);
+    [_ends removeObjectForKey:client];
+    [_menus removeObjectForKey:client];
+    [_windows removeObjectsForKeys:[_windows allKeysForObject:client]];
+    if ([_active isEqualToString:client]) {
+        _active = nil;
+        _activeWindow = nil;
+        [self showActive];
     }
 }
 
@@ -365,6 +390,7 @@ static BOOL ntFrameSource(void)
         return;
     NSLog(@"MenuBar: %@ published %lu menus", clientName, (unsigned long)[[menuData objectForKey:@"items"] count]);
     [_menus setObject:menuData forKey:clientName];
+    [self watchClient:clientName];
     [_windows setObject:clientName forKey:windowId];
 
     // the first app to publish owns the bar until something takes focus

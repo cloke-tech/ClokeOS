@@ -8,6 +8,7 @@
 
 #import "SettingsKit.h"
 #import "PDWiFiUI.h"
+#import "CLField.h"
 #import "AccountSheet.h"
 #import "SoundPane.h"
 #import "GraphicsPane.h"
@@ -120,6 +121,7 @@ uint32_t notify_cancel(int token);
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(graphicsChanged:)
                                                  name:CKGraphicsChangedNotification object:nil];
     [self loadAccounts];    // oben in der Seitenleiste steht, wer angemeldet ist
+    [self makeSearch];
     return self;
 }
 
@@ -129,6 +131,7 @@ uint32_t notify_cancel(int token);
     [_history release];
     [_forward release];
     [_search release];
+    [_searchField release];
     [_hits release];
     [_sideHits release];
     [_drag release];
@@ -309,15 +312,14 @@ static NSArray *renderChoices;
 
 - (IBAction)goHome:(id)sender
 {
-    [_search setString:@""];
-    _searchActive = NO;
-    _sideScroll = 0;
+    [self clearSearch];
+    [[self window] makeFirstResponder:self];
     [self showPane:@"general"];
 }
 
 - (IBAction)find:(id)sender
 {
-    _searchActive = YES;
+    [_searchField focus];
     [self setNeedsDisplay:YES];
 }
 
@@ -423,6 +425,7 @@ static NSArray *renderChoices;
 {
     NSDictionary *me = [self me];
 
+    [AccountSheet symbol:@"lock" tile:@"graphite"];
     [AccountSheet showTitle:NSLocalizedString(@"Settings wants to make changes.", @"")
                     message:NSLocalizedString(@"Enter an administrator's name and password to allow this.", @"")
                      fields:@[ @[ NSLocalizedString(@"User Name:", @""), @NO, [me[@"admin"] boolValue] ? me[@"name"] : @"" ],
@@ -456,6 +459,7 @@ static NSArray *renderChoices;
         [fields addObject:@[ NSLocalizedString(@"Old password:", @""), @YES ]];
     [fields addObject:@[ NSLocalizedString(@"New password:", @""), @YES ]];
     [fields addObject:@[ NSLocalizedString(@"Verify:", @""), @YES ]];
+    [AccountSheet symbol:@"lock" tile:@"graphite"];
     [AccountSheet showTitle:own ? NSLocalizedString(@"Change your password.", @"") : [NSString stringWithFormat:NSLocalizedString(@"Reset the password for “%@”.", @""), a[@"real"]]
                     message:own ? NSLocalizedString(@"You need your old password to set a new one.", @"")
                                 : NSLocalizedString(@"Files the user locked with the old password stay locked.", @"")
@@ -1655,6 +1659,57 @@ static NSString *upTool(void)
     return NSMakeRect(12, TB_H, SIDE_W - 24, 28);
 }
 
+- (void)makeSearch
+{
+    NSRect r = [self searchRect];
+    __block SettingsView *me = self;
+
+    _searchField = [[CLField alloc] initWithFrame:NSMakeRect(NSMinX(r) + 29, NSMinY(r), NSWidth(r) - 58, NSHeight(r)) secure:NO];
+    [_searchField setPlain:YES];
+    [_searchField setPlaceholder:T(@"Search")];
+    [_searchField setChanged:^{
+        [me->_search setString:[me->_searchField text]];
+        me->_sideScroll = 0;
+        [me setNeedsDisplay:YES];
+    }];
+    [_searchField setCancel:^{
+        [me clearSearch];
+        [[me window] makeFirstResponder:me];
+    }];
+    [_searchField setSubmit:^{ [me openFirstMatch]; }];
+    [_searchField setArrow:^BOOL(int step) {
+        if ([me->_search length] == 0)
+            [me step:step];
+        return YES;
+    }];
+    [self addSubview:_searchField];
+}
+
+- (void)clearSearch
+{
+    [_search setString:@""];
+    [_searchField setText:@""];
+    _sideScroll = 0;
+    [self setNeedsDisplay:YES];
+}
+
+// Eingabetaste in der Suche: der oberste Treffer
+- (void)openFirstMatch
+{
+    if ([_search length] == 0)
+        return;
+    for (NSArray *info in pages()) {
+        BOOL hit = matches(info[1], _search);
+
+        for (NSString *w in info[5])
+            hit = hit || matches(w, _search);
+        if (hit) {
+            [self showPane:info[0]];
+            return;
+        }
+    }
+}
+
 // die Liste unter dem Suchfeld, sie rollt für sich
 - (NSRect)listRect
 {
@@ -1716,11 +1771,8 @@ static BOOL matches(NSString *text, NSString *filter)
 - (void)drawSidebar
 {
     NSRect b = [self bounds], search = [self searchRect], list = [self listRect];
-    NSDictionary *field = attrs(@"Inter-Regular", 12.5, [_search length] > 0 ? ink() : faint());
-    NSString *placeholder = [_search length] > 0 ? _search : T(@"Search");
     NSString *parent = paneInfo(_pane)[4], *open = _pane;
     CGFloat y = NSMinY(list) - _sideScroll;
-    NSSize s = [placeholder sizeWithAttributes:field];
 
     while ([parent length] > 0) {       // eine Unterseite gehört zu ihrer Zeile in der Leiste
         open = parent;
@@ -1776,24 +1828,15 @@ static BOOL matches(NSString *text, NSString *filter)
     }
 
     fillRounded(search, NSHeight(search) / 2, [NSColor colorWithCalibratedWhite:darkNow() ? 1 : 0 alpha:darkNow() ? .09 : .065]);
-    if (_searchActive)
+    if ([_searchField focused])
         CLDrawFocusRing(search, NSHeight(search) / 2, accent());
     CLDrawSymbol(@"search", NSMakeRect(NSMinX(search) + 9, NSMidY(search) - 7, 14, 14), soft(), CLSymbolLine, 2.4);
-    [fitted(placeholder, field, NSWidth(search) - 58) drawAtPoint:NSMakePoint(NSMinX(search) + 29, floor(NSMidY(search) - s.height / 2)) withAttributes:field];
-    if (_searchActive) {
-        [accent() setFill];
-        NSRectFill(NSMakeRect(NSMinX(search) + 29 + ([_search length] > 0 ? MIN(s.width, NSWidth(search) - 58) : 0) + 1, NSMidY(search) - 7.5, 1.5, 15));
-    }
     if ([_search length] > 0) {
         NSRect x = NSMakeRect(NSMaxX(search) - 24, NSMidY(search) - 8, 16, 16);
 
         fillRounded(x, 8, faint());
         CLDrawSymbol(@"x", NSInsetRect(x, 2.5, 2.5), side(), CLSymbolLine, 3.4);
-        [self sideHit:NSInsetRect(x, -4, -4) action:^{
-            [_search setString:@""];
-            _sideScroll = 0;
-            [self setNeedsDisplay:YES];
-        }];
+        [self sideHit:NSInsetRect(x, -4, -4) action:^{ [self clearSearch]; }];
     }
 }
 
@@ -1866,12 +1909,9 @@ static BOOL matches(NSString *text, NSString *filter)
 - (void)mouseDown:(NSEvent *)event
 {
     NSPoint p = [self convertPoint:[event locationInWindow] fromView:nil];
-    BOOL inSearch = NSPointInRect(p, [self searchRect]);
 
-    if (inSearch != _searchActive && (inSearch || [_search length] == 0)) {
-        _searchActive = inSearch;
-        [self setNeedsDisplay:YES];
-    }
+    if (NSPointInRect(p, [self searchRect]))        // neben den Buchstaben, auf Lupe oder Rand
+        [_searchField focus];
     for (SettingsHit *h in [_sideHits reverseObjectEnumerator]) {
         if (NSPointInRect(p, h->rect)) {
             [[h retain] autorelease];
@@ -1952,27 +1992,11 @@ static BOOL matches(NSString *text, NSString *filter)
     NSString *chars = [event characters];
     unichar c = [chars length] > 0 ? [chars characterAtIndex:0] : 0;
 
-    if (!([event modifierFlags] & NSCommandKeyMask) && (c == NSUpArrowFunctionKey || c == NSDownArrowFunctionKey) && [_search length] == 0) {
+    if (!([event modifierFlags] & NSCommandKeyMask) && (c == NSUpArrowFunctionKey || c == NSDownArrowFunctionKey)) {
         [self step:c == NSUpArrowFunctionKey ? -1 : 1];
         return;
     }
-    if (!_searchActive || ([event modifierFlags] & NSCommandKeyMask)) {
-        [super keyDown:event];
-        return;
-    }
-    _sideScroll = 0;
-    if (c == 27) {
-        [_search setString:@""];
-        _searchActive = NO;
-    } else if (c == 127 || c == 8) {
-        if ([_search length] > 0)
-            [_search deleteCharactersInRange:NSMakeRange([_search length] - 1, 1)];
-    } else if (c >= 32 && c < 0xf700) {
-        [_search appendString:chars];
-    } else {
-        return;
-    }
-    [self setNeedsDisplay:YES];
+    [super keyDown:event];
 }
 
 @end

@@ -16,12 +16,14 @@
 }
 @end
 
+@class CLField;
+
 @interface SettingsView : NSView {
     NSString *_pane;
     NSMutableArray *_history, *_forward;
     BOOL _shown;                 // die erste Seite ist geöffnet
     NSMutableString *_search;
-    BOOL _searchActive;
+    CLField *_searchField;
     CGFloat _scroll, _sideScroll;
     CGFloat _contentHeight, _sideHeight;
     NSMutableArray *_hits;       // Fläche rechts, um SIDE_W verschoben

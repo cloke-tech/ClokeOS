@@ -306,6 +306,7 @@ static double sizeOf(NSString *path, NSString *skip)
 
     [day setDateFormat:@"yyyy-MM-dd"];
     [time setDateFormat:@"HH:mm"];
+    [AccountSheet symbol:@"clock" tile:@"blue"];
     [AccountSheet showTitle:T(@"Set the date and time.") message:T(@"Date as 2026-12-31, time as 14:05.")
                      fields:@[ @[ T(@"Date:"), @NO, [day stringFromDate:[NSDate date]] ], @[ T(@"Time:"), @NO, [time stringFromDate:[NSDate date]] ] ]
                       check:nil choices:nil pictures:nil selected:nil button:T(@"Set") destructive:NO accent:accent()
@@ -368,6 +369,7 @@ static double sizeOf(NSString *path, NSString *skip)
 
 - (void)renameComputer
 {
+    [AccountSheet symbol:@"monitor" tile:@"gray"];
     [AccountSheet showTitle:T(@"Change the name of this computer.") message:T(@"Other devices on the network see this name. Letters, digits, dots and hyphens.")
                      fields:@[ @[ T(@"Name:"), @NO, PDHostName() ] ] check:nil choices:nil pictures:nil selected:nil button:T(@"Change") destructive:NO accent:accent()
                      submit:^NSString *(NSArray *v, BOOL checked, NSInteger choice, NSString *picture) {

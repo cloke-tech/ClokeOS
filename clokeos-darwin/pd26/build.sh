@@ -43,11 +43,11 @@ cc_mac() {   # <ausgabe> <quellen...>: Objective-C mit ARC für die Architektur 
 # PDs libSystem hat ___chkstk_darwin für arm64 nicht: große Stapelrahmen (WLAN-Listen, Einstellungen) würden ins Leere springen
 xcrun clang -arch $A -mmacosx-version-min=$MINV -c "$top/libcompat/chkstk.S" -o "$stage/chkstk.o"
 # Knöpfe, Felder und Flächen aus Liquid Glass, Zeichen und farbige Symbole (pd26/glass) für die selbst gezeichneten Programme, ohne ARC
-for g in CLGlass CLSymbols CLIcons CLAgent; do
+for g in CLGlass CLSymbols CLIcons CLAgent CLField; do
   xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -fno-objc-arc -Wno-deprecated-declarations -Wno-unguarded-availability-new \
     -I"$here/include" -include "$here/include/pdprivate.h" -c "$here/glass/$g.m" -o "$stage/glass-$g.o"
 done
-xcrun ld -r -arch $A "$stage"/glass-CL{Glass,Symbols,Icons,Agent}.o -o "$stage/CLGlass.o"
+xcrun ld -r -arch $A "$stage"/glass-CL{Glass,Symbols,Icons,Agent,Field}.o -o "$stage/CLGlass.o"
 
 echo "Thema"
 # Liquid Glass für alle Programme mit PDs AppKit (pd26/theme). Als Default.theme gilt es ohne Voreinstellung, auch nach einem Update.
@@ -66,7 +66,7 @@ echo "MenuBar"
 # PureDarwins WLAN-Teile (wifiutil, PDWiFiUI.m, pdwifi.c) aus demselben Stand wie der Kernel (nix.sh), wie dort in die Leiste gebaut; ohne ARC
 w="$here/MenuBar/wifi"
 xcrun clang -arch $A -mmacosx-version-min=$MINV -fno-objc-arc -Wno-deprecated-declarations -Wno-unguarded-availability-new \
-  -I"$here/include" -I"$w" -include "$here/include/pdprivate.h" -c "$w/PDWiFiUI.m" -o "$stage/PDWiFiUI.o"
+  -I"$here/include" -I"$w" -I"$here/glass" -include "$here/include/pdprivate.h" -c "$w/PDWiFiUI.m" -o "$stage/PDWiFiUI.o"
 xcrun clang -arch $A -mmacosx-version-min=$MINV -I"$w" -c "$w/pdwifi.c" -o "$stage/pdwifi.o"
 # wifiutil verbindet auch beim Start (LaunchDaemon wifi-autojoin) und teilt sich mit der Leiste die gemerkten Netze: beide aus einer Quelle
 xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -fno-stack-protector -Wl,-bind_at_load -I"$w" "$w/wifiutil.c" "$w/pdwifi.c" "$stage/chkstk.o" -o "$stage/bin/wifiutil"

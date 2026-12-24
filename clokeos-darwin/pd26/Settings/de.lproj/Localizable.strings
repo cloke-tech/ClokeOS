@@ -20,6 +20,10 @@
 "Quit Settings" = "Einstellungen beenden";
 
 /* No comment provided by engineer. */
+"Undo" = "Widerrufen";
+"Redo" = "Wiederholen";
+"Cut" = "Ausschneiden";
+"Select All" = "Alles auswählen";
 "Copy" = "Kopieren";
 
 /* No comment provided by engineer. */

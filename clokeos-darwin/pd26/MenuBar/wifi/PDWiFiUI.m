@@ -5,6 +5,8 @@
  *
  * SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
  */
+#import "CLField.h"
+#import "CLGlass.h"
 #import "PDWiFiUI.h"
 #include <math.h>
 #include <ctype.h>
@@ -471,17 +473,17 @@ void PDDrawWiFiSpinner(NSRect r, NSColor *colour)
     [arc stroke];
 }
 
-// the sheet draws its own fields and takes typing itself
+// ClokeOS: echte Textfelder (glass/CLField) und Glas-Knöpfe, wie die Dialoge der Einstellungen
 @interface PDWiFiJoinView : NSView {
 @public
     PDWiFiNetwork *_network;
     NSColor *_accent;
     NSMutableString *_name, *_password;
-    int _focus;
+    CLField *_nameField, *_passField;
     BOOL _secure, _show, _keep, _joining;
     NSString *_error;
     NSTimer *_spin;
-    NSRect _nameBox, _passBox, _secRects[2], _showBox, _keepBox, _cancelRect, _joinRect;
+    NSRect _secRects[2], _showBox, _keepBox, _cancelRect, _joinRect;
 }
 @end
 
@@ -492,9 +494,10 @@ void PDDrawWiFiSpinner(NSRect r, NSColor *colour)
     return YES;
 }
 
+// die Tastatur bleibt bei den Feldern, auch nach einem Klick daneben
 - (BOOL)acceptsFirstResponder
 {
-    return YES;
+    return ![self needsPassword] && ![self other];
 }
 
 - (BOOL)other
@@ -526,24 +529,6 @@ void PDDrawWiFiSpinner(NSRect r, NSColor *colour)
     return uiDark() ? rgba(0x9a, 0x93, 0x95, 1) : rgba(0x6e, 0x6e, 0x6e, 1);
 }
 
-- (void)field:(NSRect)r text:(NSString *)t focused:(BOOL)f
-{
-    NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:r xRadius:6 yRadius:6];
-    NSDictionary *a = uiText(@"Inter-Regular", 12.5, [self fg]);
-
-    [(uiDark() ? rgba(0x1f, 0x1d, 0x1f, 1) : [NSColor whiteColor]) setFill];
-    [p fill];
-    [p setLineWidth:f ? 2 : 1];
-    [(f ? [_accent colorWithAlphaComponent:0.7] : rgba(0, 0, 0, uiDark() ? 0.5 : 0.18)) setStroke];
-    [p stroke];
-    [t drawAtPoint:NSMakePoint(NSMinX(r) + 8, NSMinY(r) + 5) withAttributes:a];
-    if (f) {
-        CGFloat x = NSMinX(r) + 9 + [t sizeWithAttributes:a].width;
-        [[self fg] setFill];
-        NSRectFill(NSMakeRect(x, NSMinY(r) + 6, 1, NSHeight(r) - 12));
-    }
-}
-
 - (void)check:(NSRect)r label:(NSString *)l on:(BOOL)on
 {
     NSRect box = NSMakeRect(NSMinX(r), NSMinY(r) + 2, 14, 14);
@@ -566,23 +551,48 @@ void PDDrawWiFiSpinner(NSRect r, NSColor *colour)
     [l drawAtPoint:NSMakePoint(NSMinX(r) + 22, NSMinY(r) + 1) withAttributes:uiText(@"Inter-Regular", 12, [self fg])];
 }
 
-- (NSRect)button:(NSString *)t right:(CGFloat)right y:(CGFloat)y go:(BOOL)go enabled:(BOOL)en
+// legt die Felder an ihren Platz, y unter der Überschrift
+- (void)placeFieldsAt:(CGFloat)y
 {
-    NSDictionary *a = uiText(@"Inter-Regular", 13, go ? [NSColor whiteColor] : [self fg]);
-    NSSize sz = [t sizeWithAttributes:a];
-    NSRect r = NSMakeRect(right - MAX(80, sz.width + 28), y, MAX(80, sz.width + 28), 26);
-    NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:r xRadius:6 yRadius:6];
-    NSColor *fill = go ? _accent : (uiDark() ? rgba(0x3a, 0x35, 0x37, 1) : [NSColor whiteColor]);
+    CGFloat fx = 120, fw = NSWidth([self bounds]) - fx - 22;
 
-    [(en ? fill : [fill colorWithAlphaComponent:0.45]) setFill];
-    [p fill];
-    if (!go) {
-        [rgba(0, 0, 0, 0.15) setStroke];
-        [p stroke];
+    if ([self other]) {
+        [_nameField place:NSMakeRect(fx, y, fw, 26)];
+        y += 70;
     }
-    [t drawAtPoint:NSMakePoint(floor(NSMidX(r) - sz.width / 2), floor(NSMidY(r) - sz.height / 2))
-     withAttributes:en ? a : uiText(@"Inter-Regular", 13, [a[NSForegroundColorAttributeName] colorWithAlphaComponent:0.6])];
-    return r;
+    [_passField place:NSMakeRect(fx, y, fw, 26)];
+    [_nameField setHidden:![self other]];
+    [_passField setHidden:![self needsPassword]];
+    [_nameField setNext:[self needsPassword] ? _passField : _nameField];
+    [_passField setNext:[self other] ? _nameField : _passField];
+}
+
+- (void)makeFields
+{
+    __block PDWiFiJoinView *me = self;      // die Felder gehören dem Dialog, nicht umgekehrt
+
+    _nameField = [[CLField alloc] initWithFrame:NSMakeRect(120, 96, 100, 26) secure:NO];
+    _passField = [[CLField alloc] initWithFrame:NSMakeRect(120, 96, 100, 26) secure:YES];
+    [_nameField setLimit:32];
+    [_passField setLimit:63];
+    for (CLField *f in @[ _nameField, _passField ]) {
+        [f setChanged:^{
+            [me->_name setString:[me->_nameField text]];
+            [me->_password setString:[me->_passField text]];
+            [me setNeedsDisplay:YES];
+        }];
+        [f setSubmit:^{ [me join]; }];
+        [f setCancel:^{ [me close]; }];
+        [self addSubview:f];
+    }
+    [self placeFieldsAt:96];
+}
+
+- (void)lock:(BOOL)on
+{
+    _joining = on;
+    [_nameField setEnabled:!on];
+    [_passField setEnabled:!on];
 }
 
 - (void)drawRect:(NSRect)dirty
@@ -596,8 +606,7 @@ void PDDrawWiFiSpinner(NSRect r, NSColor *colour)
     NSString *sub = [self other] ? NSLocalizedStringFromTable(@"Enter the name and security type of the network you want to join.", @"WiFi", @"")
                                  : NSLocalizedStringFromTable(@"Enter the password to join this network.", @"WiFi", @"");
 
-    [(uiDark() ? rgba(0x2c, 0x29, 0x2b, 1) : rgba(0xf6, 0xf2, 0xef, 1)) setFill];
-    NSRectFill(b);
+    CLDrawSheet(b);
 
     NSRect badge = NSMakeRect(22, 34, 46, 46);
     [_accent setFill];
@@ -634,11 +643,10 @@ void PDDrawWiFiSpinner(NSRect r, NSColor *colour)
     }
     [line drawAtPoint:NSMakePoint(82, ty) withAttributes:sa];
     y = MAX(96, ty + 30);
+    [self placeFieldsAt:y];
 
     if ([self other]) {
         [NSLocalizedStringFromTable(@"Network Name", @"WiFi", @"") drawAtPoint:NSMakePoint(lx, y + 5) withAttributes:label];
-        _nameBox = NSMakeRect(fx, y, fw, 26);
-        [self field:_nameBox text:_name focused:_focus == 0];
         y += 36;
         [NSLocalizedStringFromTable(@"Security", @"WiFi", @"") drawAtPoint:NSMakePoint(lx, y + 4) withAttributes:label];
         NSString *opts[2] = { NSLocalizedStringFromTable(@"None", @"WiFi", @""), NSLocalizedStringFromTable(@"WPA2 Personal", @"WiFi", @"") };
@@ -656,12 +664,8 @@ void PDDrawWiFiSpinner(NSRect r, NSColor *colour)
         }
         y += 34;
     }
-    _passBox = NSZeroRect;
     if ([self needsPassword]) {
-        NSString *shown = _show ? _password : [@"" stringByPaddingToLength:[_password length] withString:@"•" startingAtIndex:0];
         [NSLocalizedStringFromTable(@"Password", @"WiFi", @"") drawAtPoint:NSMakePoint(lx, y + 5) withAttributes:label];
-        _passBox = NSMakeRect(fx, y, fw, 26);
-        [self field:_passBox text:shown focused:_focus == 1 || ![self other]];
         y += 34;
         _showBox = NSMakeRect(fx, y, 160, 20);
         [self check:_showBox label:NSLocalizedStringFromTable(@"Show password", @"WiFi", @"") on:_show];
@@ -673,9 +677,9 @@ void PDDrawWiFiSpinner(NSRect r, NSColor *colour)
     if (_error)
         [_error drawAtPoint:NSMakePoint(fx, y) withAttributes:uiText(@"Inter-Regular", 12, rgba(0xd9, 0x4f, 0x45, 1))];
 
-    CGFloat by = NSHeight(b) - 44;
-    _joinRect = [self button:NSLocalizedStringFromTable(@"Join", @"WiFi", @"") right:NSWidth(b) - 22 y:by go:YES enabled:[self canJoin]];
-    _cancelRect = [self button:NSLocalizedStringFromTable(@"Cancel", @"WiFi", @"") right:NSMinX(_joinRect) - 8 y:by go:NO enabled:YES];
+    CGFloat by = NSHeight(b) - 46;
+    _joinRect = CLDrawSheetButton(NSLocalizedStringFromTable(@"Join", @"WiFi", @""), NSWidth(b) - 22, by, YES, nil, [self canJoin]);
+    _cancelRect = CLDrawSheetButton(NSLocalizedStringFromTable(@"Cancel", @"WiFi", @""), NSMinX(_joinRect) - 10, by, NO, nil, YES);
     if (_joining) {
         PDDrawWiFiSpinner(NSMakeRect(22, by + 6, 14, 14), _accent);
         [NSLocalizedStringFromTable(@"Joining…", @"WiFi", @"") drawAtPoint:NSMakePoint(42, by + 5) withAttributes:uiText(@"Inter-Regular", 12, [self muted])];
@@ -701,23 +705,25 @@ void PDDrawWiFiSpinner(NSRect r, NSColor *colour)
 
     if (![self canJoin])
         return;
-    _joining = YES;
+    [self lock:YES];
     [_error release];
     _error = nil;
     _spin = [NSTimer scheduledTimerWithTimeInterval:0.05 target:self selector:@selector(tick:) userInfo:nil repeats:YES];
     [[PDWiFi shared] join:ssid password:[self needsPassword] ? _password : nil remember:_keep done:^(pdwifi_result r) {
         [_spin invalidate];
         _spin = nil;
-        _joining = NO;
+        [self lock:NO];
         if (r == PDWIFI_OK) {
             [self close];
             return;
         }
         _error = [NSLocalizedStringFromTable([NSString stringWithUTF8String:pdwifi_message(r)], @"WiFi", @"") retain];
         // a wrong password is typed again from scratch
-        if (r == PDWIFI_BAD_PASSWORD)
+        if (r == PDWIFI_BAD_PASSWORD) {
             [_password setString:@""];
-        _focus = 1;
+            [_passField setText:@""];
+        }
+        [[self needsPassword] ? _passField : _nameField focus];
         [self setNeedsDisplay:YES];
     }];
     [self setNeedsDisplay:YES];
@@ -733,40 +739,14 @@ void PDDrawWiFiSpinner(NSRect r, NSColor *colour)
         [self close];
     else if (NSPointInRect(p, _joinRect))
         [self join];
-    else if (NSPointInRect(p, _nameBox))
-        _focus = 0;
-    else if (NSPointInRect(p, _passBox))
-        _focus = 1;
     else if ([self other] && NSPointInRect(p, _secRects[0]))
-        _secure = NO;
+        [_nameField focus], _secure = NO;
     else if ([self other] && NSPointInRect(p, _secRects[1]))
         _secure = YES;
     else if (NSPointInRect(p, _showBox) && [self needsPassword])
-        _show = !_show;
+        [_passField setSecure:!(_show = !_show)];
     else if (NSPointInRect(p, _keepBox))
         _keep = !_keep;
-    [self setNeedsDisplay:YES];
-}
-
-- (void)keyDown:(NSEvent *)e
-{
-    NSString *k = [e characters];
-    unichar c = [k length] ? [k characterAtIndex:0] : 0;
-    NSMutableString *f = (_focus == 0 && [self other]) ? _name : _password;
-
-    if (_joining)
-        return;
-    if (c == '\r' || c == '\n' || c == 3)
-        [self join];
-    else if (c == 27)
-        [self close];
-    else if (c == '\t' && [self other])
-        _focus = [self needsPassword] ? !_focus : 0;
-    else if (c == 0x7f || c == 8) {
-        if ([f length])
-            [f deleteCharactersInRange:NSMakeRange([f length] - 1, 1)];
-    } else if (c >= 0x20 && c < 0xF700 && [f length] < (f == _name ? 32 : 63))
-        [f appendString:k];
     [self setNeedsDisplay:YES];
 }
 
@@ -774,6 +754,8 @@ void PDDrawWiFiSpinner(NSRect r, NSColor *colour)
 {
     [_network release];
     [_accent release];
+    [_nameField release];
+    [_passField release];
     [_name release];
     [_password release];
     [_error release];
@@ -800,7 +782,6 @@ void PDDrawWiFiSpinner(NSRect r, NSColor *colour)
     v->_accent = [accent retain];
     v->_name = [[NSMutableString alloc] init];
     v->_password = [[NSMutableString alloc] init];
-    v->_focus = network == nil ? 0 : 1;
     v->_secure = YES;
     v->_keep = YES;
     [w setTitle:NSLocalizedStringFromTable(@"Join a Wi-Fi Network", @"WiFi", @"")];
@@ -814,10 +795,11 @@ void PDDrawWiFiSpinner(NSRect r, NSColor *colour)
     [w setFrame:f display:NO];
     [w setContentView:v];
     [v setFrame:NSMakeRect(0, 0, 440, h)];
-    [w makeFirstResponder:v];
-    [v release];
+    [v makeFields];
     [NSApp activateIgnoringOtherApps:YES];
     [w makeKeyAndOrderFront:nil];
+    [network == nil ? v->_nameField : v->_passField focus];
+    [v release];
 }
 
 @end

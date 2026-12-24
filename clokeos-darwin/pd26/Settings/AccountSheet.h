@@ -14,5 +14,7 @@ typedef NSString *(^AccountSubmit)(NSArray *values, BOOL checked, NSInteger choi
             check:(NSString *)check choices:(NSArray *)choices pictures:(NSArray *)pictures selected:(NSString *)selected
            button:(NSString *)button destructive:(BOOL)destructive accent:(NSColor *)accent
            submit:(AccountSubmit)submit done:(void (^)(void))done;
+// ClokeOS: Zeichen und Kachelfarbe des nächsten Dialogs, sonst die Personen von „Benutzer:innen“; nur Textkonstanten
++ (void)symbol:(NSString *)symbol tile:(NSString *)colour;
 
 @end

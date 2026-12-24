@@ -1,9 +1,12 @@
 // AccountSheet.m - the small forms the Users & Groups pane opens: passwords, new users, pictures
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 
-// drawn and typed into by hand like the Wi-Fi join sheet, so the two look the same
+// ClokeOS: echte Textfelder (glass/CLField), Glas-Knöpfe und das Zeichen der Seite; aussehen wie der WLAN-Dialog
 
 #import "AccountSheet.h"
+#import "CLField.h"
+#import "CLGlass.h"
+#import "CLSymbols.h"
 
 #define SHEET_W 460
 #define FIELD_X 170
@@ -55,10 +58,11 @@ static NSArray *wrapped(NSString *text, NSDictionary *a, CGFloat width)
 @public
     NSString *_title, *_message, *_check, *_button, *_error, *_picture;
     NSArray *_labels, *_choices, *_pictures;
-    NSMutableArray *_values, *_secure, *_fieldRects, *_choiceRects, *_pictureRects;
+    NSMutableArray *_values, *_secure, *_inputs, *_choiceRects, *_pictureRects;
     NSMutableDictionary *_images;
     NSColor *_accent;
-    NSInteger _focus, _choice;
+    NSInteger _choice;
+    NSString *_symbol, *_tile;
     BOOL _checked, _busy, _destructive;
     NSRect _checkRect, _okRect, _cancelRect;
     AccountSubmit _submit;
@@ -74,9 +78,10 @@ static NSArray *wrapped(NSString *text, NSDictionary *a, CGFloat width)
     return YES;
 }
 
+// mit Feldern bleibt die Tastatur bei ihnen, auch nach einem Klick daneben
 - (BOOL)acceptsFirstResponder
 {
-    return YES;
+    return [_inputs count] == 0;
 }
 
 - (NSColor *)fg
@@ -130,33 +135,14 @@ static NSArray *wrapped(NSString *text, NSDictionary *a, CGFloat width)
     return img;
 }
 
-- (void)field:(NSRect)r text:(NSString *)t focused:(BOOL)f
-{
-    NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:r xRadius:6 yRadius:6];
-    NSDictionary *a = uiText(@"Inter-Regular", 12.5, [self fg]);
-
-    [(uiDark() ? rgba(0x1f, 0x1d, 0x1f, 1) : [NSColor whiteColor]) setFill];
-    [p fill];
-    [p setLineWidth:f ? 2 : 1];
-    [(f ? [_accent colorWithAlphaComponent:0.7] : rgba(0, 0, 0, uiDark() ? 0.5 : 0.18)) setStroke];
-    [p stroke];
-    [t drawAtPoint:NSMakePoint(NSMinX(r) + 8, NSMinY(r) + 5) withAttributes:a];
-    if (f) {
-        CGFloat x = NSMinX(r) + 9 + [t sizeWithAttributes:a].width;
-
-        [[self fg] setFill];
-        NSRectFill(NSMakeRect(x, NSMinY(r) + 6, 1, NSHeight(r) - 12));
-    }
-}
-
 - (void)mark:(NSRect)box on:(BOOL)on round:(BOOL)round
 {
     NSBezierPath *p = round ? [NSBezierPath bezierPathWithOvalInRect:box] : [NSBezierPath bezierPathWithRoundedRect:box xRadius:3.5 yRadius:3.5];
 
-    [(on ? _accent : (uiDark() ? rgba(0x1f, 0x1d, 0x1f, 1) : [NSColor whiteColor])) setFill];
+    [(on ? _accent : (uiDark() ? rgba(0xff, 0xff, 0xff, 0.10) : [NSColor whiteColor])) setFill];
     [p fill];
     if (!on) {
-        [rgba(0, 0, 0, uiDark() ? 0.5 : 0.25) setStroke];
+        [(uiDark() ? rgba(0xff, 0xff, 0xff, 0.38) : rgba(0, 0, 0, 0.28)) setStroke];
         [p stroke];
     } else if (round) {
         [[NSColor whiteColor] setFill];
@@ -173,47 +159,14 @@ static NSArray *wrapped(NSString *text, NSDictionary *a, CGFloat width)
     }
 }
 
-- (NSRect)button:(NSString *)t right:(CGFloat)right y:(CGFloat)y go:(BOOL)go enabled:(BOOL)en
-{
-    NSDictionary *a = uiText(@"Inter-Regular", 13, go ? [NSColor whiteColor] : [self fg]);
-    NSSize sz = [t sizeWithAttributes:a];
-    NSRect r = NSMakeRect(right - MAX(80, sz.width + 28), y, MAX(80, sz.width + 28), 26);
-    NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:r xRadius:6 yRadius:6];
-    NSColor *fill = go ? (_destructive ? rgba(0xd9, 0x4f, 0x45, 1) : _accent) : (uiDark() ? rgba(0x3a, 0x35, 0x37, 1) : [NSColor whiteColor]);
-
-    [(en ? fill : [fill colorWithAlphaComponent:0.45]) setFill];
-    [p fill];
-    if (!go) {
-        [rgba(0, 0, 0, 0.15) setStroke];
-        [p stroke];
-    }
-    [t drawAtPoint:NSMakePoint(floor(NSMidX(r) - sz.width / 2), floor(NSMidY(r) - sz.height / 2)) withAttributes:a];
-    return r;
-}
-
-// the badge: a head and shoulders in the accent, as the pane's own glyph
-- (void)drawBadge:(NSRect)badge
-{
-    NSBezierPath *body = [NSBezierPath bezierPath];
-
-    [_accent setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:badge xRadius:12 yRadius:12] fill];
-    [[NSColor whiteColor] setFill];
-    [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(NSMidX(badge) - 7, NSMinY(badge) + 9, 14, 14)] fill];
-    [body appendBezierPathWithArcWithCenter:NSMakePoint(NSMidX(badge), NSMaxY(badge) - 6) radius:13 startAngle:180 endAngle:360 clockwise:NO];
-    [body closePath];
-    [body fill];
-}
-
 - (void)drawRect:(NSRect)dirty
 {
     NSRect b = [self bounds];
     NSDictionary *label = uiText(@"Inter-Regular", 12, [self fg]);
     CGFloat y = 34;
 
-    [(uiDark() ? rgba(0x2c, 0x29, 0x2b, 1) : rgba(0xf6, 0xf2, 0xef, 1)) setFill];
-    NSRectFill(b);
-    [self drawBadge:NSMakeRect(22, 34, 46, 46)];
+    CLDrawSheet(b);
+    CLDrawTile(NSMakeRect(22, 32, 46, 46), CLTileColor(_tile), _symbol, uiDark() ? CLDark : 0);
     [_title drawAtPoint:NSMakePoint(82, y) withAttributes:uiText(@"Inter-SemiBold", 13, [self fg])];
     y += 20;
     for (NSString *line in [self messageLines]) {
@@ -222,16 +175,8 @@ static NSArray *wrapped(NSString *text, NSDictionary *a, CGFloat width)
     }
     y = [self headerHeight];
 
-    [_fieldRects removeAllObjects];
-    for (NSUInteger i = 0; i < [_labels count]; i++) {
-        NSString *v = _values[i];
-        NSString *shown = [_secure[i] boolValue] ? [@"" stringByPaddingToLength:[v length] withString:@"•" startingAtIndex:0] : v;
-        NSRect r = NSMakeRect(FIELD_X, y, SHEET_W - FIELD_X - 22, 26);
-        NSSize ls = [_labels[i] sizeWithAttributes:label];
-
-        [_labels[i] drawAtPoint:NSMakePoint(FIELD_X - 12 - ls.width, y + 5) withAttributes:label];
-        [self field:r text:shown focused:(NSInteger)i == _focus];
-        [_fieldRects addObject:[NSValue valueWithRect:r]];
+    for (NSString *name in _labels) {
+        [name drawAtPoint:NSMakePoint(FIELD_X - 12 - [name sizeWithAttributes:label].width, y + 5) withAttributes:label];
         y += 36;
     }
 
@@ -280,9 +225,9 @@ static NSArray *wrapped(NSString *text, NSDictionary *a, CGFloat width)
     if (_error)
         [_error drawAtPoint:NSMakePoint(22, y) withAttributes:uiText(@"Inter-Regular", 12, rgba(0xd9, 0x4f, 0x45, 1))];
 
-    CGFloat by = NSHeight(b) - 44;
-    _okRect = [self button:_button right:NSWidth(b) - 22 y:by go:YES enabled:!_busy];
-    _cancelRect = [self button:NSLocalizedString(@"Cancel", @"") right:NSMinX(_okRect) - 8 y:by go:NO enabled:!_busy];
+    CGFloat by = NSHeight(b) - 46;
+    _okRect = CLDrawSheetButton(_button, NSWidth(b) - 22, by, YES, _destructive ? rgba(0xe0, 0x45, 0x3c, 1) : nil, !_busy);
+    _cancelRect = CLDrawSheetButton(NSLocalizedString(@"Cancel", @""), NSMinX(_okRect) - 10, by, NO, nil, !_busy);
     if (_busy)
         [NSLocalizedString(@"Working…", @"") drawAtPoint:NSMakePoint(22, by + 5) withAttributes:uiText(@"Inter-Regular", 12, [self muted])];
 }
@@ -291,6 +236,12 @@ static NSArray *wrapped(NSString *text, NSDictionary *a, CGFloat width)
 {
     [[self window] orderOut:nil];
     [[self window] autorelease];
+}
+
+- (void)enable:(BOOL)on
+{
+    for (CLField *f in _inputs)
+        [f setEnabled:on];
 }
 
 - (void)go
@@ -303,7 +254,10 @@ static NSArray *wrapped(NSString *text, NSDictionary *a, CGFloat width)
 
     if (_busy)
         return;
+    for (NSUInteger i = 0; i < [_inputs count]; i++)
+        [_values[i] setString:[(CLField *)_inputs[i] text]];
     _busy = YES;
+    [self enable:NO];
     [_error release];
     _error = nil;
     [self setNeedsDisplay:YES];
@@ -321,17 +275,17 @@ static NSArray *wrapped(NSString *text, NSDictionary *a, CGFloat width)
                 [self close];
             } else {
                 _error = error;
+                CLField *first = nil;
+
+                [self enable:YES];
                 // a refused password is typed again
-                for (NSUInteger i = 0; i < [_values count]; i++) {
-                    if ([_secure[i] boolValue])
-                        [_values[i] setString:@""];
-                }
-                for (NSUInteger i = 0; i < [_values count]; i++) {
+                for (NSUInteger i = 0; i < [_inputs count]; i++) {
                     if ([_secure[i] boolValue]) {
-                        _focus = i;
-                        break;
+                        [_inputs[i] setText:@""];
+                        first = first ?: _inputs[i];
                     }
                 }
+                [first ?: [_inputs firstObject] focus];
                 [self setNeedsDisplay:YES];
             }
             [self release];
@@ -354,10 +308,6 @@ static NSArray *wrapped(NSString *text, NSDictionary *a, CGFloat width)
         [self go];
         return;
     }
-    for (NSUInteger i = 0; i < [_fieldRects count]; i++) {
-        if (NSPointInRect(p, [_fieldRects[i] rectValue]))
-            _focus = i;
-    }
     for (NSUInteger i = 0; i < [_choiceRects count]; i++) {
         if (NSPointInRect(p, [_choiceRects[i] rectValue]))
             _choice = i;
@@ -373,11 +323,11 @@ static NSArray *wrapped(NSString *text, NSDictionary *a, CGFloat width)
     [self setNeedsDisplay:YES];
 }
 
+// ohne Felder: Eingabetaste und Esc für die beiden Knöpfe
 - (void)keyDown:(NSEvent *)e
 {
     NSString *k = [e characters];
     unichar c = [k length] ? [k characterAtIndex:0] : 0;
-    NSMutableString *f = _focus < (NSInteger)[_values count] ? _values[_focus] : nil;
 
     if (_busy)
         return;
@@ -385,14 +335,6 @@ static NSArray *wrapped(NSString *text, NSDictionary *a, CGFloat width)
         [self go];
     else if (c == 27)
         [self close];
-    else if ((c == '\t' || c == 25) && [_values count] > 0)
-        _focus = (_focus + (c == 25 ? [_values count] - 1 : 1)) % [_values count];
-    else if (c == 0x7f || c == 8) {
-        if ([f length])
-            [f deleteCharactersInRange:NSMakeRange([f length] - 1, 1)];
-    } else if (f != nil && c >= 0x20 && c < 0xF700 && [f length] < 128)
-        [f appendString:k];
-    [self setNeedsDisplay:YES];
 }
 
 - (void)dealloc
@@ -411,7 +353,9 @@ static NSArray *wrapped(NSString *text, NSDictionary *a, CGFloat width)
     [_pictures release];
     [_values release];
     [_secure release];
-    [_fieldRects release];
+    [_inputs release];
+    [_symbol release];
+    [_tile release];
     [_choiceRects release];
     [_pictureRects release];
     [_images release];
@@ -425,6 +369,14 @@ static NSArray *wrapped(NSString *text, NSDictionary *a, CGFloat width)
 
 @implementation AccountSheet
 
+static NSString *nextSymbol, *nextTile;
+
++ (void)symbol:(NSString *)symbol tile:(NSString *)colour
+{
+    nextSymbol = symbol;
+    nextTile = colour;
+}
+
 + (void)showTitle:(NSString *)title message:(NSString *)message fields:(NSArray *)fields
             check:(NSString *)check choices:(NSArray *)choices pictures:(NSArray *)pictures selected:(NSString *)selected
            button:(NSString *)button destructive:(BOOL)destructive accent:(NSColor *)accent
@@ -432,7 +384,7 @@ static NSArray *wrapped(NSString *text, NSDictionary *a, CGFloat width)
 {
     AccountSheetView *v = [[AccountSheetView alloc] initWithFrame:NSMakeRect(0, 0, SHEET_W, 200)];
     NSMutableArray *labels = [NSMutableArray array];
-    NSRect screen = [[NSScreen mainScreen] visibleFrame], frame;
+    NSRect screen = [[NSScreen mainScreen] visibleFrame], frame, over;
     NSWindow *w;
     CGFloat h;
 
@@ -455,19 +407,35 @@ static NSArray *wrapped(NSString *text, NSDictionary *a, CGFloat width)
     v->_accent = [accent retain];
     v->_submit = [submit copy];
     v->_done = [done copy];
-    v->_fieldRects = [[NSMutableArray alloc] init];
+    v->_inputs = [[NSMutableArray alloc] init];
+    v->_symbol = [nextSymbol ?: @"users" retain];
+    v->_tile = [nextTile ?: @"blue" retain];
+    nextSymbol = nextTile = nil;
     v->_choiceRects = [[NSMutableArray alloc] init];
     v->_pictureRects = [[NSMutableArray alloc] init];
     v->_images = [[NSMutableDictionary alloc] init];
-    // the first empty field takes the typing
+    __block AccountSheetView *sheet = v;     // die Felder gehören dem Dialog, nicht umgekehrt
+    CGFloat y = [v headerHeight];
+
     for (NSUInteger i = 0; i < [v->_values count]; i++) {
-        if ([v->_values[i] length] == 0) {
-            v->_focus = i;
-            break;
-        }
+        CLField *f = [[CLField alloc] initWithFrame:NSMakeRect(FIELD_X, y + 36 * i, SHEET_W - FIELD_X - 22, 26) secure:[v->_secure[i] boolValue]];
+
+        [f setText:v->_values[i]];
+        [f setLimit:128];
+        [f setSubmit:^{ [sheet go]; }];
+        [f setCancel:^{ [sheet close]; }];
+        [v->_inputs addObject:f];
+        [v addSubview:f];
+        [f release];
     }
+    for (NSUInteger i = 0; i < [v->_inputs count]; i++)
+        [v->_inputs[i] setNext:v->_inputs[(i + 1) % [v->_inputs count]]];
     h = [v layoutHeight];
-    frame = NSMakeRect(NSMidX(screen) - SHEET_W / 2, NSMaxY(screen) - NSHeight(screen) * 0.18 - h, SHEET_W, h);
+    // über dem Fenster, das ihn öffnet, und ganz im Bild
+    over = [NSApp mainWindow] != nil ? [[NSApp mainWindow] frame] : screen;
+    frame = NSMakeRect(NSMidX(over) - SHEET_W / 2, NSMaxY(over) - NSHeight(over) * 0.14 - h, SHEET_W, h);
+    frame.origin.x = MAX(NSMinX(screen), MIN(NSMinX(frame), NSMaxX(screen) - SHEET_W));
+    frame.origin.y = MAX(NSMinY(screen), NSMinY(frame));
     w = [[NSWindow alloc] initWithContentRect:frame styleMask:NSTitledWindowMask | NSFullSizeContentViewWindowMask
                                       backing:NSBackingStoreBuffered defer:NO];
     [w setTitle:title];
@@ -481,10 +449,19 @@ static NSArray *wrapped(NSString *text, NSDictionary *a, CGFloat width)
     [w setFrame:frame display:NO];
     [w setContentView:v];
     [v setFrame:NSMakeRect(0, 0, SHEET_W, h)];
-    [w makeFirstResponder:v];
-    [v release];
     [NSApp activateIgnoringOtherApps:YES];
     [w makeKeyAndOrderFront:nil];
+    [w makeFirstResponder:v];
+    // the first empty field takes the typing
+    for (CLField *f in v->_inputs) {
+        if ([[f text] length] == 0) {
+            [f focus];
+            break;
+        }
+    }
+    if ([w firstResponder] == v || [w firstResponder] == w)
+        [[v->_inputs firstObject] focus];
+    [v release];
 }
 
 @end

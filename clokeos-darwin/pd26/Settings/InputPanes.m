@@ -185,6 +185,7 @@ static void fingerLine(const char *line, void *ctx)
 
 - (void)addFinger
 {
+    [AccountSheet symbol:@"fingerprint-pattern" tile:@"red"];
     [AccountSheet showTitle:T(@"Add a fingerprint.")
                     message:T(@"Enter your password. It is stored encrypted, so that the finger can unlock your account.")
                      fields:@[ @[ T(@"Password:"), @YES ] ] check:nil choices:nil pictures:nil selected:nil
@@ -241,6 +242,7 @@ static void fingerLine(const char *line, void *ctx)
     } else if ([finger.label length] > 0) {
         [rows addObject:[self itemRow:T(@"Your fingerprint") sub:T(@"Unlocks the lock screen and logs you in.") icon:nil actions:@[
             action(T(@"Delete…"), YES, ^{
+                [AccountSheet symbol:@"fingerprint-pattern" tile:@"red"];
                 [AccountSheet showTitle:T(@"Delete the fingerprint?") message:T(@"From then on only your password unlocks this account.") fields:@[] check:nil
                                 choices:nil pictures:nil selected:nil button:T(@"Delete") destructive:YES accent:accent()
                                  submit:^NSString *(NSArray *v, BOOL checked, NSInteger choice, NSString *picture) {

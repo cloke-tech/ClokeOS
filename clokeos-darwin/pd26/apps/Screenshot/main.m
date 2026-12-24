@@ -94,9 +94,32 @@ enum { ModeScreen, ModeWindow, ModeSelection };
 }
 @end
 
+// ClokeOS: ein randloses Fenster bekäme die Tastatur nie; Esc bricht ab, die Eingabetaste nimmt auf
+@interface ShotWindow : NSWindow
+@end
+
+@implementation ShotWindow
+
+- (BOOL)canBecomeKeyWindow
+{
+    return YES;
+}
+
+- (void)keyDown:(NSEvent *)event
+{
+    unichar c = [[event characters] length] > 0 ? [[event characters] characterAtIndex:0] : 0;
+
+    if (c == 27)
+        [NSApp terminate:self];
+    else if (c == '\r' || c == 3)
+        [NSApp sendAction:@selector(capture:) to:[NSApp delegate] from:self];
+}
+
+@end
+
 static NSWindow *borderless(NSRect frame, NSInteger level)
 {
-    NSWindow *w = [[NSWindow alloc] initWithContentRect:frame styleMask:NSBorderlessWindowMask backing:NSBackingStoreBuffered defer:NO];
+    NSWindow *w = [[ShotWindow alloc] initWithContentRect:frame styleMask:NSBorderlessWindowMask backing:NSBackingStoreBuffered defer:NO];
 
     [w setOpaque:NO];
     [w setBackgroundColor:[NSColor clearColor]];

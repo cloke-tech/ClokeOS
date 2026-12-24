@@ -58,8 +58,13 @@ static NSMenu *addMenu(NSMenu *mainMenu, NSString *title)
     addItem(app, NSLocalizedString(@"Show All", @""), @selector(unhideAllApplications:), @"");
     [app addItem:[NSMenuItem separatorItem]];
     addItem(app, NSLocalizedString(@"Quit Settings", @""), @selector(terminate:), @"q");
-    [addItem(edit, NSLocalizedString(@"Copy", @""), NULL, @"c") setEnabled:NO];
-    [addItem(edit, NSLocalizedString(@"Paste", @""), NULL, @"v") setEnabled:NO];
+    addItem(edit, NSLocalizedString(@"Undo", @""), @selector(undo:), @"z");
+    [addItem(edit, NSLocalizedString(@"Redo", @""), @selector(redo:), @"z") setKeyEquivalentModifierMask:NSCommandKeyMask | NSShiftKeyMask];
+    [edit addItem:[NSMenuItem separatorItem]];
+    addItem(edit, NSLocalizedString(@"Cut", @""), @selector(cut:), @"x");
+    addItem(edit, NSLocalizedString(@"Copy", @""), @selector(copy:), @"c");
+    addItem(edit, NSLocalizedString(@"Paste", @""), @selector(paste:), @"v");
+    addItem(edit, NSLocalizedString(@"Select All", @""), @selector(selectAll:), @"a");
     addItem(view, NSLocalizedString(@"Back", @""), @selector(goBack:), @"[");
     addItem(view, NSLocalizedString(@"Forward", @""), @selector(goForward:), @"]");
     addItem(view, NSLocalizedString(@"General", @""), @selector(goHome:), @"l");

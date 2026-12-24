@@ -20,6 +20,10 @@
 "Quit Settings" = "Quit Settings";
 
 /* No comment provided by engineer. */
+"Undo" = "Undo";
+"Redo" = "Redo";
+"Cut" = "Cut";
+"Select All" = "Select All";
 "Copy" = "Copy";
 
 /* No comment provided by engineer. */
