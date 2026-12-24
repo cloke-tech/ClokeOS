@@ -1,0 +1,402 @@
+--- a/src/Kernel/Extensions/Platform/PDACPIPlatform/CMakeLists.txt
++++ b/src/Kernel/Extensions/Platform/PDACPIPlatform/CMakeLists.txt
+@@ -10,6 +10,7 @@
+     PDACPIGlue.cpp
+     PDACPIKernel.cpp
+     PDACPIPower.cpp
++    PDCPUIdle.cpp
+     PDACPII2C.cpp
+     PDACPISPI.cpp
+     PDACPIEC.cpp
+--- a/src/Kernel/Extensions/Platform/PDACPIPlatform/PDACPIPlatformExpert.h
++++ b/src/Kernel/Extensions/Platform/PDACPIPlatform/PDACPIPlatformExpert.h
+@@ -40,6 +40,7 @@
+ #define kPDACPIEventClass         1
+ #define kPDACPIEventSubclass      1
+ #define kPDACPIEventPowerButton   1
++#define kPDACPIEventLid           2    // ClokeOS: Deckel, dabei ein uint32_t: 0 zu, 1 offen
+ 
+ // published once the namespace is up, userspace watches it for power button presses
+ class PDACPIPowerButton : public IOService {
+--- a/src/Kernel/Extensions/Platform/PDACPIPlatform/PDACPIPower.cpp
++++ b/src/Kernel/Extensions/Platform/PDACPIPlatform/PDACPIPower.cpp
+@@ -23,6 +23,7 @@
+ #include <uacpi/tables.h>
+ }
+ 
++#include <sys/sysctl.h>
+ #include "PDACPIPlatformExpert.h"
+ 
+ // AppleAPIC's specifier flags (PICShared.h)
+@@ -46,6 +47,9 @@
+ static thread_call_t         sInitCall, sSciCall, sButtonCall;
+ static bool                  sNamespaceReady;
+ 
++void pd_power_node(void);
++void pd_cpu_idle_start(void);
++
+ static UInt32       sSciIrq;
+ static void        *sSciHandler, *sSciRef;
+ static IOService   *sSciNub;
+@@ -160,8 +164,81 @@
+     return UACPI_ITERATION_DECISION_CONTINUE;
+ }
+ 
++// ClokeOS: der Deckel (PNP0C0D). _LID ist 0, wenn er zu ist, Notify 0x80 meldet einen Wechsel. Der Wurzelknoten der
++// Energieverwaltung erfährt es wie auf Apples Rechnern (AppleClamshellState in der IORegistry), cloke-powerd über ein
++// Kernel-Ereignis; was beim Zuklappen geschieht, entscheidet cloke-powerd.
++//   machdep.power.lid   0 zu, 1 offen, -1 kein Deckel; Schreiben von 0 oder 1 täuscht ihn zur Probe vor, -1 beendet das
++static uacpi_namespace_node *sLidNode;
++static thread_call_t         sLidCall;
++static int                   sLid = -1, sLidPretend = -1;
++
++static int pd_lid_read(void)
++{
++    uacpi_u64 v = 0;
++
++    if (sLidPretend >= 0)
++        return sLidPretend;
++    if (sLidNode == UACPI_NULL || uacpi_eval_simple_integer(sLidNode, "_LID", &v) != UACPI_STATUS_OK)
++        return -1;
++    return v != 0;
++}
++
++static void pd_lid_check(thread_call_param_t, thread_call_param_t)
++{
++    int now = pd_lid_read(), before = sLid;
++
++    if (now < 0 || now == before)
++        return;
++    sLid = now;
++    kprintf("PDACPIPlatform: lid %s\n", now ? "open" : "closed");
++    if (IOPMrootDomain *root = IOService::getPMRootDomain())
++        root->receivePowerNotification(now ? kIOPMClamshellOpened : kIOPMClamshellClosed);
++
++    struct kev_msg ev = {};
++    uint32_t open = (uint32_t)now;
++    if (kev_vendor_code_find(kPDACPIEventVendor, &ev.vendor_code) == 0) {
++        ev.kev_class = kPDACPIEventClass;
++        ev.kev_subclass = kPDACPIEventSubclass;
++        ev.event_code = kPDACPIEventLid;
++        ev.dv[0].data_length = sizeof(open);
++        ev.dv[0].data_ptr = &open;
++        kev_msg_post(&ev);
++    }
++}
++
++static uacpi_status pd_lid_notify(uacpi_handle, uacpi_namespace_node *, uacpi_u64)
++{
++    thread_call_enter(sLidCall);
++    return UACPI_STATUS_OK;
++}
++
++static uacpi_iteration_decision pd_found_lid(void *, uacpi_namespace_node *node, uacpi_u32)
++{
++    sLidNode = node;
++    uacpi_install_notify_handler(node, pd_lid_notify, UACPI_NULL);
++    kprintf("PDACPIPlatform: lid switch found\n");
++    return UACPI_ITERATION_DECISION_BREAK;
++}
++
++static int sysctl_lid SYSCTL_HANDLER_ARGS
++{
++    int v = pd_lid_read(), e = sysctl_handle_int(oidp, &v, 0, req);
++
++    if (e != 0 || req->newptr == USER_ADDR_NULL)
++        return e;
++    if (v < -1 || v > 1)
++        return EINVAL;
++    sLidPretend = v;
++    thread_call_enter(sLidCall);
++    return 0;
++}
++
++SYSCTL_DECL(_machdep_power);
++SYSCTL_PROC(_machdep_power, OID_AUTO, lid, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_lid, "I", "Deckel: 0 zu, 1 offen, -1 keiner");
++
+ static void pd_acpi_init(thread_call_param_t, thread_call_param_t)
+ {
++    pd_cpu_idle_start();
+     uacpi_status st = uacpi_initialize(0);
+     if (st == UACPI_STATUS_OK) st = uacpi_namespace_load();
+     if (st == UACPI_STATUS_OK) pd_acpi_ec_init();
+@@ -188,6 +265,7 @@
+     }
+ #endif
+     uacpi_find_devices("PNP0C0C", pd_found_button, UACPI_NULL);
++    uacpi_find_devices("PNP0C0D", pd_found_lid, UACPI_NULL);
+     pd_acpi_publish_i2c_hid(sExpert);
+     pd_acpi_publish_spi(sExpert);
+     uacpi_finalize_gpe_initialization();
+@@ -200,8 +278,8 @@
+     // userspace can only look up a vendor code that already exists, so register it before any press
+     uint32_t code = 0;
+     kev_vendor_code_find(kPDACPIEventVendor, &code);
++    thread_call_enter(sLidCall);
+ 
+-
+     sPowerButton = new PDACPIPowerButton;
+     if (sPowerButton && sPowerButton->init()) {
+         sPowerButton->attach(sExpert);
+@@ -215,6 +293,9 @@
+     pd_acpi_kernel_init();
+     sButtonCall = thread_call_allocate(pd_power_button, NULL);
+     sInitCall = thread_call_allocate(pd_acpi_init, NULL);
++    sLidCall = thread_call_allocate(pd_lid_check, NULL);
++    pd_power_node();
++    sysctl_register_oid(&sysctl__machdep_power_lid);
+     thread_call_enter(sInitCall);
+ }
+ 
+--- /dev/null
++++ b/src/Kernel/Extensions/Platform/PDACPIPlatform/PDCPUIdle.cpp
+@@ -0,0 +1,249 @@
++// Copyright (c) 2026 The ClokeOS Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
++// Sparsamer Leerlauf für Intel-Prozessoren. XNU ruft im Leerlauf den Energieverteiler (pmDispatch), den auf Apples Rechnern ein
++// eigener Treiber stellt; ohne ihn bleibt nur HLT, und Kerne wie Paket kommen nie über C1 hinaus. Hier wählt MWAIT je nach
++// erwarteter Pause eine tiefere Stufe. Dazu: Hardware-Leistungssteuerung (HWP) mit einstellbarer Neigung und die Zähler, an denen
++// sich ablesen lässt, wie lange das Paket wirklich in welcher Stufe war.
++//
++// Nach dem Start ist alles aus (machdep.power.cstate = 0, also HLT). cloke-powerd schaltet es ein, wenn das System gut läuft;
++// bleibt der Rechner danach stehen, startet er beim nächsten Mal wieder ohne.
++//   machdep.power.cstate     tiefste erlaubte Stufe, 0 = nur HLT
++//   machdep.power.cstates    Namen der Stufen, die dieser Prozessor hat
++//   machdep.power.epp        -1 aus, 0 (schnell) bis 255 (sparsam); Schreiben schaltet HWP ein
++//   machdep.power.residency  Zähler: TSC, Kern C3 C6 C7, Paket C2 C3 C6 C7 C8 C9 C10
++
++#include <IOKit/IOLib.h>
++#include <sys/sysctl.h>
++
++#if defined(__x86_64__)
++
++extern "C" {
++#include <i386/pmCPU.h>
++extern int  cpu_number(void);
++extern int  rdmsr_carefully(uint32_t msr, uint32_t *lo, uint32_t *hi);
++extern void mp_rendezvous_no_intrs(void (*func)(void *), void *arg);
++extern void kprintf(const char *fmt, ...);
++}
++
++struct IdleState {
++    char     name[4];
++    uint8_t  hint;
++    uint32_t latency, stay;      // us: Aufwachzeit und Mindestpause, ab der sich die Stufe lohnt
++};
++
++// Stufen der Intel-Prozessoren ab Haswell; ob es eine gibt, sagt CPUID 5
++static const IdleState kStates[] = {
++    { "C1",  0x00,   2,     2 }, { "C1E", 0x01,  10,    20 }, { "C3", 0x10, 70, 100 }, { "C6", 0x20, 100, 400 },
++    { "C7",  0x33, 130,   800 }, { "C8",  0x40, 250,  1200 }, { "C9", 0x50, 480, 5000 }, { "C10", 0x60, 900, 5000 },
++};
++
++struct __attribute__((aligned(128))) IdleCPU {
++    volatile uint64_t line;      // Adresse für MONITOR; niemand schreibt hinein, geweckt wird durch Unterbrechungen
++    uint64_t average;            // gleitender Mittelwert der letzten Pausen, ns
++    uint64_t count[9];           // wie oft welche Stufe, [0] = HLT
++};
++
++static const int     kMaxCPUs = 256;
++static IdleState     sStates[8];
++static int           sStateCount, sAllowed;       // sAllowed: machdep.power.cstate
++static bool          sHaltOnly;                   // Probe ohne MWAIT (cstate_test=1): alles wie sonst, nur wird HLT ausgeführt
++static IdleCPU      *sCPUs;
++static pmDispatch_t  sDispatch;
++static pmCallBacks_t sCallbacks;
++static int           sEPP = -1;
++static bool          sHaveHWP, sHaveEPP;
++
++static inline void cpuid(uint32_t leaf, uint32_t sub, uint32_t *r)
++{
++    __asm__ volatile("cpuid" : "=a"(r[0]), "=b"(r[1]), "=c"(r[2]), "=d"(r[3]) : "a"(leaf), "c"(sub));
++}
++
++static inline uint64_t readMSR(uint32_t msr)
++{
++    uint32_t lo, hi;
++    __asm__ volatile("rdmsr" : "=a"(lo), "=d"(hi) : "c"(msr));
++    return (uint64_t)hi << 32 | lo;
++}
++
++static inline void writeMSR(uint32_t msr, uint64_t v)
++{
++    __asm__ volatile("wrmsr" :: "a"((uint32_t)v), "d"((uint32_t)(v >> 32)), "c"(msr));
++}
++
++// Mit gesperrten Unterbrechungen gerufen, kehrt ebenso zurück (machine_idle in osfmk/i386/pmCPU.c)
++static uint64_t pd_idle(uint64_t)
++{
++    unsigned n = (unsigned)cpu_number();
++    int allowed = sAllowed, pick = -1;
++
++    if (allowed <= 0 || n >= (unsigned)kMaxCPUs) {
++        __asm__ volatile("sti; hlt; cli");
++        return 0;
++    }
++
++    IdleCPU *cpu = &sCPUs[n];
++    uint64_t now = mach_absolute_time(), expect = ~0ull;
++    x86_lcpu_t *lcpu = sCallbacks.GetMyLCPU();
++
++    // höchstens bis zum nächsten Wecker, und nicht viel länger als zuletzt: Tastatur, Netz und andere Kerne wecken früher
++    if (lcpu != NULL && lcpu->rtcDeadline != 0)
++        expect = lcpu->rtcDeadline > now ? lcpu->rtcDeadline - now : 0;
++    if (cpu->average * 3 < expect)
++        expect = cpu->average * 3;
++    for (int i = 0; i < allowed && i < sStateCount; i++)
++        if ((uint64_t)sStates[i].stay * 1000 <= expect)
++            pick = i;
++
++    if (pick < 0 || sHaltOnly) {
++        __asm__ volatile("sti; hlt; cli");
++    } else {
++        __asm__ volatile("monitor" :: "a"(&cpu->line), "c"(0), "d"(0));
++        // ECX Bit 0: auch eine gesperrte Unterbrechung beendet das Warten, sie wird nach der Rückkehr zugestellt
++        __asm__ volatile("mwait" :: "a"((uint32_t)sStates[pick].hint), "c"(1));
++    }
++    cpu->count[pick + 1]++;
++
++    uint64_t slept = mach_absolute_time() - now;
++    cpu->average += slept > cpu->average ? (slept - cpu->average + 7) / 8 : 0;
++    cpu->average -= slept < cpu->average ? (cpu->average - slept) / 4 : 0;
++    return 0;
++}
++
++static void pd_hwp_set(void *arg)
++{
++    uint64_t caps, request;
++
++    if ((readMSR(0x770) & 1) == 0)              // IA32_PM_ENABLE: einmal an, bleibt es bis zum Neustart
++        writeMSR(0x770, 1);
++    caps = readMSR(0x771);                      // IA32_HWP_CAPABILITIES: höchste, garantierte, sparsamste, niedrigste Stufe
++    request = readMSR(0x774) & ~0xffffffffull;
++    request |= (caps >> 24 & 0xff) | (caps & 0xff) << 8;     // von der niedrigsten bis zur höchsten, Wunsch 0 = die Hardware wählt
++    if (sHaveEPP)
++        request |= (uint64_t)(*(int *)arg & 0xff) << 24;
++    writeMSR(0x774, request);
++}
++
++#endif // __x86_64__
++
++SYSCTL_DECL(_machdep);
++SYSCTL_NODE(_machdep, OID_AUTO, power, CTLFLAG_RW | CTLFLAG_LOCKED, 0, "Energie (ClokeOS)");
++
++#if defined(__x86_64__)
++
++static int sysctl_cstate SYSCTL_HANDLER_ARGS
++{
++    int v = sAllowed, e = sysctl_handle_int(oidp, &v, 0, req);
++
++    if (e != 0 || req->newptr == USER_ADDR_NULL)
++        return e;
++    if (v < 0 || v > sStateCount)
++        return EINVAL;
++    sAllowed = v;
++    kprintf("PDCPUIdle: Stufen bis %s\n", v > 0 ? sStates[v - 1].name : "HLT");
++    return 0;
++}
++
++static int sysctl_cstates SYSCTL_HANDLER_ARGS
++{
++    char s[64] = "";
++
++    for (int i = 0; i < sStateCount; i++) {
++        strlcat(s, i ? " " : "", sizeof(s));
++        strlcat(s, sStates[i].name, sizeof(s));
++    }
++    return SYSCTL_OUT(req, s, strlen(s) + 1);
++}
++
++static int sysctl_epp SYSCTL_HANDLER_ARGS
++{
++    int v = sEPP, e = sysctl_handle_int(oidp, &v, 0, req);
++
++    if (e != 0 || req->newptr == USER_ADDR_NULL)
++        return e;
++    if (!sHaveHWP)
++        return ENOTSUP;
++    if (v < 0 || v > 255)
++        return EINVAL;
++    mp_rendezvous_no_intrs(pd_hwp_set, &v);
++    sEPP = v;
++    return 0;
++}
++
++static int sysctl_residency SYSCTL_HANDLER_ARGS
++{
++    static const struct { const char *name; uint32_t msr; } counters[] = {
++        { "cc3", 0x3fc }, { "cc6", 0x3fd }, { "cc7", 0x3fe }, { "pc2", 0x60d }, { "pc3", 0x3f8 }, { "pc6", 0x3f9 },
++        { "pc7", 0x3fa }, { "pc8", 0x630 }, { "pc9", 0x631 }, { "pc10", 0x632 },
++    };
++    char s[320];
++    uint32_t lo, hi, tl, th;
++
++    __asm__ volatile("rdtsc" : "=a"(tl), "=d"(th));
++    snprintf(s, sizeof(s), "tsc %llu", (unsigned long long)th << 32 | tl);
++    for (unsigned i = 0; i < sizeof(counters) / sizeof(counters[0]); i++)
++        if (sStateCount > 0 && !sHaltOnly && rdmsr_carefully(counters[i].msr, &lo, &hi) == 0) {
++            size_t n = strlen(s);
++            snprintf(s + n, sizeof(s) - n, " %s %llu", counters[i].name, (unsigned long long)hi << 32 | lo);
++        }
++    return SYSCTL_OUT(req, s, strlen(s) + 1);
++}
++
++SYSCTL_PROC(_machdep_power, OID_AUTO, cstate, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_cstate, "I", "tiefste Leerlaufstufe");
++SYSCTL_PROC(_machdep_power, OID_AUTO, cstates, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, sysctl_cstates, "A", "Leerlaufstufen");
++SYSCTL_PROC(_machdep_power, OID_AUTO, epp, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_epp, "I", "Neigung der Leistungssteuerung");
++SYSCTL_PROC(_machdep_power, OID_AUTO, residency, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, sysctl_residency, "A", "Zeit je Stufe");
++
++#endif
++
++void pd_power_node(void)
++{
++    sysctl_register_oid(&sysctl__machdep_power);
++}
++
++void pd_cpu_idle_start(void)
++{
++#if defined(__x86_64__)
++    uint32_t r1[4], r5[4], r6[4], r8[4], top[4];
++    char vendor[13] = "";
++    int test = 0;
++
++    PE_parse_boot_argn("cstate_test", &test, sizeof(test));
++    cpuid(0, 0, top);
++    memcpy(vendor, &top[1], 4), memcpy(vendor + 4, &top[3], 4), memcpy(vendor + 8, &top[2], 4);
++    cpuid(1, 0, r1);
++    cpuid(5, 0, r5);
++    cpuid(6, 0, r6);
++    cpuid(0x80000007, 0, r8);
++    sHaveHWP = strcmp(vendor, "GenuineIntel") == 0 && (r6[0] & 1u << 7) && !(r1[2] & 1u << 31);
++    sHaveEPP = r6[0] & 1u << 10;
++
++    // MWAIT mit Weckbit, ein Zeitgeber und eine Uhr, die in tiefen Stufen weiterlaufen, und kein Gast einer VM
++    bool usable = strcmp(vendor, "GenuineIntel") == 0 && top[0] >= 6 && (r1[2] & 1u << 3) && (r5[2] & 3) == 3 && (r6[0] & 1u << 2) &&
++                  (r8[3] & 1u << 8) && !(r1[2] & 1u << 31);
++    sHaltOnly = test != 0;
++    if (usable || sHaltOnly)
++        for (unsigned i = 0; i < sizeof(kStates) / sizeof(kStates[0]); i++) {
++            unsigned sub = r5[3] >> (((kStates[i].hint >> 4) + 1) * 4) & 15;
++            IdleState s = kStates[i];
++
++            if (!sHaltOnly && sub <= (s.hint == 1 ? 1u : 0u))
++                continue;
++            if ((s.hint & 15) > 1)               // C7: die letzte Unterstufe
++                s.hint = (uint8_t)((s.hint & 0xf0) | (sub ? sub - 1 : 0));
++            sStates[sStateCount++] = s;
++        }
++    sysctl_register_oid(&sysctl__machdep_power_cstate);
++    sysctl_register_oid(&sysctl__machdep_power_cstates);
++    sysctl_register_oid(&sysctl__machdep_power_epp);
++    sysctl_register_oid(&sysctl__machdep_power_residency);
++    kprintf("PDCPUIdle: %s, mwait 0x%x, %d Stufen%s, hwp %d epp %d\n", vendor, r5[3], sStateCount, sHaltOnly ? " (Probe mit HLT)" : "", sHaveHWP, sHaveEPP);
++    if (sStateCount == 0)
++        return;
++    sCPUs = (IdleCPU *)IOMallocAligned(sizeof(IdleCPU) * kMaxCPUs, 128);
++    if (sCPUs == NULL)
++        return;
++    bzero(sCPUs, sizeof(IdleCPU) * kMaxCPUs);
++    sDispatch.MachineIdle = pd_idle;
++    pmKextRegister(PM_DISPATCH_VERSION, &sDispatch, &sCallbacks);
++    sCallbacks.initComplete();
++#endif
++}

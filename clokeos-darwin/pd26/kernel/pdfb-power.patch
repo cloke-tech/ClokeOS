@@ -1,0 +1,128 @@
+--- a/src/Kernel/fbsdkpi/drm/src/pd_amdgpu_fb.c
++++ b/src/Kernel/fbsdkpi/drm/src/pd_amdgpu_fb.c
+@@ -1304,7 +1304,40 @@
+ 	return ret;
+ }
+ 
++// ClokeOS: alle Bildschirme dieses Geräts aus (Takt und Hintergrundlicht stehen still) oder mit dem Puffer wieder an, der zuletzt
++// zu sehen war. Einzeln geht es nicht, sie hängen an einem Klienten; cloke-powerd schaltet ohnehin alle
++static int
++pd_amdgpu_fb_set_power(int display, int enabled)
++{
++	int ret;
++
++	mutex_lock(&pdfb.lock);
++	if (pd_fb_display(display) == NULL || !pd_fb_any_lit()) {
++		mutex_unlock(&pdfb.lock);
++		return -ENODEV;
++	}
++	for (int i = 0; i < pdfb.ndisplays; i++) {
++		struct pd_fb_display *d = &pdfb.displays[i];
++
++		(void)pd_fb_wait_flip(d);
++		// ein Seitenwechsel ändert nur die Ebene, der Klient hielte sonst Puffer 0 für den gezeigten
++		if (d->lit && d->front == 1 && d->back != NULL)
++			pd_fb_set_scanout(d, d->back);
++	}
++	ret = drm_client_modeset_dpms(pdfb.client, enabled ? DRM_MODE_DPMS_ON : DRM_MODE_DPMS_OFF);
++	for (int i = 0; i < pdfb.ndisplays; i++) {
++		struct pd_fb_display *d = &pdfb.displays[i];
++
++		if (d->lit && d->front == 1 && d->back != NULL)
++			pd_fb_set_scanout(d, d->buf);
++	}
++	mutex_unlock(&pdfb.lock);
++	drm_info(pdfb.dev, "pdfb: displays %s (%d)\n", enabled ? "on" : "off", ret);
++	return ret;
++}
++
+ static struct pd_drm_fb_ops pd_amdgpu_fb_ops = {
++	.set_power = pd_amdgpu_fb_set_power,
+ 	.connector = pd_amdgpu_fb_connector,
+ 	.setup = pd_amdgpu_fb_setup,
+ 	.display_count = pd_amdgpu_fb_display_count,
+--- a/src/Kernel/fbsdkpi/drm/src/pd_i915_fb.c
++++ b/src/Kernel/fbsdkpi/drm/src/pd_i915_fb.c
+@@ -11,6 +11,9 @@
+ #include <drm/drm_framebuffer.h>
+ #include <drm/drm_print.h>
+ 
++#include "display/intel_backlight.h"
++#include "display/intel_display_types.h"
++
+ #include "i915_drv.h"
+ #include "i915_gem.h"
+ #include "i915_vma.h"
+@@ -108,6 +111,60 @@
+ 	drm_client_framebuffer_delete(buf);
+ }
+ 
++// ClokeOS: Helligkeit des eingebauten Bildschirms, 0 bis 1000. Derselbe Weg wie eine Anfrage der Firmware (asle_set_backlight):
++// der Treiber hält die Untergrenze des Panels ein und merkt sich den Wert, wenn es gerade aus ist
++#include "pd_drm_fb.h"
++static struct drm_device *pd_i915_dev;
++
++static int
++pd_i915_fb_backlight(uint32_t *level, const uint32_t *set)
++{
++	struct drm_connector_list_iter iter;
++	struct intel_connector *connector;
++	int ret = -ENODEV;
++
++	if (pd_i915_dev == NULL)
++		return -ENODEV;
++	drm_modeset_lock(&pd_i915_dev->mode_config.connection_mutex, NULL);
++	drm_connector_list_iter_begin(pd_i915_dev, &iter);
++	for_each_intel_connector_iter(connector, &iter) {
++		struct intel_panel *panel = &connector->panel;
++
++		if (!panel->backlight.present || panel->backlight.max == 0)
++			continue;
++		if (set != NULL)
++			intel_backlight_set_acpi(connector->base.state, *set, 1000);
++		if (level != NULL)
++			*level = (uint32_t)((u64)panel->backlight.level * 1000 / panel->backlight.max);
++		ret = 0;
++	}
++	drm_connector_list_iter_end(&iter);
++	drm_modeset_unlock(&pd_i915_dev->mode_config.connection_mutex);
++	return ret;
++}
++
++static int
++pd_i915_fb_get_brightness(int display, uint32_t *level, uint32_t *maximum)
++{
++	struct pd_drm_fb_connector c;
++
++	if (pd_drm_fb->connector(display, &c) != 0 || !c.internal)
++		return -ENODEV;
++	*maximum = 1000;
++	return pd_i915_fb_backlight(level, NULL);
++}
++
++static int
++pd_i915_fb_set_brightness(int display, uint32_t level)
++{
++	struct pd_drm_fb_connector c;
++
++	if (pd_drm_fb->connector(display, &c) != 0 || !c.internal)
++		return -ENODEV;
++	level = min_t(uint32_t, level, 1000);
++	return pd_i915_fb_backlight(NULL, &level);
++}
++
+ // called once i915 has registered its drm device
+ void
+ pd_i915_fb_register(struct drm_device *dev)
+@@ -116,6 +173,11 @@
+ 	extern void pd_i915_hangdump_test(struct drm_device *dev);
+ 
+ 	pd_amdgpu_fb_register(dev);
++	if (pd_i915_dev == NULL) {
++		pd_i915_dev = dev;
++		pd_drm_fb->get_brightness = pd_i915_fb_get_brightness;
++		pd_drm_fb->set_brightness = pd_i915_fb_set_brightness;
++	}
+ 	pd_i915_mmap_register();
+ 	pd_i915_hangdump_test(dev);
+ }

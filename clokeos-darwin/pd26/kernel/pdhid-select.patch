@@ -1,0 +1,100 @@
+--- a/src/Kernel/Extensions/Input/IOHIDFamily/IOHIDSystem/PDHIDEventQueue.cpp
++++ b/src/Kernel/Extensions/Input/IOHIDFamily/IOHIDSystem/PDHIDEventQueue.cpp
+@@ -12,10 +12,18 @@
+ #include <miscfs/devfs/devfs.h>
+ #include <sys/conf.h>
+ #include <sys/errno.h>
++#include <sys/fcntl.h>
++#include <sys/proc.h>
++#include <sys/select.h>
+ #include <sys/uio.h>
+ 
+ extern "C" int devfs_is_ready(void);
+ extern "C" void cons_cinput(char ch);
++// sys/conf.h keeps these to the kernel itself
++#ifndef CDEVSW_SELECT_KQUEUE
++#define CDEVSW_SELECT_KQUEUE 0x01
++extern "C" int cdevsw_setkqueueok(int, const struct cdevsw *, int);
++#endif
+ 
+ #define DEADKEY kPDHIDNoADBCode
+ 
+@@ -169,15 +177,44 @@
+     return uiomove((const char *)&event, (int)sizeof(event), uio);
+ }
+ 
++/* Readers can wait for events (select, kqueue) instead of asking 125 times a second, which kept an idle CPU awake. */
++static struct selinfo gKbdSelect, gMouseSelect;
++
++static int
++pd_hid_kbd_select(dev_t, int which, void *wql, struct proc *p)
++{
++    int waiting = 0;
++
++    if (which != FREAD || !gKbdLock) return 0;
++    IOLockLock(gKbdLock);
++    waiting = (int)(gKbdWriteIndex - gKbdReadIndex);
++    if (waiting == 0) selrecord(p, &gKbdSelect, wql);
++    IOLockUnlock(gKbdLock);
++    return waiting * (int)sizeof(PDHIDKbdEvent);
++}
++
++static int
++pd_hid_mouse_select(dev_t, int which, void *wql, struct proc *p)
++{
++    int waiting = 0;
++
++    if (which != FREAD || !gMouseLock) return 0;
++    IOLockLock(gMouseLock);
++    waiting = (int)(gMouseWriteIndex - gMouseReadIndex);
++    if (waiting == 0) selrecord(p, &gMouseSelect, wql);
++    IOLockUnlock(gMouseLock);
++    return waiting * (int)sizeof(PDHIDMouseEvent);
++}
++
+ static struct cdevsw pd_hid_kbd_cdevsw = {
+     pd_hid_kbd_open, pd_hid_kbd_close, pd_hid_kbd_read, eno_rdwrt,
+-    eno_ioctl, eno_stop, eno_reset, 0, eno_select, eno_mmap,
++    eno_ioctl, eno_stop, eno_reset, 0, pd_hid_kbd_select, eno_mmap,
+     eno_strat, eno_getc, eno_putc, 0
+ };
+ 
+ static struct cdevsw pd_hid_mouse_cdevsw = {
+     pd_hid_open, pd_hid_close, pd_hid_mouse_read, eno_rdwrt,
+-    eno_ioctl, eno_stop, eno_reset, 0, eno_select, eno_mmap,
++    eno_ioctl, eno_stop, eno_reset, 0, pd_hid_mouse_select, eno_mmap,
+     eno_strat, eno_getc, eno_putc, 0
+ };
+ 
+@@ -220,6 +257,7 @@
+     if (gKbdMajor < 0) {
+         gKbdMajor = cdevsw_add(-1, &pd_hid_kbd_cdevsw);
+         if (gKbdMajor < 0) return;
++        cdevsw_setkqueueok(gKbdMajor, &pd_hid_kbd_cdevsw, CDEVSW_SELECT_KQUEUE);
+     }
+     if (!devfs_is_ready()) {
+         if (!gKbdBSDNotifier) {
+@@ -278,6 +316,7 @@
+     if (gMouseMajor < 0) {
+         gMouseMajor = cdevsw_add(-1, &pd_hid_mouse_cdevsw);
+         if (gMouseMajor < 0) return;
++        cdevsw_setkqueueok(gMouseMajor, &pd_hid_mouse_cdevsw, CDEVSW_SELECT_KQUEUE);
+     }
+     if (!devfs_is_ready()) {
+         if (!gMouseBSDNotifier) {
+@@ -556,6 +595,7 @@
+     if (gKbdWriteIndex - gKbdReadIndex > (UInt32)(sizeof(gKbdEvents) / sizeof(gKbdEvents[0])))
+         gKbdReadIndex = gKbdWriteIndex - (UInt32)(sizeof(gKbdEvents) / sizeof(gKbdEvents[0]));
+     kick = pd_hid_console_key(usage, down);
++    selwakeup(&gKbdSelect);     // under the lock that selrecord() runs under
+     IOLockUnlock(gKbdLock);
+ 
+     if (kick) thread_call_enter(gConsoleCall);
+@@ -578,6 +618,7 @@
+     gMouseWriteIndex++;
+     if (gMouseWriteIndex - gMouseReadIndex > (UInt32)(sizeof(gMouseEvents) / sizeof(gMouseEvents[0])))
+         gMouseReadIndex = gMouseWriteIndex - (UInt32)(sizeof(gMouseEvents) / sizeof(gMouseEvents[0]));
++    selwakeup(&gMouseSelect);
+     IOLockUnlock(gMouseLock);
+ }
+ 

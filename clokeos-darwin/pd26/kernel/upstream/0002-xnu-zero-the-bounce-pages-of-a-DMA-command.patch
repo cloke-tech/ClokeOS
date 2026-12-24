@@ -1,0 +1,24 @@
+From f6c2717c98a85b1e0837f45af1599189b0b36c92 Mon Sep 17 00:00:00 2001
+From: Vali0004 <diorcheats.vali@gmail.com>
+Date: Tue, 22 Dec 2026 13:36:39 -0500
+Subject: [PATCH] xnu: zero the bounce pages of a DMA command
+
+---
+ src/Kernel/xnu/iokit/Kernel/IODMACommand.cpp | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/src/Kernel/xnu/iokit/Kernel/IODMACommand.cpp b/src/Kernel/xnu/iokit/Kernel/IODMACommand.cpp
+index 98e34c07..418a0a99 100644
+--- a/src/Kernel/xnu/iokit/Kernel/IODMACommand.cpp
++++ b/src/Kernel/xnu/iokit/Kernel/IODMACommand.cpp
+@@ -672,8 +672,9 @@ IODMACommand::walkAll(uint32_t op)
+ 					panic("fMapper copying");
+ 				}
+ 
++				// a transfer that ends early copies its bounce pages back whole, so they must not hold old data
+ 				kr = vm_page_alloc_list(state->fCopyPageCount,
+-				    (kma_flags_t)(KMA_LOMEM | KMA_NOPAGEWAIT), &mapBase);
++				    (kma_flags_t)(KMA_LOMEM | KMA_NOPAGEWAIT | KMA_ZERO), &mapBase);
+ 				if (KERN_SUCCESS != kr) {
+ 					DEBG("vm_page_alloc_list(%d) failed (%d)\n", state->fCopyPageCount, kr);
+ 					mapBase = NULL;
