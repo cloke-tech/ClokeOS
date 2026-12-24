@@ -11,3 +11,15 @@ s/^@implementation NSMenuView$/@interface NSWindow (ClkMenus)\
 - (BOOL) _clkTakesKey: (NSEvent *) e;\
 @end\
 &/
+# Pfeil nach rechts wählt im Untermenü gleich den ersten wählbaren Eintrag
+/^            case kNSMenuKeyboardNavigationRight: \{$/,/^            \} break;$/ s/^                    \[viewStack addObject: branch\];$/&\
+                    for (NSUInteger k = 0; k < [[branch visibleItemArray] count]; k++) {\
+                        NSMenuItem *one = [[branch visibleItemArray] objectAtIndex: k];\
+                        if ([one isSeparatorItem] || !([one isEnabled] || [one hasSubmenu])) continue;\
+                        [branch setSelectedItemIndex: k];\
+                        break;\
+                    }/
+# Eingabetaste nimmt den gewählten Eintrag, nicht den, über dem die Maus zuletzt stand; Abbrechen nimmt keinen
+s/^                MENUDEBUG\(@"Selecting current item and exit"\);$/&\
+                item = [[viewStack lastObject] itemAtSelectedIndex];/
+s/^    return \(\[item isEnabled\]\) \? item : \(NSMenuItem \*\) nil;$/    return !cancelled \&\& [item isEnabled] \&\& ![item hasSubmenu] ? item : (NSMenuItem *) nil;/

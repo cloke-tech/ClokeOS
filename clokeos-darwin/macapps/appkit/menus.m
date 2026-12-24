@@ -36,7 +36,14 @@
 + (BOOL) _clokeIsDark;
 @end
 
-static char k_scroll, k_timer;
+static char k_scroll, k_timer, k_sig;
+/* Die Größe, die die Ansicht einer Zeile mitbringt; im Menü wird sie so breit wie das Menü */
+static NSSize view_size(NSView *v) {
+    static char k;
+    NSValue *n = objc_getAssociatedObject(v, &k);
+    if (!n) objc_setAssociatedObject(v, &k, n = [NSValue valueWithSize: [v frame].size], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return [n sizeValue];
+}
 static BOOL night(void) {
     Class a = NSClassFromString(@"NSAppearance");
     return [a respondsToSelector: @selector(_clokeIsDark)] && [a _clokeIsDark];
@@ -82,7 +89,7 @@ static void line(NSRect r, const CGFloat *p, int n, CGFloat w, NSColor *c) {
 
 - (CGFloat) heightOfMenuItem: (NSMenuItem *) i {
     if ([i isSeparatorItem]) return SEPARATOR;
-    if ([i view]) return NSHeight([[i view] frame]);
+    if ([i view]) return view_size([i view]).height;
     return MAX(ROW, image_size(i).height + 4);
 }
 - (NSSize) contentSizeForItem: (NSMenuItem *) i { return NSMakeSize(0, [self heightOfMenuItem: i]); }
@@ -92,7 +99,7 @@ static void line(NSRect r, const CGFloat *p, int n, CGFloat w, NSColor *c) {
     for (NSMenuItem *i in items) {
         h += [self heightOfMenuItem: i];
         if ([i isSeparatorItem]) continue;
-        if ([i view]) { w = MAX(w, NSWidth([[i view] frame])); continue; }
+        if ([i view]) { w = MAX(w, view_size([i view]).width - 2 * PAD); continue; }
         NSAttributedString *a = [i attributedTitle];
         CGFloat t = LEAD + ([a length] ? [a size].width : text_size([i title] ?: @"").width) + 13;
         if ([i image]) t += image_size(i).width + 6;
@@ -188,6 +195,7 @@ static void line(NSRect r, const CGFloat *p, int n, CGFloat w, NSColor *c) {
 
 /* Zeilen mit eigener Ansicht */
 - (void) _clkPlaceViews {
+    [self setAutoresizesSubviews: NO];
     NSArray *items = [self visibleItemArray];
     NSRect area = [self _clkArea];
     for (NSView *v in [NSArray arrayWithArray: [self subviews]]) {
@@ -205,9 +213,26 @@ static void line(NSRect r, const CGFloat *p, int n, CGFloat w, NSColor *c) {
         [v setHidden: NSMinY(r) < NSMinY(area) - 1 || NSMaxY(r) > NSMaxY(area) + 1];
     }
 }
+/* Einträge können kommen und gehen, während das Menü offen ist (Suchfeld, nachgeladene Listen): zehnmal je Sekunde nachsehen */
+- (NSString *) _clkSignature {
+    NSMutableString *s = [NSMutableString string];
+    for (NSMenuItem *i in [self visibleItemArray]) [s appendFormat: @"%p%@%d%d%p|", i, [i title], [i isEnabled], (int) [i state], [i view]];
+    return s;
+}
+- (void) _clkCheck: (NSTimer *) t {
+    if (![[self window] isVisible]) { [t invalidate]; return; }
+    NSString *now = [self _clkSignature];
+    /* der Compositor meldet beim schnellen Wachsen und Schrumpfen manchmal noch eine alte Größe zurück */
+    if ([now isEqualToString: objc_getAssociatedObject(self, &k_sig)] && NSEqualSizes([[self window] frame].size, [self frame].size)) return;
+    objc_setAssociatedObject(self, &k_sig, now, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [self _clkRelayout];
+}
 - (void) viewDidMoveToWindow {
     [super viewDidMoveToWindow];
-    if ([self window]) [self _clkPlaceViews];
+    if (![self window]) return;
+    [self _clkPlaceViews];
+    objc_setAssociatedObject(self, &k_sig, [self _clkSignature], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [[NSRunLoop currentRunLoop] addTimer: [NSTimer timerWithTimeInterval: .1 target: self selector: @selector(_clkCheck:) userInfo: nil repeats: YES] forMode: NSEventTrackingRunLoopMode];
 }
 - (void) setFrameSize: (NSSize) s {
     [super setFrameSize: s];
@@ -219,7 +244,8 @@ static void line(NSRect r, const CGFloat *p, int n, CGFloat w, NSColor *c) {
     NSRect f = [w frame];
     NSSize s = [self sizeForMenuItems: [self visibleItemArray]];
     s.width = MAX(s.width, NSWidth(f));
-    if (s.height != NSHeight(f)) {
+    if (_selectedItemIndex != NSNotFound && _selectedItemIndex >= [[self visibleItemArray] count]) _selectedItemIndex = NSNotFound;
+    if (s.height != NSHeight(f) || !NSEqualSizes(f.size, [self frame].size)) {
         f.origin.y += NSHeight(f) - s.height;
         f.size = s;
         [w setFrame: f display: NO];
@@ -327,6 +353,19 @@ static void line(NSRect r, const CGFloat *p, int n, CGFloat w, NSColor *c) {
     if (over > 0 && at < over) line(NSZeroRect, (CGFloat[]) {x - 4, NSMaxY(b) - 11, x, NSMaxY(b) - 7, x + 4, NSMaxY(b) - 11}, 3, 1.5, c);
 }
 
+- (NSMenuView *) viewAtSelectedIndexPositionOnScreen: (NSScreen *) screen {
+    NSMenu *m = [[self itemAtSelectedIndex] submenu];
+    id d = [m delegate];
+    if (!m) return nil;
+    if ([d respondsToSelector: @selector(menuNeedsUpdate:)]) [d menuNeedsUpdate: m];   /* erst jetzt gefüllte Untermenüs */
+    if ([m numberOfItems] == 0) return nil;
+    if ([d respondsToSelector: @selector(menuWillOpen:)]) [d menuWillOpen: m];
+    [m update];
+    NSMenuWindow *branch = [[NSMenuWindow alloc] initWithMenu: m];
+    [self positionBranchForSelectedItem: branch screen: screen];
+    [branch orderFront: nil];
+    return [branch menuView];
+}
 /* Untermenü: überlappt um 5 Punkte, die erste Zeile auf Höhe der gewählten, links nur ohne Platz rechts */
 - (void) positionBranchForSelectedItem: (NSWindow *) branch screen: (NSScreen *) screen {
     NSRect r = [[self window] convertRectToScreen: [self convertRect: [self _clkRectOfItem: _selectedItemIndex] toView: nil]], f = [branch frame], s = [screen visibleFrame];

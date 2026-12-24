@@ -99,3 +99,15 @@ s/^@implementation NSCell$/NSDictionary *ClkCellAttributes(NSCell *cell, NSDicti
 s/userFontOfSize: 13 - _controlSize \* 2\]/userFontOfSize: _controlSize > 2 ? 13 : 13 - _controlSize * 2]/
 s/(^|\n)        \[self setFormatter: \[keyed decodeObjectForKey: @"NSFormatter"\]\];/\1        if ([keyed decodeIntForKey: @"NSControlSize2"] > 2)\
             _controlSize = [keyed decodeIntForKey: @"NSControlSize2"];&/
+# ClokeOS: im gerahmten Feld liegt der Texteditor durchsichtig auf dem Glas, sonst steht ein dunkler Kasten im Feld
+s/^(    if \(\[self respondsToSelector: @selector\(drawsBackground\)\]\))$/    if ([self isBezeled] || [self isBordered])\
+        [editor setDrawsBackground: NO];\
+    else \1/
+s/^            \[clipView setDocumentView: editor\];$/&\
+            [clipView setDrawsBackground: [editor drawsBackground]];/
+# ClokeOS: der Texteditor schreibt in der Farbe des Feldes
+s/^    \[editor setAlignment: \[self alignment\]\];$/&\
+    if ([self respondsToSelector: @selector(textColor)]) {\
+        extern NSColor *ClkFieldTextColor(NSCell *, NSColor *);\
+        [editor setTextColor: ClkFieldTextColor(self, [(id) self textColor])];\
+    }/

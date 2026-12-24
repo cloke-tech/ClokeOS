@@ -70,6 +70,10 @@ static void show(id c, id item) { objc_setAssociatedObject(c, &k_shown, item, OB
     else [self setMenuItem: nil];
 }
 - (void) setTitle: (NSString *) title {
+    if (title && !_menu) {   /* ganz ohne Menü gilt der Titel für sich; ein leeres Menü lässt keinen zu */
+        [self setMenuItem: [[[NSMenuItem alloc] initWithTitle: title action: NULL keyEquivalent: @""] autorelease]];
+        return;
+    }
     if (!title || [_menu numberOfItems] == 0) return;
     show(self, nil);
     if (_pullsDown) {
