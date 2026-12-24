@@ -5,6 +5,7 @@
 #   X11                 /tmp/.X11-unix/X<n>, Nummer in $XDG_RUNTIME_DIR/x11-display   (xwayland-satellite startet Xwayland und reicht jedes
 #                       X11-Fenster als eigenes Wayland-Fenster weiter: Titelleiste, Dock und Tasten wie bei allen Fenstern)
 #   Gamepads            $XDG_RUNTIME_DIR/tux-input           (tux-input: /dev/input/event*, /sys/class/input und udev-Meldungen)
+#   Menüs               tux-menubar                          (Menüs der GTK-Programme in der ClokeOS-Leiste, tux/menu)
 # Gestartet wird nur, was im Linux-Baum installiert ist; ein zweiter Aufruf tut nichts, wenn die Sockets schon da sind.
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH   # aus Launchpad/Dock gestartet ist PATH oft leer
 root="${TUX_ROOT:-/TUX}"
@@ -50,6 +51,11 @@ start_input() {   # läuft es schon, beendet sich tux-input gleich wieder (Sperr
     [ -x /usr/bin/tux-input ] || return 0
     ( /usr/bin/tux-input </dev/null >>"$log" 2>&1 & )
 }
+start_menu() {   # wie tux-input: ein zweites beendet sich gleich (Sperrdatei). Ohne es zeigen die Programme ihr Menü selbst im Fenster
+    [ -x /usr/bin/tux-menubar ] && [ -x "$root/usr/lib/clokeos/tux-appmenu" ] && [ -x "$root/usr/bin/dbus-daemon" ] || return 0
+    ( /usr/bin/tux-menubar "$root" </dev/null >>"$log" 2>&1 & )
+}
+menu_up() { m=$(cat "$rt/tux-menubar.lock" 2>/dev/null); [ -n "$m" ] && kill -0 "$m" 2>/dev/null; }
 input_up() { p=$(cat "/var/run/user/$uid/tux-input/lock" 2>/dev/null); [ -n "$p" ] && kill -0 "$p" 2>/dev/null; }
 # Anzeige :<n> der eigenen, laufenden Brücke; sonst nichts
 x11_display() {
@@ -89,12 +95,13 @@ wait_for() {   # höchstens 10 s auf einen Socket warten
 case "${1:-ensure}" in
 ensure)
     start_bus; start_pulse; start_x11; start_input
-    [ -x "$root/usr/bin/dbus-daemon" ] && wait_for "$rt/bus"
+    [ -x "$root/usr/bin/dbus-daemon" ] && wait_for "$rt/bus" && start_menu
     [ -x "$proot/usr/bin/pulseaudio" ] && wait_for "$rt/pulse/native"
     [ -s "$rt/x11-display" ] && d=$(cat "$rt/x11-display") && wait_for "/tmp/.X11-unix/X${d#:}"
     [ -x /usr/bin/tux-input ] && wait_for "/var/run/user/$uid/tux-input/udevd"
     exit 0 ;;
 stop)
+    menu_up && kill "$m"
     pkill -f 'dbus-daemon --session' 2>/dev/null; pkill -f 'usr/bin/pulseaudio' 2>/dev/null; pkill -f 'busybox nc' 2>/dev/null; pkill -f 'parec -d' 2>/dev/null
     input_up && kill "$p"
     p=$(cat "$rt/x11-display.pid" 2>/dev/null); [ -n "$p" ] && kill "$p" 2>/dev/null
@@ -102,6 +109,7 @@ stop)
 status)
     for s in bus pulse/native; do if alive "$rt/$s"; then echo "$s: up"; else echo "$s: down"; fi; done
     d=$(x11_display); if [ -n "$d" ]; then echo "x11: up ($d)"; else echo "x11: down"; fi
-    if input_up; then echo "input: up ($(ls "/var/run/user/$uid/tux-input/caps" | wc -l | tr -d ' '))"; else echo "input: down"; fi ;;
+    if input_up; then echo "input: up ($(ls "/var/run/user/$uid/tux-input/caps" | wc -l | tr -d ' '))"; else echo "input: down"; fi
+    if menu_up; then echo "menu: up"; else echo "menu: down"; fi ;;
 *) echo "usage: tux-session [ensure|stop|status]" >&2; exit 2 ;;
 esac

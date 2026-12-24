@@ -1,0 +1,107 @@
+--- a/src/support.c
++++ b/src/support.c
+@@ -40,6 +40,8 @@
+ #include "consts.h"
+ #include "support.h"
+ 
++G_GNUC_INTERNAL void clokeos_announce_all(void); /* tux/menu/platform.c */
++
+ static bool is_true(const char *value)
+ {
+ 	return value != NULL && value[0] != '\0' && g_ascii_strcasecmp(value, "0") != 0 &&
+@@ -59,9 +61,8 @@
+ 		is_platform_supported = true;
+ 	else if (GDK_IS_WAYLAND_DISPLAY(gdk_display_get_default()))
+ 	{
+-		g_autoptr(GSettings) gsettings = g_settings_new(UNITY_GTK_MODULE_SCHEMA);
+-		bool use_wayland                  = g_settings_get_boolean(gsettings, RUN_ON_WAYLAND);
+-		is_platform_supported = use_wayland;
++		/* tux: ohne GSettings, ein fehlendes Schema bräche jedes GTK-Programm ab */
++		is_platform_supported = true;
+ 	}
+ 	else
+ 		is_platform_supported = false;
+@@ -167,7 +168,7 @@
+ 	g_variant_get(names, "as", &iter);
+ 	while (g_variant_iter_loop(iter, "s", &name))
+ 	{
+-		if (g_str_equal(name, "com.canonical.AppMenu.Registrar"))
++		if (g_str_equal(name, "org.clokeos.AppMenu"))
+ 		{
+ 			is_present = true;
+ 			break;
+@@ -192,11 +193,8 @@
+ 	g_return_val_if_fail(G_IS_PARAM_SPEC(pspec), false);
+ 	g_return_val_if_fail(pspec->value_type == G_TYPE_BOOLEAN, false);
+ 
+-	g_autoptr(GSettings) gsettings = g_settings_new(UNITY_GTK_MODULE_SCHEMA);
+-	bool need_set                  = !g_settings_get_boolean(gsettings, INNER_MENU_KEY);
++	g_object_set(settings, "gtk-shell-shows-menubar", shows, NULL);
+ 
+-	g_object_set(settings, "gtk-shell-shows-menubar", need_set ? shows : false, NULL);
+-
+ 	return true;
+ }
+ 
+@@ -206,6 +204,7 @@
+ 	g_debug("Name %s on the session bus is owned by %s\n", name, name_owner);
+ 
+ 	set_gtk_shell_shows_menubar(true);
++	clokeos_announce_all();
+ }
+ 
+ static void on_name_vanished(GDBusConnection *connection, const char *name, gpointer user_data)
+@@ -224,7 +223,7 @@
+ 	if (watcher_id == 0)
+ 	{
+ 		watcher_id = g_bus_watch_name(G_BUS_TYPE_SESSION,
+-		                              "com.canonical.AppMenu.Registrar",
++		                              "org.clokeos.AppMenu",
+ 		                              G_BUS_NAME_WATCHER_FLAGS_NONE,
+ 		                              on_name_appeared,
+ 		                              on_name_vanished,
+--- a/src/blacklist.c
++++ b/src/blacklist.c
+@@ -28,6 +28,9 @@
+ #include "consts.h"
+ 
+ static const char *const BLACKLIST[] = { "acroread",
++	                                 "firefox", /* eigene Menüs, das Modul fände dort nur leere Fenster */
++	                                 "firefox-esr",
++	                                 "thunderbird",
+ 	                                 "emacs",
+ 	                                 "emacs23",
+ 	                                 "emacs23-lucid",
+@@ -46,31 +49,9 @@
+ 	                                 "appmenu-mate",
+ 	                                 NULL };
+ 
+-static bool is_string_in_array(const char *string, GVariant *array)
+-{
+-	GVariantIter iter;
+-	char *element;
+-
+-	g_return_val_if_fail(array != NULL, false);
+-	g_return_val_if_fail(g_variant_is_of_type(array, G_VARIANT_TYPE("as")), false);
+-
+-	g_variant_iter_init(&iter, array);
+-	while (g_variant_iter_loop(&iter, "&s", &element))
+-	{
+-		if (g_strcmp0(element, string) == 0)
+-			return true;
+-	}
+-
+-	return false;
+-}
+-
+ static bool is_listed(const char *name, const char *key)
+ {
+-	GSettings *settings       = g_settings_new(UNITY_GTK_MODULE_SCHEMA);
+-	g_autoptr(GVariant) array = g_settings_get_value(settings, key);
+-	bool listed               = is_string_in_array(name, array);
+-	g_clear_object(&settings);
+-	return listed;
++	return false; /* tux: keine GSettings, siehe support.c */
+ }
+ 
+ G_GNUC_INTERNAL
