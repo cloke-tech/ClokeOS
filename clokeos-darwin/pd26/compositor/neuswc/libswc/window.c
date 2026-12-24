@@ -351,6 +351,15 @@ swc_window_set_position(struct swc_window *base, int32_t x, int32_t y)
 	}
 }
 
+// ClokeOS: AppKit says where its windows go, xdg-shell clients (GTK, Qt, Linux programs) have no way to
+EXPORT bool
+swc_window_places_itself(const struct swc_window *base)
+{
+	struct window *window = INTERNAL((struct swc_window *)base);
+
+	return window->view->pd_places_itself;
+}
+
 EXPORT void
 swc_window_set_size(struct swc_window *base, uint32_t width, uint32_t height)
 {

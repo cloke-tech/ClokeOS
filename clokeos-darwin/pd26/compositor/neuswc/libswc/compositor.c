@@ -1891,6 +1891,9 @@ compositor_create_view(struct surface *surface)
 	view->parent = NULL;
 	view->buffer_offset_x = 0;
 	view->buffer_offset_y = 0;
+	// ClokeOS: malloc leaves garbage here, a window that never sets a level could land above everything
+	view->pd_level = 0;
+	view->pd_places_itself = false;
 	view->visible = false;
 	view->always_top = false;
 	view->focus_on_click = false;

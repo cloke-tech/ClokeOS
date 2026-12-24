@@ -114,6 +114,8 @@ struct compositor_view {
 	uint32_t stack_layer;
 	// the AppKit window level a client reported, panels at modal or floating levels stay above their app
 	int32_t pd_level;
+	// ClokeOS: the client places this window itself (pd_window_position, AppKit), everything else is placed by the manager
+	bool pd_places_itself;
 
 	/* The box that the surface covers (including it's border). */
 	pixman_box32_t extents;

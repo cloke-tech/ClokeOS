@@ -390,6 +390,12 @@ swc_window_set_geometry(struct swc_window *window,
                         const struct swc_rectangle *geometry);
 
 /**
+ * ClokeOS: whether the client places the window itself (AppKit through pd_window_position).
+ */
+bool
+swc_window_places_itself(const struct swc_window *window);
+
+/**
  * Get the window's current geometry in compositor-global coordinates.
  */
 bool

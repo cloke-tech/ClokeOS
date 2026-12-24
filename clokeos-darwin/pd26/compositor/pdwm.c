@@ -42,6 +42,7 @@ struct window {
 	struct screen *screen;
 	struct wl_list link;
 	bool hidden;
+	bool placed; // ClokeOS
 };
 
 static struct wl_display *display;
@@ -139,12 +140,42 @@ window_unmapped(void *data)
 		focus(next_focus(window));
 }
 
+/* ClokeOS: GTK- und Linux-Programme können in Wayland nicht sagen, wo ihr Fenster hinsoll, und landeten alle in der Ecke unter der
+ * Menüleiste. Beim ersten Erscheinen kommt es mittig, das nächste etwas versetzt, ein Dialog über sein Fenster. */
+static void
+place(struct window *window)
+{
+	static int step;
+	struct swc_rectangle area, geom, over;
+	int32_t x, y;
+
+	if (window->placed || !window->screen || swc_window_places_itself(window->swc) ||
+	    !swc_window_get_geometry(window->swc, &geom) || geom.width == 0)
+		return;
+	window->placed = true;
+	area = window->screen->swc->usable_geometry;
+	if (window->swc->parent && swc_window_get_geometry(window->swc->parent, &over) && over.width > 0) {
+		x = over.x + ((int32_t)over.width - (int32_t)geom.width) / 2;
+		y = over.y + ((int32_t)over.height - (int32_t)geom.height) / 3;
+	} else {
+		x = area.x + ((int32_t)area.width - (int32_t)geom.width) / 2 + step * 24;
+		y = area.y + ((int32_t)area.height - (int32_t)geom.height) / 3 + step * 24;
+		step = (step + 1) % 6;
+	}
+	if (x + (int32_t)geom.width > area.x + (int32_t)area.width)
+		x = area.x + (int32_t)area.width - (int32_t)geom.width;
+	if (y + (int32_t)geom.height > area.y + (int32_t)area.height)
+		y = area.y + (int32_t)area.height - (int32_t)geom.height;
+	swc_window_set_position(window->swc, x > area.x ? x : area.x, y > area.y ? y : area.y);
+}
+
 static void
 window_mapped(void *data)
 {
 	struct window *window = data;
 	bool was_hidden = window->hidden;
 
+	place(window);
 	window->hidden = false;
 	if (was_hidden)
 		focus_front(window);
@@ -204,6 +235,7 @@ new_window(struct swc_window *swc)
 	window->swc = swc;
 	window->screen = active_screen;
 	window->hidden = false;
+	window->placed = false;
 
 	swc_window_set_handler(swc, &window_handler, window);
 	swc_window_set_stacked(swc);

@@ -146,6 +146,7 @@ get_window_position(struct wl_client *client, struct wl_resource *resource, uint
 	// a surface gets its view when its window role is made, asked for later than that it has one
 	if (surface->view && compositor_view(surface->view)) {
 		position->view = surface->view;
+		compositor_view(surface->view)->pd_places_itself = true;
 		position->view_destroy.notify = handle_view_destroy;
 		wl_signal_add(&compositor_view(surface->view)->destroy_signal, &position->view_destroy);
 		position->handler.impl = &handler_impl;
