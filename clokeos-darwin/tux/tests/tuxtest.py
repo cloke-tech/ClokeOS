@@ -171,4 +171,14 @@ def ino_dir():
 t("inotify: Unterordner anlegen und löschen", ino_dir)
 t("inotify: nichts Überwachtes passiert", lambda: eq(ino(0x800, lambda d: (os.mkdir(d + "/neu"), os.chmod(d, 0o700))), []))
 t("inotify: nur IN_MOVED_TO", lambda: eq(ino(0x80, lambda d: os.rename(d + "/da", d + "/x")), [(0x80, "x")]))
+# geteilte Abbildung ohne Schreibrecht zeigt, was eine zweite, schreibbare später ändert; mit Ausführrecht so benutzt von orc (GStreamer)
+def shared(prot, data, use):
+    C = ctypes.CDLL(None, use_errno=True); C.mmap.restype = ctypes.c_void_p; C.mmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t] + [ctypes.c_int] * 3 + [ctypes.c_long]
+    with tempfile.TemporaryFile() as f:
+        f.truncate(65536); w, r = (C.mmap(None, 65536, p, 1, f.fileno(), 0) for p in (3, prot))
+        if ctypes.c_void_p(-1).value in (w, r): return f"mmap: Fehler {ctypes.get_errno()}"
+        ctypes.memmove(w, data, len(data)); return use(r)
+CODE = {"aarch64": bytes.fromhex("40058052c0035fd6"), "x86_64": bytes.fromhex("b82a000000c3")}[os.uname().machine]   # return 42
+t("geteilter Speicher, nur lesbar", lambda: eq(shared(1, b"hallo", lambda p: ctypes.string_at(p, 5)), b"hallo"))
+t("geteilter Speicher, ausführbar", lambda: eq(shared(5, CODE, lambda p: ctypes.CFUNCTYPE(ctypes.c_int)(p)()), 42))
 print("Fehler:", bad)
