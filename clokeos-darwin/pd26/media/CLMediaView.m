@@ -230,6 +230,7 @@ static void pill(NSRect r, NSColor *c)
     _awake[0] = 0;
     [self setNeedsDisplay:YES];
     [self tell];
+    [[self window] displayIfNeeded];     // danach steht die Uhr: ohne das nächste Ereignis zeichnete AppKit nicht mehr
 }
 
 // ---- Bedienung ----
@@ -412,7 +413,8 @@ static NSString *trackName(const char *name)
     const struct cl_info *i = cl_info(_media);
     CGFloat low = 20 + BAR_H + 62, side = MAX(80, MIN(NSWidth(b) - 64, NSHeight(b) - low - 44));
     NSRect c = NSMakeRect(floor(NSMidX(b) - side / 2), low, side, side);
-    NSString *who = [[NSString stringWithUTF8String:i->artist] ?: @"" stringByAppendingString:i->album[0] ? [NSString stringWithFormat:@"%s%@", i->artist[0] ? " — " : "", [NSString stringWithUTF8String:i->album] ?: @""] : @""];
+    NSString *artist = [NSString stringWithUTF8String:i->artist] ?: @"", *album = [NSString stringWithUTF8String:i->album] ?: @"";
+    NSString *who = [artist length] && [album length] ? [NSString stringWithFormat:@"%@ — %@", artist, album] : [artist stringByAppendingString:album];
 
     [[[[NSGradient alloc] initWithStartingColor:[NSColor colorWithCalibratedRed:.10 green:.09 blue:.13 alpha:1]
                                     endingColor:[NSColor colorWithCalibratedRed:.23 green:.18 blue:.38 alpha:1]] autorelease] drawInRect:b angle:90];

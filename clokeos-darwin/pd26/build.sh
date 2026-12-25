@@ -181,6 +181,24 @@ for f in "$vt"/src/*.c; do xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -
 app_mac Terminal Terminal -I"$vt/include" "$stage/vterm"/*.o & pids+=($!)
 for p in "${pids[@]}"; do wait "$p"; done
 
+echo "Medien"
+# Filme und Musik: FFmpeg (media/ffmpeg.sh, einmal gebaut), darüber libclmedia, das Werkzeug cmedia (Vorschaubilder), der Player
+md="${CLOKEOS_MEDIA:-$HOME/ClokeOS-work/pd26/media}"; [ -d "$md/$A/lib" ] || bash "$here/media/ffmpeg.sh" $A
+ml="$stage/media"; rm -rf "$ml" "$stage/Player.app"; mkdir -p "$ml" "$stage/Player.app/Contents/MacOS" "$stage/Player.app/Contents/Resources"
+for l in "$md/$A"/lib/*.dylib; do case "$(basename "$l")" in *.[0-9].dylib|*.[0-9][0-9].dylib) cp -L "$l" "$ml/"; strip -x "$ml/$(basename "$l")" 2>/dev/null;; esac; done
+mc=(xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -Wno-deprecated-declarations -fno-stack-check -I"$md/$A/include" -L"$md/$A/lib")
+"${mc[@]}" -dynamiclib -install_name /Library/ClokeOS/Media/libclmedia.dylib "$here/media/clmedia.c" -lavformat -lavcodec -lswresample -lswscale -lavutil -framework AudioToolbox -framework CoreAudio -o "$ml/libclmedia.dylib"
+"${mc[@]}" "$here/media/cmedia.c" "$ml/libclmedia.dylib" -lavformat -lavcodec -lavutil -lz -o "$ml/cmedia"
+gui_media() {   # <ausgabe> <quellen...>
+  local o="$1"; shift
+  xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -fno-objc-arc -fblocks -Wno-deprecated-declarations -Wno-unguarded-availability-new -Wno-objc-method-access \
+    -I"$here/include" -I"$here/glass" -I"$here/media" -I"$here/apps/UtilityKit" -include "$here/include/pdprivate.h" "$@" "$here/media/CLMediaView.m" "$here/apps/UtilityKit/PDUtility.m" \
+    "$ml/libclmedia.dylib" -Wl,-force_load,"$stage/CLGlass.a" "$stage/chkstk.o" -framework AppKit -framework Foundation -framework CoreText -framework IOKit -o "$o"
+}
+cp "$here/Player/Info.plist" "$stage/Player.app/Contents/"
+gui_media "$stage/Player.app/Contents/MacOS/Player" "$here/Player/main.m"
+python3 "$here/l10n/l10n.py" bau "$stage/Player.app/Contents/Resources" Player
+
 # Installer (pdinstall, e2fsprogs, Release-Image) gibt es bisher nur für x86_64
 if [ "$A" != arm64 ]; then
 echo "Installer"
@@ -275,7 +293,7 @@ screenshot /Applications/Utilities/Screenshot.app
 sysinfo /Applications/Utilities/System Information.app
 terminal /Applications/Utilities/Terminal.app
 APPS
-cp "$ic/apps/settings.png" "$se/Resources/AppIcon.png"; cp "$ic/apps/launchpad.png" "$lp/Resources/AppIcon.png"
+cp "$ic/apps/player.png" "$stage/Player.app/Contents/Resources/AppIcon.png"; cp "$ic/apps/settings.png" "$se/Resources/AppIcon.png"; cp "$ic/apps/launchpad.png" "$lp/Resources/AppIcon.png"
 [ "$A" = arm64 ] || cp "$ic/apps/installer.png" "$ins/Resources/AppIcon.png"
 [ ! -d "$stage/Web.app" ] || args+=("$stage/Web.app=/Applications/Web.app")
 args+=("$stage/bluetooth/coreaudiod=/usr/sbin/coreaudiod")
@@ -376,6 +394,7 @@ lz="$HOME/ClokeOS-work/sysroot/x86_64-5970582305ef"; mkdir -p "$stage/lzinc"; cp
 xcrun clang -arch x86_64 -mmacosx-version-min=10.15 -DPLATFORM_MacOSX=1 -DRELEASES_REPO="\"cloke-tech/ClokeOS\"" -std=gnu11 -O2 -w \
   -I"$stage/lzinc" "$top/recovery/installer.c" -lcurl "$lz/libs/liblzma.a" -o "$stage/clokeos-installer"
 e2="$HOME/ClokeOS-work/out/e2fsprogs-x86_64"; [ -x "$e2/mke2fs" ] || "$top/recovery/e2fsprogs.sh" x86_64
+args+=("$ml=/Library/ClokeOS/Media" "$stage/Player.app=/Applications/Player.app")
 args+=("$stage/Install ClokeOS.app=/Applications/Install ClokeOS.app" "$here/Installer/pdinstall=/sbin/pdinstall"
        "$stage/clokeos-installer=/usr/libexec/clokeos-installer" "$stage/clokeos-installer=/sbin/clokeos-installer")
 for t in mke2fs e2fsck tune2fs resize2fs; do args+=("$e2/$t=/sbin/$t"); done

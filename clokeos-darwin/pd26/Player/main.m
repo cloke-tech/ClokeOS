@@ -42,7 +42,11 @@ __attribute__((used, section("__TEXT,__clokeos"))) static const char native[] = 
     NSWindow *w;
 
     if (![view openPath:path error:&why]) {
-        CLAsk(nil, [NSString stringWithFormat:NSLocalizedString(@"“%@” could not be opened.", @""), [path lastPathComponent]], why ?: @"", @[ NSLocalizedString(@"OK", @"") ], NULL);
+        [CLAsk ask:[NSString stringWithFormat:NSLocalizedString(@"“%@” could not be opened.", @""), [path lastPathComponent]] message:why ?: @"" symbol:@"film" color:@"purple"
+                go:NSLocalizedString(@"OK", @"") destructive:NO cancel:nil done:^(BOOL yes) {
+            if ([_windows count] == 0)
+                [NSApp terminate:nil];
+        }];
         return;
     }
     s = [view pictureSize];
@@ -111,30 +115,21 @@ __attribute__((used, section("__TEXT,__clokeos"))) static const char native[] = 
 - (void)applicationDidFinishLaunching:(NSNotification *)note
 {
     NSArray *args = [[NSProcessInfo processInfo] arguments];
-    NSMenu *window, *main = PDStandardMenus(NSLocalizedString(@"Player", @""), &window), *m = [[[NSMenu alloc] initWithTitle:NSLocalizedString(@"File", @"")] autorelease];
-    NSArray *play = @[ @[ @"Play or Pause", @"play:", @" " ], @[ @"Back 10 Seconds", @"back:", @"" ], @[ @"Forward 10 Seconds", @"forward:", @"" ], @[ @"Mute", @"mute:", @"" ] ];
-    NSMenuItem *item;
+    NSMenu *window, *main = PDStandardMenus(NSLocalizedString(@"Player", @""), &window), *file = PDAddMenu(main, NSLocalizedString(@"File", @"")), *play = PDAddMenu(main, NSLocalizedString(@"Playback", @""));
+    NSMenu *view = PDAddMenu(main, NSLocalizedString(@"View", @"")), *tracks = [[[NSMenu alloc] initWithTitle:@""] autorelease];
 
-    // Ablage gleich hinter dem Programmmenü, danach Wiedergabe
-    item = [[[NSMenuItem alloc] initWithTitle:[m title] action:NULL keyEquivalent:@""] autorelease];
-    [item setSubmenu:m];
-    [main insertItem:item atIndex:1];
-    [PDAddItem(m, NSLocalizedString(@"Open…", @""), @selector(openDocument:), @"o", NSCommandKeyMask) setTarget:self];
-    PDAddItem(m, NSLocalizedString(@"Close", @""), @selector(performClose:), @"w", NSCommandKeyMask);
-    m = [[[NSMenu alloc] initWithTitle:NSLocalizedString(@"Playback", @"")] autorelease];
-    item = [[[NSMenuItem alloc] initWithTitle:[m title] action:NULL keyEquivalent:@""] autorelease];
-    [item setSubmenu:m];
-    [main insertItem:item atIndex:2];
-    (void)@[ NSLocalizedString(@"Play or Pause", @""), NSLocalizedString(@"Back 10 Seconds", @""), NSLocalizedString(@"Forward 10 Seconds", @""), NSLocalizedString(@"Mute", @"") ];
-    for (NSArray *p in play)
-        [PDAddItem(m, NSLocalizedString(p[0], @""), NSSelectorFromString(p[1]), p[2], 0) setTarget:self];
-    [m addItem:[NSMenuItem separatorItem]];
-    item = PDAddItem(m, NSLocalizedString(@"Audio and Subtitles", @""), NULL, @"", 0);
-    [item setSubmenu:[[[NSMenu alloc] initWithTitle:@""] autorelease]];
-    [[item submenu] setDelegate:(id)self];
-    [m addItem:[NSMenuItem separatorItem]];
-    [PDAddItem(m, NSLocalizedString(@"Enter Full Screen", @""), @selector(full:), @"f", NSCommandKeyMask | NSControlKeyMask) setTarget:self];
-
+    [PDAddItem(file, NSLocalizedString(@"Open…", @""), @selector(openDocument:), @"o", 0) setTarget:self];
+    PDAddItem(file, NSLocalizedString(@"Close", @""), @selector(performClose:), @"w", 0);
+    [PDAddItem(play, NSLocalizedString(@"Play or Pause", @""), @selector(play:), @"", 0) setTarget:self];
+    [PDAddItem(play, NSLocalizedString(@"Back 10 Seconds", @""), @selector(back:), @"", 0) setTarget:self];
+    [PDAddItem(play, NSLocalizedString(@"Forward 10 Seconds", @""), @selector(forward:), @"", 0) setTarget:self];
+    [PDAddItem(play, NSLocalizedString(@"Mute", @""), @selector(mute:), @"", 0) setTarget:self];
+    [play addItem:[NSMenuItem separatorItem]];
+    [tracks setDelegate:(id)self];
+    [PDAddItem(play, NSLocalizedString(@"Audio and Subtitles", @""), NULL, @"", 0) setSubmenu:tracks];
+    [PDAddItem(view, NSLocalizedString(@"Enter Full Screen", @""), @selector(full:), @"f", NSControlKeyMask) setTarget:self];
+    [PDAddItem(main, NSLocalizedString(@"Window", @""), NULL, @"", 0) setSubmenu:window];
+    [NSApp setMainMenu:main];
     _windows = [[NSMutableArray alloc] init];
     for (NSUInteger i = 1; i < [args count]; i++)
         if (![args[i] hasPrefix:@"-"])
