@@ -56,3 +56,41 @@ s/^    FcPattern \*pat = FcNameParse\(\(unsigned char \*\) \[pattern UTF8String\
     return d;\
 }\
 
+# Zeichenvorrat der Schrift: die Methode gab es nur als abstrakte (nil). AppKit hielt damit jedes Zeichen für fehlend und öffnete auf der Suche
+# nach Ersatz beim ersten Text alle installierten Schriften, ohne je eine zu finden. Nur die BMP, AppKit fragt mit unichar.
+/^- \(FT_Face\) face \{$/i\
+- (NSCharacterSet *) coveredCharacterSet {\
+    static NSMutableDictionary *cache = nil;\
+    NSString *key = [NSString stringWithFormat: @"%s|%s|%ld|%ld", _face->family_name ? _face->family_name : "", _face->style_name ? _face->style_name : "",\
+            (long) _face->num_glyphs, (long) _face->face_index];\
+    @synchronized([O2Font_freetype class]) {\
+        NSCharacterSet *set = [cache objectForKey: key];\
+        if (set != nil) return [[set retain] autorelease];\
+        FT_CharMap old = _face->charmap;\
+        if (FT_Select_Charmap(_face, FT_ENCODING_UNICODE) != 0) return nil;\
+        NSMutableData *bits = [NSMutableData dataWithLength: 8192];\
+        uint8_t *b = [bits mutableBytes];\
+        FT_UInt glyph = 0;\
+        for (FT_ULong c = FT_Get_First_Char(_face, \&glyph); glyph != 0 \&\& c < 0x10000; c = FT_Get_Next_Char(_face, c, \&glyph))\
+            b[c >> 3] |= 1 << (c \& 7);\
+        if (old != NULL) FT_Set_Charmap(_face, old);\
+        set = [NSCharacterSet characterSetWithBitmapRepresentation: bits];\
+        if (cache == nil) cache = [[NSMutableDictionary alloc] init];\
+        if (set != nil) [cache setObject: set forKey: key];\
+        return set;\
+    }\
+}\
+
+# Glyphenbreiten aus der Schrifttabelle statt durch Laden jeder einzelnen Glyphe (Inter: knapp 3000 je Schnitt). Gleiche Werte: an 322047 Glyphen
+# der mitgelieferten Schriften geprüft. Schriften ohne solche Tabelle gehen weiter den alten Weg.
+s/(#include FT_TRUETYPE_TABLES_H)$/\1\
+#include FT_ADVANCES_H/
+/^    for \(O2Glyph glyph = 0; glyph < _numberOfGlyphs; glyph\+\+\) \{$/i\
+    FT_Fixed *clk_adv = malloc(sizeof(FT_Fixed) * (_numberOfGlyphs ? _numberOfGlyphs : 1));\
+    if (clk_adv != NULL \&\& FT_Get_Advances(_face, 0, _numberOfGlyphs, FT_LOAD_NO_SCALE, clk_adv) == 0) {\
+        for (size_t g = 0; g < _numberOfGlyphs; g++) _advances[g] = clk_adv[g];\
+        free(clk_adv);\
+        return;\
+    }\
+    free(clk_adv);\
+
