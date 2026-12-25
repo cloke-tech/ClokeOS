@@ -3,6 +3,7 @@
  * Verknüpfung, löste Verknüpfungen mit realpath auf und meldete rohe POSIX-Fehler statt der Cocoa-Codes (260, 513, 516 …), auf die Apps prüfen.
  * Kopiert werden Inhalt, Rechte, Zeiten, erweiterte Attribute, Verknüpfungen als Verknüpfungen. Kategorie in Foundation, ohne ARC. */
 #import <Foundation/Foundation.h>
+#include <CoreFoundation/CFURLEnumerator.h>
 #include <dirent.h>
 @interface NSObject (ClokeStat) + (id) attributesWithStat: (void *) s; @end
 @interface NSFileManager (ClokeErase) - (BOOL) cdErase: (NSString *) a url: (BOOL) url error: (NSError **) error; @end
@@ -73,7 +74,65 @@ BOOL _NSWriteBytesToFile(NSData *data, id where, NSDataWritingOptions opt, NSErr
     if (e && error) *error = _ClkFileError(e, NO, path); return e == 0;
 }
 
+// Ordnerdurchlauf: Unterordner erst beim nächsten Schritt öffnen, damit skipDescendants wirkt (CFURLEnumerator: macapps/cfurlprops.m)
+extern Boolean ClkPathIsPackage(const char *path);
+@interface ClkURLEnumerator : NSDirectoryEnumerator { @public CFURLEnumeratorRef e; BOOL (^onError)(NSURL *, NSError *); BOOL stop, post; NSURL *last, *root; } @end
+@implementation ClkURLEnumerator
+- (id) nextObject {
+    while (!stop) {
+        CFURLRef u = NULL; CFErrorRef x = NULL; CFURLEnumeratorResult r = CFURLEnumeratorGetNextURL(e, &u, &x);
+        if (r == kCFURLEnumeratorSuccess || r == kCFURLEnumeratorDirectoryPostOrderSuccess) { post = r == kCFURLEnumeratorDirectoryPostOrderSuccess; [last release]; last = (NSURL *) u; return [[last retain] autorelease]; }
+        if (r != kCFURLEnumeratorError) { stop = YES; break; } NSError *err = [(NSError *) x autorelease]; if (onError && !onError([[err userInfo] objectForKey: @"NSURL"], err)) stop = YES; // ohne Behandler geht es weiter
+    } return nil;
+}
+- (void) skipDescendants { CFURLEnumeratorSkipDescendents(e); }
+- (void) skipDescendents { CFURLEnumeratorSkipDescendents(e); }
+- (NSUInteger) level { return CFURLEnumeratorGetDescendentLevel(e); }
+- (BOOL) isEnumeratingDirectoryPostOrder { return post; }
+- (NSDictionary *) fileAttributes { return last ? [[NSFileManager defaultManager] attributesOfItemAtPath: [last path] error: NULL] : nil; }
+- (NSDictionary *) directoryAttributes { return [[NSFileManager defaultManager] attributesOfItemAtPath: [root path] error: NULL]; }
+- (void) dealloc { if (e) CFRelease(e); [onError release]; [last release]; [root release]; [super dealloc]; }
+@end
+@interface ClkPathEnumerator : NSDirectoryEnumerator { @public NSString *root, *last; NSMutableArray *dirs, *lists; BOOL enter; NSUInteger level; } @end // dirs: Pfade relativ zur Wurzel, lists: noch offene Namen, rückwärts
+@implementation ClkPathEnumerator
+- (void) open: (NSString *) rel {
+    NSArray *n = names([[root stringByAppendingPathComponent: rel] fileSystemRepresentation]); if (!n) return; NSMutableArray *m = [[[n sortedArrayUsingSelector: @selector(caseInsensitiveCompare:)] mutableCopy] autorelease];
+    for (NSUInteger i = 0, k = [m count]; i < k / 2; i++) [m exchangeObjectAtIndex: i withObjectAtIndex: k - 1 - i]; [dirs addObject: rel]; [lists addObject: m];
+}
+- (id) nextObject {
+    if (enter) { enter = NO; [self open: last]; }
+    while ([lists count]) {
+        NSMutableArray *l = [lists lastObject]; if (![l count]) { [lists removeLastObject]; [dirs removeLastObject]; continue; }
+        NSString *rel = [[dirs lastObject] stringByAppendingPathComponent: [l lastObject]]; [l removeLastObject]; level = [lists count]; [last release]; last = [rel copy];
+        struct stat s; enter = !lstat([[root stringByAppendingPathComponent: rel] fileSystemRepresentation], &s) && S_ISDIR(s.st_mode); return [[last retain] autorelease];
+    } return nil;
+}
+- (void) skipDescendants { enter = NO; }
+- (void) skipDescendents { enter = NO; }
+- (NSUInteger) level { return level; }
+- (NSDictionary *) fileAttributes { return last ? [[NSFileManager defaultManager] attributesOfItemAtPath: [root stringByAppendingPathComponent: last] error: NULL] : nil; }
+- (NSDictionary *) directoryAttributes { return [[NSFileManager defaultManager] attributesOfItemAtPath: root error: NULL]; }
+- (void) dealloc { [root release]; [last release]; [dirs release]; [lists release]; [super dealloc]; }
+@end
+
 @implementation NSFileManager (ClokeCopy)
+- (NSDirectoryEnumerator *) enumeratorAtURL: (NSURL *) url includingPropertiesForKeys: (NSArray *) keys options: (NSDirectoryEnumerationOptions) o errorHandler: (BOOL (^)(NSURL *, NSError *)) h {
+    if (!url) [NSException raise: NSInvalidArgumentException format: @"*** -[NSFileManager enumeratorAtURL:includingPropertiesForKeys:options:errorHandler:]: URL is nil"];
+    CFURLEnumeratorOptions c = kCFURLEnumeratorIncludeDirectoriesPreOrder; if (!(o & 1)) c |= kCFURLEnumeratorDescendRecursively; if (o & 2) c |= kCFURLEnumeratorSkipPackageContents; if (o & 4) c |= kCFURLEnumeratorSkipInvisibles; if (o & 8) c |= kCFURLEnumeratorIncludeDirectoriesPostOrder; if (o & 16) c |= 64;
+    ClkURLEnumerator *e = [[ClkURLEnumerator new] autorelease]; e->e = CFURLEnumeratorCreateForDirectoryURL(NULL, (CFURLRef) url, c, (CFArrayRef) keys); e->onError = [h copy]; e->root = [url retain]; return e;
+}
+- (NSDirectoryEnumerator *) enumeratorAtPath: (NSString *) p {
+    struct stat s; if (!p || stat([p fileSystemRepresentation], &s)) return nil; ClkPathEnumerator *e = [[ClkPathEnumerator new] autorelease]; e->root = [p copy]; e->last = [@"" copy]; e->dirs = [NSMutableArray new]; e->lists = [NSMutableArray new]; e->enter = S_ISDIR(s.st_mode); return e;
+}
+- (NSArray *) contentsOfDirectoryAtURL: (NSURL *) url includingPropertiesForKeys: (NSArray *) keys options: (NSDirectoryEnumerationOptions) o error: (NSError **) error {
+    __block NSError *x = nil; NSMutableArray *a = [NSMutableArray array]; if (!url) { if (error) *error = mk(ENOENT, OpRead, NO, nil, nil); return nil; }
+    for (NSURL *u in [self enumeratorAtURL: url includingPropertiesForKeys: keys options: (o & ~8) | 1 errorHandler: ^BOOL(NSURL *w, NSError *f) { x = [f retain]; return NO; }]) [a addObject: u];
+    if (x) { [x autorelease]; if (error) *error = x; return nil; } return a;
+}
+- (NSArray *) mountedVolumeURLsIncludingResourceValuesForKeys: (NSArray *) keys options: (NSVolumeEnumerationOptions) o {
+    NSMutableArray *a = [NSMutableArray array]; CFURLEnumeratorRef e = CFURLEnumeratorCreateForMountedVolumes(NULL, o & 2 ? kCFURLEnumeratorSkipInvisibles : 0, NULL); CFURLRef u; while (CFURLEnumeratorGetNextURL(e, &u, NULL) == kCFURLEnumeratorSuccess) { [a addObject: [(NSURL *) u URLByStandardizingPath]]; CFRelease(u); } CFRelease(e); return a;
+}
+- (NSString *) displayNameAtPath: (NSString *) p { NSString *n = nil; if ([[NSURL fileURLWithPath: p] getResourceValue: &n forKey: @"NSURLLocalizedNameKey" error: NULL] && n) return n; return [p lastPathComponent]; }
 - (BOOL) cdMay: (int) op path: (NSString *) a to: (NSString *) b url: (BOOL) url {
     id d = [self delegate]; if (!d) return YES;
     switch (op) {

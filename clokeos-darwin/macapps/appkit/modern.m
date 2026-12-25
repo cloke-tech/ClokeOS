@@ -594,11 +594,8 @@ static BOOL ws_conforms(id self, SEL s, NSString *type, NSString *parent) {
     }
     return NO;
 }
-static BOOL ws_is_package(id self, SEL s, NSString *path) {
-    BOOL dir = NO;
-    if (![[NSFileManager defaultManager] fileExistsAtPath: path isDirectory: &dir] || !dir) return NO;
-    return [[path pathExtension] length] > 0;
-}
+extern Boolean ClkPathIsPackage(const char *path); // CoreFoundation, macapps/cfurlprops.m
+static BOOL ws_is_package(id self, SEL s, NSString *path) { return [path length] && ClkPathIsPackage([[path stringByStandardizingPath] fileSystemRepresentation]); }
 
 static id ws_type_of_file(id self, SEL s, NSString *path, NSError **error) {
     id uti = nil;
