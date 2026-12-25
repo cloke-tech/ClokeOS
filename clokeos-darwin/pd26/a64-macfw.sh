@@ -4,15 +4,33 @@
 #
 #   pd26/a64-macfw.sh <arm64-basisimage> <zielordner>     (wird im Image zu /Library/ClokeOS/arm64)
 #
-# Die Frameworks kommen aus A64_MACFW, sonst aus der Ablage des arm64-Baus (pd26/build.sh); fehlt sie, baut macapps/install.sh sie.
+# Die Frameworks baut macapps/install.sh aus dem aktuellen Quellstand (nur Geändertes neu). A64_MACFW nennt einen fertigen Ordner. Ohne
+# Darling-Quellen gilt die Ablage des letzten arm64-Baus (pd26/build.sh); sie kann älter sein als der Quellstand. Aus ihr kommt auch das
+# Swift-Foundation-Overlay, wenn swift/pd26-overlay.sh hier nicht gebaut wurde.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 top="$(dirname "$here")"
 arm="$1" out="$2"
-mac="${A64_MACFW:-$HOME/ClokeOS-work/pd26/stage-arm64/mac}"
-if [ ! -d "$mac/Library/ClokeOS/MacFrameworks/AppKit.framework" ]; then
+mac="${A64_MACFW:-}"
+work="${CLOKEOS_WORK:-$HOME/ClokeOS-work}"
+old=; for d in "$work" "$HOME/ClokeOS-work"; do
+  if [ -d "$d/pd26/stage-arm64/mac/Library/ClokeOS/MacFrameworks/AppKit.framework" ]; then old="$d/pd26/stage-arm64/mac"; break; fi
+done
+if [ -z "$mac" ]; then
   mac="$(dirname "$out")/mac-arm64"; rm -rf "$mac"
   CLOKEOS_ARCH=arm64 CLOKEOS_PD26_BASE="$arm" "$top/macapps/install.sh" "$mac" | tail -1
+  if [ ! -d "$mac/Library/ClokeOS/MacFrameworks/AppKit.framework" ]; then
+    [ -n "$old" ] || { echo "a64-macfw: keine arm64-Frameworks" >&2; exit 1; }
+    echo "a64-macfw: Frameworks aus der Ablage $old" >&2; mac="$old"
+  elif [ ! -d "$mac/usr/lib/sov" ] && [ -n "$old" ] && [ -d "$old/usr/lib/sov" ]; then
+    mkdir -p "$mac/usr/lib/swift"; cp -R "$old/usr/lib/sov" "$mac/usr/lib/"; cp "$old"/usr/lib/swift/*.dylib "$mac/usr/lib/swift/"
+    f="$mac/Library/ClokeOS/MacFrameworks/Foundation.framework/Versions/C/Foundation"
+    for o in fo fo2; do   # wie in macapps/install.sh
+      python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import swiftov; swiftov.add_reexport(*sys.argv[2:])' \
+        "$top/macapps/stubgen" "$f" "/usr/lib/sov/$o.dylib" arm64
+    done
+    codesign -f -s - "$f" 2>/dev/null
+  fi
 fi
 export CLOKEOS_ARCH=arm64 CLOKEOS_FLAVOR=desktop
 source "$top/config.sh" >/dev/null
