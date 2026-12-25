@@ -123,6 +123,7 @@ NSEdgeInsets ClkButtonInsets(NSButtonCell *c) {
 - (BOOL) isOpaque { return NO; }   /* runde Ecken und Glas: was dahinter liegt, gehört dazu */
 - (void) drawBezelWithFrame: (NSRect) f inView: (NSView *) v {
     NSRect adj = [self getControlSizeAdjustment: [v isFlipped]];
+    if ([self bezelStyle] == NSRoundedBezelStyle && [self controlSize] >= 3) adj = NSZeroRect;   /* groß: der Rahmen ist der Körper */
     f.size.width -= adj.size.width;
     f.size.height -= adj.size.height;
     f.origin.x += adj.origin.x;
@@ -144,7 +145,7 @@ NSEdgeInsets ClkButtonInsets(NSButtonCell *c) {
     CGFloat radius = -1;
 
     if (style == 1 || style == 14) {   /* der Körper ist niedriger als das Feld, das alte Programme dafür vorsehen (32) */
-        CGFloat want = [self controlSize] == NSSmallControlSize ? 20 : [self controlSize] == NSMiniControlSize ? 16 : 24;
+        CGFloat want = [self controlSize] == NSSmallControlSize ? 20 : [self controlSize] == NSMiniControlSize ? 16 : [self controlSize] == 3 ? 28 : 24;
         if (NSHeight(f) > want && NSHeight(f) <= want + 8) f = NSInsetRect(f, 0, floor((NSHeight(f) - want) / 2)), f.size.height = want;
     }
     start(f, v);
@@ -159,7 +160,7 @@ NSEdgeInsets ClkButtonInsets(NSButtonCell *c) {
         return;
     case 7: case 9: {   /* rund, Hilfe */
         CGFloat d = MIN(w, h);
-        if (style == 9) d = MIN(d, 24);
+        if (style == 9) d = MIN(d, [self controlSize] == 3 ? 28 : 24);
         glass(from(floor((w - d) / 2), floor((h - d) / 2), d, d), -1, on ? CLGlassProminent : CLGlassRegular, nil, st, v);
         if (style == 9) text(@"?", w / 2, h / 2, d * .6, YES, ink([self isEnabled] ? .75 : .3, [self isEnabled] ? .9 : .35), 1);
         return;
@@ -177,7 +178,8 @@ NSEdgeInsets ClkButtonInsets(NSButtonCell *c) {
     default:
         if (h > 30) radius = 12;
     }
-    glass(f, radius, first || on ? CLGlassProminent : CLGlassRegular, nil, st, v);
+    BOOL red = !first && style == 1 && [v respondsToSelector: @selector(hasDestructiveAction)] && [(id) v hasDestructiveAction];
+    glass(f, radius, first || on ? CLGlassProminent : CLGlassRegular, red ? [[NSColor systemRedColor] colorWithAlphaComponent: .28] : nil, st, v);
 }
 @end
 

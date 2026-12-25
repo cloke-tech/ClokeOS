@@ -7,3 +7,11 @@ s/^    return \[_cell drawsBackground\] \|\| \[_cell isBezeled\];$/    return [_
 /^#import <AppKit\/NSCursor.h>$/i\
 #import <AppKit/NSColor.h>
 s/^    NSLog\(@"NSTextField initWithCoder"\);$//
+# Textfeld ohne eigene Aktion: Return geht wie auf dem Mac an das Fenster (Standardknopf)
+/^- \(void\) textDidEndEditing: \(NSNotification \*\) note \{$/,/^\}$/{
+s/^    if \(movement == NSReturnTextMovement \|\|$/    if (movement == NSReturnTextMovement \&\& [self action] == NULL) {\
+        NSEvent *ev = [NSApp currentEvent];\
+        if ([ev type] == NSKeyDown)\
+            [[self window] performKeyEquivalent: ev];\
+    } else if (movement == NSReturnTextMovement ||/
+}

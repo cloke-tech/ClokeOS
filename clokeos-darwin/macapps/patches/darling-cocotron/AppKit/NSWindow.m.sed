@@ -54,3 +54,20 @@ s/^    \[self postNotificationName: NSWindowWillCloseNotification\];$/    static
     objc_setAssociatedObject(self, \&closing, nil, OBJC_ASSOCIATION_ASSIGN);/
 # ClokeOS: neue Größe heißt neuer Bildpuffer (WSWindow, X11Window): auch mit display: NO ganz neu zeichnen, sonst bleibt der Rest durchsichtig
 /^- \(void\) setFrame: \(NSRect\) newFrame$/,/^\}$/s/^    if \(display\) \{$/    if (display || didSize) {/
+# defaultButtonCell: ohne gesetzten Knopf gilt der erste mit Return als Taste
+/^- \(NSButtonCell \*\) defaultButtonCell \{$/{
+i\
+static NSButtonCell *clk_returnButton(NSView *v) {\
+    if ([v isKindOfClass: [NSButton class]] \&\& [[(NSButton *) v keyEquivalent] isEqualToString: @"\\r"])\
+        return [(NSButton *) v cell];\
+    for (NSView *u in [v subviews]) {\
+        NSButtonCell *c = clk_returnButton(u);\
+        if (c)\
+            return c;\
+    }\
+    return nil;\
+}\
+
+n
+s/^    return _defaultButtonCell;$/    return _defaultButtonCell ? _defaultButtonCell : clk_returnButton([self contentView]);/
+}
