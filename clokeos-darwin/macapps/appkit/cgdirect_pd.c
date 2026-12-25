@@ -1,6 +1,6 @@
 /* PureDarwin 26.5: Anschluss für libWindowServer in Darlings CoreGraphics.
  *
- * PDs libWindowServer (Wayland-Client im Prozess) meldet Bildschirmgröße, Bildschirmmodi und Zeigersperre über vier Funktionen
+ * PDs libWindowServer (Wayland-Client im Prozess) meldet Bildschirmgröße, Bildschirmmodi und Zeigersperre über einige Funktionen
  * aus PDs CoreGraphics (CGDirectDisplay_puredarwin.h). Lädt ein Mac-Programm Darlings CoreGraphics, braucht libWindowServer
  * sie hier; ohne sie bricht dyld schon beim Laden des WS-Backends ab. Die Werte bleiben hier liegen, das WS-Backend
  * (ws/WSDisplay.m) liest sie über ClokePDDisplayBounds und ClokePDDiscoverDisplay. */
@@ -37,6 +37,8 @@ __attribute__((visibility("default"))) void CGDirectDisplaySetMainDisplayBounds(
 __attribute__((visibility("default"))) void CGDirectDisplaySetModeProvider(const struct CGDirectDisplayModeProvider *p) { pd_modes = p; }
 __attribute__((visibility("default"))) void CGDirectDisplaySetDiscoverer(void (*discover)(void)) { pd_discover = discover; }
 __attribute__((visibility("default"))) void CGDirectDisplaySetPointerProvider(const struct CGDirectDisplayPointerProvider *p) { pd_pointer = p; }
+/* seit PureDarwin 2026.12: Anordnung der Farbstreifen je Bildschirm; Darlings Onyx2D glättet Schrift ohne sie */
+__attribute__((visibility("default"))) void CGDirectDisplaySetSubpixelLayout(uint32_t display, int32_t layout) { (void)display; (void)layout; }
 
 /* Größe des Hauptbildschirms, wie libWindowServer sie gemeldet hat; leer, solange keine Verbindung besteht */
 __attribute__((visibility("default"))) CGRect ClokePDDisplayBounds(void) {
