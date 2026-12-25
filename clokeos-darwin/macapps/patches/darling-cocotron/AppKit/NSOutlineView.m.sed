@@ -87,3 +87,14 @@ BOOL ClkTableAsksHeights(NSTableView *t);/
 s/(^|\n)(@implementation NSOutlineView)$/\1void ClkWeakStore(id owner, id *slot, id value);\
 \2/
 s/(^|\n)( *)_(delegate|dataSource|target|windowController) = ([^;]+);/\1\2ClkWeakStore(self, (id *) \&_\3, \4);/
+# ClokeOS: Einträge festhalten wie Apple. Logic Pros Projektvorlagen tauschen ihre Daten aus und fragen danach itemAtRow:[selectedRow] ab –
+# ohne Besitz zeigte das auf freigegebenen Speicher. Schlüssel des Aufklappzustands bleiben nach Zeiger verglichen.
+/_rowToItem = NSCreateMapTable\(/,/0\);$/s/NSNonOwnedPointerMapValueCallBacks/NSObjectMapValueCallBacks/
+/_itemToExpansionState =$/,/0\);$/s/NSNonOwnedPointerOrNullMapKeyCallBacks/clkItemKey/
+s/^@interface NSOutlineView \(NSOutlineView_notifications\)$|^NSString \*const NSOutlineViewItemWillExpandNotification =$/static NSUInteger clkItemHash(NSMapTable *t, const void *p) { return (NSUInteger) p >> 4; }\
+static BOOL clkItemSame(NSMapTable *t, const void *a, const void *b) { return a == b; }\
+static void clkItemKeep(NSMapTable *t, const void *p) { [(id) p retain]; }\
+static void clkItemDrop(NSMapTable *t, void *p) { [(id) p release]; }\
+static const NSMapTableKeyCallBacks clkItemKey = { clkItemHash, clkItemSame, clkItemKeep, clkItemDrop, NULL, NSNotAPointerMapKey };\
+\
+&/

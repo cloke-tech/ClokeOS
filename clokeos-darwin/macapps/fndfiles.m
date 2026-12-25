@@ -63,10 +63,6 @@ static BOOL there(NSString *p) { struct stat st; return p && lstat([p fileSystem
 - (BOOL) createSymbolicLinkAtURL: (NSURL *) at withDestinationURL: (NSURL *) to error: (NSError **) error {
     return [self createSymbolicLinkAtPath: [at path] withDestinationPath: [to path] error: error];
 }
-- (BOOL) linkItemAtPath: (NSString *) a toPath: (NSString *) b error: (NSError **) error {
-    return link([a fileSystemRepresentation], [b fileSystemRepresentation]) == 0 ? YES : fail(error, errno, a);
-}
-- (BOOL) linkItemAtURL: (NSURL *) a toURL: (NSURL *) b error: (NSError **) error { return [self linkItemAtPath: [a path] toPath: [b path] error: error]; }
 - (NSURL *) homeDirectoryForCurrentUser { return [NSURL fileURLWithPath: NSHomeDirectory() isDirectory: YES]; }
 - (NSURL *) temporaryDirectory { return [NSURL fileURLWithPath: NSTemporaryDirectory() isDirectory: YES]; }
 /* 0 enthält, 1 gleich, 2 etwas anderes */
