@@ -96,6 +96,12 @@ static unsigned serial;
 
 id CLGlobalPref(NSString *key)
 {
+    static int night = -1;      // Programme, die immer dunkel sind (Installer), sagen das in ihrer Info.plist; das gilt so auch für ihre Menüs
+
+    if (night < 0)
+        night = [[[NSBundle mainBundle] objectForInfoDictionaryKey:@"ClokeOSDark"] boolValue];
+    if (night && [key isEqualToString:@"AppleInterfaceStyle"])
+        return @"Dark";
     return [(id)CFPreferencesCopyAppValue((CFStringRef)key, kCFPreferencesAnyApplication) autorelease];
 }
 

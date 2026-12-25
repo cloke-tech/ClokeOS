@@ -262,6 +262,7 @@
 "Cookies and stored files of all sites. You will be signed out everywhere." = "Tüm web sitelerinin çerezleri ve kayıtlı dosyaları. Hepsinde oturumunuz kapatılır.";
 "Copied to Clipboard" = "Panoya kopyalandı";
 "Copy" = "Kopyala";
+"Copying the system…" = "Sistem kopyalanıyor…";
 "Core %u" = "Çekirdek %u";
 "Could not write /Library/Preferences." = "/Library/Preferences dizinine yazılamadı.";
 "Couldn't join. Check the password and try again." = "Bağlanılamadı. Parolayı denetleyip yeniden deneyin.";
@@ -422,6 +423,7 @@
 "Force Quit Process…" = "İşlemi Zorla Kapat…";
 "Forget" = "Unut";
 "Format" = "Biçim";
+"Formatting…" = "Biçimlendiriliyor…";
 "Forward" = "İleri";
 "Forward 10 Seconds" = "10 saniye ileri";
 "Free" = "Boş";
@@ -503,6 +505,7 @@
 "Installing %@…" = "%@ Yükleniyor…";
 "Installing apps" = "Uygulama yükleme";
 "Installing happens in Recovery, which writes the system. Restart into Recovery to finish." = "Yükleme, sistemi yazan kurtarma modunda yapılır. Tamamlamak için bu modda yeniden başlatın.";
+"Installing the loader…" = "Önyükleyici yükleniyor…";
 "Installing the Update" = "Güncelleme Yükleniyor";
 "Installing the update. The computer restarts when it is done." = "Güncelleme yükleniyor. Bitince bilgisayar yeniden başlatılır.";
 "Installing…" = "Yükleniyor…";
@@ -805,6 +808,7 @@
 "Power adapter connected, not charging" = "Güç adaptörü bağlı, şarj edilmiyor";
 "Power and temperature" = "Güç ve sıcaklık";
 "Power button" = "Güç düğmesi";
+"Preparing the disk…" = "Disk hazırlanıyor…";
 "Preparing…" = "Hazırlanıyor…";
 "Previous Image" = "Önceki Görüntü";
 "Primary button" = "Birincil düğme";

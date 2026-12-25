@@ -262,6 +262,7 @@
 "Cookies and stored files of all sites. You will be signed out everywhere." = "Cookie e file salvati di tutti i siti. Verrai disconnesso ovunque.";
 "Copied to Clipboard" = "Copiato negli appunti";
 "Copy" = "Copia";
+"Copying the system…" = "Copia del sistema…";
 "Core %u" = "Core %u";
 "Could not write /Library/Preferences." = "Impossibile scrivere in /Library/Preferences.";
 "Couldn't join. Check the password and try again." = "Connessione non riuscita. Controlla la password e riprova.";
@@ -422,6 +423,7 @@
 "Force Quit Process…" = "Uscita forzata dal processo…";
 "Forget" = "Dimentica";
 "Format" = "Formato";
+"Formatting…" = "Formattazione…";
 "Forward" = "Avanti";
 "Forward 10 Seconds" = "Avanti di 10 secondi";
 "Free" = "Libero";
@@ -503,6 +505,7 @@
 "Installing %@…" = "Installazione di %@…";
 "Installing apps" = "Installazione di app";
 "Installing happens in Recovery, which writes the system. Restart into Recovery to finish." = "L’installazione avviene in Recovery, che scrive il sistema. Riavvia in Recovery per completarla.";
+"Installing the loader…" = "Installazione del bootloader…";
 "Installing the Update" = "Installazione dell’aggiornamento";
 "Installing the update. The computer restarts when it is done." = "Installazione dell’aggiornamento. Al termine il computer si riavvia.";
 "Installing…" = "Installazione in corso…";
@@ -805,6 +808,7 @@
 "Power adapter connected, not charging" = "Alimentatore collegato, non in carica";
 "Power and temperature" = "Alimentazione e temperatura";
 "Power button" = "Tasto di accensione";
+"Preparing the disk…" = "Preparazione del disco…";
 "Preparing…" = "Preparazione…";
 "Previous Image" = "Immagine precedente";
 "Primary button" = "Pulsante principale";

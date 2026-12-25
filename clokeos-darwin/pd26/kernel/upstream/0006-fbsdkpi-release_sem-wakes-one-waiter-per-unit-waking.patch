@@ -1,0 +1,59 @@
+From 429021e4f6fe322e0bf33ea585f7088befc64640 Mon Sep 17 00:00:00 2001
+From: TheNightmanCodeth <joseph.diragi@icloud.com>
+Date: Tue, 22 Dec 2026 12:19:55 -0500
+Subject: [PATCH] fbsdkpi: release_sem wakes one waiter per unit, waking all
+ stormed the wait lock under i915
+
+---
+ src/Kernel/fbsdkpi/pd/pd_haiku_kernel.cpp | 14 +++++++++++++-
+ 1 file changed, 13 insertions(+), 1 deletion(-)
+
+diff --git a/src/Kernel/fbsdkpi/pd/pd_haiku_kernel.cpp b/src/Kernel/fbsdkpi/pd/pd_haiku_kernel.cpp
+index 2c7caae7..96810374 100644
+--- a/src/Kernel/fbsdkpi/pd/pd_haiku_kernel.cpp
++++ b/src/Kernel/fbsdkpi/pd/pd_haiku_kernel.cpp
+@@ -435,6 +435,7 @@ struct pd_sem {
+ 	int32			count;
+ 	int32			deleted;
+ 	int32			waiters;
++	int32			multi;		// waiters that asked for more than one unit
+ 	char			name[B_OS_NAME_LENGTH];
+ };
+ 
+@@ -508,6 +509,8 @@ acquire_sem_etc(sem_id id, int32 count, uint32 flags, bigtime_t timeout)
+ 
+ 	status_t status = B_OK;
+ 	sem->waiters++;
++	if (count > 1)
++		sem->multi++;
+ 	while (sem->count < count) {
+ 		if (sem->deleted) {
+ 			status = B_BAD_SEM_ID;
+@@ -533,6 +536,8 @@ acquire_sem_etc(sem_id id, int32 count, uint32 flags, bigtime_t timeout)
+ 	if (status == B_OK)
+ 		sem->count -= count;
+ 	sem->waiters--;
++	if (count > 1)
++		sem->multi--;
+ 	if (sem->deleted && sem->waiters == 0)
+ 		sem->used = 0;
+ 	pdos_wait_unlock(state);
+@@ -560,7 +565,14 @@ release_sem_etc(sem_id id, int32 count, uint32 flags)
+ 		sem->count += sem->waiters > count ? sem->waiters : count;
+ 	} else
+ 		sem->count += count;
+-	pdos_wakeup(sem, 1);
++	if ((flags & B_RELEASE_ALL) != 0 || sem->multi > 0)
++		pdos_wakeup(sem, 1);
++	else {
++		int32 wake = count < sem->waiters ? count : sem->waiters;
++
++		for (int32 i = 0; i < wake; i++)
++			pdos_wakeup(sem, 0);
++	}
+ 	pdos_wait_unlock(state);
+ 	return B_OK;
+ }
+-- 
+2.55.0
+

@@ -262,6 +262,7 @@
 "Cookies and stored files of all sites. You will be signed out everywhere." = "Cookies en bewaarde bestanden van alle websites. Je wordt overal uitgelogd.";
 "Copied to Clipboard" = "Gekopieerd naar het klembord";
 "Copy" = "Kopieer";
+"Copying the system…" = "Het systeem kopiëren…";
 "Core %u" = "Kern %u";
 "Could not write /Library/Preferences." = "Kan niet schrijven naar /Library/Preferences.";
 "Couldn't join. Check the password and try again." = "Verbinding mislukt. Controleer het wachtwoord en probeer het opnieuw.";
@@ -422,6 +423,7 @@
 "Force Quit Process…" = "Stop proces geforceerd…";
 "Forget" = "Vergeet";
 "Format" = "Structuur";
+"Formatting…" = "Formatteren…";
 "Forward" = "Volgende";
 "Forward 10 Seconds" = "10 seconden vooruit";
 "Free" = "Vrij";
@@ -503,6 +505,7 @@
 "Installing %@…" = "%@ installeren…";
 "Installing apps" = "Apps installeren";
 "Installing happens in Recovery, which writes the system. Restart into Recovery to finish." = "De installatie gebeurt in de herstelmodus, die het systeem schrijft. Herstart daarin om af te ronden.";
+"Installing the loader…" = "De bootloader installeren…";
 "Installing the Update" = "De update installeren";
 "Installing the update. The computer restarts when it is done." = "De update wordt geïnstalleerd. De computer start daarna opnieuw op.";
 "Installing…" = "Installeren…";
@@ -805,6 +808,7 @@
 "Power adapter connected, not charging" = "Lichtnetadapter aangesloten, laadt niet op";
 "Power and temperature" = "Energie en temperatuur";
 "Power button" = "Aan/uit-knop";
+"Preparing the disk…" = "De schijf voorbereiden…";
 "Preparing…" = "Voorbereiden…";
 "Previous Image" = "Vorige afbeelding";
 "Primary button" = "Primaire knop";

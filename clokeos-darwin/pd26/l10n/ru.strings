@@ -262,6 +262,7 @@
 "Cookies and stored files of all sites. You will be signed out everywhere." = "Файлы cookie и сохранённые файлы всех сайтов. Вы выйдете из всех учётных записей на них.";
 "Copied to Clipboard" = "Скопировано в буфер обмена";
 "Copy" = "Скопировать";
+"Copying the system…" = "Копирование системы…";
 "Core %u" = "Ядро %u";
 "Could not write /Library/Preferences." = "Не удалось записать в /Library/Preferences.";
 "Couldn't join. Check the password and try again." = "Не удалось подключиться. Проверьте пароль и повторите попытку.";
@@ -422,6 +423,7 @@
 "Force Quit Process…" = "Завершить процесс принудительно…";
 "Forget" = "Забыть";
 "Format" = "Формат";
+"Formatting…" = "Форматирование…";
 "Forward" = "Вперёд";
 "Forward 10 Seconds" = "Вперёд на 10 секунд";
 "Free" = "Свободно";
@@ -503,6 +505,7 @@
 "Installing %@…" = "Установка %@…";
 "Installing apps" = "Установка приложений";
 "Installing happens in Recovery, which writes the system. Restart into Recovery to finish." = "Установка выполняется в режиме восстановления, который записывает систему. Чтобы завершить её, перезагрузитесь в этот режим.";
+"Installing the loader…" = "Установка загрузчика…";
 "Installing the Update" = "Установка обновления";
 "Installing the update. The computer restarts when it is done." = "Установка обновления. По окончании компьютер перезагрузится.";
 "Installing…" = "Установка…";
@@ -805,6 +808,7 @@
 "Power adapter connected, not charging" = "Адаптер питания подключён, зарядка не идёт";
 "Power and temperature" = "Питание и температура";
 "Power button" = "Кнопка питания";
+"Preparing the disk…" = "Подготовка диска…";
 "Preparing…" = "Подготовка…";
 "Previous Image" = "Предыдущее изображение";
 "Primary button" = "Основная кнопка";

@@ -1503,12 +1503,23 @@ static void drawHomeIcon(int action, NSRect r, CGFloat alpha)
         [self drawSheet];
 }
 
+// pdinstall nennt seine Schritte auf Englisch
+static NSString *stepText(NSString *s)
+{
+    NSDictionary *t = [NSDictionary dictionaryWithObjectsAndKeys:
+        NSLocalizedString(@"Checking…", @""), @"Checking", NSLocalizedString(@"Preparing the disk…", @""), @"Preparing the disk",
+        NSLocalizedString(@"Formatting…", @""), @"Formatting", NSLocalizedString(@"Copying the system…", @""), @"Copying the system",
+        NSLocalizedString(@"Installing the loader…", @""), @"Installing the loader", nil];
+
+    return [t objectForKey:s] ? [t objectForKey:s] : [s stringByAppendingString:@"…"];
+}
+
 // one protocol line from pdinstall
 - (void)handleLine:(NSString *)l
 {
     if ([l hasPrefix:@"step "]) {
         [_now release];
-        _now = [[[l substringFromIndex:5] stringByAppendingString:@"…"] retain];
+        _now = [stepText([l substringFromIndex:5]) retain];
         [_log addObject:[l substringFromIndex:5]];
     } else if ([l hasPrefix:@"progress "]) {
         _progress = [[l substringFromIndex:9] doubleValue];
