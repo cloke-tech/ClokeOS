@@ -2,24 +2,28 @@
 
 ClokeOS is an operating system built on the Darwin kernel (XNU), with a cape as its logo. Its default look is macOS-like, but the goal is one system with three worlds: **Mac** (apps from macOS on Darling's frameworks), **Windows** (a Windows-like interface today, `.exe` programs through Raven) and **Linux** (programs in a tree of their own at `/TUX`). What works today and what is still planned is listed under [One system, three worlds](#one-system-three-worlds). **New in 3.0:** [Logic Pro runs on ClokeOS](#whats-new-in-30) (arm64), Windows programs such as Notepad++ run through Raven (x86_64 and arm64), and the x86-to-arm translation is up to 180 times faster.
 
-> **ClokeOS 4.0 "Venus" (alpha) is out.** It is a new base: [PureDarwin](https://github.com/PureDarwin/PureDarwin) 2026.12 (Darwin 25.5, xnu-12377) with a Wayland desktop, for **x86_64 PCs and virtual machines** (arm64 follows). It is an alpha: it boots and installs in a VM and the touchpad of an HP 15s works, but Wi-Fi on that laptop and Intel graphics are not finished. See [What's new in 4.0 (alpha)](#whats-new-in-40-alpha) and the [4.0 release](https://github.com/cloke-tech/ClokeOS/releases/tag/v4.0-alpha.1). The text below describes 3.0 unless it says otherwise.
+> **ClokeOS 4.0 "Venus" is out.** It stands on a new base: [PureDarwin](https://github.com/PureDarwin/PureDarwin) 2026.12 (Darwin 25.5, xnu-12377) with ClokeOS' own Wayland desktop, for **x86_64 PCs and virtual machines**. The arm64 build of the new base is not released yet; the 3.0 images stay available for arm64 VMs.
 
-**Download:** the **4.0 alpha** image (x86_64, one image for USB stick and VM) is on the [releases page](https://github.com/cloke-tech/ClokeOS/releases/tag/v4.0-alpha.1). The [latest stable release](https://github.com/cloke-tech/ClokeOS/releases/latest) (3.0) has USB installers for PCs (offline and online), a ready-made SSD image and installer images for virtual machines (x86_64 and arm64). See [Installing ClokeOS](#installing-clokeos).
+**Download:** the image `clokeos-4.0-x86_64.img.xz` (one image for USB stick and VM, live system and installer in one) is on the [releases page](https://github.com/cloke-tech/ClokeOS/releases/tag/v4.0). [ClokeOS 3.0](https://github.com/cloke-tech/ClokeOS/releases/tag/v3.0) with its arm64 and SSD images is still there.
 
 ![ClokeOS desktop: Fundus (Thunar) and Terminal over the papercut wallpaper, the Dock below, a glass menu bar on top](clokeos-darwin/screenshots/desktop.png)
 
-## What's new in 4.0 (alpha)
+## What's new in 4.0 "Venus"
 
-**One image for live system and installer** (`clokeos-4.0-x86_64.img.xz`, about 0.4 GB packed): write it to a USB stick or start it in a VM (UEFI). It boots into **ClokeOS Recovery** with "Install ClokeOS", Get Help Online, Disks and Terminal; installing puts the system on a disk and the setup assistant asks for language, region, account and look on first start.
+**One image for live system and installer:** write it to a USB stick or start it in a VM (UEFI). It boots into **ClokeOS Recovery** with "Install ClokeOS", Get Help Online, Disks and Terminal. On the installed system the setup assistant asks for language, region, keyboard, account and look.
 
-- **Desktop:** a Wayland compositor with a Liquid Glass look (blurred glass with a light rim and refraction at the edges, in the style of recent macOS), a new Dock (icon shadows, bounce on launch), the glass menu bar, Launchpad, Fundus, Cloke Store, the NT mode (Windows-like taskbar) and 14 wallpapers (ClokeOS light and dark and 13 pictures by Pixel Makes Art).
-- **Settings** with a sidebar and search like recent macOS, a purple accent, wallpapers, users, displays, network, sound, power and more.
-- **Software Update over GitHub:** Settings checks the newest published release, downloads it, checks its SHA-256 and replaces the system files at the next start ("Restart and Update"). Only *published, non-pre-release* versions count as "latest", so this alpha does not update anyone by itself. The update has no signature yet.
-- **Recovery:** "Restart in Recovery..." in the ClokeOS menu restarts into a desktop without Dock and menu clutter that shows the Recovery window (Reinstall, Update, Help, Disks, Terminal, Restart). Restart and Shut Down in the menu go through the login window.
-- **Compatibility layers (experimental, from the 3.0 line):** Mac programs on Darling's frameworks, Linux programs through `tux` (OpenGL ES and GL in software, D-Bus, PulseAudio without sound), Windows programs through Raven.
-- **Real hardware:** the touchpad of an HP 15s (Intel LPSS I2C) works with the ClokeOS kernel; Realtek Wi-Fi (rtw88) is in but joining a network still fails on the HP.
+- **Desktop:** own Wayland compositor with a Liquid Glass look (blur, light rim, refraction at the edges), new Dock, menu bar, Control Center, Launchpad, login window and lock screen, 14 wallpapers, five icon styles, light and dark. Menus work with the arrow keys and by typing. Full-screen windows have the screen to themselves. NT mode (a Windows-like taskbar) is still one switch away.
+- **Settings** rebuilt in the layout of macOS: about 30 pages with sidebar and search, from Wi-Fi, Bluetooth and Energy to users, sharing, login items, drivers and startup.
+- **Ten languages** (English, German, French, Spanish, Italian, Brazilian Portuguese, Dutch, Polish, Turkish, Russian), date and number formats of every region, and 80 keyboard layouts with an input menu in the menu bar and in the login window.
+- **Web**, the browser on WebKitGTK: tabs, downloads, history, favorites, private windows, certificate page, dark mode.
+- **Player** for movies and music, built on FFmpeg: audio and subtitle tracks, full screen, cover art.
+- **AirPods and Bluetooth headphones:** battery, noise control, ear detection, conversation awareness, spatial audio with head tracking. Checked against a simulated pair only so far; the microphone does not work.
+- **Sleep:** closing the lid or leaving the computer alone puts it to sleep, and nothing polls while the lid is closed.
+- **Software Update over GitHub** and **Recovery** (reinstall, update, disks, terminal) from the ClokeOS menu.
+- **Apps from other systems:** Mac apps on Darling's frameworks (now with CoreData and Swift Foundation), Linux apps through `tux` (Firefox, GTK, X11, OpenGL, Vulkan and sound), Windows apps through Raven (Steam installs and starts), Android apps from F-Droid or an `.apk`. iPhone apps (`.ipa`, unencrypted) need arm64.
+- **Drivers:** graphics drivers for Intel, AMD and NVIDIA from PureDarwin (Linux drivers in a compatibility layer), an optional NVIDIA driver, Realtek Wi-Fi, I²C touchpads. A driver that stops the start is switched off at the next one.
 
-**Known limits of the alpha:** Wi-Fi on the HP 15s (RTL8821CE) and Intel graphics (framebuffer only, no acceleration) are not finished; sleep is not available; the menu entries Restart, Shut Down and Restart in Recovery were not clicked through on real hardware; the updater and installer are tested in a VM only; there is no arm64 image yet. SSH is on but key-only and root cannot log in. Back up before installing, the installer erases the disk you choose.
+**Known limits:** tested mostly in virtual machines, on real hardware on one notebook (HP 15s). Movies are decoded in software, without AV1 and HEIC. Bluetooth keyboards and mice need Bluetooth LE. Updates are checked by SHA-256 but not signed yet. The translations have not been read by native speakers yet.
 
 ## What's new in 3.0
 
@@ -77,18 +81,18 @@ The prototype has the boot screen with the cape logo (key **V** shows a verbose 
 
 ## Installing ClokeOS
 
-### ClokeOS 4.0 alpha (x86_64)
+### ClokeOS 4.0 (x86_64)
 
-1. Download `clokeos-4.0-x86_64.img.xz` from the [4.0 alpha release](https://github.com/cloke-tech/ClokeOS/releases/tag/v4.0-alpha.1), check it against `SHA256SUMS` and unpack it (`xz -dk`). The image is 6.5 GB unpacked.
+1. Download `clokeos-4.0-x86_64.img.xz` from the [4.0 release](https://github.com/cloke-tech/ClokeOS/releases/tag/v4.0), check it against `SHA256SUMS` and unpack it (`xz -dk`). The image is 6.5 GB unpacked.
 2. Write it to a USB stick of at least 8 GB (balenaEtcher, or on a Mac `sudo dd if=clokeos-4.0-x86_64.img of=/dev/rdiskN bs=4m`; everything on the stick is erased), or attach it to a VM as a UEFI disk, for example `qemu-system-x86_64 -machine q35 -accel hvf -cpu host -m 4G -smp 2 -bios <OVMF.fd> -drive file=clokeos-4.0-x86_64.img,format=raw -device virtio-gpu-pci -device qemu-xhci -device usb-kbd -device usb-tablet`.
 3. Start it in UEFI mode (Secure Boot off, SATA in AHCI mode). It boots into ClokeOS Recovery; choose "Install ClokeOS" and a target disk. **The disk is erased.**
 4. Restart without the stick. The setup assistant asks for language, region, account and look.
 
-After installing, Settings, Software Update checks GitHub for newer releases. The alpha is a pre-release and is not offered to 3.0 systems. Known problems: Wi-Fi on the HP 15s and Intel graphics (see [What's new in 4.0](#whats-new-in-40-alpha)).
+After installing, Settings, Software Update finds newer releases on GitHub. 3.0 cannot be updated in place, 4.0 is a new installation.
 
 The sections below describe the **3.0** line (PureDarwin 20.5, CloakServer on X11) unless they say otherwise.
 
-### ClokeOS 3.0 (stable)
+### ClokeOS 3.0
 
 
 #### On a PC (x86_64, USB stick)
@@ -471,8 +475,8 @@ The kernel is the smaller problem, since XNU is open source (Apple Public Source
 7. **Windows.** The NT interface exists, and Raven (a Linux Windows-compatibility runtime ported to XNU) runs 64-bit console `.exe` programs and GDI windows with text on x86_64. Installers (NSIS, Inno Setup, MSI), 32-bit programs, Notepad++ and arm64 work now. Next: Direct3D, more programs tested.
 8. **Linux.** First version done on arm64 and x86_64 (`tux`, see [Linux programs](#linux-programs-tux)); still to do: graphical Linux programs, `inotify`, programs of the other architecture.
 9. **Other CPU.** Done: x86_64 programs on arm64 (`ucrun`; Unicorn interpreter about 20x slower than Rosetta 2, own block JIT within 0.85 to 2 times of it on integer code) and arm64 programs on x86_64 (`a64run`), see [`docs/translation-study.md`](clokeos-darwin/docs/translation-study.md). Windows programs run on arm64 through Raven's backend. Next: JIT as the default, x87 and threads in the JIT, a persistent translation cache.
-10. **iOS apps.** Run iOS apps (arm64 Mach-O) on ClokeOS, on top of the Mac frameworks and the translation layer, with UIKit shims. Not started.
-11. **Android apps.** Run Android apps through a Dalvik/ART layer on top of `tux`. Not started.
+10. **iOS apps.** First version: 64-bit iOS apps run natively in their own window on arm64 through an own UIKit (see [`docs/ios-apps.md`](clokeos-darwin/docs/ios-apps.md)). Encrypted App Store apps do not run.
+11. **Android apps.** First version: apps from F-Droid and `.apk` files run through the Android Translation Layer on `tux` (see [`docs/android-apps.md`](clokeos-darwin/docs/android-apps.md)).
 
 Custom images (for example for the Raspberry Pi or with a custom kernel) need PureDarwin's Nix build on Linux (about 60 GB) and Apple's `MacOSX11.3.sdk`, which you have to get yourself because it may not be redistributed.
 
