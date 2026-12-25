@@ -263,6 +263,7 @@ typedef enum { HitNone, HitSubmit, HitRestart, HitShutDown, HitField, HitInput, 
     NSRect _inputRect;
 }
 - (void)loadKeyboards:(Person *)p;
+- (void)loadLanguage:(Person *)p;
 - (void)nextKeyboard;
 - (void)loadLook;
 - (Person *)person;
@@ -434,6 +435,20 @@ typedef enum { HitNone, HitSubmit, HitRestart, HitShutDown, HitField, HitInput, 
            (_key == ctl ? CLFocused : 0) | (_dark ? CLDark : 0);
 }
 
+// gesperrt spricht das Fenster die Sprache der Person, sonst die des Systems
+- (void)loadLanguage:(Person *)p
+{
+    NSDictionary *system = [NSDictionary dictionaryWithContentsOfFile:@"/Library/Preferences/.GlobalPreferences.plist"];
+    id languages = p ? personPref(p, @".GlobalPreferences", @"AppleLanguages") : nil, locale = p ? personPref(p, @".GlobalPreferences", @"AppleLocale") : nil;
+    BOOL own = [languages isKindOfClass:[NSArray class]] && [languages count] > 0;
+    NSString *language = CLLanguageMatch(own ? languages : system[@"AppleLanguages"]);
+
+    if (!own || ![locale isKindOfClass:[NSString class]])
+        locale = own ? nil : system[@"AppleLocale"];
+    CLSetLocale(language, CLLocaleRegion(locale) ?: CLLanguageRegion(language));
+    [self setNeedsDisplay:YES];
+}
+
 // die Tastaturen, mit denen sich hier ein Passwort tippen lässt: die der Person oder vor der Anmeldung die des Systems
 - (void)loadKeyboards:(Person *)p
 {
@@ -523,7 +538,7 @@ static BOOL wifiJoined(void)
     [df setDateFormat:[NSDateFormatter dateFormatFromTemplate:@"EEEEMMMMd" options:0 locale:CLLocale()] ?: @"EEEE, MMMM d"];
     date = [df stringFromDate:now];
     if ([date length] > 1)      // "vendredi 25 décembre" steht hier für sich, also groß am Anfang
-        date = [[[date substringToIndex:1] uppercaseStringWithLocale:CLLocale()] stringByAppendingString:[date substringFromIndex:1]];
+        date = [[[date substringToIndex:1] uppercaseString] stringByAppendingString:[date substringFromIndex:1]];
     [df setDateFormat:_clock24 ? @"H:mm" : @"h:mm"];
     time = [df stringFromDate:now];
 
@@ -1179,6 +1194,7 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
     if (mine == nil)
         return;
     _view->_locked = YES;
+    [_view loadLanguage:mine];
     [_view loadKeyboards:mine];
     [_view->_people release];
     _view->_people = [@[ mine ] retain];
@@ -1209,7 +1225,8 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
 
 - (void)showLogin
 {
-    // vor der Anmeldung gilt die Tastatur des Systems, die der letzten Person ist mit ihr gegangen
+    // vor der Anmeldung gelten Sprache und Tastatur des Systems, die der letzten Person sind mit ihr gegangen
+    [_view loadLanguage:nil];
     [_view loadKeyboards:nil];
     if (_view->_locked) {   // die gesperrte Sitzung ist zu Ende gegangen
         _view->_locked = NO;
@@ -1638,6 +1655,7 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
         if ([((Person *)people[i])->account isEqualToString:last])
             _view->_current = i;
     }
+    [_view loadKeyboards:nil];
     [_view loadLook];
 
     _window = [[LoginWindow alloc] initWithContentRect:screen styleMask:NSBorderlessWindowMask backing:NSBackingStoreBuffered defer:NO];
@@ -1907,6 +1925,8 @@ static void mergePrefs(NSString *path, NSDictionary *values, uid_t uid, gid_t gi
         if ([((Person *)_view->_people[i])->account isEqualToString:account])
             _view->_current = i;
     }
+    [_view loadLanguage:nil];
+    [_view loadKeyboards:nil];
     [_view reset];
     [_view loadLook];
     [_window setContentView:_view];

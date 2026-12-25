@@ -131,10 +131,21 @@ static NSDictionary *systemGlobals(void)
     NSString *script = @"umask 022; while [ $# -gt 1 ]; do printf '%s' \"$2\" > \"$1.neu\" && mv -f \"$1.neu\" \"$1\" || exit 1; shift 2; done";
     NSMutableArray *argv = [NSMutableArray arrayWithObjects:@"/bin/sh", @"-c", script, @"sh", nil];
 
+    // Passwörter tippt man mit lateinischen Buchstaben: die eigene Tastatur, sonst die erste passende, sonst Englisch
+    NSMutableArray *layouts = [NSMutableArray arrayWithArray:CLKeyboardLayouts()];
+    NSString *current = CLKeyboardCurrent();
+    for (NSString *ident in layouts)
+        if (![CLKeyboardLatin(current) isEqualToString:current] && [CLKeyboardLatin(ident) isEqualToString:ident])
+            current = ident;
+    if (![CLKeyboardLatin(current) isEqualToString:current]) {
+        current = CLKeyboardLatin(current);
+        [layouts addObject:current];
+    }
+
     globals[@"AppleLanguages"] = @[ language ];
     globals[@"AppleLocale"] = [locale isKindOfClass:[NSString class]] ? locale : CLLocaleIdentifier(language, CLLanguageRegion(language));
     NSArray *files = @[ @[ @"/Library/Preferences/.GlobalPreferences.plist", globals ],
-                        @[ @"/Library/Preferences/org.clokeos.input.plist", @{ @"Layouts": CLKeyboardLayouts(), @"Current": CLKeyboardCurrent() } ] ];
+                        @[ @"/Library/Preferences/org.clokeos.input.plist", @{ @"Layouts": layouts, @"Current": current } ] ];
     for (NSArray *file in files) {
         NSData *xml = [NSPropertyListSerialization dataWithPropertyList:file[1] format:NSPropertyListXMLFormat_v1_0 options:0 error:NULL];
 
@@ -164,7 +175,7 @@ static NSDictionary *systemGlobals(void)
             [actions addObject:action(T(@"Use"), NO, ^{ CLKeyboardSet(used, ident); [self setNeedsDisplay:YES]; })];
         if (several)
             [actions addObject:action(T(@"Remove"), NO, ^{ CLKeyboardSet(rest, current); [self setNeedsDisplay:YES]; })];
-        [rows addObject:[self itemRow:CLKeyboardName(ident, language) sub:several && [ident isEqualToString:current] ? T(@"In use") : nil icon:nil actions:actions]];
+        [rows addObject:[self itemRow:CLKeyboardName(ident, language) sub:several && [ident isEqualToString:current] ? T(@"Active") : nil icon:nil actions:actions]];
     }
     [rows addObject:[self menuRow:T(@"Add a keyboard") sub:nil title:T(@"Choose") menu:^NSMenu *{
         NSMutableArray *all = [NSMutableArray array];

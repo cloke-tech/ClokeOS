@@ -206,7 +206,7 @@
 "Class %@" = "Classe %@";
 "Class Code" = "Code de classe";
 "Classes" = "Classes";
-"Clear" = "Effacer";
+"Clear" = "Transparent";
 "Clear History…" = "Effacer l’historique…";
 "Clear Now" = "Effacer maintenant";
 "Clear to Start" = "Effacer jusqu’au début";
@@ -325,7 +325,7 @@
 "Done" = "OK";
 "Don’t Allow" = "Ne pas autoriser";
 "Don’t Save" = "Ne pas enregistrer";
-"Down" = "Vers le bas";
+"Down" = "Inactive";
 "Download" = "Télécharger";
 "Download an update in Settings first" = "Téléchargez d’abord une mise à jour dans Réglages";
 "Downloaded and verified" = "Téléchargé et vérifié";
@@ -984,7 +984,7 @@
 "Sound Settings…" = "Réglages du son…";
 "Source" = "Source";
 "Source Code" = "Code source";
-"Space" = "Espace";
+"Space" = "Barre d’espace";
 "Spatial Audio" = "Audio spatial";
 "Standard" = "Standard";
 "Start" = "Démarrer";
@@ -1168,7 +1168,7 @@
 "Untitled" = "Sans titre";
 "Untitled %d" = "Sans titre %d";
 "untitled folder" = "dossier sans titre";
-"Up" = "Vers le haut";
+"Up" = "Active";
 "Up, no link" = "Actif, pas de lien";
 "Update All" = "Tout mettre à jour";
 "Update ClokeOS" = "Mettre à jour ClokeOS";
@@ -1228,7 +1228,7 @@
 "Windows (C:)" = "Windows (C:)";
 "Windows Layout" = "Disposition Windows";
 "Windows Program" = "Programme Windows";
-"Wired" = "Câblée";
+"Wired" = "Résidente";
 "Wireless controller" = "Contrôleur sans fil";
 "Working…" = "Traitement…";
 "WPA2 Personal" = "WPA2 Personnel";

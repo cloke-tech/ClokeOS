@@ -206,7 +206,7 @@
 "Class %@" = "Classe %@";
 "Class Code" = "Código da classe";
 "Classes" = "Classes";
-"Clear" = "Limpar";
+"Clear" = "Transparente";
 "Clear History…" = "Limpar histórico…";
 "Clear Now" = "Limpar agora";
 "Clear to Start" = "Limpar até o início";
@@ -252,7 +252,7 @@
 "Content" = "Conteúdo";
 "Continue" = "Continuar";
 "Continue Without a Network" = "Continuar sem rede";
-"Control" = "Controle";
+"Control" = "Control";
 "Control Center Settings…" = "Ajustes da Central de Controle…";
 "Control-Space switches to the next keyboard." = "Control-Espaço alterna para o próximo teclado.";
 "Conversation Awareness" = "Detecção de conversa";
@@ -325,7 +325,7 @@
 "Done" = "Concluído";
 "Don’t Allow" = "Não permitir";
 "Don’t Save" = "Não salvar";
-"Down" = "Para baixo";
+"Down" = "Inativa";
 "Download" = "Baixar";
 "Download an update in Settings first" = "Baixe antes uma atualização nos Ajustes";
 "Downloaded and verified" = "Baixado e verificado";
@@ -430,7 +430,7 @@
 "Full Name" = "Nome completo";
 "Full name:" = "Nome completo:";
 "Fully charged" = "Carga completa";
-"Fundus|Application" = "Função";
+"Fundus|Application" = "Aplicativo";
 "Fundus|panel.go" = "Ir";
 "General" = "Geral";
 "Get" = "Obter";
@@ -984,7 +984,7 @@
 "Sound Settings…" = "Ajustes de som…";
 "Source" = "Fonte";
 "Source Code" = "Código-fonte";
-"Space" = "Espaço";
+"Space" = "Barra de espaço";
 "Spatial Audio" = "Áudio espacial";
 "Standard" = "Padrão";
 "Start" = "Iniciar";
@@ -1168,7 +1168,7 @@
 "Untitled" = "Sem título";
 "Untitled %d" = "Sem título %d";
 "untitled folder" = "pasta sem título";
-"Up" = "Para cima";
+"Up" = "Ativa";
 "Up, no link" = "Ativo, sem conexão";
 "Update All" = "Atualizar tudo";
 "Update ClokeOS" = "Atualizar o ClokeOS";
@@ -1228,7 +1228,7 @@
 "Windows (C:)" = "Windows (C:)";
 "Windows Layout" = "Layout do Windows";
 "Windows Program" = "Programa do Windows";
-"Wired" = "Com fio";
+"Wired" = "Residente";
 "Wireless controller" = "Controlador sem fio";
 "Working…" = "Trabalhando…";
 "WPA2 Personal" = "WPA2 Pessoal";

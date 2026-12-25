@@ -206,7 +206,7 @@
 "Class %@" = "Klasse %@";
 "Class Code" = "Klassecode";
 "Classes" = "Klassen";
-"Clear" = "Wis";
+"Clear" = "Doorzichtig";
 "Clear History…" = "Wis geschiedenis…";
 "Clear Now" = "Wis nu";
 "Clear to Start" = "Wis tot het begin";
@@ -325,7 +325,7 @@
 "Done" = "Gereed";
 "Don’t Allow" = "Sta niet toe";
 "Don’t Save" = "Bewaar niet";
-"Down" = "Omlaag";
+"Down" = "Inactief";
 "Download" = "Download";
 "Download an update in Settings first" = "Download eerst een update in Instellingen";
 "Downloaded and verified" = "Gedownload en gecontroleerd";
@@ -430,7 +430,7 @@
 "Full Name" = "Volledige naam";
 "Full name:" = "Volledige naam:";
 "Fully charged" = "Volledige lading";
-"Fundus|Application" = "Functie";
+"Fundus|Application" = "Programma";
 "Fundus|panel.go" = "Ga";
 "General" = "Algemeen";
 "Get" = "Download";
@@ -984,7 +984,7 @@
 "Sound Settings…" = "Geluidsinstellingen…";
 "Source" = "Bron";
 "Source Code" = "Broncode";
-"Space" = "Spatie";
+"Space" = "Spatiebalk";
 "Spatial Audio" = "Ruimtelijke audio";
 "Standard" = "Standaard";
 "Start" = "Start";
@@ -1011,7 +1011,7 @@
 "System peripheral" = "Systeemrandapparaat";
 "System Report…" = "Systeemrapport…";
 "System Software Overview" = "Overzicht van systeemsoftware";
-"SystemInformation|Desktop" = "Tafelblad";
+"SystemInformation|Desktop" = "Bureaublad";
 "Taskbar like on Windows" = "Taakbalk zoals in Windows";
 "Terminal" = "Terminal";
 "Terminal Help" = "Terminal Help";
@@ -1168,7 +1168,7 @@
 "Untitled" = "Naamloos";
 "Untitled %d" = "Naamloos %d";
 "untitled folder" = "naamloze map";
-"Up" = "Omhoog";
+"Up" = "Actief";
 "Up, no link" = "Actief, geen verbinding";
 "Update All" = "Werk alles bij";
 "Update ClokeOS" = "Werk ClokeOS bij";
@@ -1228,7 +1228,7 @@
 "Windows (C:)" = "Windows (C:)";
 "Windows Layout" = "Windows-indeling";
 "Windows Program" = "Windows-programma";
-"Wired" = "Bekabeld";
+"Wired" = "Vast";
 "Wireless controller" = "Draadloze controller";
 "Working…" = "Bezig…";
 "WPA2 Personal" = "WPA2 Persoonlijk";
