@@ -253,7 +253,7 @@ Source: `crates/stela-compiler` (plus the floating-point module of `crates/stela
 
 **Programs.** `a64-sys` (static), `a64-hello-dyn/thr/mtx/cv/sig/rw/spawn` (dynamic, guest dyld and libSystem), `a64-fp` (scalar, NEON, special values, libm; new), `a64-jit` (2000 rewrites of generated code; new), `a64-bench` (the kernels of `jit/bench.c`; new for arm64). Both cores give the same results, and all five `a64-fp` checksums equal those of a native run on an Apple chip (`scalar a229173a60d5fd5f`, `neon-f32 07e197a3c2d00147`, `neon-int b0c50ddc56775cf3`, `specials 4e232301a978e388`, `libm c6a851fcecce013d`).
 
-**Time, x86_64 build under Rosetta on an arm64 Mac** (so every number is translated twice):
+**Time, x86_64 build under Rosetta on an arm64 Mac** (so every number is translated twice). The table is from before block chaining; with it `a64-bench` takes 0.92 s instead of 2.72 s in all (sieve 198 instead of 908 ms, fib 149 instead of 529, copy 52 instead of 253, both measured on 2026-12-25), same results:
 
 | program | Stela | Unicorn |
 |---|---|---|
@@ -295,7 +295,7 @@ Fixed after the first comparison: `clock_get_time` works (the `hello-rw` stress 
 * the read-only commpage at `0xFFFFF4000` (`a64run.c` maps it beside the one at `0xFFFFFC000`);
 * Mach trap 47, `mach_msg2`: `a64run.c` writes the header fields from the registers into the message and uses the `mach_msg` path (vector messages are not handled).
 
-With these, the test programs behave as with the older libraries (on the Mac host; `hello-spawn` was not repeated, its arm64 child programs were missing). In the VM only `a64-hello-dyn` and `a64-fp` were run from the new image. The Unicorn core was not retried with the new libraries.
+With these, the test programs behave as with the older libraries (on the Mac host; `hello-spawn` was not repeated, its arm64 child programs were missing). In the VM only `a64-hello-dyn` and `a64-fp` were run from the new image at that time; on 2026-12-25 all 14 programs ran there, with the same five `a64-fp` checksums. The Unicorn core was not retried with the new libraries.
 
 **Update: Cocoa programs (2026-12-22).** The arm64 slice of `macapps/hallo.m` opens its window on the x86_64 PD 26.5 desktop with Darling's arm64 frameworks and the WS (Wayland) backend. `a64run` gained what AppKit, libdispatch and libwayland need: the pthread workqueue (`workq_kernreturn`, `kevent_id` with workloops, `SYNC_WAIT`/`SYNC_WAKE`), kqueue, real host Mach ports with `mach_msg`/`mach_msg2` including receive-only calls, `mk_timer`, sockets with descriptor passing, `shm_open`, and file mappings that map the file itself (shared mappings are shared). Three bugs were general and also hit command-line programs:
 * **Thread port names.** `os_unfair_lock` uses bit 0 of the owner's port name as its "no waiters" flag, real Mach names always have the low two bits set. `a64run` handed out consecutive numbers, so a lock released by a thread with an even number woke nobody and the other waiters slept forever. Test: `a64-lock` (hung in 6 of 6 runs before, 8 of 8 pass after).
