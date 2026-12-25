@@ -110,6 +110,11 @@ struct compositor_view {
 	uint32_t shadow_blur, shadow_offset;
 	uint8_t shadow_alpha;
 
+	// ClokeOS: the screen edge Dock and menu bar reserve room at (layer shell anchor), 0 for everything else, and
+	// whether a window that fills the screen keeps them away
+	uint32_t bar_edge;
+	bool covered;
+
 	/* Global stacking layer for this view */
 	uint32_t stack_layer;
 	// the AppKit window level a client reported, panels at modal or floating levels stay above their app

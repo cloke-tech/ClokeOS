@@ -132,8 +132,10 @@
 "At least one administrator has to stay." = "Должен остаться хотя бы один администратор.";
 "Atlantic" = "Атлантика";
 "Audio" = "Аудио";
+"Audio and Subtitles" = "Звук и субтитры";
 "Audio device" = "Аудиоустройство";
 "Audio playback" = "Воспроизведение аудио";
+"Audio Track" = "Звуковая дорожка";
 "Australia" = "Австралия";
 "Auto" = "Авто";
 "Automatic" = "Автоматически";
@@ -142,6 +144,7 @@
 "Automatically hide and show the Dock" = "Автоматически скрывать и показывать Dock";
 "available of %@" = "доступно из %@";
 "Back" = "Назад";
+"Back 10 Seconds" = "Назад на 10 секунд";
 "Background Services" = "Фоновые службы";
 "Base" = "Основа";
 "Basic" = "Стандартный";
@@ -420,6 +423,7 @@
 "Forget" = "Забыть";
 "Format" = "Формат";
 "Forward" = "Вперёд";
+"Forward 10 Seconds" = "Вперёд на 10 секунд";
 "Free" = "Свободно";
 "Free Space" = "Свободное место";
 "Free, %@" = "Свободно, %@";
@@ -791,6 +795,9 @@
 "PID" = "PID";
 "Pinned" = "Закреплённые";
 "Plain Text" = "Простой текст";
+"Play or Pause" = "Воспроизвести или приостановить";
+"Playback" = "Воспроизведение";
+"Player" = "Плеер";
 "Pointer" = "Указатель";
 "Pointer acceleration" = "Ускорение указателя";
 "Pointer size" = "Размер указателя";
@@ -1002,6 +1009,7 @@
 "Store" = "Магазин";
 "Subnet mask" = "Маска подсети";
 "Subsystem" = "Подсистема";
+"Subtitles" = "Субтитры";
 "Summary" = "Сводка";
 "Supported" = "Поддерживается";
 "Swap Option and Command" = "Поменять местами Option и Command";

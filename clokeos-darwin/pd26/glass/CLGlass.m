@@ -752,14 +752,18 @@ void CLDrawSwitch(NSRect r, BOOL on, unsigned state)
 void CLMenuOpen(BOOL open)
 {
     static int state = NOTIFY_TOKEN_INVALID, dismiss;
+    static _Atomic(BOOL) own;
 
     // die Schleife des Menüs belegt die Hauptwarteschlange; der Merker darf von überall kommen
     if (state == NOTIFY_TOKEN_INVALID) {
         notify_register_check("org.clokeos.menu.open", &state);
         notify_register_dispatch("org.clokeos.menu.dismiss", &dismiss, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^(int t) {
-            [NSMenu _pdCancelTracking];
+            // die Meldung geht an alle: ohne eigenes offenes Menü bräche sie das nächste ab
+            if (own)
+                [NSMenu _pdCancelTracking];
         });
     }
+    own = open;
     notify_set_state(state, open ? (uint64_t)getpid() : 0);
     notify_post("org.clokeos.menu.open");
 }

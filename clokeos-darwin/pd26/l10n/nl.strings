@@ -132,8 +132,10 @@
 "At least one administrator has to stay." = "Er moet minstens één beheerder overblijven.";
 "Atlantic" = "Atlantische Oceaan";
 "Audio" = "Audio";
+"Audio and Subtitles" = "Audio en ondertiteling";
 "Audio device" = "Audioapparaat";
 "Audio playback" = "Audioweergave";
+"Audio Track" = "Audiospoor";
 "Australia" = "Australië";
 "Auto" = "Automatisch";
 "Automatic" = "Automatisch";
@@ -142,6 +144,7 @@
 "Automatically hide and show the Dock" = "Toon en verberg het Dock automatisch";
 "available of %@" = "beschikbaar van %@";
 "Back" = "Vorige";
+"Back 10 Seconds" = "10 seconden terug";
 "Background Services" = "Achtergronddiensten";
 "Base" = "Basis";
 "Basic" = "Standaard";
@@ -420,6 +423,7 @@
 "Forget" = "Vergeet";
 "Format" = "Structuur";
 "Forward" = "Volgende";
+"Forward 10 Seconds" = "10 seconden vooruit";
 "Free" = "Vrij";
 "Free Space" = "Vrije ruimte";
 "Free, %@" = "Vrij, %@";
@@ -791,6 +795,9 @@
 "PID" = "PID";
 "Pinned" = "Vastgezet";
 "Plain Text" = "Platte tekst";
+"Play or Pause" = "Afspelen of pauzeren";
+"Playback" = "Afspelen";
+"Player" = "Speler";
 "Pointer" = "Aanwijzer";
 "Pointer acceleration" = "Aanwijzerversnelling";
 "Pointer size" = "Aanwijzergrootte";
@@ -1002,6 +1009,7 @@
 "Store" = "Store";
 "Subnet mask" = "Subnetmasker";
 "Subsystem" = "Subsysteem";
+"Subtitles" = "Ondertiteling";
 "Summary" = "Samenvatting";
 "Supported" = "Ondersteund";
 "Swap Option and Command" = "Verwissel Option en Command";

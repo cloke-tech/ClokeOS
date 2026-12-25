@@ -132,8 +132,10 @@
 "At least one administrator has to stay." = "En az bir yönetici kalmalıdır.";
 "Atlantic" = "Atlantik";
 "Audio" = "Ses";
+"Audio and Subtitles" = "Ses ve altyazılar";
 "Audio device" = "Ses aygıtı";
 "Audio playback" = "Ses çalma";
+"Audio Track" = "Ses parçası";
 "Australia" = "Avustralya";
 "Auto" = "Otomatik";
 "Automatic" = "Otomatik";
@@ -142,6 +144,7 @@
 "Automatically hide and show the Dock" = "Dock’u otomatik olarak gizle ve göster";
 "available of %@" = "boş, toplam %@";
 "Back" = "Geri";
+"Back 10 Seconds" = "10 saniye geri";
 "Background Services" = "Arka plan servisleri";
 "Base" = "Taban";
 "Basic" = "Temel";
@@ -420,6 +423,7 @@
 "Forget" = "Unut";
 "Format" = "Biçim";
 "Forward" = "İleri";
+"Forward 10 Seconds" = "10 saniye ileri";
 "Free" = "Boş";
 "Free Space" = "Boş alan";
 "Free, %@" = "Boş, %@";
@@ -791,6 +795,9 @@
 "PID" = "PID";
 "Pinned" = "Sabitlenenler";
 "Plain Text" = "Düz Metin";
+"Play or Pause" = "Oynat veya duraklat";
+"Playback" = "Oynatma";
+"Player" = "Oynatıcı";
 "Pointer" = "İmleç";
 "Pointer acceleration" = "İmleç ivmesi";
 "Pointer size" = "İmleç büyüklüğü";
@@ -1002,6 +1009,7 @@
 "Store" = "Mağaza";
 "Subnet mask" = "Alt ağ maskesi";
 "Subsystem" = "Alt sistem";
+"Subtitles" = "Altyazılar";
 "Summary" = "Özet";
 "Supported" = "Destekleniyor";
 "Swap Option and Command" = "Option ve Command’ın yerini değiştir";

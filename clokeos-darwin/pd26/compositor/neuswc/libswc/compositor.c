@@ -60,6 +60,7 @@
 #include "util.h"
 #include "view.h"
 #include "window.h"
+#include "wlr-layer-shell-unstable-v1-server-protocol.h"
 
 #include <assert.h>
 #include <stdint.h>
@@ -190,7 +191,7 @@ handle_screen_destroy(struct wl_listener *listener, void *data)
 static inline bool
 shown(struct compositor_view *view)
 {
-	return view->visible && !shield_hides(view);
+	return view->visible && !view->covered && !shield_hides(view);
 }
 
 // gesperrt oder dunkel gibt es keine Bildschirmlupe, ihr Weg zeichnet alle Fenster
@@ -1901,6 +1902,8 @@ compositor_create_view(struct surface *surface)
 	view->shadow = 0;
 	view->shadow_blur = 1, view->shadow_offset = 0, view->shadow_alpha = 0;
 	view->stack_layer = STACK_LAYER_NORMAL;
+	view->bar_edge = 0;
+	view->covered = false;
 	view->extents.x1 = 0;
 	view->extents.y1 = 0;
 	view->extents.x2 = 0;
@@ -2336,12 +2339,68 @@ update_screen(struct screen *screen)
 	}
 }
 
+// the pointer is at the edge of a covered bar, or still over one that came out
+static bool
+at_bar(struct compositor_view *view)
+{
+	const struct swc_rectangle *g = &view->base.geometry, *s = NULL;
+	int32_t x = wl_fixed_to_int(swc.seat->pointer->x), y = wl_fixed_to_int(swc.seat->pointer->y), reach = 2;
+	struct screen *screen;
+
+	wl_list_for_each(screen, &swc.screens, link)
+		if (!s || (g->x >= screen->base.geometry.x && g->y >= screen->base.geometry.y))
+			s = &screen->base.geometry;
+	if (!s)
+		return true;
+	switch (view->bar_edge) {
+	case ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP:
+		return y < s->y + (view->covered ? reach : (int32_t)g->height + 12);
+	case ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM:
+		return y >= s->y + (int32_t)s->height - (view->covered ? reach : (int32_t)g->height + 12);
+	case ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT:
+		return x < s->x + (view->covered ? reach : (int32_t)g->width + 12);
+	default:
+		return x >= s->x + (int32_t)s->width - (view->covered ? reach : (int32_t)g->width + 12);
+	}
+}
+
+// a window that fills the screen has it to itself: as long as it is in front, Dock and menu bar stay away. They come out
+// while the pointer is at their edge and stay as long as one of their menus is open
+static bool filled;
+
+static void
+cover_bars(void)
+{
+	struct compositor_view *view;
+
+	filled = false;
+	wl_list_for_each(view, &compositor.views, link) {
+		if (!view->visible || !view->window || view->parent || view->stack_layer != STACK_LAYER_NORMAL)
+			continue;
+		filled = view->window->mode == WINDOW_MODE_FULLSCREEN;
+		break;
+	}
+	wl_list_for_each(view, &compositor.views, link) {
+		bool covered = filled && view->bar_edge && !at_bar(view) && !menus_open();
+
+		if (covered == view->covered)
+			continue;
+		damage_view(view);
+		view->covered = covered;
+		damage_view(view);
+		schedule_updates(view->base.screens);
+	}
+}
+
 static void
 perform_update(void *data)
 {
 	struct screen *screen;
-	uint32_t updates = compositor.scheduled_updates & ~compositor.pending_flips;
+	uint32_t updates;
 
+	if (swc.active && !compositor.updating)
+		cover_bars();
+	updates = compositor.scheduled_updates & ~compositor.pending_flips;
 	if (!swc.active || !updates) {
 		return;
 	}
@@ -2397,6 +2456,8 @@ handle_motion(struct pointer_handler *handler, uint32_t time, wl_fixed_t fx,
 {
 	int32_t x = wl_fixed_to_int(fx), y = wl_fixed_to_int(fy);
 
+	if (filled)
+		cover_bars();
 	/* If buttons are pressed, don't change pointer focus. */
 	if (swc.seat->pointer->buttons.size > 0) {
 		return false;

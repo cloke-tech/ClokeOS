@@ -132,8 +132,10 @@
 "At least one administrator has to stay." = "Il doit rester au moins un administrateur.";
 "Atlantic" = "Atlantique";
 "Audio" = "Audio";
+"Audio and Subtitles" = "Audio et sous-titres";
 "Audio device" = "Périphérique audio";
 "Audio playback" = "Lecture audio";
+"Audio Track" = "Piste audio";
 "Australia" = "Australie";
 "Auto" = "Auto";
 "Automatic" = "Automatique";
@@ -142,6 +144,7 @@
 "Automatically hide and show the Dock" = "Masquer/afficher automatiquement le Dock";
 "available of %@" = "disponibles sur %@";
 "Back" = "Retour";
+"Back 10 Seconds" = "Reculer de 10 secondes";
 "Background Services" = "Services en arrière-plan";
 "Base" = "Base";
 "Basic" = "Basique";
@@ -420,6 +423,7 @@
 "Forget" = "Oublier";
 "Format" = "Format";
 "Forward" = "Suivant";
+"Forward 10 Seconds" = "Avancer de 10 secondes";
 "Free" = "Libre";
 "Free Space" = "Espace libre";
 "Free, %@" = "Libre, %@";
@@ -791,6 +795,9 @@
 "PID" = "PID";
 "Pinned" = "Épinglées";
 "Plain Text" = "Texte brut";
+"Play or Pause" = "Lecture/Pause";
+"Playback" = "Lecture";
+"Player" = "Lecteur";
 "Pointer" = "Pointeur";
 "Pointer acceleration" = "Accélération du pointeur";
 "Pointer size" = "Taille du pointeur";
@@ -1002,6 +1009,7 @@
 "Store" = "Boutique";
 "Subnet mask" = "Masque de sous-réseau";
 "Subsystem" = "Sous-système";
+"Subtitles" = "Sous-titres";
 "Summary" = "Résumé";
 "Supported" = "Pris en charge";
 "Swap Option and Command" = "Permuter Option et Commande";

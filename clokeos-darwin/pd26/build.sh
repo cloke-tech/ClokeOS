@@ -195,6 +195,13 @@ gui_media() {   # <ausgabe> <quellen...>
     -I"$here/include" -I"$here/glass" -I"$here/media" -I"$here/apps/UtilityKit" -include "$here/include/pdprivate.h" "$@" "$here/media/CLMediaView.m" "$here/apps/UtilityKit/PDUtility.m" \
     "$ml/libclmedia.dylib" -Wl,-force_load,"$stage/CLGlass.a" "$stage/chkstk.o" -framework AppKit -framework Foundation -framework CoreText -framework IOKit -o "$o"
 }
+mkdir -p "$stage/media-doc"; cp "$md/ffmpeg/COPYING.LGPLv2.1" "$md/ffmpeg/LICENSE.md" "$stage/media-doc/"
+cat > "$stage/media-doc/README" <<'DOC'
+/Library/ClokeOS/Media holds unmodified FFmpeg 6.0.2 libraries (https://ffmpeg.org), built as shared libraries under the
+GNU Lesser General Public License 2.1 or later, see COPYING.LGPLv2.1. You may replace them with your own build.
+Source: ffmpeg-6.0.2-source.tar.xz next to the ClokeOS download, or commit b37bf81a7a9782438e4fe06a249329e279694494 of
+https://git.ffmpeg.org/ffmpeg.git. Build script: clokeos-darwin/pd26/media/ffmpeg.sh in the ClokeOS repository.
+DOC
 cp "$here/Player/Info.plist" "$stage/Player.app/Contents/"
 gui_media "$stage/Player.app/Contents/MacOS/Player" "$here/Player/main.m"
 python3 "$here/l10n/l10n.py" bau "$stage/Player.app/Contents/Resources" Player
@@ -394,7 +401,7 @@ lz="$HOME/ClokeOS-work/sysroot/x86_64-5970582305ef"; mkdir -p "$stage/lzinc"; cp
 xcrun clang -arch x86_64 -mmacosx-version-min=10.15 -DPLATFORM_MacOSX=1 -DRELEASES_REPO="\"cloke-tech/ClokeOS\"" -std=gnu11 -O2 -w \
   -I"$stage/lzinc" "$top/recovery/installer.c" -lcurl "$lz/libs/liblzma.a" -o "$stage/clokeos-installer"
 e2="$HOME/ClokeOS-work/out/e2fsprogs-x86_64"; [ -x "$e2/mke2fs" ] || "$top/recovery/e2fsprogs.sh" x86_64
-args+=("$ml=/Library/ClokeOS/Media" "$stage/Player.app=/Applications/Player.app")
+args+=("$ml=/Library/ClokeOS/Media" "$stage/media-doc=/usr/share/doc/ffmpeg" "$stage/Player.app=/Applications/Player.app")
 args+=("$stage/Install ClokeOS.app=/Applications/Install ClokeOS.app" "$here/Installer/pdinstall=/sbin/pdinstall"
        "$stage/clokeos-installer=/usr/libexec/clokeos-installer" "$stage/clokeos-installer=/sbin/clokeos-installer")
 for t in mke2fs e2fsck tune2fs resize2fs; do args+=("$e2/$t=/sbin/$t"); done

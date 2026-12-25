@@ -6,6 +6,7 @@
 // Einträgen kostete jede Mausbewegung über 100 ms. Gebaut in das Thema (alle Programme, sobald PDs AppKit Themen kennt) und in die Menüleiste. Ohne ARC, wie das AppKit.
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
+#import "../glass/CLGlass.h"
 
 #define MENU_SHADOW 16   // Rand für den Schatten in PDs Menüfenstern
 
@@ -172,8 +173,13 @@ static NSMenuItem *trackMenu(NSMenuView *v, SEL cmd, NSEvent *event)
 
     tracked = v;
     byKey = NO;
+    // beim Compositor anmelden: ein Klick in ein anderes Programm und Esc schließen das Menü, auch wenn dieses hier nicht vorn ist
+    if (before == nil)
+        CLMenuOpen(YES);
     item = trackEvents(v, cmd, event);
     tracked = before;
+    if (before == nil)
+        CLMenuOpen(NO);
     return item;
 }
 
@@ -192,6 +198,8 @@ static BOOL pick(NSMenuView *v, NSInteger from, NSInteger step)
     for (NSInteger i = from; i >= 0 && i < count; i += step)
         if (canPick(v, i)) {
             [v setHighlightedItemIndex:i];
+            if (*menuSlot(v, "_submenuView") != nil)
+                [v closeSubmenu];     // das Untermenü der vorigen Zeile
             [[v window] displayIfNeeded];
             return YES;
         }
