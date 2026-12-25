@@ -32,6 +32,10 @@ ALIAS = {'home': 'house', 'help': 'circle-question-mark', 'fingerprint': 'finger
 
 # eigene Zeichen, gleiche Strichart
 OWN = {
+    # Neustart/Neu laden und Ausschalten: gleicher Kreis (Mitte 12/13,2, Radius 8), der Pfeil sitzt gerade am oberen Ende
+    'rotate-cw': ['o:M20 13.200a8 8 0 1 1-8-8h2.800', 'o:M11.400 1.700l3.500 3.500-3.500 3.500'],
+    'rotate-ccw': ['o:M4 13.200a8 8 0 1 0 8-8h-2.800', 'o:M12.600 1.700l-3.500 3.500 3.500 3.500'],
+    'power': ['o:M12 2.200v9.600', 'o:M17.660 7.540a8 8 0 1 1-11.320 0'],
     # Bedienungshilfen: Figur mit ausgestreckten Armen im Kreis
     'accessibility': ['f:M12 2.200a9.800 9.800 0 1 1 0 19.600 9.800 9.800 0 0 1 0-19.600z', 's:M12 5.200a1.650 1.650 0 1 1 0 3.300 1.650 1.650 0 0 1 0-3.300z', 'o:M7.100 9.800c1.700.6 3.200.85 4.900.85s3.200-.25 4.900-.85', 's:M10.300 10.300h3.400l-.300 3.900h-2.800z', 'o:M9.700 17.800l1.300-3.700', 'o:M14.300 17.800l-1.300-3.700'],
     'eject': ['f:M12 4.5 20 14H4z', 'o:M4.5 19h15'],

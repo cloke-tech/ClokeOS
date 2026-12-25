@@ -452,7 +452,7 @@ static NSImage *namedIcon(NSString *name)
         glyphs = [@{ @"NSAddTemplate": @"plus", @"NSRemoveTemplate": @"minus", @"NSActionTemplate": @"settings", @"NSSmartBadgeTemplate": @"settings",
                      @"NSGoLeftTemplate": @"chevron-left", @"NSGoRightTemplate": @"chevron-right", @"NSGoBackTemplate": @"chevron-left",
                      @"NSGoForwardTemplate": @"chevron-right", @"NSLeftFacingTriangleTemplate": @"chevron-left",
-                     @"NSRightFacingTriangleTemplate": @"chevron-right", @"NSRefreshTemplate": @"refresh-cw", @"NSRefreshFreestandingTemplate": @"refresh-cw",
+                     @"NSRightFacingTriangleTemplate": @"chevron-right", @"NSRefreshTemplate": @"rotate-cw", @"NSRefreshFreestandingTemplate": @"rotate-cw",
                      @"NSStopProgressTemplate": @"x", @"NSStopProgressFreestandingTemplate": @"x", @"NSShareTemplate": @"share",
                      @"NSLockLockedTemplate": @"lock", @"NSLockUnlockedTemplate": @"lock-open", @"NSHomeTemplate": @"house",
                      @"NSBookmarksTemplate": @"book-open", @"NSIconViewTemplate": @"layout-grid", @"NSListViewTemplate": @"list",

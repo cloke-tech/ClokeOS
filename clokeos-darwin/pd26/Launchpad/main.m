@@ -454,14 +454,7 @@ static NSArray *recentFiles(NSUInteger max)
         [(dark ? [NSColor colorWithCalibratedWhite:1 alpha:.08] : [NSColor colorWithCalibratedWhite:1 alpha:.7]) setFill];
         [[NSBezierPath bezierPathWithRoundedRect:pr xRadius:5 yRadius:5] fill];
     }
-    NSBezierPath *pw = [NSBezierPath bezierPath];
-    [pw appendBezierPathWithArcWithCenter:NSMakePoint(NSMidX(pr), NSMidY(pr) + 1) radius:7 startAngle:300 endAngle:240 clockwise:NO];
-    [pw moveToPoint:NSMakePoint(NSMidX(pr), NSMidY(pr) - 9)];
-    [pw lineToPoint:NSMakePoint(NSMidX(pr), NSMidY(pr) - 1)];
-    [pw setLineWidth:1.6];
-    [pw setLineCapStyle:NSRoundLineCapStyle];
-    [[self ink] setStroke];
-    [pw stroke];
+    CLDrawSymbol(@"power", NSMakeRect(NSMidX(pr) - 10, NSMidY(pr) - 10, 20, 20), [self ink], CLSymbolLine, 1.9);
     if (_power) {
         for (int i = 0; i < 2; i++) {
             NSRect r = i ? [self haltRect] : [self restartRect];

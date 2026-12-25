@@ -18,9 +18,13 @@ static NSString *T(NSString *english)
 {
     static NSDictionary *table;
 
-    for (NSString *l in table ? nil : [NSLocale preferredLanguages])
-        for (NSString *name in @[ l, [[l componentsSeparatedByString:@"-"] firstObject] ])
-            table = table ?: [NSDictionary dictionaryWithContentsOfFile:[@"/System/Library/Themes/Default.theme/Languages" stringByAppendingPathComponent:name]];
+    for (NSString *l in table ? nil : [NSLocale preferredLanguages])     // die erste Sprache, die es gibt; für "en" ist die Datei leer
+        for (NSString *name in @[ l, [[l componentsSeparatedByString:@"-"] firstObject] ]) {
+            NSString *file = [@"/System/Library/Themes/Default.theme/Languages" stringByAppendingPathComponent:name];
+
+            if (!table && access([file fileSystemRepresentation], F_OK) == 0)
+                table = [NSDictionary dictionaryWithContentsOfFile:file] ?: @{};
+        }
     table = table ?: @{};
     return table[english] ?: english;
 }

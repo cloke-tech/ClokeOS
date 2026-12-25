@@ -97,8 +97,10 @@ echo "Anmeldung"
 lw="$stage/loginwindow.app/Contents"; rm -rf "$stage/loginwindow.app"; mkdir -p "$lw/MacOS" "$lw/Resources"
 xcrun clang -arch $A -mmacosx-version-min=$MINV -c "$here/loginwindow/pdaccounts.c" -o "$stage/pdaccounts.o"
 for c in pdaccounts_client fp_client; do xcrun clang -arch $A -mmacosx-version-min=$MINV -c "$here/loginwindow/$c.c" -o "$stage/$c.o"; done
+xcrun clang -arch $A -mmacosx-version-min=$MINV -Wno-deprecated-declarations -c "$here/MenuBar/wifi/pdwifi.c" -o "$stage/lw-pdwifi.o"
+xcrun clang -arch $A -mmacosx-version-min=$MINV -fobjc-arc -Wno-deprecated-declarations -I"$here/glass" -include "$here/include/pdprivate.h" -c "$here/MenuBar/Battery.m" -o "$stage/lw-battery.o"
 xcrun clang -arch $A -mmacosx-version-min=$MINV -fno-objc-arc -fblocks -Wno-deprecated-declarations -Wno-unguarded-availability-new \
-  -Wno-objc-method-access -I"$here/include" -I"$here/glass" -include "$here/include/pdprivate.h" "$here"/loginwindow/{main,setup,l10n}.m -Wl,-force_load,"$stage/CLGlass.a" "$stage/chkstk.o" "$stage/pdaccounts.o" "$stage/pdaccounts_client.o" "$stage/fp_client.o" \
+  -Wno-objc-method-access -I"$here/include" -I"$here/glass" -I"$here/MenuBar" -I"$here/MenuBar/wifi" -include "$here/include/pdprivate.h" "$stage/lw-pdwifi.o" "$stage/lw-battery.o" "$here"/loginwindow/{main,setup,l10n}.m -Wl,-force_load,"$stage/CLGlass.a" "$stage/chkstk.o" "$stage/pdaccounts.o" "$stage/pdaccounts_client.o" "$stage/fp_client.o" \
   -framework AppKit -framework Foundation -framework SystemConfiguration -framework IOKit -o "$lw/MacOS/loginwindow"
 cp "$here/loginwindow/Info.plist" "$lw/"; python3 "$here/l10n/l10n.py" bau "$lw/Resources" loginwindow
 

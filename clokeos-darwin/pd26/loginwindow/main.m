@@ -9,6 +9,8 @@
 #import "l10n.h"
 #include "cl_keyboards.h"
 #import "CLSymbols.h"
+#import "Battery.h"
+#include "pdwifi.h"
 #import "setup.h"
 #include "fp_client.h"
 // privat in SystemConfiguration (PD hat das Symbol), im SDK nicht deklariert
@@ -465,44 +467,43 @@ typedef enum { HitNone, HitSubmit, HitRestart, HitShutDown, HitField, HitInput, 
 }
 
 // wi-fi and sound in the top corner, as the menu bar would have them
+// mit einem Netz verbunden? höchstens alle 10 Sekunden neu gefragt
+static BOOL wifiJoined(void)
+{
+    static CFAbsoluteTime asked;
+    static BOOL joined;
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    pdwifi_network n;
+
+    if (asked == 0 || now - asked > 10) {
+        asked = now;
+        joined = pdwifi_interface() != NULL && pdwifi_current(&n) != 0;
+    }
+    return joined;
+}
+
 - (void)drawStatus
 {
     NSRect b = [self bounds];
-    CGFloat x = NSMaxX(b) - 14 - 16, y = 13;
-    NSBezierPath *p = [NSBezierPath bezierPath];
+    CGFloat x = NSMaxX(b) - 14, y = 13;
+    CKBattery battery = CKBatteryNow();
 
+    // von rechts: Akku (wenn es einen gibt), WLAN (wenn verbunden), Tastatur (wenn es mehrere gibt)
     [NSGraphicsContext saveGraphicsState];
     [textShadow(2, .25) set];
-    [white(1) set];
-    // sound: a speaker and two waves
-    [p moveToPoint:NSMakePoint(x, y - 3)];
-    [p lineToPoint:NSMakePoint(x + 3, y - 3)];
-    [p lineToPoint:NSMakePoint(x + 7, y - 6.5)];
-    [p lineToPoint:NSMakePoint(x + 7, y + 6.5)];
-    [p lineToPoint:NSMakePoint(x + 3, y + 3)];
-    [p lineToPoint:NSMakePoint(x, y + 3)];
-    [p closePath];
-    [p fill];
-    for (int i = 0; i < 2; i++) {
-        NSBezierPath *w = [NSBezierPath bezierPath];
-
-        [w appendBezierPathWithArcWithCenter:NSMakePoint(x + 7, y) radius:4 + 4 * i startAngle:-45 endAngle:45];
-        [w setLineWidth:1.5];
-        [w stroke];
+    if (battery.present) {
+        x -= 25;
+        CKDrawBattery(battery, NSMakeRect(x, y - 6, 25, 12), white(1));
+        x -= 12;
     }
-    // wi-fi: three arcs over a dot
-    x -= 32;
-    for (int i = 0; i < 3; i++) {
-        NSBezierPath *w = [NSBezierPath bezierPath];
-
-        [w appendBezierPathWithArcWithCenter:NSMakePoint(x + 8, y + 5) radius:3 + 3.5 * i startAngle:225 endAngle:315];
-        [w setLineWidth:1.6];
-        [w stroke];
+    if (wifiJoined()) {
+        x -= 18;
+        CLDrawSymbol(@"wifi", NSMakeRect(x, y - 9, 18, 18), white(1), CLSymbolLine, 2.1);
+        x -= 12;
     }
-    [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(x + 6.6, y + 3.6, 2.8, 2.8)] fill];
     _inputRect = NSZeroRect;
     if ([_keyboards count] > 1) {
-        _inputRect = NSMakeRect(x - 36, y - 7, 22, 14);
+        _inputRect = NSMakeRect(x - 22, y - 7, 22, 14);
         CLDrawKeyboardMark(CLKeyboardMark(_keyboard), _inputRect, white(1));
     }
     [NSGraphicsContext restoreGraphicsState];
@@ -519,8 +520,10 @@ typedef enum { HitNone, HitSubmit, HitRestart, HitShutDown, HitField, HitInput, 
     NSDictionary *dateAttrs, *timeAttrs;
 
     [df setLocale:CLLocale()];
-    [df setDateFormat:[CLLanguage() isEqualToString:@"de"] ? @"EEEE, d. MMMM" : @"EEEE, MMMM d"];
+    [df setDateFormat:[NSDateFormatter dateFormatFromTemplate:@"EEEEMMMMd" options:0 locale:CLLocale()] ?: @"EEEE, MMMM d"];
     date = [df stringFromDate:now];
+    if ([date length] > 1)      // "vendredi 25 décembre" steht hier für sich, also groß am Anfang
+        date = [[[date substringToIndex:1] uppercaseStringWithLocale:CLLocale()] stringByAppendingString:[date substringFromIndex:1]];
     [df setDateFormat:_clock24 ? @"H:mm" : @"h:mm"];
     time = [df stringFromDate:now];
 
@@ -686,30 +689,6 @@ typedef enum { HitNone, HitSubmit, HitRestart, HitShutDown, HitField, HitInput, 
     }
 }
 
-- (void)drawPowerSymbol:(int)which in:(NSRect)r
-{
-    NSBezierPath *p = [NSBezierPath bezierPath];
-    NSPoint c = NSMakePoint(NSMidX(r), NSMidY(r));
-
-    [p setLineWidth:1.6];
-    [p setLineCapStyle:NSRoundLineCapStyle];
-    if (which == 0) {
-        // restart: most of a circle with an arrowhead
-        [p appendBezierPathWithArcWithCenter:c radius:6.5 startAngle:-60 endAngle:240 clockwise:NO];
-        [p moveToPoint:NSMakePoint(c.x + 6.5, c.y - 9)];
-        [p lineToPoint:NSMakePoint(c.x + 3.5, c.y - 5.6)];
-        [p lineToPoint:NSMakePoint(c.x + 7.5, c.y - 4)];
-    } else {
-        // shut down: the power symbol
-        [p appendBezierPathWithArcWithCenter:c radius:6.5 startAngle:-55 endAngle:235 clockwise:NO];
-        [p moveToPoint:NSMakePoint(c.x, c.y - 8.5)];
-        [p lineToPoint:NSMakePoint(c.x, c.y - 1)];
-    }
-    [white(1) setStroke];
-    [p stroke];
-}
-
-// Neustart und Ausschalten unten in der Mitte; den Ruhezustand kann PureDarwin noch nicht, also gibt es keinen Knopf dafür
 - (void)drawPower
 {
     NSRect b = [self bounds];
@@ -724,7 +703,7 @@ typedef enum { HitNone, HitSubmit, HitRestart, HitShutDown, HitField, HitInput, 
 
         _powerRects[i] = NSUnionRect(circle, NSMakeRect(NSMidX(circle) - ls.width / 2, NSMaxY(circle) + 7, ls.width, ls.height));
         CLDrawGlass(circle, -1, CLGlassRegular, nil, [self stateOf:HitRestart + i], _backdrop);
-        [self drawPowerSymbol:i in:circle];
+        CLDrawSymbol(i ? @"power" : @"rotate-cw", NSInsetRect(circle, 12, 12), white(1), CLSymbolLine, 2);
         [labels[i] drawAtPoint:NSMakePoint(floor(NSMidX(circle) - ls.width / 2), NSMaxY(circle) + 7) withAttributes:attrs];
     }
 }
@@ -821,6 +800,8 @@ typedef enum { HitNone, HitSubmit, HitRestart, HitShutDown, HitField, HitInput, 
     }
     if (NSPointInRect(p, _fieldRect))
         return HitField;
+    if ([_keyboards count] > 1 && NSPointInRect(p, NSInsetRect(_inputRect, -6, -6)))
+        return HitInput;
     for (int i = 0; i < 2; i++) {
         if (NSPointInRect(p, _powerRects[i]))
             return (Hit)(HitRestart + i);
