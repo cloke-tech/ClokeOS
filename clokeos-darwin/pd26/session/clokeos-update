@@ -7,7 +7,7 @@
 #   clokeos-update download   lädt die Abbilder des neuesten Releases nach /var/tmp/clokeos-update und prüft die SHA-256
 #                             (Fortschritt: "progress <geladen> <gesamt>" je Sekunde, am Ende "done")
 #
-# Dasselbe Manifest (clokeos-<arch>.txt) liest die Wiederherstellung beim Installieren, es gibt nur ein Format.
+# Dasselbe Manifest (clokeos4-<arch>.txt) gilt für alle 4.x; clokeos-<arch>.txt gehört ClokeOS 3.0 und dessen Online-Installer.
 # Datei-Update (Schlüssel update=): ein xz-Archiv des Systembaums. Es wird beim nächsten Start vor der Anmeldung über das System
 # gelegt: erst liegt alles unter neuem Namen daneben, dann wird umbenannt. Fällt beim Auspacken der Strom aus, bleibt das alte System
 # und der nächste Start fängt noch einmal an (höchstens dreimal); beim Umbenennen macht der nächste Start weiter. Auch laufende Programme
@@ -15,7 +15,7 @@
 # Wiederherstellung. Solange eingespielt wird, steht der Fortschritt in Prozent in /var/run/clokeos-update; das Anmeldefenster zeigt ihn.
 # Kernel und Zusatztreiber passen nur zusammen, der Kernel liegt aber auf der EFI-Partition. Ein Update legt beide unter
 # /usr/standalone/ClokeOS ab, "boot" setzt sie gemeinsam ein; so gelingt es auch einem System, dessen altes Skript das Update entpackt hat.
-# Zum Testen ohne GitHub: CLOKEOS_RELEASES_URL (Ordner mit clokeos-<arch>.txt) und CLOKEOS_RELEASES_API (JSON des Releases).
+# Zum Testen ohne GitHub: CLOKEOS_RELEASES_URL (Ordner mit clokeos4-<arch>.txt) und CLOKEOS_RELEASES_API (JSON des Releases).
 import hashlib, json, lzma, os, platform, pwd, re, stat, subprocess, sys, tarfile, time
 
 REPO = "cloke-tech/ClokeOS"
@@ -60,7 +60,7 @@ def vkey(version, build=""):
 
 def manifest():
     m = {"images": {}}
-    for l in curl(f"{URL}/clokeos-{ARCH}.txt").decode().splitlines():
+    for l in curl(f"{URL}/clokeos4-{ARCH}.txt").decode().splitlines():
         k, _, v = l.partition("=")
         if k in ("esp", "system", "recovery", "update"):
             n, raw, packed, sha = v.split()
