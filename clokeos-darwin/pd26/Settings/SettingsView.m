@@ -1279,7 +1279,7 @@ static NSString *shortName(NSString *real)
         NSMutableArray *list = [NSMutableArray array];
 
         for (NSArray *d in outputs) {
-            NSString *rate = [NSString stringWithFormat:NSLocalizedString(@"%.1f kHz", @""), [d[2] doubleValue] / 1000];
+            NSString *rate = CLDecimal([NSString stringWithFormat:NSLocalizedString(@"%.1f kHz", @""), [d[2] doubleValue] / 1000]);
             NSString *value = [d[0] unsignedIntValue] == out ? [NSString stringWithFormat:NSLocalizedString(@"%@, in use", @""), rate] : rate;
             [list addObject:[self valueRow:d[1] value:value]];
         }

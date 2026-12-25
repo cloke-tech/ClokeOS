@@ -56,7 +56,7 @@
 "A password protects your account on the login and lock screens." = "Hasło chroni twoje konto w oknie logowania i na ekranie blokady.";
 "A start did not come through with these drivers, so they were left out." = "Start z tymi sterownikami się nie powiódł, dlatego zostały pominięte.";
 "A taskbar with a Start button replaces the Dock, and windows get their buttons on the right." = "Zamiast Docka jest pasek zadań z przyciskiem Start, a okna mają przyciski po prawej stronie.";
-"About" = "O programie";
+"About" = "Informacje";
 "About %@" = "O programie %@";
 "About Calculator" = "O programie Kalkulator";
 "About ClokeOS" = "O systemie ClokeOS";

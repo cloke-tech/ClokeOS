@@ -65,10 +65,10 @@ static NSString *sizeString(unsigned long long bytes)
 {
     double gb = bytes / 1e9;
     if (gb >= 1000)
-        return [NSString stringWithFormat:NSLocalizedString(@"%.1f TB", @""), gb / 1000];
+        return CLDecimal([NSString stringWithFormat:NSLocalizedString(@"%.1f TB", @""), gb / 1000]);
     if (gb < 1)
         return [NSString stringWithFormat:NSLocalizedString(@"%.0f MB", @""), bytes / 1e6];
-    return [NSString stringWithFormat:gb < 10 ? NSLocalizedString(@"%.1f GB", @"") : NSLocalizedString(@"%.0f GB", @""), gb];
+    return CLDecimal([NSString stringWithFormat:gb < 10 ? NSLocalizedString(@"%.1f GB", @"") : NSLocalizedString(@"%.0f GB", @""), gb]);
 }
 
 static NSString *sysctlString(const char *name)
@@ -1397,6 +1397,8 @@ static void drawHomeIcon(int action, NSRect r, CGFloat alpha)
     _goRect = [self button:NSLocalizedString(@"Continue", @"") rightEdge:WIN_W - 20 ctl:CtlGo enabled:YES];
     _backRect = NSZeroRect;
     if (_homeFailed)        // dort steht die Meldung
+        return;
+    if (getuid() != 0)      // in der Sitzung einer Person hat sie Sprache und Tastaturen schon gewählt; Installation und Recovery laufen als root
         return;
     NSString *language = CLLanguageMatch([NSLocale preferredLanguages]);
     CGFloat bx = [self choice:@"globe" value:CLLanguageName(language) x:20 menu:^NSMenu *{

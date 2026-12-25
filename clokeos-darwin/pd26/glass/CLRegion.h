@@ -28,6 +28,8 @@ NSString *CLKeyboardCurrent(void);
 void CLKeyboardSet(NSArray *layouts, NSString *current);    // sichern und überall gelten lassen
 void CLKeyboardAnnounce(NSString *ident, BOOL several);     // nur dem Compositor sagen; several: Control-Leertaste schaltet um
 NSString *CLKeyboardLatin(NSString *ident);                 // dieselbe oder, wenn sie keine lateinischen Buchstaben hat, "US"
+NSString *CLDecimalMark(void);                              // "." oder ",", nach der Region
+NSString *CLDecimal(NSString *number);                      // "17.5 GB" -> "17,5 GB"; für fertige Zahlen, nicht für Text mit Punkten
 void CLKeyboardNext(void);                                  // das nächste der benutzten
 #ifdef __cplusplus
 }

@@ -28,7 +28,17 @@ static NSArray *ownPictures;            // Bilder aus den Ordnern Bilder und Sch
                      paint:(void (^)(NSUInteger i, NSRect r))paint pick:(void (^)(NSUInteger i))pick
 {
     return [self row:size.height + 44 draw:^(NSRect r) {
-        CGFloat gap = 14, x = NSMaxX(r) - INSET - [names count] * size.width - ([names count] - 1) * gap;
+        CGFloat gap = 14, before = 0, x;
+
+        // lange Namen (Russisch, Polnisch) rücken die Kästen auseinander, statt ineinander zu laufen
+        for (NSString *name in names) {
+            CGFloat w = [name sizeWithAttributes:attrs(@"Inter-SemiBold", 11, ink())].width;
+
+            if (before > 0)
+                gap = MAX(gap, ceil((before + w) / 2 + 10 - size.width));
+            before = w;
+        }
+        x = NSMaxX(r) - INSET - [names count] * size.width - ([names count] - 1) * gap - MAX(0, ceil((before - size.width) / 2 - INSET + 6));
 
         [self drawLabel:label sub:nil in:NSMakeRect(NSMinX(r) + INSET, NSMinY(r), x - NSMinX(r) - INSET - 12, NSHeight(r)) code:NO];
         for (NSUInteger i = 0; i < [names count]; i++) {

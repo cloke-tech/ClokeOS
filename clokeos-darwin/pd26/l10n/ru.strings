@@ -56,7 +56,7 @@
 "A password protects your account on the login and lock screens." = "Пароль защищает учётную запись в окне входа и на экране блокировки.";
 "A start did not come through with these drivers, so they were left out." = "Запуск с этими драйверами не удался, поэтому они были пропущены.";
 "A taskbar with a Start button replaces the Dock, and windows get their buttons on the right." = "Вместо Dock показывается панель задач с кнопкой «Пуск», а кнопки окон находятся справа.";
-"About" = "О программе";
+"About" = "Об устройстве";
 "About %@" = "О программе «%@»";
 "About Calculator" = "О программе «Калькулятор»";
 "About ClokeOS" = "О системе ClokeOS";

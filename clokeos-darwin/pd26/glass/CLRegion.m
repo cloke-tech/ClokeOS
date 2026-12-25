@@ -15,6 +15,22 @@
 #define TAKE(x) [(id)(x) autorelease]
 #endif
 
+NSString *CLDecimalMark(void)
+{
+    static NSString *mark;
+
+    if (mark == nil)
+        mark = [([[NSLocale currentLocale] objectForKey:NSLocaleDecimalSeparator] ?: @".") copy];
+    return mark;
+}
+
+NSString *CLDecimal(NSString *number)
+{
+    NSString *mark = CLDecimalMark();
+
+    return [mark isEqualToString:@"."] ? number : [number stringByReplacingOccurrencesOfString:@"." withString:mark];
+}
+
 NSString *const CLKeyboardChanged = @"org.clokeos.KeyboardChanged";
 
 static const struct { const char *ident, *name, *region; } languages[] = {

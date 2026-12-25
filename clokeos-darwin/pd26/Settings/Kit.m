@@ -241,9 +241,9 @@ void fillRounded(NSRect r, CGFloat radius, NSColor *color)
 
 NSString *byteString(double bytes)
 {
-    return bytes >= 1e12 ? [NSString stringWithFormat:@"%.2f TB", bytes / 1e12] : bytes >= 1e11 ? [NSString stringWithFormat:@"%.0f GB", bytes / 1e9]
+    return CLDecimal(bytes >= 1e12 ? [NSString stringWithFormat:@"%.2f TB", bytes / 1e12] : bytes >= 1e11 ? [NSString stringWithFormat:@"%.0f GB", bytes / 1e9]
          : bytes >= 1e9 ? [NSString stringWithFormat:@"%.1f GB", bytes / 1e9] : bytes >= 1e6 ? [NSString stringWithFormat:@"%.0f MB", bytes / 1e6]
-         : bytes >= 1e3 ? [NSString stringWithFormat:@"%.0f KB", bytes / 1e3] : [NSString stringWithFormat:@"%.0f B", bytes];
+         : bytes >= 1e3 ? [NSString stringWithFormat:@"%.0f KB", bytes / 1e3] : [NSString stringWithFormat:@"%.0f B", bytes]);
 }
 
 // macOS's AppleAccentColor numbers, in the demo's swatch order

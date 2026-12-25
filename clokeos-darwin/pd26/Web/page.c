@@ -66,7 +66,7 @@ static void append_tile(GString *s, const char *uri, const char *title, const ch
 {
     char *u = esc(uri), *t = esc(title && *title ? title : uri), *q = g_uri_escape_string(uri, NULL, FALSE), *h = esc(tip);
 
-    g_string_append_printf(s, "<div class=\"tile\"><a href=\"%s\" title=\"%s\">", u, t);
+    g_string_append_printf(s, "<div class=\"tile\"><a href=\"%s\">", u);
     append_icon(s, uri, title);
     g_string_append_printf(s, "<span class=\"name\">%s</span></a><a class=\"x\" href=\"" WEB_DO "%s?%s\" title=\"%s\">×</a></div>", t, act, q, h);
     g_free(h);

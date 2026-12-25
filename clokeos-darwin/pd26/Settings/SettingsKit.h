@@ -4,6 +4,7 @@
 #import "SettingsView.h"
 #import "SettingsData.h"
 #import "CLGlass.h"
+#import "CLRegion.h"
 #import "CLIcons.h"
 #import "CLSymbols.h"
 #import "RunTool.h"

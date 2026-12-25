@@ -10,6 +10,7 @@
 #include <math.h>
 
 #import "CLGlass.h"
+#import "CLRegion.h"
 
 #define TITLE_H 34
 #define DISPLAY_H 78
@@ -102,20 +103,10 @@ static const struct { NSString *label; KeyKind kind; int span; } keys[] = {
                       ceil(keys[index].span * w + (keys[index].span - 1) * GAP), KEY_H);
 }
 
-// gerechnet wird mit Punkt, gezeigt mit dem Zeichen der Region
-static NSString *comma(void)
-{
-    static NSString *mark;
-
-    if (mark == nil)
-        mark = [([[NSLocale currentLocale] objectForKey:NSLocaleDecimalSeparator] ?: @".") copy];
-    return mark;
-}
-
 - (NSString *)labelOfKey:(NSUInteger)index
 {
     if ([keys[index].label isEqualToString:@"."])
-        return comma();
+        return CLDecimalMark();
     // AC clears everything until something is typed, then it only clears the entry
     if (index == 0)
         return [_current isEqualToString:@"0"] && _fresh ? @"AC" : @"C";
@@ -197,7 +188,8 @@ static NSString *comma(void)
 
 - (void)press:(NSString *)key
 {
-    if ([key isEqualToString:comma()])
+    // gerechnet wird mit Punkt, gezeigt mit dem Zeichen der Region
+    if ([key isEqualToString:CLDecimalMark()])
         key = @".";
     unichar c = [key length] == 1 ? [key characterAtIndex:0] : 0;
 
@@ -248,14 +240,14 @@ static NSString *comma(void)
 
 - (NSString *)displayValue
 {
-    return [_current stringByReplacingOccurrencesOfString:@"." withString:comma()];
+    return CLDecimal(_current);
 }
 
 - (void)setDisplayValue:(NSString *)value
 {
     // "1.234,56" und "1,234.56": das letzte der beiden Zeichen trennt die Nachkommastellen; eines allein gilt wie in der Region
     NSRange dot = [value rangeOfString:@"." options:NSBackwardsSearch], sign = [value rangeOfString:@"," options:NSBackwardsSearch];
-    BOOL byComma = sign.location != NSNotFound && (dot.location == NSNotFound ? [comma() isEqualToString:@","] : sign.location > dot.location);
+    BOOL byComma = sign.location != NSNotFound && (dot.location == NSNotFound ? [CLDecimalMark() isEqualToString:@","] : sign.location > dot.location);
 
     value = [value stringByReplacingOccurrencesOfString:byComma ? @"." : @"," withString:@""];
     if (byComma)

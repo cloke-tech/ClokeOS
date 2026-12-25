@@ -578,7 +578,7 @@ static uint64_t nowNanos(void)
 {
     switch (col) {
     case ColName: return p->name;
-    case ColCPU: return [NSString stringWithFormat:@"%.1f", p->cpu];
+    case ColCPU: return CLDecimal([NSString stringWithFormat:@"%.1f", p->cpu]);
     case ColTime: return timeString(p->cpuTime);
     case ColThreads: return _coreFilter >= 0 ? [NSString stringWithFormat:@"%d / %d", p->busyThreads, p->threads] : [NSString stringWithFormat:@"%d", p->threads];
     case ColPID: return [NSString stringWithFormat:@"%d", p->pid];
@@ -790,9 +790,9 @@ static void stackArea(CoreSample *samples, unsigned stride, unsigned core, NSRec
         BOOL left = [self drawing:NSMakeRect(0, NSMinY(s), c1, SUMMARY_H)], right = [self drawing:NSMakeRect(c1 + c2, NSMinY(s), c3, SUMMARY_H)];
 
         if (left) {
-            [self kv:NSLocalizedString(@"System", @"") value:[NSString stringWithFormat:@"%.1f%%", sys] color:PDColor(0xe5483f, 0xff7b72) at:NSMakePoint(24, y) width:c1 - 42];
-            [self kv:NSLocalizedString(@"User", @"") value:[NSString stringWithFormat:@"%.1f%%", user] color:CLAccent() at:NSMakePoint(24, y + 19) width:c1 - 42];
-            [self kv:NSLocalizedString(@"Idle", @"") value:[NSString stringWithFormat:@"%.1f%%", MAX(0, 100 - sys - user)] color:nil at:NSMakePoint(24, y + 38) width:c1 - 42];
+            [self kv:NSLocalizedString(@"System", @"") value:CLDecimal([NSString stringWithFormat:@"%.1f%%", sys]) color:PDColor(0xe5483f, 0xff7b72) at:NSMakePoint(24, y) width:c1 - 42];
+            [self kv:NSLocalizedString(@"User", @"") value:CLDecimal([NSString stringWithFormat:@"%.1f%%", user]) color:CLAccent() at:NSMakePoint(24, y + 19) width:c1 - 42];
+            [self kv:NSLocalizedString(@"Idle", @"") value:CLDecimal([NSString stringWithFormat:@"%.1f%%", MAX(0, 100 - sys - user)]) color:nil at:NSMakePoint(24, y + 38) width:c1 - 42];
             [self kv:NSLocalizedString(@"Threads", @"") value:[NSString stringWithFormat:@"%d", threads] color:nil at:NSMakePoint(24, y + 57) width:c1 - 42];
             [self kv:NSLocalizedString(@"Processes", @"") value:[NSString stringWithFormat:@"%lu", (unsigned long)[_procs count]] color:nil at:NSMakePoint(24, y + 76) width:c1 - 42];
         }
@@ -815,7 +815,7 @@ static void stackArea(CoreSample *samples, unsigned stride, unsigned core, NSRec
         [PDFitted(_cpuBrand, PDText(PDFont(@"Inter-Medium", 11.5), PDInk()), c3 - 42)
             drawAtPoint:NSMakePoint(c1 + c2 + 18, y + 19) withAttributes:PDText(PDFont(@"Inter-Medium", 11.5), PDInk())];
         [self kv:NSLocalizedString(@"Logical CPUs", @"") value:[NSString stringWithFormat:@"%u", _cores] color:nil at:NSMakePoint(c1 + c2 + 18, y + 38) width:c3 - 42];
-        [self kv:NSLocalizedString(@"Load Average", @"") value:[NSString stringWithFormat:@"%.2f %.2f %.2f", load[0], load[1], load[2]] color:nil
+        [self kv:NSLocalizedString(@"Load Average", @"") value:CLDecimal([NSString stringWithFormat:@"%.2f %.2f %.2f", load[0], load[1], load[2]]) color:nil
               at:NSMakePoint(c1 + c2 + 18, y + 57) width:c3 - 42];
     } else {
         [self drawMemoryIn:s columns:c1 :c2 :c3];
