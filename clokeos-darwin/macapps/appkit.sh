@@ -365,8 +365,8 @@ backend CoreGraphics A "$obj/cgx" "$(fwlib CoreGraphics)" "$fnd" "$cf" "${sys[@]
 # --- WS-Backend (PureDarwin 26.5) ----------------------------------------------------------------
 # PDs libWindowServer (Wayland-Client im Prozess, MPL-2.0 OR BSD-2-Clause) kommt als Kopie ins Backend: in der Kopie zeigt
 # der Verweis auf /usr/lib/libCoreFoundation.dylib (PDs eigene CF, eine zweite im Prozess) auf Darlings CoreFoundation;
-# CoreGraphics ist schon Darlings (gleicher Installationsname, die vier CGDirectDisplaySet…-Funktionen aus
-# appkit/cgdirect_pd.c). libwayland-client/-cursor findet sie über @rpath in /usr/lib.
+# CoreGraphics ist Darlings (die CGDirectDisplaySet…-Funktionen aus appkit/cgdirect_pd.c); seit PureDarwin 2026.12 heißt PDs eigene
+# libCoreGraphicsObjC, ohne Umleitung ruft sie in Darlings Onyx2D Funktionen auf, die es dort nicht gibt (Absturz beim Start). libwayland-client/-cursor findet sie über @rpath in /usr/lib.
 pd26="${CLOKEOS_PD26_BASE:-}"
 [ -n "$pd26" ] || pd26="$(ls -t "$WORK"/download/pd-26.5/puredarwin-wayland-*-"$CLOKE_ARCH".img 2>/dev/null | head -1 || true)"
 if [ -n "$pd26" ] && [ -f "$pd26" ]; then
@@ -377,7 +377,8 @@ if [ -n "$pd26" ] && [ -f "$pd26" ]; then
   "$DEBUGFS" -R "dump /usr/lib/libWindowServer.dylib $wsl" "$pd26?offset=$((ws_start * 512))" >/dev/null 2>&1 || true
   [ -s "$wsl" ] || { echo "Nicht aus $pd26 geholt: /usr/lib/libWindowServer.dylib" >&2; exit 1; }
   install_name_tool -id @loader_path/libWindowServer.dylib \
-    -change /usr/lib/libCoreFoundation.dylib /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation "$wsl" 2>/dev/null
+    -change /usr/lib/libCoreFoundation.dylib /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation \
+    -change /usr/lib/libCoreGraphicsObjC.dylib /System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics "$wsl" 2>/dev/null
   printf '%s\n' "$M/appkit/ws/WSDisplay.m" "$M/appkit/ws/WSWindow.m" "$M/appkit/ws/WSMenu.m" "$M/appkit/ws/WSPasteboard.m" "$M/appkit/titlebar.m" "$M/appkit/nsbundle_images.m" \
     "$M/appkit/lenient.m" "$M/appkit/layout.m" "$M/appkit/accessibility.m" \
     "$M/appkit/scrollinsets.m" "$M/appkit/overlayscrollers.m" "$M/appkit/recttrace.m" "$M/appkit/fundusbridge.m" "$M/appkit/sysstubs.c" > "$obj/akw.list"
