@@ -22,6 +22,10 @@ t=/tmp/save-log.txt
 	ioreg -l -w0 | grep -E "PDDRM|PDDisplay|IOGOPFramebuffer|\"IOFBCurrent" | cut -c1-400
 	echo "==== WLAN"; wifiutil info; cat /tmp/diag-scan.txt /tmp/diag-join.txt; ifconfig -a
 	echo "---- autojoin"; tail -n 40 /var/log/wifi-autojoin.log
+	echo "==== Schlaf und Energie"; cloke-powerd status || /usr/libexec/cloke-powerd status
+	sysctl machdep.power kern.pd_asleep kern.pd_btcoex; ioreg -r -c AppleSmartBattery -l -w0 | head -60; tail -n 60 /var/log/cloke-powerd.log
+	echo "==== Bluetooth"; btutil status; ioreg -p IOUSB -l -w0 | grep -i "+-o\|idVendor\|idProduct"; tail -n 60 /var/log/pdbluetoothd.log
+	echo "==== Ton"; ioreg -r -c IOAudioEngine -w0 | head -20; ls /Library/Logs/DiagnosticReports /var/log
 	echo "==== Kernel"; dmesg
 	echo "==== ioreg rtw88"; ioreg -l | grep -i -B3 -A25 rtw88
 	echo "==== ioreg i2c/hid"; ioreg -l | grep -i -B2 -A12 "i2c\|hid"
@@ -30,6 +34,7 @@ for m in $(mount | awk -v d="/dev/${disk}s1" '$1 == d { print $3 }'); do umount 
 mkdir -p "$M"
 mount -t msdos "/dev/${disk}s1" "$M" || { echo "EFI-Teil nicht einhängbar"; exit 1; }
 cp "$t" "$M/$f"
+[ -z "${EXTRA:-}" ] || cp "$EXTRA" "$M/$EXTRANAME"
 sync
 umount "$M"
 echo "geschrieben: $f auf dem EFI-Teil des Sticks"
