@@ -495,12 +495,13 @@ def probe_caps():
     # Mac-Programme aus Apples SDK laufen mit Darlings AppKit (WS-Backend) aus /Library/ClokeOS/MacFrameworks, gestartet über
     # /usr/libexec/clokeos-macapp. PureDarwins eigenes AppKit unter /System zählt nicht: es führt Apple-SDK-Programme nicht aus.
     macapp, macfw = "/usr/libexec/clokeos-macapp", "/Library/ClokeOS/MacFrameworks"
+    hallo = next((p for p in ("/Library/ClokeOS/Examples/Hallo.app", "/Applications/Hallo.app") if os.path.isdir(p)), None)
     if not os.path.isdir(macfw + "/AppKit.framework/Resources/Backends/WS.backend"):
         res["mac-gui"] = (False, "no ClokeOS Mac frameworks with the Wayland backend (" + macfw + ")")
     elif not os.access(macapp, os.X_OK):
         res["mac-gui"] = (False, macapp + " missing (starts Mac apps with the Mac frameworks)")
-    elif os.path.isdir("/Applications/Hallo.app"):
-        ok, why = _probe([macapp, "--check", "/Applications/Hallo.app"])
+    elif hallo:
+        ok, why = _probe([macapp, "--check", hallo])
         res["mac-gui"] = (ok, "Darling AppKit (Wayland backend), Hallo.app resolves" if ok else why)
     else:
         res["mac-gui"] = (True, "Darling AppKit (Wayland backend) present")

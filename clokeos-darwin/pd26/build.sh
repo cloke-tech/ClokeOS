@@ -333,7 +333,7 @@ if [ -d "$stage/mac/Library/ClokeOS/MacFrameworks/AppKit.framework" ]; then
   sips -Z 64 -s format tiff "$ic/apps/application.png" --out "$mr/NSApplicationIcon.tiff" >/dev/null
   sips -Z 32 -s format tiff "$ic/items/caution.png" --out "$mr/NSAlertPanelExclamation.tiff" >/dev/null
   args+=("@$stage/mac/Library/ClokeOS/MacFrameworks=/Library/ClokeOS/MacFrameworks" "@$stage/mac/Library/ClokeOS/MacLibs=/Library/ClokeOS/MacLibs"
-         "$stage/mac/Applications/Hallo.app=/Applications/Hallo.app")
+         "$stage/mac/Applications/Hallo.app=/Library/ClokeOS/Examples/Hallo.app")   # Prüfprogramm für cloke doctor, nicht im Launchpad
   for f in "$stage/mac/usr/lib"/lib{sqlite3,xml2,xml2.2,bz2,bz2.1.0,pcre,pcre.0,xar,xar.1}.dylib; do [ -e "$f" ] && args+=("$f=/usr/lib/$(basename "$f")"); done
   # Swift-Foundation-Overlay (swift/pd26-overlay.sh): fo.dylib, fo2.dylib, combine.dylib, Darlings Foundation re-exportiert sie; dazu die
   # Swift-Module, die PD 26.5 nicht hat (nur neue Dateien in /usr/lib/swift, PDs eigene Laufzeit bleibt)
