@@ -188,7 +188,7 @@ echo "Baue Foundation"
 { sed -n '/^set(foundation_sources/,/^)/p' "$FND/CMakeLists.txt" |
     grep -oE '^[[:space:]]+[A-Za-z0-9_/+.-]+\.(c|m)' | sed -E 's/^[[:space:]]+//' | grep -v NSNetServices |
     grep -vxE 'src/NS(LayoutConstraint|LayoutAnchor|ISO8601DateFormatter|UndoManager)\.m' | sort -u
-  echo "$M/fndcompat.m"; echo "$M/fndfiles.m"; echo "$M/fndcopy.m"; echo "$M/fndarchive.m"; echo "$M/fndurlcomponents.m"; echo "$M/fndlayout.m"; echo "$M/fnddates.m"; echo "$M/fndundo.m"; echo "$M/syscompat.c"; } > "$obj/fnd.list"
+  echo "$M/fndcompat.m"; echo "$M/fndfiles.m"; echo "$M/fndcopy.m"; echo "$M/fnddirs.m"; echo "$M/fndarchive.m"; echo "$M/fndurlcomponents.m"; echo "$M/fndlayout.m"; echo "$M/fnddates.m"; echo "$M/fndundo.m"; echo "$M/syscompat.c"; } > "$obj/fnd.list"
 patch_list darling-foundation "$obj/fnd.list"
 # Prädikat-Parser aus der ergänzten Grammatik (SUBQUERY, "$x.pfad"); nur die .c-Datei, die Token-Nummern des Lexers bleiben
 py="$obj/patched/pred"; mkdir -p "$py" "$obj/patched/darling-foundation/src"
