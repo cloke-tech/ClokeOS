@@ -312,7 +312,9 @@ echo "Baue CoreData"
 printf '%s\n' "$M"/coredata/*.m > "$obj/cd.list"
 [ -z "$(find "$M/coredata/CD.h" -newer "$obj/cd/.flags" 2>/dev/null)" ] || rm -f "$obj/cd"/*.o
 compile_all "$obj/cd" "$M/coredata" "$obj/cd.list" -idirafter "$out/libs-include"
-framework CoreData A 1 1 "$obj/cd" "$cf" "$fnd" "$out/root/usr/lib/libsqlite3.dylib" "${sys[@]}"
+# die beiden Aufrufe fehlen der libSystem aus PureDarwin 20.5, gegen die x86_64 linkt; auf PD 26.5 bringt libdispatch sie mit
+framework CoreData A 1 1 "$obj/cd" "$cf" "$fnd" "$out/root/usr/lib/libsqlite3.dylib" "${sys[@]}" \
+  -Wl,-U,_dispatch_get_specific -Wl,-U,_dispatch_queue_set_specific -Wl,-not_for_dyld_shared_cache
 
 # --- AppKit ------------------------------------------------------------------------------------
 echo "Baue AppKit"
