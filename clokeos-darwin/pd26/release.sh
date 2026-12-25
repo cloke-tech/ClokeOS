@@ -24,8 +24,8 @@ python3 "$here/scrub.py" "$img"
 echo "Packen"
 xz -T0 -6 -k -f "$img"
 # FFmpeg steht unter der LGPL: der Quelltext liegt neben dem Abbild
-tar -C "${CLOKEOS_MEDIA:-$HOME/ClokeOS-work/pd26/media}" --exclude .git -cf - ffmpeg | xz -T0 -6 > "$out/ffmpeg-6.0.2-source.tar.xz"
-(cd "$out" && shasum -a 256 "$(basename "$img").xz" ffmpeg-6.0.2-source.tar.xz > SHA256SUMS)
+tar -C "${CLOKEOS_MEDIA:-$HOME/ClokeOS-work/pd26/media}" --exclude .git --uid 0 --gid 0 --uname root --gname wheel -cf - ffmpeg | xz -T0 -6 > "$out/ffmpeg-6.0.2-source.tar.xz"
+(cd "$out" && shasum -a 256 "$(basename "$img").xz" "$(basename "$upd")" ffmpeg-6.0.2-source.tar.xz > SHA256SUMS)
 # Manifest für Softwareupdate und Wiederherstellung (ein Format, Schlüssel update= = Datei-Update des Systembaums)
 rawsize=$(xz -l --robot "$upd" | awk '$1 == "totals" { print $5 }')
 {

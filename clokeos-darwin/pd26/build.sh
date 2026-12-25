@@ -464,5 +464,5 @@ if [ -n "${CLOKEOS_UPDATE_TAR:-}" ]; then
   done < "$CLOKEOS_INJECT_LIST"
   [ -z "${CLOKEOS_KERNEL:-}" ] || cp "$CLOKEOS_KERNEL" "$ur/usr/standalone/ClokeOS/kernel"
   python3 "$here/scrub.py" "$ur"
-  COPYFILE_DISABLE=1 tar -C "$ur" -cf - . | xz -T0 -6 > "$CLOKEOS_UPDATE_TAR"
+  COPYFILE_DISABLE=1 tar -C "$ur" --uid 0 --gid 0 --uname root --gname wheel -cf - . | xz -T0 -6 > "$CLOKEOS_UPDATE_TAR"
 fi
