@@ -20,9 +20,11 @@
 "%@ could not be installed" = "%@ konnte nicht installiert werden";
 "%@ Hz" = "%@ Hz";
 "%@ is erased and gets a new partition table" = "%@ wird gelöscht und erhält eine neue Partitionstabelle";
+"%@ is missing." = "%@ fehlt.";
 "%@ remaining" = "Noch %@";
 "%@ volume on %@%@" = "%@-Volume auf %@%@";
 "%@ — Edited" = "%@ — Bearbeitet";
+"%@, %@ available" = "%@, %@ verfügbar";
 "%@, in use" = "%@, in Benutzung";
 "%d dBm" = "%d dBm";
 "%d h %02d min" = "%d Std. %02d Min.";
@@ -31,10 +33,12 @@
 "%d%% full" = "%d %% belegt";
 "%llu bytes" = "%llu Byte";
 "%llu GB" = "%llu GB";
+"%lu items" = "%lu Objekte";
 "%lu match" = "%lu Treffer";
 "%lu matches" = "%lu Treffer";
 "%lu of %lu in %@" = "%lu von %lu in %@";
 "%lu of %lu messages   %@" = "%lu von %lu Meldungen   %@";
+"%lu of %lu selected" = "%lu von %lu ausgewählt";
 "%lu partitions, %@" = "%lu Partitionen, %@";
 "%lu words, %lu characters" = "%lu Wörter, %lu Zeichen";
 "%s of %s" = "%s von %s";
@@ -44,6 +48,7 @@
 "(none)" = "(keine)";
 ", %llu cores" = ", %llu Kerne";
 ", startup disk" = ", Startvolume";
+"1 item" = "1 Objekt";
 "1 match" = "1 Treffer";
 "24-hour clock" = "24-Stunden-Uhr";
 "A full name cannot hold ':' or line breaks." = "Ein vollständiger Name darf weder „:“ noch Zeilenumbrüche enthalten.";
@@ -55,6 +60,7 @@
 "About %@" = "Über %@";
 "About Calculator" = "Über Rechner";
 "About ClokeOS" = "Über ClokeOS";
+"About Fundus" = "Über Fundus";
 "About Settings" = "Über Einstellungen";
 "About Terminal" = "Über Terminal";
 "About This Device" = "Über dieses Gerät";
@@ -72,6 +78,7 @@
 "Adaptive" = "Adaptiv";
 "Adaptive amount" = "Adaptive Stärke";
 "Add a fingerprint." = "Fingerabdruck hinzufügen.";
+"Add a keyboard" = "Tastatur hinzufügen";
 "Add a new user." = "Neuen Benutzer hinzufügen.";
 "Add an application" = "Programm hinzufügen";
 "Add Fingerprint…" = "Fingerabdruck hinzufügen …";
@@ -89,6 +96,7 @@
 "After a start that did not come through, the desktop is drawn without the graphics card’s help." = "Nach einem misslungenen Start zeichnet ClokeOS den Schreibtisch ohne die Hilfe der Grafikkarte.";
 "Agree" = "Akzeptieren";
 "AirPods: open the case next to the computer and hold the button on its back until the light flashes white." = "AirPods: Öffne das Etui neben dem Computer und halte die Taste auf der Rückseite gedrückt, bis das Licht weiß blinkt.";
+"Alias" = "Alias";
 "All apps" = "Alle Apps";
 "All apps  ›" = "Alle Apps  ›";
 "All Clear" = "Alles löschen";
@@ -107,7 +115,9 @@
 "Application" = "App";
 "Application data" = "Programmdaten";
 "Applications" = "Programme";
+"Apps use a new language or region when they are opened again. The menu bar and the Dock follow after you log out." = "Programme verwenden eine neue Sprache oder Region, sobald du sie neu öffnest. Menüleiste und Dock folgen nach dem Abmelden.";
 "Architecture" = "Architektur";
+"Archive" = "Archiv";
 "Arctic" = "Arktis";
 "Are you sure you want to permanently erase the items in the Trash?" = "Möchtest du die Objekte im Papierkorb wirklich endgültig löschen?";
 "Are you sure you want to quit all apps and log out now?" = "Möchtest du wirklich alle Apps beenden und dich jetzt abmelden?";
@@ -116,9 +126,12 @@
 "Are you sure you want to shut down your computer now?" = "Möchtest du deinen Computer jetzt wirklich ausschalten?";
 "Arguments passed to xnu at the next start, kept in boot-args.txt on the EFI partition." = "Argumente für xnu beim nächsten Start, gespeichert in boot-args.txt auf der EFI-Partition.";
 "Art" = "Kunst";
+"as Icons" = "Als Symbole";
+"as List" = "Als Liste";
 "Asia" = "Asien";
 "At least one administrator has to stay." = "Mindestens ein Administrator muss bleiben.";
 "Atlantic" = "Atlantik";
+"Audio" = "Audio";
 "Audio device" = "Audiogerät";
 "Audio playback" = "Tonwiedergabe";
 "Australia" = "Australien";
@@ -202,6 +215,7 @@
 "Clipboard" = "Zwischenablage";
 "Clock" = "Uhr";
 "Clock in the Menu Bar" = "Uhr in der Menüleiste";
+"Cloke HD" = "Cloke HD";
 "ClokeOS %@" = "ClokeOS %@";
 "ClokeOS comes as is, without warranty of any kind. Back up anything you care about before installing." = "ClokeOS wird ohne Mängelgewähr und ohne jegliche Gewährleistung bereitgestellt. Sichere vor der Installation alles, was dir wichtig ist.";
 "ClokeOS is free software. Read how you can use and share it." = "ClokeOS ist freie Software. Lies, wie du sie verwenden und weitergeben kannst.";
@@ -240,6 +254,7 @@
 "Continue Without a Network" = "Ohne Netzwerk fortfahren";
 "Control" = "Control";
 "Control Center Settings…" = "Kontrollzentrum-Einstellungen …";
+"Control-Space switches to the next keyboard." = "Mit ⌃ und Leertaste wechselst du zur nächsten Tastatur.";
 "Conversation Awareness" = "Konversationserkennung";
 "Cookies and stored files of all sites. You will be signed out everywhere." = "Cookies und gespeicherte Dateien aller Websites. Du wirst überall abgemeldet.";
 "Copied to Clipboard" = "In die Zwischenablage kopiert";
@@ -259,9 +274,11 @@
 "Dark" = "Dunkel";
 "Dark Mode" = "Dunkelmodus";
 "Darwin %1$@ · %2$@ · build %3$@" = "Darwin %1$@ · %2$@ · Build %3$@";
+"Date" = "Datum";
 "Date & Time" = "Datum & Uhrzeit";
 "Date and time" = "Datum und Uhrzeit";
 "Date as 2026-12-31, time as 14:05." = "Datum als 2026-12-31, Uhrzeit als 14:05.";
+"Date Modified" = "Änderungsdatum";
 "Date:" = "Datum:";
 "Dates as 2026-10-10, times as 14:05" = "Datum als 2026-10-10, Uhrzeit als 14:05";
 "Decline" = "Ablehnen";
@@ -288,6 +305,7 @@
 "Disconnect" = "Trennen";
 "Discover" = "Entdecken";
 "Disk" = "Volume";
+"Disk Image" = "Image";
 "Disk image" = "Image-Datei";
 "Disk Images" = "Image-Dateien";
 "Disks" = "Festplatten";
@@ -301,6 +319,7 @@
 "Do nothing" = "Nichts tun";
 "Dock" = "Dock";
 "Dock, %@" = "Dock, %@";
+"Document" = "Dokument";
 "Documents" = "Dokumente";
 "Does “%@” show the same code?" = "Zeigt „%@“ denselben Code?";
 "Done" = "Fertig";
@@ -318,11 +337,13 @@
 "Driver for NVIDIA cards" = "Treiber für NVIDIA-Karten";
 "Drivers at startup" = "Treiber beim Start";
 "Drivers in Use" = "Verwendete Treiber";
+"Duplicate" = "Duplizieren";
 "Edit" = "Bearbeiten";
 "Eject" = "Auswerfen";
 "Empty" = "Leer";
 "Empty Trash" = "Papierkorb entleeren";
 "Empty Trash…" = "Papierkorb entleeren …";
+"Enclosing Folder" = "Übergeordneter Ordner";
 "Energy" = "Energie";
 "Enrolling was cancelled." = "Das Anlernen wurde abgebrochen.";
 "Enter a full name." = "Gib einen vollständigen Namen ein.";
@@ -349,6 +370,7 @@
 "Everything about the hardware and the drivers." = "Alles über die Hardware und die Treiber.";
 "Everything on %@ is deleted." = "Der gesamte Inhalt von %@ wird gelöscht.";
 "Everything on the disk is deleted" = "Der gesamte Inhalt des Volumes wird gelöscht";
+"Examples" = "Beispiele";
 "ext4, journaled" = "ext4, Journaled";
 "ext4, journaled, readable from Linux" = "ext4, Journaled, unter Linux lesbar";
 "Extensions" = "Erweiterungen";
@@ -359,6 +381,7 @@
 "Family" = "Familie";
 "Fast" = "Schnell";
 "Fast movements carry the pointer further than slow ones." = "Schnelle Bewegungen tragen den Zeiger weiter als langsame.";
+"Favorites" = "Favoriten";
 "Favourites" = "Favoriten";
 "File" = "Ablage";
 "Files the user locked with the old password stay locked." = "Dateien, die mit dem alten Passwort geschützt wurden, bleiben geschützt.";
@@ -407,6 +430,8 @@
 "Full Name" = "Vollständiger Name";
 "Full name:" = "Vollständiger Name:";
 "Fully charged" = "Vollständig geladen";
+"Fundus|Application" = "Programm";
+"Fundus|panel.go" = "Öffnen";
 "General" = "Allgemein";
 "Get" = "Laden";
 "Get Firefox" = "Firefox laden";
@@ -416,6 +441,7 @@
 "Get Started" = "Los geht's";
 "Go" = "Gehe zu";
 "Go Back" = "Zurück";
+"Go to Folder…" = "Gehe zum Ordner …";
 "Graphics" = "Grafik";
 "Graphics cards and drivers, NVIDIA" = "Grafikkarten und Treiber, NVIDIA";
 "Graphics cards in this computer and the drivers they use." = "Grafikkarten in diesem Computer und ihre Treiber.";
@@ -432,6 +458,7 @@
 "Help" = "Hilfe";
 "Hide %@" = "%@ ausblenden";
 "Hide Details" = "Details ausblenden";
+"Hide Fundus" = "Fundus ausblenden";
 "Hide Others" = "Andere ausblenden";
 "Hide Settings" = "Einstellungen ausblenden";
 "Highest power limit the card allows and a higher clock at rest. Louder, and uses more power." = "Höchste erlaubte Leistungsgrenze und höherer Grundtakt. Lauter, und braucht mehr Strom.";
@@ -462,6 +489,7 @@
 "Install drive" = "Installationsvolume";
 "Install the Android app “%@”?" = "Android-App „%@“ installieren?";
 "Install the update you downloaded in Settings" = "Das in den Einstellungen geladene Update einspielen";
+"Install “%@”?" = "„%@“ installieren?";
 "Installation" = "Installation";
 "Installation Type" = "Installationstyp";
 "Installed" = "Installiert";
@@ -505,13 +533,15 @@
 "Kernel Version" = "Kernel-Version";
 "Key repeat rate" = "Tastenwiederholung";
 "Keyboard" = "Tastatur";
-"Keyboard layout" = "Tastaturbelegung";
 "Keyboard or Mouse" = "Tastatur oder Maus";
 "Keyboard Settings…" = "Tastatureinstellungen …";
+"Keyboards" = "Tastaturen";
 "Kind" = "Art";
 "Known Networks" = "Bekannte Netzwerke";
 "L2 Cache" = "L2-Cache";
 "L3 Cache" = "L3-Cache";
+"Language" = "Sprache";
+"Language & Region" = "Sprache & Region";
 "Large" = "Groß";
 "Larger Text" = "Größerer Text";
 "Last checked" = "Zuletzt geprüft";
@@ -519,23 +549,28 @@
 "Leave Recovery and start ClokeOS normally" = "Recovery verlassen und ClokeOS normal starten";
 "Left" = "Links";
 "Less Noise" = "Weniger Geräusche";
+"Library" = "Library";
 "Licence" = "Lizenz";
 "Light" = "Hell";
 "Lightly swipe from the first finger joint toward the fingertip, stop, and lift. Do not apply pressure." = "Streiche leicht vom ersten Fingerglied zur Fingerspitze, halte an und hebe den Finger ab. Drücke nicht.";
 "Line %lu, Column %lu   Plain Text   UTF-8   LF" = "Zeile %lu, Spalte %lu   Reiner Text   UTF-8   LF";
+"Linux" = "Linux";
 "Liquid Glass" = "Liquid Glass";
 "Load Average" = "Durchschnittslast";
 "Load extra drivers" = "Zusatztreiber laden";
 "Loading…" = "Laden …";
 "Location" = "Ort";
 "Location ID" = "Orts-ID";
+"Locations" = "Orte";
 "Lock" = "Sperren";
 "Lock Screen" = "Sperrbildschirm";
 "Log" = "Protokoll";
 "Log Out" = "Abmelden";
 "Log Out %@…" = "%@ abmelden …";
+"Log Out…" = "Abmelden …";
 "Logical CPUs" = "Logische CPUs";
 "Login Items & Extensions" = "Anmeldeobjekte & Erweiterungen";
+"Login Window" = "Anmeldefenster";
 "Logs" = "Protokolle";
 "Logs|Clear" = "Leeren";
 "Long" = "Lang";
@@ -576,7 +611,11 @@
 "Mount it to see usage" = "Aktiviere es, um die Belegung zu sehen";
 "Mount Point" = "Einhängepunkt";
 "Mouse" = "Maus";
+"Move to Trash" = "In den Papierkorb legen";
+"Movie" = "Film";
+"Movies" = "Filme";
 "Multimedia controller" = "Multimedia-Controller";
+"Music" = "Musik";
 "Mute" = "Stummschalten";
 "My Devices" = "Meine Geräte";
 "My Processes" = "Meine Prozesse";
@@ -604,6 +643,7 @@
 "Never" = "Nie";
 "New" = "Neu";
 "New Disk Image…" = "Neue Image-Datei …";
+"New Folder" = "Neuer Ordner";
 "New Fundus Window" = "Neues Fundus-Fenster";
 "New Password" = "Neues Passwort";
 "New password:" = "Neues Passwort:";
@@ -612,6 +652,7 @@
 "New Terminal Window" = "Neues Terminalfenster";
 "New Window" = "Neues Fenster";
 "Next Image" = "Nächstes Bild";
+"Next keyboard, if there are several" = "Nächste Tastatur, wenn es mehrere gibt";
 "No" = "Nein";
 "No accounts yet" = "Noch keine Benutzer";
 "No action" = "Keine Aktion";
@@ -672,6 +713,7 @@
 "nouveau (open source)" = "nouveau (quelloffen)";
 "NT mode · Off" = "NT-Modus · Aus";
 "NT mode · On" = "NT-Modus · Ein";
+"Numbers" = "Zahlen";
 "NVIDIA %@ (experimental)" = "NVIDIA %@ (Versuch)";
 "NVIDIA %@ is installed." = "NVIDIA %@ ist installiert.";
 "NVIDIA %@, 397 MB from nvidia.com" = "NVIDIA %@, 397 MB von nvidia.com";
@@ -693,6 +735,7 @@
 "Open at Login" = "Beim Anmelden öffnen";
 "Open Disk Image…" = "Image-Datei öffnen …";
 "Open Firefox" = "Firefox öffnen";
+"Open in Terminal" = "Im Terminal öffnen";
 "Open Location…" = "Adresse öffnen …";
 "Open Page in Firefox" = "Seite in Firefox öffnen";
 "Open Trash" = "Papierkorb öffnen";
@@ -711,6 +754,7 @@
 "Output volume" = "Ausgabelautstärke";
 "Owned by %@, %d threads, %@ resident." = "Gehört %@, %d Threads, %@ belegt.";
 "Pacific" = "Pazifik";
+"Package" = "Paket";
 "Page Size" = "Seitengröße";
 "Pageins" = "Eingelagert";
 "Pageouts" = "Ausgelagert";
@@ -726,10 +770,12 @@
 "Password" = "Passwort";
 "Password:" = "Passwort:";
 "Paste" = "Einsetzen";
+"Paste Item" = "Objekt einsetzen";
 "Pause" = "Anhalten";
 "Pause when you take them out" = "Pausieren, wenn du sie herausnimmst";
 "Paused" = "Angehalten";
 "PCI Devices" = "PCI-Geräte";
+"PDF Document" = "PDF-Dokument";
 "pdinstall could not be started (%s)." = "pdinstall konnte nicht gestartet werden (%s).";
 "pdinstall stopped before it finished." = "pdinstall wurde vor dem Abschluss beendet.";
 "Performance" = "Leistung";
@@ -744,6 +790,7 @@
 "Picture…" = "Bild …";
 "PID" = "PID";
 "Pinned" = "Angeheftet";
+"Plain Text" = "Reiner Text";
 "Pointer" = "Zeiger";
 "Pointer acceleration" = "Zeigerbeschleunigung";
 "Pointer size" = "Zeigergröße";
@@ -764,12 +811,15 @@
 "Processor Name" = "Prozessortyp";
 "Processor Speed" = "Prozessorgeschwindigkeit";
 "Product ID" = "Produkt-ID";
+"Program ended with status" = "Programm beendet mit Status";
 "Proportional Font" = "Proportionalschrift";
+"Public" = "Öffentlich";
 "Put ClokeOS on a disk in this computer" = "ClokeOS auf eine Festplatte in diesem Computer bringen";
 "Quit" = "Beenden";
 "Quit %@" = "%@ beenden";
 "Quit App Store" = "App Store beenden";
 "Quit Calculator" = "Rechner beenden";
+"Quit Fundus" = "Fundus beenden";
 "Quit Install ClokeOS" = "„ClokeOS installieren“ beenden";
 "Quit Process…" = "Prozess beenden …";
 "Quit Settings" = "Einstellungen beenden";
@@ -790,6 +840,7 @@
 "Refresh" = "Aktualisieren";
 "Refresh rate" = "Bildwiederholrate";
 "Refused: the connection would not be encrypted well enough." = "Abgelehnt: Die Verbindung wäre nicht gut genug verschlüsselt.";
+"Region" = "Region";
 "Reinstall ClokeOS" = "ClokeOS neu installieren";
 "Reload" = "Neu laden";
 "Reload Page" = "Seite neu laden";
@@ -806,6 +857,7 @@
 "Removing apps" = "Programme werden entfernt";
 "Removing failed." = "Entfernen fehlgeschlagen.";
 "Removing…" = "Wird entfernt …";
+"Rename" = "Umbenennen";
 "Render with" = "Rendern mit";
 "Reopen Last Closed Tab" = "Zuletzt geschlossenen Tab öffnen";
 "Reopen tabs from last time" = "Tabs vom letzten Mal öffnen";
@@ -843,6 +895,7 @@
 "SATA controller" = "SATA-Controller";
 "Save" = "Sichern";
 "Save As" = "Sichern unter";
+"Save As:" = "Sichern unter:";
 "Save As…" = "Sichern unter …";
 "Save changes to “%@”?" = "Änderungen an „%@“ sichern?";
 "Save to" = "Sichern in";
@@ -892,9 +945,11 @@
 "Show All" = "Alle einblenden";
 "Show All History" = "Gesamten Verlauf zeigen";
 "Show Capture Bar" = "Aufnahmeleiste einblenden";
+"Show Hidden Files" = "Unsichtbare Dateien zeigen";
 "Show in Files" = "In Dateien zeigen";
 "Show in Folder" = "Im Ordner zeigen";
 "Show in Fundus" = "Im Fundus zeigen";
+"Show in the menu bar" = "In der Menüleiste zeigen";
 "Show indicators for open applications" = "Geöffnete Programme anzeigen";
 "Show Mouse Pointer" = "Mauszeiger einblenden";
 "Show Next Tab" = "Nächsten Tab anzeigen";
@@ -902,6 +957,8 @@
 "Show Previous Tab" = "Vorherigen Tab anzeigen";
 "Show Screenshots Folder" = "Ordner für Bildschirmfotos zeigen";
 "Show the date" = "Datum anzeigen";
+"Show/Hide Path Bar" = "Pfadleiste ein/aus";
+"Show/Hide Status Bar" = "Statusleiste ein/aus";
 "Shut Down" = "Ausschalten";
 "Shut down" = "Ausschalten";
 "Shut Down…" = "Ausschalten …";
@@ -926,6 +983,7 @@
 "Sound format" = "Tonformat";
 "Sound Settings…" = "Toneinstellungen …";
 "Source" = "Quelle";
+"Source Code" = "Quellcode";
 "Space" = "Leertaste";
 "Spatial Audio" = "3D-Audio";
 "Standard" = "Standard";
@@ -958,7 +1016,6 @@
 "Terminal" = "Terminal";
 "Terminal Help" = "Terminal-Hilfe";
 "Text Editor" = "Texteditor";
-"Text Input" = "Texteingabe";
 "That account name is already taken." = "Dieser Accountname ist schon vergeben.";
 "That is not one of the system's pictures." = "Das ist keines der Bilder des Systems.";
 "That isn't available right now." = "Das geht gerade nicht.";
@@ -1014,11 +1071,13 @@
 "The icon under the pointer grows." = "Das Symbol unter dem Zeiger wächst.";
 "The install did not finish" = "Die Installation wurde nicht abgeschlossen";
 "The install doesn't need a network, everything comes from the install drive. Connecting now carries the network over, so the installed system joins it on first start." = "Für die Installation wird kein Netzwerk benötigt, alles kommt vom Installationsvolume. Wenn du dich jetzt verbindest, wird das Netzwerk übernommen und das installierte System verbindet sich beim ersten Start damit.";
+"The iPhone or iPad app is added to your applications and then opened." = "Das iPhone- oder iPad-Programm kommt zu deinen Programmen und wird dann geöffnet.";
 "The kernel, launchd and most of the core system are Apple's open source releases under the APSL 2.0. You may use, study, change and share them. If you share a changed version, its source has to be available too." = "Der Kernel, launchd und der Großteil des Kernsystems sind Open-Source-Veröffentlichungen von Apple unter der APSL 2.0. Du darfst sie verwenden, untersuchen, ändern und weitergeben. Wenn du eine geänderte Version weitergibst, muss auch ihr Quellcode verfügbar sein.";
 "The last administrator can't be deleted." = "Der letzte Administrator kann nicht gelöscht werden.";
 "The licence could not be read." = "Die Lizenz ließ sich nicht lesen.";
 "The loader goes next to the other systems' in the EFI partition" = "Der Loader kommt neben die der anderen Systeme in der EFI-Partition";
 "The loader is installed, so the firmware can start it" = "Der Loader wird installiert, damit die Firmware es starten kann";
+"The login window uses %1$@ and the keyboard %2$@." = "Das Anmeldefenster verwendet %1$@ und die Tastatur %2$@.";
 "The network couldn't be joined." = "Die Verbindung mit dem Netzwerk ist fehlgeschlagen.";
 "The network didn't accept the connection." = "Das Netzwerk hat die Verbindung nicht angenommen.";
 "The network wasn't found. Move closer and try again." = "Das Netzwerk wurde nicht gefunden. Geh näher heran und versuche es erneut.";
@@ -1027,6 +1086,7 @@
 "the NVIDIA card does not answer" = "Die NVIDIA-Karte antwortet nicht.";
 "the NVIDIA driver is not installed yet" = "NVIDIAs Treiber ist noch nicht installiert.";
 "The old password is incorrect." = "Das alte Passwort ist falsch.";
+"The package is installed on the system volume. Its scripts are not run." = "Das Paket wird auf dem Systemvolume installiert. Seine Skripte werden nicht ausgeführt.";
 "The password could not be saved." = "Das Passwort konnte nicht gesichert werden.";
 "The password couldn't be saved." = "Das Passwort konnte nicht gesichert werden.";
 "The password is incorrect." = "Das Passwort ist falsch.";
@@ -1058,9 +1118,11 @@
 "This connection is not private" = "Diese Verbindung ist nicht privat";
 "This could not be changed. Settings for all users can only be changed by an administrator." = "Das ließ sich nicht ändern. Einstellungen für alle Benutzer kann nur ein Administrator ändern.";
 "This device is not paired with the computer any more." = "Dieses Gerät ist nicht mehr mit dem Computer gekoppelt.";
+"This folder is empty" = "Dieser Ordner ist leer";
 "This puts ClokeOS on a disk in this computer. You'll pick the disk, then it takes a few minutes. Nothing changes until you choose Install." = "ClokeOS wird auf einem Volume in diesem Computer installiert. Du wählst das Volume aus, danach dauert es einige Minuten. Bis du „Installieren“ wählst, wird nichts verändert.";
 "This start" = "Dieser Start";
 "Threads" = "Threads";
+"Time" = "Uhrzeit";
 "Time since boot" = "Zeit seit dem Start";
 "Time zone" = "Zeitzone";
 "Time:" = "Uhrzeit:";
@@ -1070,6 +1132,7 @@
 "To log in, type" = "Zum Anmelden eingeben";
 "To use the device again, it has to be connected anew." = "Um das Gerät wieder zu benutzen, muss es neu verbunden werden.";
 "Today" = "Heute";
+"Today at %@" = "Heute, %@";
 "Too many attempts. Try again in %d s." = "Zu viele Versuche. Erneut versuchen in %d s.";
 "Too many fingerprint tries. Use your password." = "Zu viele Versuche mit dem Fingerabdruck. Benutze dein Passwort.";
 "Top Hit" = "Bester Treffer";
@@ -1090,6 +1153,7 @@
 "UEFI, legacy BIOS supported" = "UEFI, Legacy-BIOS unterstützt";
 "Unclassified" = "Nicht klassifiziert";
 "Undo" = "Widerrufen";
+"Unix Executable" = "Unix-Programm";
 "Unknown" = "Unbekannt";
 "Unknown processor" = "Unbekannter Prozessor";
 "Unlock" = "Entsperren";
@@ -1103,6 +1167,7 @@
 "Unsaved changes in this app may be lost." = "Nicht gesicherte Änderungen in dieser App können verloren gehen.";
 "Untitled" = "Ohne Titel";
 "Untitled %d" = "Ohne Titel %d";
+"untitled folder" = "Neuer Ordner";
 "Up" = "Aktiv";
 "Up, no link" = "Aktiv, keine Verbindung";
 "Update All" = "Alle aktualisieren";
@@ -1112,6 +1177,7 @@
 "USB controller" = "USB-Controller";
 "USB Devices" = "USB-Geräte";
 "Use" = "Verwenden";
+"Use My Settings" = "Meine übernehmen";
 "Use the same finger for every sample." = "Nimm für jede Abtastung denselben Finger.";
 "Used" = "Belegt";
 "User" = "Benutzer";
@@ -1135,6 +1201,7 @@
 "Vision" = "Sehen";
 "Visit Anyway" = "Trotzdem besuchen";
 "Volume UUID" = "Volume-UUID";
+"Volumes" = "Volumes";
 "Waiting for DHCP" = "Warten auf DHCP";
 "Wallpaper" = "Hintergrundbild";
 "Web" = "Web";
@@ -1158,7 +1225,9 @@
 "Window server" = "Fensterserver";
 "Window shadows" = "Fensterschatten";
 "Windows" = "Fenster";
+"Windows (C:)" = "Windows (C:)";
 "Windows Layout" = "Windows-Layout";
+"Windows Program" = "Windows-Programm";
 "Wired" = "Reserviert";
 "Wireless controller" = "Drahtlos-Controller";
 "Working…" = "Einen Moment …";
@@ -1167,6 +1236,7 @@
 "Writable" = "Beschreibbar";
 "Yes" = "Ja";
 "Yesterday" = "Gestern";
+"Yesterday at %@" = "Gestern, %@";
 "You can connect later in Settings." = "Du kannst dich später in den Einstellungen verbinden.";
 "You can keep using the desktop while this runs. Don't remove the install drive." = "Du kannst den Schreibtisch währenddessen weiter verwenden. Entferne das Installationsvolume nicht.";
 "You can't delete the account you are logged in with." = "Den Account, mit dem du angemeldet bist, kannst du nicht löschen.";
@@ -1182,9 +1252,12 @@
 "Zoom to Fit" = "In Fenster einpassen";
 "© cloke-tech · built on PureDarwin" = "© cloke-tech · auf Basis von PureDarwin";
 "“%@” cannot be installed" = "„%@“ kann nicht installiert werden";
+"“%@” could not be installed." = "„%@“ ließ sich nicht installieren.";
+"“%@” could not be opened." = "„%@“ ließ sich nicht öffnen.";
 "“%@” couldn’t be mounted." = "„%@“ konnte nicht aktiviert werden.";
 "“%@” couldn’t be unmounted." = "„%@“ konnte nicht deaktiviert werden.";
 "“%@” has not quit." = "„%@“ wurde nicht beendet.";
+"“%@” was installed." = "„%@“ wurde installiert.";
 "“%s” would like to read the clipboard." = "„%s“ möchte die Zwischenablage lesen.";
 "“%s” would like to send you notifications." = "„%s“ möchte dir Mitteilungen senden.";
 "“%s” would like to use cookies on other sites." = "„%s“ möchte Cookies auf anderen Websites verwenden.";

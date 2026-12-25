@@ -8,6 +8,8 @@
 
 #include <dispatch/dispatch.h>
 #include <pthread.h>
+#import "CLRegion.h"
+#include "cl_keyboards.h"
 #import "CLGlass.h"
 #import <AppKit/AppKit.h>
 #import "PDMenuServer.h"
@@ -183,6 +185,10 @@ static void photographScreen(void)
     int lookoutNotify;
     notify_register_dispatch("org.puredarwin.lookout.toggle", &lookoutNotify, dispatch_get_main_queue(), ^(int t) {
         [_view toggleLookout];
+    });
+    int inputNotify;
+    notify_register_dispatch(CL_KEYBOARD_NEXT, &inputNotify, dispatch_get_main_queue(), ^(int t) {
+        CLKeyboardNext();
     });
     // Umschalt+Cmd+3 fotografiert den ganzen Bildschirm, 4 und 5 öffnen das Bildschirmfoto-Programm
     int shotNotify, wholeNotify;

@@ -92,8 +92,11 @@ find_binding(struct wl_array *bindings, uint32_t modifiers, uint32_t value)
 	return NULL;
 }
 
+/* ClokeOS: more than one keyboard layout in use (seat-darwin.c) */
+bool several_layouts;
+
 static struct binding *
-find_key_binding(uint32_t modifiers, uint32_t key)
+lookup_key_binding(uint32_t modifiers, uint32_t key)
 {
 	struct binding *binding;
 	struct xkb *xkb = &swc.seat->keyboard->xkb;
@@ -122,6 +125,17 @@ find_key_binding(uint32_t modifiers, uint32_t key)
 	                                     &keysyms) > 0)
 		binding = find_binding(&key_bindings, modifiers, keysyms[0]);
 
+	return binding;
+}
+
+static struct binding *
+find_key_binding(uint32_t modifiers, uint32_t key)
+{
+	struct binding *binding = lookup_key_binding(modifiers, key);
+
+	/* ClokeOS: with a single layout Control-Space belongs to the apps. */
+	if (binding && binding->value == XKB_KEY_space && binding->modifiers == SWC_MOD_CTRL && !several_layouts)
+		return NULL;
 	return binding;
 }
 

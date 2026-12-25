@@ -1,6 +1,7 @@
 // CLRegion.m - ClokeOS: siehe CLRegion.h; ohne und mit ARC übersetzbar
 
 #import "CLRegion.h"
+#include <unistd.h>
 #import "cl_keyboards.h"
 #import <notify.h>
 
@@ -127,6 +128,25 @@ static NSDictionary *zonesByRegion(void)
     return zones;
 }
 
+void CLLanguageSet(NSString *language, NSString *region)
+{
+    CFPreferencesSetValue(CFSTR("AppleLanguages"), (__bridge CFArrayRef)@[ language ], kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPreferencesSetValue(CFSTR("AppleLocale"), (__bridge CFStringRef)CLLocaleIdentifier(language, region), kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+}
+
+void CLRelaunch(void)
+{
+    const char *path = [[[NSBundle mainBundle] executablePath] fileSystemRepresentation];
+    char *const argv[] = { (char *)path, NULL };
+
+    // offene Verbindungen überleben execve; der Compositor soll das alte Fenster aber schließen
+    for (int fd = getdtablesize() - 1; fd > 2; fd--)
+        close(fd);
+    execv(path, argv);
+    _exit(1);
+}
+
 NSArray *CLRegions(NSString *language)
 {
     NSLocale *locale = localeFor(language);
@@ -243,13 +263,18 @@ NSString *CLKeyboardCurrent(void)
     return keyboard(current) != NULL && [all containsObject:current] ? current : all[0];
 }
 
-void CLKeyboardAnnounce(NSString *ident)
+NSString *CLKeyboardLatin(NSString *ident)
+{
+    return keyboard(ident) != NULL && keyboard(ident)->latin ? ident : @"US";
+}
+
+void CLKeyboardAnnounce(NSString *ident, BOOL several)
 {
     static int token = -1;      // bleibt offen, sonst vergisst notifyd den Zustand
 
     if (keyboard(ident) == NULL || (token < 0 && notify_register_check(CL_KEYBOARD_NOTIFY, &token) != 0))
         return;
-    notify_set_state(token, cl_keyboard_hash([ident UTF8String]));
+    notify_set_state(token, (cl_keyboard_hash([ident UTF8String]) & ~1ull) | (several != NO));
     notify_post(CL_KEYBOARD_NOTIFY);
 }
 
@@ -262,7 +287,7 @@ void CLKeyboardSet(NSArray *layouts, NSString *current)
     CFPreferencesSetAppValue(CFSTR("Layouts"), (__bridge CFArrayRef)layouts, CFSTR(CL_KEYBOARD_DOMAIN));
     CFPreferencesSetAppValue(CFSTR("Current"), (__bridge CFStringRef)current, CFSTR(CL_KEYBOARD_DOMAIN));
     CFPreferencesAppSynchronize(CFSTR(CL_KEYBOARD_DOMAIN));
-    CLKeyboardAnnounce(current);
+    CLKeyboardAnnounce(current, [layouts count] > 1);
     [[NSDistributedNotificationCenter defaultCenter] postNotificationName:CLKeyboardChanged object:nil userInfo:nil deliverImmediately:YES];
 }
 

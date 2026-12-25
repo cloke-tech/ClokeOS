@@ -85,6 +85,7 @@ static CGFloat drawWrapped(NSString *text, NSRect r, NSDictionary *attrs, BOOL c
 }
 
 @implementation SetupView {
+    NSString *_announced;       // Tastatur, die der Compositor gerade benutzt
     CLBackdrop *_backdrop;
     NSImage *_logo, *_shots[2];
     int _page, _focus;               // _focus: Feld der Account-Seite
@@ -166,6 +167,15 @@ static CGFloat drawWrapped(NSString *text, NSRect r, NSDictionary *attrs, BOOL c
 // nur die Karte neu zeichnen, solange die Seite eine Karte ist; der Hintergrund bleibt (spart unter Emulation viel)
 - (void)redraw
 {
+    // der volle Name in der gewählten Tastatur, Accountname und Passwort mit lateinischen Buchstaben
+    if (_page == PageAccount && keyboard != nil) {
+        NSString *now = _focus == FieldFull ? keyboard : CLKeyboardLatin(keyboard);
+        if (![now isEqualToString:_announced]) {
+            [_announced release];
+            _announced = [now copy];
+            CLKeyboardAnnounce(now, NO);
+        }
+    }
     if (_page == PageHello || _drawnPage == PageHello)
         [self setNeedsDisplay:YES];
     else
@@ -674,7 +684,6 @@ static CGFloat drawWrapped(NSString *text, NSRect r, NSDictionary *attrs, BOOL c
         [self show:PageKeyboard];
         break;
     case PageKeyboard:
-        CLKeyboardAnnounce(keyboard);
         [self show:PageAccount];
         _focus = FieldFull;
         break;

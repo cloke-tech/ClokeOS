@@ -1,6 +1,7 @@
 // GeneralPanes.m - ClokeOS: „Allgemein“ und seine Unterseiten Info, Speicher, Datum & Uhrzeit, Teilen und Anmeldeobjekte
 
 #import "SettingsKit.h"
+#import "CLRegion.h"
 #import "AccountSheet.h"
 #include <dirent.h>
 #include <fts.h>
@@ -39,7 +40,7 @@ static BOOL remoteLogin, automaticTime;
         }
     }] ] at:y];
     y = [self card:@[ [self pageRow:@"about" value:clokeVersionString()], [self pageRow:@"update" value:nil], [self pageRow:@"storage" value:nil] ] at:y];
-    y = [self card:@[ [self pageRow:@"clock" value:nil], [self pageRow:@"login" value:nil], [self pageRow:@"sharing" value:nil] ] at:y];
+    y = [self card:@[ [self pageRow:@"language" value:CLLanguageName(CLLanguageMatch([NSLocale preferredLanguages]))], [self pageRow:@"clock" value:nil], [self pageRow:@"login" value:nil], [self pageRow:@"sharing" value:nil] ] at:y];
     return [self card:@[ [self pageRow:@"boot" value:nil], [self pageRow:@"session" value:nil] ] at:y];
 }
 
@@ -257,32 +258,17 @@ static double sizeOf(NSString *path, NSString *skip)
     }];
 }
 
-// Untermenü mit Städten; lange Regionen in Stücken nach dem Alphabet, damit jedes Menü auf den Bildschirm passt
 - (NSMenu *)citiesOf:(NSString *)region current:(NSString *)current
 {
-    NSMenu *menu = [[[NSMenu alloc] initWithTitle:region] autorelease];
-    NSArray *cities = zones[region];
-    NSUInteger n = [cities count], parts = (n + 21) / 22, most = parts > 1 ? (n + parts - 1) / parts : 22;   // gleich lange Stücke, kein einzelner Rest
+    NSMutableArray *all = [NSMutableArray array];
 
-    for (NSUInteger at = 0; at < n; at += most) {
-        NSArray *part = [cities subarrayWithRange:NSMakeRange(at, MIN(most, n - at))];
-        NSMenu *into = menu;
+    for (NSString *city in zones[region]) {
+        NSString *zone = [NSString stringWithFormat:@"%@/%@", region, city];
 
-        if (n > most) {
-            NSMenuItem *item = [menu addItemWithTitle:[NSString stringWithFormat:@"%@ – %@", [part[0] stringByReplacingOccurrencesOfString:@"_" withString:@" "],
-                                                       [[part lastObject] stringByReplacingOccurrencesOfString:@"_" withString:@" "]] action:NULL keyEquivalent:@""];
-
-            into = [[[NSMenu alloc] initWithTitle:[item title]] autorelease];
-            [item setSubmenu:into];
-        }
-        for (NSString *city in part) {
-            NSString *zone = [NSString stringWithFormat:@"%@/%@", region, city];
-
-            [self addTo:into title:[[city stringByReplacingOccurrencesOfString:@"_" withString:@" "] stringByReplacingOccurrencesOfString:@"/" withString:@", "]
-                     on:[zone isEqualToString:current] action:^{ [self setZone:zone]; }];
-        }
+        [all addObject:action([[city stringByReplacingOccurrencesOfString:@"_" withString:@" "] stringByReplacingOccurrencesOfString:@"/" withString:@", "],
+                              [zone isEqualToString:current], ^{ [self setZone:zone]; })];
     }
-    return menu;
+    return [self menu:region entries:all];
 }
 
 - (NSMenu *)zoneMenu:(NSString *)current

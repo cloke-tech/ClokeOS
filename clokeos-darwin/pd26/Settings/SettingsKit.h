@@ -128,6 +128,14 @@ NSArray *action(NSString *title, BOOL button, void (^block)(void));
 - (CGFloat)drawPasswordAt:(CGFloat)y;
 @end
 
+// RegionPane.m
+@interface SettingsView (RegionPane)
+- (NSMenu *)menu:(NSString *)title entries:(NSArray *)all;
+- (CGFloat)drawLanguageAt:(CGFloat)y;
+- (void)shareLanguage;
+- (CGFloat)drawLayoutsAt:(CGFloat)y;
+@end
+
 // BluetoothPane.m
 NSString *CKBluetoothTitle(void);       // Name des Geräts, dessen Seite offen ist
 @interface SettingsView (BluetoothPane)

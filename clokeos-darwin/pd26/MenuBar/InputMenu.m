@@ -84,7 +84,7 @@ static NSDictionary *look(CGFloat size, BOOL bold, NSColor *color)
         }
         if ([_layouts[i] isEqualToString:_current])
             CLDrawSymbol(@"check", NSMakeRect(NSMinX(r) + 6, NSMidY(r) - 6, 12, 12), fg, CLSymbolLine, 2.6);
-        CKDrawKeyboardMark(CLKeyboardMark(_layouts[i]), NSMakeRect(NSMinX(r) + 25, NSMidY(r) - 7, 22, 14), fg);
+        CLDrawKeyboardMark(CLKeyboardMark(_layouts[i]), NSMakeRect(NSMinX(r) + 25, NSMidY(r) - 7, 22, 14), fg);
         [_names[i] drawAtPoint:NSMakePoint(NSMinX(r) + 56, NSMidY(r) - 8) withAttributes:look(13, NO, fg)];
     }
 }

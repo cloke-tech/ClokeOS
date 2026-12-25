@@ -53,8 +53,8 @@ xcrun libtool -static -o "$stage/CLGlass.a" "$stage"/glass-CL{Glass,Symbols,Icon
 echo "Thema"
 # Liquid Glass für alle Programme mit PDs AppKit (pd26/theme). Als Default.theme gilt es ohne Voreinstellung, auch nach einem Update.
 th="$stage/Default.theme"; rm -rf "$th"; mkdir -p "$th/Glass.bundle/Contents/MacOS"
-# an diesen leeren Dateien sehen alle Programme, welche Sprachen es gibt (glass/CLRegion.m, CLLanguages)
-mkdir -p "$th/Languages"; for l in "$here"/l10n/*.strings; do : > "$th/Languages/$(basename "$l" .strings)"; done
+# an diesen Dateien sehen alle Programme, welche Sprachen es gibt (glass/CLRegion.m, CLLanguages); darin die Texte von /usr/bin/open
+rm -rf "$th/Languages"; python3 "$here/l10n/l10n.py" flach "$th/Languages" open
 cp "$here/theme/Info.plist" "$th/"; cp "$here/theme/Glass-Info.plist" "$th/Glass.bundle/Contents/Info.plist"
 # das Thema wird in jedes Programm geladen, auch in die mit eigenem Baukasten: seine Klassen heißen darum anders
 own=(-DCLBackdrop=CLThemeBackdrop -DCLSubmenu=CLThemeSubmenu -DCLLookObserver=CLThemeLookObserver)
@@ -128,7 +128,7 @@ echo "Einstellungen"
 se="$stage/Settings.app/Contents"; rm -rf "$stage/Settings.app"; mkdir -p "$se/MacOS" "$se/Resources"
 xcrun clang -arch $A -mmacosx-version-min=$MINV -fno-objc-arc -fblocks -Wno-deprecated-declarations -Wno-unguarded-availability-new \
   -Wno-objc-method-access -I"$here/Settings" -I"$here/include" -I"$here/glass" -I"$here/loginwindow" -I"$here/MenuBar/wifi" -include "$here/include/pdprivate.h" \
-  "$here"/Settings/{main,SettingsView,Kit,PowerPanes,LookPanes,InputPanes,GeneralPanes,SettingsData,AccountSheet,SoundPane,GraphicsPane,BluetoothPane,RunTool}.m -Wl,-force_load,"$stage/CLGlass.a" "$stage/chkstk.o" "$stage/PDWiFiUI.o" "$stage/pdwifi.o" "$stage/pdaccounts_client.o" "$stage/fp_client.o" \
+  "$here"/Settings/{main,SettingsView,Kit,PowerPanes,LookPanes,InputPanes,GeneralPanes,RegionPane,SettingsData,AccountSheet,SoundPane,GraphicsPane,BluetoothPane,RunTool}.m -Wl,-force_load,"$stage/CLGlass.a" "$stage/chkstk.o" "$stage/PDWiFiUI.o" "$stage/pdwifi.o" "$stage/pdaccounts_client.o" "$stage/fp_client.o" \
   -framework AppKit -framework Foundation -framework IOKit -framework CoreAudio -framework SystemConfiguration -framework Carbon -Wl,-bind_at_load -o "$se/MacOS/Settings"
 cp "$here/Settings/Info.plist" "$se/"
 python3 "$here/l10n/l10n.py" bau "$se/Resources" Settings

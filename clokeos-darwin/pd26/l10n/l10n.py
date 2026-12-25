@@ -5,6 +5,7 @@ l10n/<sprache>.strings enthält alle Texte ("englisch" = "übersetzt";), jeder n
 Fassung, steht sie unter "Programm|englisch". Eine neue Sprache: Datei anlegen, eine Zeile in LANGUAGES (cl_languages.h).
 
   l10n.py bau RESOURCES PROGRAMM QUELLE...   <sprache>.lproj/Localizable.strings mit den Texten, die in den Quellen vorkommen
+  l10n.py flach ORDNER PROGRAMM              dasselbe als eine Datei je Sprache (ORDNER/<sprache>) für Werkzeuge ohne Bundle
   l10n.py fehlt [SPRACHE]                    was fehlt oder nicht zum Original passt (Platzhalter), Ende 1 wenn etwas offen ist
   l10n.py liste SPRACHE                      fehlende Texte, nummeriert, zum Übersetzen
   l10n.py nimm SPRACHE DATEI                 die übersetzten Zeilen (Nummer, Tab oder Leerzeichen, Text) in die Tabelle"""
@@ -15,7 +16,7 @@ CALL = re.compile(r'\b(?:NSLocalizedString|T|CLL|N_)\(\s*@?' + STR)
 MARK = re.compile(r'%(?:\d+\$)?[-+ 0#]*[\d.]*(?:ll|l|z|h)?[@dufscxXg%]')
 # Programm -> Ordner mit seinen Quellen; der Glas-Baukasten steckt in allen
 APPS = {'Settings': ['Settings', 'MenuBar/wifi', 'loginwindow/pdaccounts.c', 'loginwindow/pdaccounts_client.c', 'loginwindow/fp_client.c', 'drivers', 'power', 'l10n/Settings.txt'], 'MenuBar': ['MenuBar'], 'Dock': ['Dock'], 'Launchpad': ['Launchpad'], 'App Store': ['Store'], 'loginwindow': ['loginwindow'],
-        'Installer': ['Installer', 'MenuBar/wifi'], 'Web': ['Web']}
+        'Installer': ['Installer', 'MenuBar/wifi'], 'Web': ['Web'], 'open': ['macsys/open.m']}
 APPS.update({os.path.basename(d): ['apps/' + os.path.basename(d), 'apps/UtilityKit'] for d in glob.glob(P + '/apps/*') if os.path.isdir(d) and not d.endswith('UtilityKit')})
 
 NAMES = ['Settings', 'Calculator', 'ImageViewer', 'TextEditor', 'Activity', 'Disks', 'Logs', 'Screenshot', 'SystemInformation', 'Installer']     # die übrigen heißen überall gleich
@@ -40,6 +41,10 @@ def wanted():
         for f in files(d):
             for k in filter(None, CALL.findall(text(f))): w.setdefault(k, set()).add(a)
     for k in list(read('de')) + ['name|' + n for n in NAMES]: w.setdefault(k, set())
+    f = os.path.join(P, '../macapps/fundus'); sys.path.insert(0, f); sys.dont_write_bytecode = True
+    import strings      # Fundus: eigene Schlüssel, für neue Sprachen zählt der englische Text
+    for v in strings.T.values():
+        if 'Fundus|' + v not in w: w.setdefault(v, set()).add('Fundus')
     return w
 def fits(k, v): return sorted(MARK.findall(k.split('|')[-1])) == sorted(MARK.findall(v)) and k.endswith('…') == v.endswith('…')
 
@@ -53,6 +58,11 @@ def main(a):
             with open('%s/%s.lproj/Localizable.strings' % (out, lang), 'w', encoding='utf-8') as f: f.writelines('"%s" = "%s";\n' % kv for kv in sorted(own.items()))
             if 'name|' + app in t:      # der Name des Programms in Dock, Launchpad und Menüleiste
                 with open('%s/%s.lproj/InfoPlist.strings' % (out, lang), 'w', encoding='utf-8') as f: f.write(''.join('"%s" = "%s";\n' % (k, t['name|' + app]) for k in ('CFBundleDisplayName', 'CFBundleName')))
+    elif a[0] == 'flach':       # flach ORDNER PROGRAMM: eine Datei je Sprache, für Werkzeuge ohne Bundle
+        lit = {k for f in files(APPS[a[2]]) for k in re.findall(STR, text(f))}; os.makedirs(a[1], exist_ok=True)
+        for lang in languages():
+            t = read(lang)
+            with open(os.path.join(a[1], lang), 'w', encoding='utf-8') as f: f.writelines('"%s" = "%s";\n' % (k, t[k]) for k in sorted(lit) if k in t)
     elif a[0] in ('fehlt', 'liste'):
         w = wanted(); bad = 0
         for lang in a[1:] or languages():

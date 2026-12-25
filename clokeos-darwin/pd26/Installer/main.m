@@ -9,6 +9,7 @@
 
 #import <AppKit/AppKit.h>
 #import "CLGlass.h"
+#import "CLRegion.h"
 #import "CLIcons.h"
 #import "CLSymbols.h"
 #import "PDWiFiUI.h"
@@ -1257,6 +1258,76 @@ static void drawHomeIcon(int action, NSRect r, CGFloat alpha)
     [self setNeedsDisplay:YES];
 }
 
+// ein Menü aus Titeln, lange in gleich großen Stücken nach dem Alphabet; der Eintrag steht als representedObject für seinen Wert
+- (NSMenu *)menuOf:(NSArray *)entries selected:(NSString *)selected action:(SEL)action
+{
+    NSMenu *menu = [[[NSMenu alloc] initWithTitle:@""] autorelease];
+    NSUInteger n = [entries count], parts = (n + 21) / 22, most = parts > 1 ? (n + parts - 1) / parts : 22;
+
+    for (NSUInteger at = 0; at < n; at += most) {
+        NSArray *part = [entries subarrayWithRange:NSMakeRange(at, MIN(most, n - at))];
+        NSMenuItem *group = nil;
+        NSMenu *into = menu;
+
+        if (n > most) {
+            group = [menu addItemWithTitle:[NSString stringWithFormat:@"%@ – %@", part[0][1], [part lastObject][1]] action:NULL keyEquivalent:@""];
+            into = [[[NSMenu alloc] initWithTitle:@""] autorelease];
+            [group setSubmenu:into];
+        }
+        for (NSArray *e in part) {
+            NSMenuItem *item = [into addItemWithTitle:e[1] action:action keyEquivalent:@""];
+
+            [item setTarget:self];
+            [item setRepresentedObject:e[0]];
+            if ([e[0] isEqualToString:selected]) {
+                [item setState:NSOnState];
+                [group setState:NSOnState];
+            }
+        }
+    }
+    return menu;
+}
+
+- (void)pickLanguage:(NSMenuItem *)item
+{
+    NSString *language = [item representedObject], *keyboard = CLKeyboardSuggestion(language, CLLanguageRegion(language));
+
+    if ([language isEqualToString:CLLanguageMatch([NSLocale preferredLanguages])])
+        return;
+    CLLanguageSet(language, CLLanguageRegion(language));
+    CLKeyboardSet(@[ keyboard ], keyboard);
+    CLRelaunch();       // von vorn in der neuen Sprache
+}
+
+- (void)pickKeyboard:(NSMenuItem *)item
+{
+    CLKeyboardSet(@[ [item representedObject] ], [item representedObject]);
+    [self setNeedsDisplay:YES];
+}
+
+// Zeichen, Wert, Pfeile: öffnet ein Menü; liefert, wo der nächste anfängt
+- (CGFloat)choice:(NSString *)symbol value:(NSString *)value x:(CGFloat)x menu:(NSMenu *(^)(void))menu
+{
+    NSDictionary *a = text(@"Inter-Medium", 13, P.fg);
+    CGFloat w = ceil([value sizeWithAttributes:a].width);
+    NSRect r = NSMakeRect(x, NSMinY(_goRect), w + 70, NSHeight(_goRect));
+
+    CLDrawGlass(r, -1, CLGlassRegular, nil, CLDark | CLFlat, nil);
+    CLDrawSymbol(symbol, NSMakeRect(NSMinX(r) + 13, NSMidY(r) - 8, 16, 16), P.fg, CLSymbolLine, 2);
+    [value drawAtPoint:NSMakePoint(NSMinX(r) + 36, floor(NSMidY(r) - [value sizeWithAttributes:a].height / 2)) withAttributes:a];
+    CLDrawSymbol(@"chevrons-up-down", NSMakeRect(NSMaxX(r) - 27, NSMidY(r) - 7, 14, 14), P.muted, CLSymbolLine, 2.4);
+    [self hit:r action:^{
+        NSMenu *m = menu();
+        NSMenuItem *chosen = nil;
+
+        for (NSMenuItem *item in [m itemArray])
+            if ([item state] == NSOnState)
+                chosen = item;
+        [m popUpMenuPositioningItem:chosen atLocation:NSMakePoint(NSMinX(r) + 8, NSMidY(r)) inView:self];
+    }];
+    return NSMaxX(r) + 10;
+}
+
 - (void)drawHome
 {
     NSArray *rows = [self homeRows];
@@ -1325,6 +1396,24 @@ static void drawHomeIcon(int action, NSRect r, CGFloat alpha)
     _goOn = YES;
     _goRect = [self button:NSLocalizedString(@"Continue", @"") rightEdge:WIN_W - 20 ctl:CtlGo enabled:YES];
     _backRect = NSZeroRect;
+    if (_homeFailed)        // dort steht die Meldung
+        return;
+    NSString *language = CLLanguageMatch([NSLocale preferredLanguages]);
+    CGFloat bx = [self choice:@"globe" value:CLLanguageName(language) x:20 menu:^NSMenu *{
+        NSMutableArray *all = [NSMutableArray array];
+        for (NSString *l in CLLanguages())
+            [all addObject:@[ l, CLLanguageName(l) ]];
+        return [self menuOf:all selected:language action:@selector(pickLanguage:)];
+    }];
+    [self choice:@"keyboard" value:CLKeyboardName(CLKeyboardCurrent(), language) x:bx menu:^NSMenu *{
+        NSMutableArray *all = [NSMutableArray array];
+        for (NSString *k in CLKeyboards())
+            [all addObject:@[ k, CLKeyboardName(k, language) ]];
+        [all sortUsingComparator:^NSComparisonResult(NSArray *a, NSArray *b) {
+            return [a[1] compare:b[1] options:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch];
+        }];
+        return [self menuOf:all selected:CLKeyboardCurrent() action:@selector(pickKeyboard:)];
+    }];
 }
 
 - (void)drawRect:(NSRect)dirty

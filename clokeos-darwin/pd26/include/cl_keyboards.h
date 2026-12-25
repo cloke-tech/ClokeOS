@@ -11,6 +11,7 @@
 
 #define CL_KEYBOARD_NOTIFY "org.clokeos.input"
 #define CL_KEYBOARD_DOMAIN "org.clokeos.input"
+#define CL_KEYBOARD_NEXT "org.clokeos.input.next"     // Control-Space: the compositor asks for the next keyboard
 
 struct cl_keyboard {
 	const char *id;                 // ids Carbon knows too (US, German, French) are the same layouts there
@@ -115,11 +116,12 @@ cl_keyboard_hash(const char *id)
 	return h;
 }
 
+// bit 0 of the notify state is no part of the hash: it says that there is another keyboard to switch to
 static inline const struct cl_keyboard *
 cl_keyboard_with_hash(uint64_t hash)
 {
 	for (int i = 0; i < CL_KEYBOARD_COUNT; i++)
-		if (cl_keyboard_hash(cl_keyboards[i].id) == hash)
+		if ((cl_keyboard_hash(cl_keyboards[i].id) | 1) == (hash | 1))
 			return &cl_keyboards[i];
 	return 0;
 }

@@ -7,6 +7,8 @@
 #include "pdaccounts.h"
 // ClokeOS: Texte auf Englisch und Deutsch, Einrichtungsassistent beim ersten Start
 #import "l10n.h"
+#include "cl_keyboards.h"
+#import "CLSymbols.h"
 #import "setup.h"
 #include "fp_client.h"
 // privat in SystemConfiguration (PD hat das Symbol), im SDK nicht deklariert
@@ -221,7 +223,7 @@ static id personPref(Person *p, NSString *domain, NSString *key)
 }
 
 // Bedienelemente des Anmeldefensters; HitFace + i ist die Person i
-typedef enum { HitNone, HitSubmit, HitRestart, HitShutDown, HitField, HitFace = 100 } Hit;
+typedef enum { HitNone, HitSubmit, HitRestart, HitShutDown, HitField, HitInput, HitFace = 100 } Hit;
 
 // Fortschritt eines Updates, das beim Start eingespielt wird (clokeos-update boot), in Prozent
 #define UPDATE_STATUS "/var/run/clokeos-update"
@@ -254,7 +256,12 @@ typedef enum { HitNone, HitSubmit, HitRestart, HitShutDown, HitField, HitFace = 
     id _target;
     SEL _action;
     NSString *_placeholder;
+    NSArray *_keyboards;        // mit lateinischen Buchstaben, umschaltbar ab zwei
+    NSString *_keyboard;
+    NSRect _inputRect;
 }
+- (void)loadKeyboards:(Person *)p;
+- (void)nextKeyboard;
 - (void)loadLook;
 - (Person *)person;
 - (void)reset;
@@ -425,6 +432,38 @@ typedef enum { HitNone, HitSubmit, HitRestart, HitShutDown, HitField, HitFace = 
            (_key == ctl ? CLFocused : 0) | (_dark ? CLDark : 0);
 }
 
+// die Tastaturen, mit denen sich hier ein Passwort tippen lässt: die der Person oder vor der Anmeldung die des Systems
+- (void)loadKeyboards:(Person *)p
+{
+    NSDictionary *saved = nil;
+    NSMutableArray *all = [NSMutableArray array];
+
+    if (p != nil)
+        saved = [NSDictionary dictionaryWithContentsOfFile:[p->home stringByAppendingPathComponent:@"Library/Preferences/org.clokeos.input.plist"]];
+    if (saved == nil)
+        saved = [NSDictionary dictionaryWithContentsOfFile:@"/Library/Preferences/org.clokeos.input.plist"];
+    for (NSString *ident in saved[@"Layouts"] ?: @[ saved[@"Current"] ?: @"US" ])
+        if (![all containsObject:CLKeyboardLatin(ident)])
+            [all addObject:CLKeyboardLatin(ident)];
+    [_keyboards release];
+    _keyboards = [all retain];
+    [_keyboard release];
+    _keyboard = [([all containsObject:saved[@"Current"]] ? saved[@"Current"] : all[0]) copy];
+    CLKeyboardAnnounce(_keyboard, [all count] > 1);
+    [self setNeedsDisplay:YES];
+}
+
+- (void)nextKeyboard
+{
+    if ([_keyboards count] < 2)
+        return;
+    NSString *next = _keyboards[([_keyboards indexOfObject:_keyboard] + 1) % [_keyboards count]];
+    [_keyboard release];
+    _keyboard = [next copy];
+    CLKeyboardAnnounce(_keyboard, YES);
+    [self setNeedsDisplayInRect:NSInsetRect(_inputRect, -6, -6)];
+}
+
 // wi-fi and sound in the top corner, as the menu bar would have them
 - (void)drawStatus
 {
@@ -461,6 +500,11 @@ typedef enum { HitNone, HitSubmit, HitRestart, HitShutDown, HitField, HitFace = 
         [w stroke];
     }
     [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(x + 6.6, y + 3.6, 2.8, 2.8)] fill];
+    _inputRect = NSZeroRect;
+    if ([_keyboards count] > 1) {
+        _inputRect = NSMakeRect(x - 36, y - 7, 22, 14);
+        CLDrawKeyboardMark(CLKeyboardMark(_keyboard), _inputRect, white(1));
+    }
     [NSGraphicsContext restoreGraphicsState];
 }
 
@@ -814,6 +858,8 @@ typedef enum { HitNone, HitSubmit, HitRestart, HitShutDown, HitField, HitFace = 
         [_target performSelector:@selector(restart:) withObject:self];
     else if (ctl == HitShutDown)
         [_target performSelector:@selector(shutDown:) withObject:self];
+    else if (ctl == HitInput)
+        [self nextKeyboard];
 }
 
 - (void)mouseMoved:(NSEvent *)event
@@ -867,6 +913,11 @@ typedef enum { HitNone, HitSubmit, HitRestart, HitShutDown, HitField, HitFace = 
 
     if (_busy || _lockedUntil != nil || _update >= 0)
         return;
+    // gesperrt gehen Kürzel am Compositor vorbei hierher
+    if (([event modifierFlags] & NSControlKeyMask) && ([[event charactersIgnoringModifiers] isEqualToString:@" "] || c == 0)) {
+        [self nextKeyboard];
+        return;
+    }
     // Kürzel wie Befehl-A tippen nichts ins Feld
     if (c >= 0x20 && c < 0x7f && ([event modifierFlags] & (NSCommandKeyMask | NSControlKeyMask)))
         return;
@@ -1147,6 +1198,7 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
     if (mine == nil)
         return;
     _view->_locked = YES;
+    [_view loadKeyboards:mine];
     [_view->_people release];
     _view->_people = [@[ mine ] retain];
     _view->_current = 0;
@@ -1164,6 +1216,10 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
 // erst die Sperre auf, dann das Fenster weg: der Compositor gibt die Tastatur sonst keinem Fenster darunter
 - (void)unlock
 {
+    // zurück zur Tastatur, mit der die Person vor dem Sperren schrieb
+    NSString *mine = personPref([_view person], @"org.clokeos.input", @"Current");
+    if (mine != nil)
+        CLKeyboardAnnounce(mine, [personPref([_view person], @"org.clokeos.input", @"Layouts") count] > 1);
     _view->_locked = NO;
     [self removeLock];
     [_window performSelector:@selector(orderOut:) withObject:nil afterDelay:0.08];
@@ -1173,8 +1229,7 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
 - (void)showLogin
 {
     // vor der Anmeldung gilt die Tastatur des Systems, die der letzten Person ist mit ihr gegangen
-    NSString *keyboard = [NSDictionary dictionaryWithContentsOfFile:@"/Library/Preferences/org.clokeos.input.plist"][@"Current"];
-    CLKeyboardAnnounce(keyboard ?: @"US");
+    [_view loadKeyboards:nil];
     if (_view->_locked) {   // die gesperrte Sitzung ist zu Ende gegangen
         _view->_locked = NO;
         [self reloadPeople];
@@ -1548,6 +1603,10 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
     notify_register_dispatch(LOCK_NOTIFY, &token, dispatch_get_main_queue(), ^(int t) {
         [self lock];
     });
+    notify_register_dispatch(CL_KEYBOARD_NEXT, &token, dispatch_get_main_queue(), ^(int t) {
+        if (_session == 0 && _setup == 0)    // in der Sitzung schaltet die Menüleiste um
+            [_view nextKeyboard];
+    });
     notify_register_dispatch(POWER_STATE_NOTIFY, &token, dispatch_get_main_queue(), ^(int t) {
         [self watchScreen];
     });
@@ -1826,8 +1885,7 @@ static void mergePrefs(NSString *path, NSDictionary *values, uid_t uid, gid_t gi
                @{ @"AppleLanguages": @[ setup->language ],
                   @"AppleLocale": CLLocaleIdentifier(setup->language, setup->region) }, 0, 0);
     // die Tastatur gilt auch vor der Anmeldung; wer keine lateinischen Buchstaben hat, bekommt eine mit dazu (Passwörter, Adressen)
-    NSArray *layouts = [@[ @"Russian", @"Russian-Phonetic", @"Ukrainian", @"Belarusian", @"Bulgarian", @"Bulgarian-Phonetic", @"Serbian", @"Macedonian", @"Kazakh", @"Georgian",
-                           @"Armenian", @"Hebrew", @"Arabic", @"Persian", @"Hindi", @"Thai", @"Greek" ] containsObject:setup->keyboard] ? @[ setup->keyboard, @"US" ] : @[ setup->keyboard ];
+    NSArray *layouts = [CLKeyboardLatin(setup->keyboard) isEqualToString:setup->keyboard] ? @[ setup->keyboard ] : @[ setup->keyboard, @"US" ];
     NSDictionary *input = @{ @"Layouts": layouts, @"Current": setup->keyboard };
     mergePrefs(@"/Library/Preferences/org.clokeos.input.plist", input, 0, 0);
     mergePrefs([created->home stringByAppendingPathComponent:@"Library/Preferences/org.clokeos.input.plist"], input, created->uid, created->gid);

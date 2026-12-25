@@ -58,12 +58,13 @@ static NSArray *pages(void)
         @[ @"lock", T(@"Lock Screen"), @"lock", @"graphite", @"", @[ T(@"Require password after the display turns off"), T(@"Turn display off when inactive") ] ],
         @[ @"password", T(@"Fingerprint & Password"), @"fingerprint-pattern", @"red", @"", @[ T(@"Fingerprints"), T(@"Change Password…") ] ],
         @[ @"users", T(@"Users & Groups"), @"users", @"blue", @"", @[ T(@"Add User…"), T(@"Administrator"), T(@"Groups") ] ],
-        @[ @"keyboard", T(@"Keyboard"), @"keyboard", @"gray", @"", @[ T(@"Key repeat rate"), T(@"Delay until repeat"), T(@"Keyboard layout"), T(@"Swap Option and Command"), T(@"Caps Lock key"), T(@"Shortcuts") ] ],
+        @[ @"keyboard", T(@"Keyboard"), @"keyboard", @"gray", @"", @[ T(@"Key repeat rate"), T(@"Delay until repeat"), T(@"Add a keyboard"), T(@"Swap Option and Command"), T(@"Caps Lock key"), T(@"Shortcuts") ] ],
         @[ @"mouse", T(@"Mouse"), @"mouse", @"gray", @"", @[ T(@"Pointer speed"), T(@"Pointer acceleration"), T(@"Natural scrolling"), T(@"Scrolling speed"), T(@"Primary button") ] ],
 
         @[ @"about", T(@"About"), @"info", @"gray", @"general", @[ T(@"Processor"), T(@"Memory"), T(@"Kernel"), T(@"Computer name") ] ],
         @[ @"update", T(@"Software Update"), @"cloud-download", @"teal", @"general", @[ T(@"Check Now") ] ],
         @[ @"storage", T(@"Storage"), @"hard-drive", @"gray", @"general", @[ T(@"Applications"), T(@"Trash") ] ],
+        @[ @"language", T(@"Language & Region"), @"languages", @"indigo", @"general", @[ T(@"Language"), T(@"Region"), T(@"Login Window") ] ],
         @[ @"clock", T(@"Date & Time"), @"clock", @"blue", @"general", @[ T(@"Set date and time automatically"), T(@"Time zone"), T(@"24-hour clock") ] ],
         @[ @"login", T(@"Login Items & Extensions"), @"list-checks", @"indigo", @"general", @[ T(@"Open at Login") ] ],
         @[ @"services", T(@"Background Services"), @"server", @"indigo", @"login", @[ @"launchd" ] ],
@@ -1652,7 +1653,7 @@ static NSString *upTool(void)
                       @"dock": @"drawDockAt:", @"displays": @"drawDisplaysAt:", @"graphics": @"drawGraphicsAt:", @"wallpaper": @"drawWallpaperAt:",
                       @"sound": @"drawSoundAt:", @"lock": @"drawLockAt:", @"password": @"drawPasswordAt:", @"users": @"drawUsersAt:",
                       @"keyboard": @"drawKeyboardAt:", @"mouse": @"drawMouseAt:", @"about": @"drawAboutAt:", @"update": @"drawUpdateAt:",
-                      @"storage": @"drawStorageAt:", @"clock": @"drawClockAt:", @"login": @"drawLoginItemsAt:", @"services": @"drawServicesAt:",
+                      @"storage": @"drawStorageAt:", @"language": @"drawLanguageAt:", @"clock": @"drawClockAt:", @"login": @"drawLoginItemsAt:", @"services": @"drawServicesAt:",
                       @"kexts": @"drawKextsAt:", @"sharing": @"drawSharingAt:", @"boot": @"drawBootAt:", @"session": @"drawSessionAt:" } retain];
     drawer = NSSelectorFromString(drawers[_pane] ?: @"drawGeneralAt:");
     return ((CGFloat (*)(id, SEL, CGFloat))[self methodForSelector:drawer])(self, drawer, y + 14);

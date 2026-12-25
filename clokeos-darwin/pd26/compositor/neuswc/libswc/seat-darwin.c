@@ -21,6 +21,7 @@
  * SOFTWARE.
  */
 
+#include "bindings.h"
 #include "compositor.h"
 #include "cl_keyboards.h"
 #include "data_device.h"
@@ -330,6 +331,7 @@ static void
 apply_layout(struct seat *seat, bool carbon)
 {
 	const struct cl_keyboard *k = selected_layout(seat, carbon);
+	uint64_t state = 0;
 	char layout[64], variant[64];
 	struct xkb_rule_names names = {
 		.rules = "evdev",
@@ -338,6 +340,7 @@ apply_layout(struct seat *seat, bool carbon)
 		.variant = variant,
 	};
 
+	several_layouts = seat->input_token >= 0 && notify_get_state(seat->input_token, &state) == 0 && (state & 1);
 	if (!k || k == seat->layout)
 		return;
 	// a second group with Latin letters serves the shortcuts (keyboard.c)

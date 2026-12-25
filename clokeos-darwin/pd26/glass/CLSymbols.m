@@ -330,3 +330,16 @@ void CLDrawTile(NSRect r, NSColor *color, NSString *symbol, unsigned state)
     if (symbol != nil)
         CLDrawSymbol(symbol, NSInsetRect(r, side * .17, side * .17), [NSColor whiteColor], CLSymbolLine, 2.05);
 }
+
+// die Tastatur in Menü- und Anmeldeleiste: zwei Buchstaben in einem Rahmen
+void CLDrawKeyboardMark(NSString *mark, NSRect r, NSColor *color)
+{
+    NSDictionary *a = @{ NSFontAttributeName: [NSFont fontWithName:@"Inter-SemiBold" size:9.5] ?: [NSFont boldSystemFontOfSize:9.5], NSForegroundColorAttributeName: color };
+    NSSize s = [mark sizeWithAttributes:a];
+    NSBezierPath *box = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r, .75, .75) xRadius:3.5 yRadius:3.5];
+
+    [color set];
+    [box setLineWidth:1.3];
+    [box stroke];
+    [mark drawAtPoint:NSMakePoint(NSMidX(r) - s.width / 2, NSMidY(r) - s.height / 2) withAttributes:a];
+}

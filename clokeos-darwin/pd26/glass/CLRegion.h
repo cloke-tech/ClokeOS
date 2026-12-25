@@ -9,6 +9,8 @@ NSArray *CLLanguages(void);                                 // Kennungen ("en", 
 NSString *CLLanguageName(NSString *ident);                  // in ihrer eigenen Sprache
 NSString *CLLanguageRegion(NSString *ident);                // die übliche Region ("de" -> "DE")
 NSString *CLLanguageMatch(NSArray *wanted);                 // die erste gewünschte Sprache, die es gibt, sonst "en"
+void CLLanguageSet(NSString *language, NSString *region);   // Sprache und Region der Person sichern, Programme nehmen sie beim Start
+void CLRelaunch(void);                                      // dieses Programm von vorn, etwa in einer neuen Sprache
 NSString *CLLocaleIdentifier(NSString *language, NSString *region);  // "de" und "AT" -> "de_AT"
 NSString *CLLocaleRegion(NSString *locale);                 // "de_AT" -> "AT", sonst nil
 NSArray *CLRegions(NSString *language);                     // @[ @[ Kürzel, Name ], … ] nach Namen sortiert
@@ -24,7 +26,8 @@ NSString *CLKeyboardSuggestion(NSString *language, NSString *region);
 NSArray *CLKeyboardLayouts(void);                           // was die Person benutzt, mindestens eines
 NSString *CLKeyboardCurrent(void);
 void CLKeyboardSet(NSArray *layouts, NSString *current);    // sichern und überall gelten lassen
-void CLKeyboardAnnounce(NSString *ident);                   // nur dem Compositor sagen
+void CLKeyboardAnnounce(NSString *ident, BOOL several);     // nur dem Compositor sagen; several: Control-Leertaste schaltet um
+NSString *CLKeyboardLatin(NSString *ident);                 // dieselbe oder, wenn sie keine lateinischen Buchstaben hat, "US"
 void CLKeyboardNext(void);                                  // das nächste der benutzten
 #ifdef __cplusplus
 }

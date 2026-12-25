@@ -17,8 +17,6 @@
 - (void)menuBarView:(MenuBarView *)view pickedPath:(NSArray *)path;
 @end
 
-void CKDrawKeyboardMark(NSString *mark, NSRect r, NSColor *color);
-
 @interface MenuBarView : NSView <NSTextFieldDelegate> {
     id<MenuBarViewDelegate> _delegate;
     NSDictionary *_menuData;

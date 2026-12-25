@@ -2490,6 +2490,16 @@ handle_lookout(void *data, uint32_t time, uint32_t value, uint32_t state)
 	}
 }
 
+// Control-Space takes the next keyboard: MenuBar knows the list of the person, loginwindow that of the system
+#define CL_KEYBOARD_NEXT "org.clokeos.input.next"      // as in include/cl_keyboards.h
+static void
+handle_next_input(void *data, uint32_t time, uint32_t value, uint32_t state)
+{
+	if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+		notify_post(CL_KEYBOARD_NEXT);
+	}
+}
+
 // Ctrl-Command-Q sperrt den Bildschirm wie am Mac (loginwindow)
 static void
 handle_lock(void *data, uint32_t time, uint32_t value, uint32_t state)
@@ -2617,6 +2627,7 @@ compositor_initialize(void)
 	                XKB_KEY_BackSpace, &handle_terminate, NULL);
 
 	swc_add_binding(SWC_BINDING_KEY, SWC_MOD_LOGO, XKB_KEY_space, &handle_lookout, NULL);
+	swc_add_binding(SWC_BINDING_KEY, SWC_MOD_CTRL, XKB_KEY_space, &handle_next_input, NULL);
 	swc_add_binding(SWC_BINDING_KEY, SWC_MOD_CTRL | SWC_MOD_LOGO, XKB_KEY_q, &handle_lock, NULL);
 	swc_add_binding(SWC_BINDING_KEY, SWC_MOD_SHIFT | SWC_MOD_LOGO, XKB_KEY_3, &handle_screenshot, &compositor);
 	swc_add_binding(SWC_BINDING_KEY, SWC_MOD_SHIFT | SWC_MOD_LOGO, XKB_KEY_4, &handle_screenshot, NULL);
