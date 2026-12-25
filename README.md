@@ -29,7 +29,7 @@ For x86_64 PCs and virtual machines. For arm64 there is [ClokeOS 3.0](https://gi
 | Linux | tux, ClokeOS' Linux layer | Firefox, GTK apps, OpenGL and Vulkan |
 | Windows | Raven | Steam installs and starts |
 | Android | Android Translation Layer | F-Droid apps, `.apk` by double click |
-| iPhone | ClokeOS' own UIKit | unencrypted `.ipa`, arm64 only |
+| iPhone | ClokeOS' own UIKit | unencrypted `.ipa`, on arm64 (not in this download) |
 
 `cloke install <name>` in the Terminal finds an app in all of these sources.
 
