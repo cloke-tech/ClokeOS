@@ -163,8 +163,8 @@ patch_list() {
 echo "Baue CoreFoundation"
 { sed -n '/^set(cf_c_sources/,/^)/p; /^set(cf_sources/,/^)/p' "$CF/CMakeLists.txt" |
     grep -oE '^[[:space:]]+[A-Za-z0-9_+-]+\.(c|m|S)' | sed -E 's/^[[:space:]]+//' | sort -u |
-    { if [ "$CLOKE_ARCH" = arm64 ]; then grep -vxE 'CFForwardingPrep\.S|NSInvoke-x86\.S'; else cat; fi; }
-  echo "$M/cfcompat.m"; echo "$M/syscompat.c"
+    { if [ "$CLOKE_ARCH" = arm64 ]; then grep -vxE 'CFForwardingPrep\.S|NSInvoke-x86\.S'; else cat; fi; } | grep -vxF CFURLEnumerator.c
+  echo "$M/cfcompat.m"; echo "$M/cfurlprops.m"; echo "$M/syscompat.c"
   [ "$CLOKE_ARCH" != arm64 ] || { echo "$M/cfarm64.S"; echo "$M/cfarm64.m"; }; } > "$obj/cf.list"
 patch_list darling-corefoundation "$obj/cf.list"
 compile_all "$obj/cf" "$CF" "$obj/cf.list" -DCF_BUILDING_CF -DU_SHOW_DRAFT_API=1 -DU_SHOW_CPLUSPLUS_API=0 -DDISPATCH_SUPPORT=1
@@ -187,8 +187,8 @@ bundle CoreFoundation A "$obj/CoreFoundation" "$CF/Info.plist"
 echo "Baue Foundation"
 { sed -n '/^set(foundation_sources/,/^)/p' "$FND/CMakeLists.txt" |
     grep -oE '^[[:space:]]+[A-Za-z0-9_/+.-]+\.(c|m)' | sed -E 's/^[[:space:]]+//' | grep -v NSNetServices |
-    grep -vxE 'src/NSLayout(Constraint|Anchor)\.m' | sort -u
-  echo "$M/fndcompat.m"; echo "$M/fndfiles.m"; echo "$M/fndarchive.m"; echo "$M/fndurlcomponents.m"; echo "$M/fndlayout.m"; echo "$M/syscompat.c"; } > "$obj/fnd.list"
+    grep -vxE 'src/NS(LayoutConstraint|LayoutAnchor|ISO8601DateFormatter|UndoManager)\.m' | sort -u
+  echo "$M/fndcompat.m"; echo "$M/fndfiles.m"; echo "$M/fndcopy.m"; echo "$M/fnddirs.m"; echo "$M/fndarchive.m"; echo "$M/fndurlcomponents.m"; echo "$M/fndlayout.m"; echo "$M/fnddates.m"; echo "$M/fndundo.m"; echo "$M/syscompat.c"; } > "$obj/fnd.list"
 patch_list darling-foundation "$obj/fnd.list"
 # Prädikat-Parser aus der ergänzten Grammatik (SUBQUERY, "$x.pfad"); nur die .c-Datei, die Token-Nummern des Lexers bleiben
 py="$obj/patched/pred"; mkdir -p "$py" "$obj/patched/darling-foundation/src"

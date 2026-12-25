@@ -63,3 +63,10 @@ s/^        \[self lockFocus\];$/&\
 s/^        \[self unlockFocus\];$/        ClkAppearancePop(clkLook);\
 &/
 }
+# Ansichten ohne Breite oder Höhe: 0/0 machte jede Koordinate zu NaN (compat-Test flo)
+s/^(            CGAffineTransformMakeScale\()NSWidth\(frame\) \/ NSWidth\(bounds\),$/\1NSWidth(bounds) != 0 ? NSWidth(frame) \/ NSWidth(bounds) : 1,/
+s/^( +)NSHeight\(frame\) \/ NSHeight\(bounds\)\);$/\1NSHeight(bounds) != 0 ? NSHeight(frame) \/ NSHeight(bounds) : 1);/
+# ClokeOS: für NSClipView.m.sed
+s/^static CGAffineTransform concatViewTransform\(CGAffineTransform result,$/void ClkInvalidateTransform(NSView *v) { invalidateTransform(v); }\
+\
+&/

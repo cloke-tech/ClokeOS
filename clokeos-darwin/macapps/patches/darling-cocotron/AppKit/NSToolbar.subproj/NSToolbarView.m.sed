@@ -4,3 +4,7 @@ s|^- \(void\) layoutViewsWithWidth: \(CGFloat\) desiredWidth$|CGFloat (*ClokeToo
 \
 - (void) layoutViewsWithWidth: (CGFloat) desiredWidth|
 s|^    CGFloat leftMargin = 5, rightMargin = 5;$|    CGFloat leftMargin = ClokeToolbarLeftMargin ? ClokeToolbarLeftMargin(self) : 5, rightMargin = 5;|
+# ClokeOS: Fläche der Einstellungsleiste (macapps/appkit/toolbar.m)
+s/^- \(void\) drawRect: \(NSRect\) rect \{$/void ClkToolbarBackground(NSToolbarView *v);\
+&\
+    ClkToolbarBackground(self);/

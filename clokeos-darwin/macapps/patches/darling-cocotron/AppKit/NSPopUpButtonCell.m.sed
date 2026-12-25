@@ -44,7 +44,9 @@ s/^#import <AppKit\/NSPopUpButtonCell.h>$/#import <AppKit\/NSPopUpButtonCell.h>\
 /^- \(NSRect\) titleRectForBounds: \(NSRect\) rect \{$/,/^\}$/d
 s/static int clk_sync_depth;/\/* Maße wie auf dem Mac (compat-Test popt): links 3 (mit Rahmen) oder 8, Bild + 4, rechts Platz für die Pfeile, Text senkrecht mittig *\/\
 - (BOOL) _clkMenuItemLayout {\
-    return ![self isBordered] || [self bezelStyle] == 0;\
+    \/* eigene Zellen mit eigener Titellage (Logic Pros MAPopUpButtonCell) rechnen vom schmalen Rand aus *\/\
+    return ![self isBordered] || [self bezelStyle] == 0 ||\
+           [self methodForSelector: @selector(titleRectForBounds:)] != [NSPopUpButtonCell instanceMethodForSelector: @selector(titleRectForBounds:)];\
 }\
 - (CGFloat) _clkRightInset {\
     BOOL b = [self isBordered];\
@@ -58,9 +60,9 @@ s/static int clk_sync_depth;/\/* Maße wie auf dem Mac (compat-Test popt): links
 }\
 - (NSRect) imageRectForBounds: (NSRect) rect {\
     NSRect r = [super imageRectForBounds: rect];\
-    if (![self _clkMenuItemLayout])\
-        return r;\
     CGFloat left = [self isBordered] ? 3 : 8;\
+    if (![self _clkMenuItemLayout])\
+        left = [self controlSize] == NSSmallControlSize ? 10 : [self controlSize] == NSMiniControlSize ? 8 : 12;\
     if (r.size.width <= 0 || r.size.height <= 0)\
         return NSMakeRect(rect.origin.x + 3, 0, 0, 0);\
     r.origin.x = rect.origin.x + left;\
@@ -71,11 +73,17 @@ s/static int clk_sync_depth;/\/* Maße wie auf dem Mac (compat-Test popt): links
 }\
 - (NSRect) titleRectForBounds: (NSRect) rect {\
     if (![self _clkMenuItemLayout]) {\
-        rect = [super titleRectForBounds: rect];\
-        if (_arrowPosition != NSPopUpNoArrow) {\
-            NSRect arrowRect = [self _arrowRectForRect: rect];\
-            rect.size.width = NSMinX(arrowRect) - NSMinX(rect) - 5.;\
-        }\
+        \/* mit Rahmen: am Mac gemessen (Test ptr) *\/\
+        NSControlSize cs = [self controlSize];\
+        CGFloat left = cs == NSSmallControlSize ? 10 : cs == NSMiniControlSize ? 8 : 12;\
+        CGFloat right = _arrowPosition == NSPopUpNoArrow ? left : 3 * left;\
+        NSSize t = [[self attributedTitle] size], i = [super imageRectForBounds: rect].size;\
+        if (i.width > 0 \&\& i.height > 0)\
+            left += i.width + 4;\
+        CGFloat h = ceil(t.height), w = MAX(0, rect.size.width - left - right);\
+        if ([self alignment] == NSNaturalTextAlignment || [self alignment] == NSLeftTextAlignment)\
+            w = MIN(w, ceil(t.width));\
+        rect = NSMakeRect(rect.origin.x + left, rect.origin.y + floor((rect.size.height - h) \/ 2), w, h);\
         return rect;\
     }\
     if ([self imagePosition] == NSImageOnly)\
@@ -101,14 +109,12 @@ s/static int clk_sync_depth;/\/* Maße wie auf dem Mac (compat-Test popt): links
 }\
 - (void) drawTitleWithFrame: (NSRect) frame inView: (NSView *) view {\
     NSRect r = [self titleRectForBounds: frame];\
+    if (r.size.width > 0 \&\& (![self isBordered] || ![self _clkMenuItemLayout]))\
+        r.size.width += 6; \/* der Titel darf bis an die Pfeile reichen, sonst Auslassungspunkte bei genau passender Breite *\/\
     if (r.size.width > 0 \&\& r.size.height > 0)\
         [self drawTitle: [self titleForHighlight] withFrame: r inView: view];\
 }\
 - (void) drawInteriorWithFrame: (NSRect) frame inView: (NSView *) view {\
-    if (![self _clkMenuItemLayout]) {\
-        [super drawInteriorWithFrame: frame inView: view];\
-        return;\
-    }\
     if ([self isTransparent])\
         return;\
     [self drawImageWithFrame: frame inView: view];\
@@ -123,3 +129,19 @@ s/static int clk_sync_depth;/\/* Maße wie auf dem Mac (compat-Test popt): links
 }\
 static int clk_sync_depth;/
 
+# ClokeOS: Startwerte wie am Mac (Test pod): abgerundeter Rahmen, 13 Punkt, natürliche Ausrichtung, Auslassungspunkte am Ende
+/^- initTextCell: \(NSString \*\) string pullsDown: \(BOOL\) pullDown \{$/,/^\}$/s/^    self = \[super initTextCell: string\];$/&\
+    [self _clkDefaults];/
+/^- init \{$/,/^\}$/s/^    self = \[super init\];$/&\
+    [self _clkDefaults];/
+/^- init \{$/i\
+- (void) _clkDefaults {\
+    [self setBezelStyle: NSRoundedBezelStyle];\
+    [self setFont: [NSFont systemFontOfSize: 13]];\
+    [self setAlignment: NSNaturalTextAlignment];\
+    [self setLineBreakMode: NSLineBreakByTruncatingTail];\
+}\
+
+s/^    _arrowPosition = NSPopUpArrowAtCenter;$/    _arrowPosition = NSPopUpArrowAtBottom;/
+/^- initTextCell: \(NSString \*\) string pullsDown: \(BOOL\) pullDown \{$/,/^\}$/s/^    \[_menu addItemWithTitle: string action/    if ([string length])\
+        [_menu addItemWithTitle: string action/

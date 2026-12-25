@@ -137,8 +137,6 @@ static ClkCTLine *make_line(NSAttributedString *s) {
 #define LINE(l) ((ClkCTLine *) (l))
 #define RUN(r) ((ClkCTRun *) (r))
 
-CFTypeID CTLineGetTypeID(void) { return 0; }
-CFTypeID CTRunGetTypeID(void) { return 0; }
 
 CTLineRef CTLineCreateWithAttributedString(CFAttributedStringRef s) {
     if (getenv("CLOKE_CT_TRACE"))   /* angelegte Zeilen (Fehlersuche: wird ein Text gebaut, aber nicht gezeichnet?) */
@@ -402,9 +400,14 @@ static CGFloat paragraph(NSAttributedString *s, NSUInteger pos, CGFloat *spacing
 
 /* --- CTTypesetter: dasselbe Objekt wie der Framesetter (beide tragen nur den Text) ---------------------------------------------------- */
 #define TEXT(o) (((ClkCTFramesetter *) (o))->string)
-CTTypesetterRef CTTypesetterCreateWithAttributedString(CFAttributedStringRef s) { return (CTTypesetterRef) CTFramesetterCreateWithAttributedString(s); }
+@interface ClkCTTypesetter : ClkCTFramesetter @end   // eigene Klasse nur wegen CTTypesetterGetTypeID
+@implementation ClkCTTypesetter @end
+CTTypesetterRef CTTypesetterCreateWithAttributedString(CFAttributedStringRef s) {
+    id t = (id) CTFramesetterCreateWithAttributedString(s);
+    if (t) object_setClass(t, [ClkCTTypesetter class]);
+    return (CTTypesetterRef) t;
+}
 CTTypesetterRef CTTypesetterCreateWithAttributedStringAndOptions(CFAttributedStringRef s, CFDictionaryRef o) { return CTTypesetterCreateWithAttributedString(s); }
-CFTypeID CTTypesetterGetTypeID(void) { return 0; }
 CTLineRef CTTypesetterCreateLineWithOffset(CTTypesetterRef t, CFRange r, double offset) {
     if (!t || r.location < 0 || (NSUInteger) r.location > [TEXT(t) length]) return NULL;
     return (CTLineRef) part_line(TEXT(t), NSMakeRange(r.location, range_end(TEXT(t), r) - r.location));
@@ -421,8 +424,6 @@ CFIndex CTTypesetterSuggestLineBreak(CTTypesetterRef t, CFIndex start, double wi
 CFIndex CTTypesetterSuggestClusterBreakWithOffset(CTTypesetterRef t, CFIndex start, double width, double offset) { return suggest(t, start, width, YES); }
 CFIndex CTTypesetterSuggestClusterBreak(CTTypesetterRef t, CFIndex start, double width) { return suggest(t, start, width, YES); }
 
-CFTypeID CTFramesetterGetTypeID(void) { return 0; }
-CFTypeID CTFrameGetTypeID(void) { return 0; }
 CTFramesetterRef CTFramesetterCreateWithAttributedString(CFAttributedStringRef s) {
     if (getenv("CLOKE_CT_TRACE")) {
         Dl_info clk_di; void *clk_ra = __builtin_return_address(0);

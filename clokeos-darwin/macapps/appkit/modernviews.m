@@ -6,6 +6,7 @@
 #import <QuartzCore/CALayer.h>
 #import <AppKit/NSStringDrawer.h>
 #import <objc/runtime.h>
+#import <objc/message.h>
 
 #define ASSOC_OBJ(G, S)                                                                                          \
     static char k_##G;                                                                                           \
@@ -198,6 +199,28 @@ ASSOC_NUM(BOOL, allowsTypeSelect, setAllowsTypeSelect, YES, boolValue)
 ASSOC_NUM(NSInteger, material, setMaterial, 0, integerValue)
 ASSOC_NUM(NSInteger, blendingMode, setBlendingMode, 0, integerValue)
 ASSOC_NUM(NSInteger, state, setState, 0, integerValue)
+- (id) initWithCoder: (NSCoder *) c {
+    if ((self = [super initWithCoder: c])) {
+        if ([c containsValueForKey: @"NSVisualEffectViewMaterial"]) [self setMaterial: [c decodeIntegerForKey: @"NSVisualEffectViewMaterial"]];
+        if ([c containsValueForKey: @"NSVisualEffectViewBlendingMode"]) [self setBlendingMode: [c decodeIntegerForKey: @"NSVisualEffectViewBlendingMode"]];
+        if ([c containsValueForKey: @"NSVisualEffectViewState"]) [self setState: [c decodeIntegerForKey: @"NSVisualEffectViewState"]];
+    }
+    return self;
+}
+/* Flächenfarbe je Material (0-24), am Mac abgelesen (macOS 27, aktives Fenster); auf Blättern hebt sich 21 heller ab */
+- (void) drawRect: (NSRect) dirty {
+    static const unsigned night[25] = {0x282a28, 0x616161, 0x292929, 0x282a28, 0x2d2d2d, 0x282a28, 0x282a28, 0x282a28, 0x787878, 0x1e1e1e, 0x1f221f, 0x1f211f, 0x1f221f,
+                                       0x282928, 0x111111, 0x282a28, 0x282a28, 0x282a28, 0x1f221f, 0x282a28, 0x282928, 0x282a28, 0x161916, 0x282a28, 0x282a28};
+    static const unsigned day[25] = {0xe6e7e6, 0xf0f0f0, 0x9a9a9a, 0xe6e7e6, 0xf4f4f4, 0xe6e7e6, 0xe6e7e6, 0xe6e7e6, 0xd7d7d7, 0x4b4b4b, 0xffffff, 0xffffff, 0xffffff,
+                                     0xe6e7e6, 0xfdfdfd, 0xe6e7e6, 0xe6e7e6, 0xe6e7e6, 0xffffff, 0xe6e7e6, 0xe6e7e6, 0xe6e7e6, 0xecedeb, 0xe6e7e6, 0xe6e7e6};
+    NSInteger m = [self material];
+    if (m < 0 || m > 24) m = 0;
+    BOOL dark = [[[self effectiveAppearance] name] rangeOfString: @"Dark"].length > 0;
+    unsigned c = dark ? night[m] : day[m];
+    if (m == 21 && [[self window] isSheet]) c = dark ? 0x464846 : 0xf6f7f6;
+    [[NSColor colorWithCalibratedRed: (c >> 16) / 255. green: (c >> 8 & 255) / 255. blue: (c & 255) / 255. alpha: 1] setFill];
+    NSRectFill(NSIntersectionRect(dirty, [self bounds]));
+}
 @end
 
 @implementation NSToolbarItem (ClkState)
@@ -321,4 +344,34 @@ ASSOC_NUM(float, speed, setSpeed, 1, floatValue)
 ASSOC_NUM(CFTimeInterval, timeOffset, setTimeOffset, 0, doubleValue)
 ASSOC_NUM(CFTimeInterval, beginTime, setBeginTime, 0, doubleValue)
 ASSOC_NUM(CFTimeInterval, duration, setDuration, 0, doubleValue)
+@end
+
+/* ---- Segmentleisten aus Beschriftungen oder Bildern (macOS 10.12) ---- */
+@interface NSSegmentedControl (ClkMakers)
+- (void) setTrackingMode: (NSUInteger) m;
+@end
+@implementation NSSegmentedControl (ClkCompat)
+static id seg_make(Class k, NSUInteger n, NSUInteger mode, id target, SEL action) {
+    NSSegmentedControl *s = [[[k alloc] initWithFrame: NSMakeRect(0, 0, 100, 24)] autorelease];
+    [s setSegmentCount: n];
+    id c = [s cell];
+    if ([c respondsToSelector: @selector(setTrackingMode:)]) ((void (*)(id, SEL, NSUInteger)) objc_msgSend)(c, @selector(setTrackingMode:), mode);
+    [s setTarget: target];
+    [s setAction: action];
+    return s;
+}
++ (id) segmentedControlWithLabels: (NSArray *) l trackingMode: (NSUInteger) m target: (id) t action: (SEL) a {
+    NSSegmentedControl *s = seg_make(self, [l count], m, t, a);
+    NSUInteger i = 0;
+    for (NSString *x in l) [s setLabel: x forSegment: i++];
+    [s sizeToFit];
+    return s;
+}
++ (id) segmentedControlWithImages: (NSArray *) l trackingMode: (NSUInteger) m target: (id) t action: (SEL) a {
+    NSSegmentedControl *s = seg_make(self, [l count], m, t, a);
+    NSUInteger i = 0;
+    for (NSImage *x in l) [s setImage: x forSegment: i++];
+    [s sizeToFit];
+    return s;
+}
 @end

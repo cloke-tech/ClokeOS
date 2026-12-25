@@ -146,6 +146,20 @@
 
 - (NSArray *) arrangedSubviews { return [[_arr[0] arrayByAddingObjectsFromArray: _arr[1]] arrayByAddingObjectsFromArray: _arr[2]]; }
 - (NSArray *) views { return [self arrangedSubviews]; }
+/* Grundlinien (am Mac gemessen, Test stb): nebeneinander die weiteste der Ansichten, übereinander die der ersten und der letzten */
+- (CGFloat) _clkBaseline: (BOOL) last {
+    CGFloat best = 0;
+    NSArray *vs = [self arrangedSubviews];
+    for (NSView *v in last ? [[vs reverseObjectEnumerator] allObjects] : vs) {
+        if ([v isHidden]) continue;
+        CGFloat b = last ? [v lastBaselineOffsetFromBottom] : [v firstBaselineOffsetFromTop];
+        if (_orientation) return b;
+        best = MAX(best, b);
+    }
+    return best;
+}
+- (CGFloat) firstBaselineOffsetFromTop { return [self _clkBaseline: NO]; }
+- (CGFloat) lastBaselineOffsetFromBottom { return [self _clkBaseline: YES]; }
 - (NSArray *) detachedViews {
     NSMutableArray *a = [NSMutableArray array];
     for (NSView *v in [self arrangedSubviews]) if (_detach && [v isHidden]) [a addObject: v];

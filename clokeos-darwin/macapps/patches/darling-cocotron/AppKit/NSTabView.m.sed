@@ -7,3 +7,5 @@ s/^    \[super setFrame: frame\];$/    [super setFrameSize: size];/
 s/(^|\n)(@implementation NSTabView)$/\1void ClkWeakStore(id owner, id *slot, id value);\
 \2/
 s/(^|\n)( *)_(delegate|dataSource|target|windowController) = ([^;]+);/\1\2ClkWeakStore(self, (id *) \&_\3, \4);/
+# ClokeOS: der Rahmen aus der Nib gilt unverändert; Maße, Leiste und Kasten in macapps/appkit/glass.m
+/^- initWithCoder: \(NSCoder \*\) coder \{$/,/^\}$/s/^            \[self setFrame: frame\];$/            (void) frame;/

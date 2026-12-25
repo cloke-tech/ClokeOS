@@ -83,7 +83,10 @@ static id f_mono_weight(Class c, SEL s, CGFloat size, CGFloat weight) {
 }
 static id f_text_style(Class c, SEL s, id style, id options) {
     static const struct { const char *name; CGFloat size; int bold; } st[] = {
-        { "NSCTFontUIFontBody", 13, 0 }, { "NSCTFontUIFontHeadline", 13, 1 }, { "NSCTFontUIFontSubheadline", 11, 0 },
+        { "UICTFontTextStyleTitle0", 26, 0 }, { "UICTFontTextStyleTitle1", 22, 0 }, { "UICTFontTextStyleTitle2", 17, 0 },
+        { "UICTFontTextStyleTitle3", 15, 0 }, { "UICTFontTextStyleHeadline", 13, 1 }, { "UICTFontTextStyleSubhead", 11, 0 },
+        { "UICTFontTextStyleCallout", 12, 0 }, { "UICTFontTextStyleFootnote", 10, 0 }, { "UICTFontTextStyleCaption1", 10, 0 },
+        { "UICTFontTextStyleCaption2", 10, 0 }, { "NSCTFontUIFontBody", 13, 0 }, { "NSCTFontUIFontHeadline", 13, 1 }, { "NSCTFontUIFontSubheadline", 11, 0 },
         { "NSCTFontUIFontCallout", 12, 0 }, { "NSCTFontUIFontFootnote", 10, 0 }, { "NSCTFontUIFontCaption1", 10, 0 },
         { "NSCTFontUIFontCaption2", 10, 0 }, { "NSCTFontUIFontTitle1", 22, 0 }, { "NSCTFontUIFontTitle2", 17, 0 },
         { "NSCTFontUIFontTitle3", 15, 0 }, { "NSCTFontUIFontLargeTitle", 26, 0 } };
@@ -131,7 +134,7 @@ static id fmt_date(id self, SEL s, id v) {
 
 /* SF Symbols: Apples Symbole liegen (auf dem Mac gerendert, macapps/sfsymbols.m; nicht im Repository) als Vorlagenbilder in
  * /Library/ClokeOS/Symbols/<Name>.png; eigene Symbole eines Bundles (imageWithSymbolName:bundle:…) über dessen Bilder. Fehlt eines:
- * leeres Bild 16 × 16 (nie nil; Logic legt das Ergebnis ungeprüft in ein Wörterbuch), CLOKE_TRACE meldet den Namen je einmal. */
+ * das passende Zeichen aus dem ClokeOS-Satz (symbols.m), sonst ein leeres Bild 16 × 16 (nie nil; Logic legt das Ergebnis ungeprüft in ein Wörterbuch), CLOKE_TRACE meldet den Namen je einmal. */
 static id symbol_file(NSString *name) {
     if (![name isKindOfClass: [NSString class]] || [name length] == 0 || [name rangeOfString: @"/"].location != NSNotFound) return nil;
     static NSMutableDictionary *cache;
@@ -143,6 +146,7 @@ static id symbol_file(NSString *name) {
     cache[name] = img ?: (id)[NSNull null];
     return img;
 }
+NSImage *ClkSymbolImage(NSString *name, CGFloat side);   /* symbols.m */
 static id symbol_missing(NSString *name) {
     if (getenv("CLOKE_TRACE")) {
         static NSMutableSet *seen;
@@ -156,6 +160,7 @@ static id img_symbol(Class c, SEL s, id name, id other) {
     /* Namen mit "/" kennt auch Apple nicht: nil, damit der Ersatzweg des Programms greift (Logic Pro fragt "/waveform", dann "waveform") */
     if ([name isKindOfClass: [NSString class]] && [name hasPrefix: @"/"]) return nil;
     id img = symbol_file(name);
+    if (img == nil && (img = ClkSymbolImage(name, 16))) { clk_name_symbol(img, name); return img; }
     if (img == nil) return symbol_missing(name);
     img = [[img copy] autorelease];
     clk_name_symbol(img, name);
@@ -403,6 +408,7 @@ static id img_with_config(NSImage *self, SEL s, NSImageSymbolConfiguration *cfg)
     if (name && fabs(f - 1) > 0.02) {
         NSSize z = [self size];
         NSImage *big = [[[NSImage alloc] initWithContentsOfFile: [NSString stringWithFormat: @"/Library/ClokeOS/Symbols/%@@4x.png", name]] autorelease];
+        if (!big && !symbol_file(name) && (big = ClkSymbolImage(name, round(z.width * f)))) z.height = z.width;
         img = big ? big : [[self copy] autorelease];
         [img setScalesWhenResized: YES];
         [img setSize: NSMakeSize(round(z.width * f), round(z.height * f))];
@@ -416,6 +422,19 @@ static id img_with_config(NSImage *self, SEL s, NSImageSymbolConfiguration *cfg)
     objc_setAssociatedObject(img, &k_symname, name, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(img, &k_symcfg, all, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return img;
+}
+NSImage *ClkSymbolSized(NSImage *img, CGFloat side) {
+    NSString *name = objc_getAssociatedObject(img, &k_symname);
+    NSSize z = [img size];
+    if (!name || MAX(z.width, z.height) <= 0) return nil;
+    CGFloat f = side / MAX(z.width, z.height);
+    if (fabs(f - 1) < .03) return img;
+    NSImage *big = [[[NSImage alloc] initWithContentsOfFile: [NSString stringWithFormat: @"/Library/ClokeOS/Symbols/%@@4x.png", name]] autorelease];
+    if (!big) big = ClkSymbolImage(name, side), z = NSMakeSize(1, 1), f = side;
+    [big setScalesWhenResized: YES];
+    [big setSize: NSMakeSize(round(z.width * f), round(z.height * f))];
+    [big setTemplate: YES];
+    return big;
 }
 static id img_with_handler(Class c, SEL s, NSSize size, BOOL flipped, BOOL (^handler)(NSRect)) {
     NSImage *img = [[[NSImage alloc] initWithSize: size] autorelease];
@@ -575,11 +594,8 @@ static BOOL ws_conforms(id self, SEL s, NSString *type, NSString *parent) {
     }
     return NO;
 }
-static BOOL ws_is_package(id self, SEL s, NSString *path) {
-    BOOL dir = NO;
-    if (![[NSFileManager defaultManager] fileExistsAtPath: path isDirectory: &dir] || !dir) return NO;
-    return [[path pathExtension] length] > 0;
-}
+extern Boolean ClkPathIsPackage(const char *path); // CoreFoundation, macapps/cfurlprops.m
+static BOOL ws_is_package(id self, SEL s, NSString *path) { return [path length] && ClkPathIsPackage([[path stringByStandardizingPath] fileSystemRepresentation]); }
 
 static id ws_type_of_file(id self, SEL s, NSString *path, NSError **error) {
     id uti = nil;

@@ -53,6 +53,7 @@ static BOOL clkIsDefault(NSButtonCell *c) {\
 }
 /^- \(void\) drawBezelWithFrame: \(NSRect\) frame inView: \(NSView \*\) controlView \{$/,/^\}$/s/^    BOOL defaulted = \(\[\[controlView window\] defaultButtonCell\] == self\);$/    BOOL defaulted = clkIsDefault(self);/
 /^- \(NSAttributedString \*\) attributedTitle \{$/,/^\}$/s/^            \[attributes setObject: \[NSColor controlTextColor\]$/            [attributes setObject: clkIsDefault(self) ? [NSColor whiteColor] : [NSColor controlTextColor]/
+/^- \(NSAttributedString \*\) attributedTitle \{$/,/^\}$/s/clkIsDefault\(self\) \? /[[self controlView] respondsToSelector: @selector(hasDestructiveAction)] \&\& [(id) [self controlView] hasDestructiveAction] ? [NSColor systemRedColor] : &/
 # ClokeOS: Aufklappknopf als Winkel wie seit macOS 11 (Test dist: 13 x 13, Strich 1.7, hell 0.75, dunkel 0.5) statt Cocotrons gefülltem Dreieck
 s/^@implementation NSButtonCell$/static NSImage *clkDisclosure(BOOL open, BOOL pressed) {\
     static NSImage *cache[8];\

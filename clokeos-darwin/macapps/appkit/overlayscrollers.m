@@ -170,6 +170,7 @@ static void sv_reflect(NSScrollView *self, SEL _cmd, NSClipView *clip) {
     if (p.x != q.x && [self hasHorizontalScroller]) [[self horizontalScroller] clk_flash];
 }
 
+static void sv_set_style(id self, SEL _cmd, NSScrollerStyle s) {}   /* der Stil gilt für das ganze System */
 static NSScrollerStyle sv_style(id self, SEL _cmd) { return NSScrollerStyleOverlay; }
 
 static IMP swap(Class c, SEL s, IMP n) {
@@ -180,6 +181,11 @@ static IMP swap(Class c, SEL s, IMP n) {
 }
 
 static void clk_overlay_scrollers_install(void) {
+    /* steckt in beiden Backends (WS und X11): nur einmal einhängen, sonst wird die Breite der Rollbalken doppelt zurückgegeben und unten und
+     * rechts fehlt ein Streifen des Inhalts. Der Selektor ist in beiden derselbe Zeiger. */
+    const void *once = sel_registerName("clkOverlayScrollers");
+    if (objc_getAssociatedObject([NSScroller class], once)) return;
+    objc_setAssociatedObject([NSScroller class], once, (id) kCFBooleanTrue, OBJC_ASSOCIATION_ASSIGN);
     o_is_vertical = swap([NSScroller class], @selector(isVertical), (IMP)sc_is_vertical);
     swap([NSScroller class], @selector(scrollWheel:), (IMP)sc_wheel);
     const char *env = getenv("CLOKE_SCROLLBARS");
@@ -195,6 +201,8 @@ static void clk_overlay_scrollers_install(void) {
     swap(SV, @selector(contentSize), (IMP)sv_content_size);
     o_reflect = swap(SV, @selector(reflectScrolledClipView:), (IMP)sv_reflect);
     class_replaceMethod(SV, @selector(scrollerStyle), (IMP)sv_style, "q@:");
+    class_replaceMethod(SV, sel_registerName("setScrollerStyle:"), (IMP)sv_set_style, "v@:q");
+    class_replaceMethod(SC, sel_registerName("setScrollerStyle:"), (IMP)sv_set_style, "v@:q");
     o_scroller_draw = swap(SC, @selector(drawRect:), (IMP)sc_draw);
     o_scroller_hit = swap(SC, @selector(hitTest:), (IMP)sc_hit);
     o_scroller_down = swap(SC, @selector(mouseDown:), (IMP)sc_down);

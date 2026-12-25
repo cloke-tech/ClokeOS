@@ -274,9 +274,19 @@ static void ck_sendEvent(NSWindow *self, SEL _cmd, NSEvent *ev) {
 
 /* NSToolbarView (patches/…/NSToolbarView.m.sed): linker Rand der Werkzeugleiste; in der Titelleiste Platz für die Ampelknöpfe
  * wie bei macOS 27 unified (erstes Element bei etwa x = 86) */
+BOOL ClkToolbarCentred(NSToolbar *tb, NSWindow *w);           /* toolbar.m */
+CGFloat ClkToolbarContentWidth(NSToolbar *tb);
+extern CGFloat (*ClokeToolbarLeftMargin)(NSView *);          /* patches/…/NSToolbarView.m.sed */
+static CGFloat (*orig_margin)(NSView *);                     /* WS- und X11-Backend sind beide geladen, jedes mit eigenem kPublished */
 static CGFloat ck_toolbar_margin(NSView *v) {
     NSWindow *w = [v window];
-    return w && ck_get(w, kPublished) > 0 ? 86 : 5;
+    if (w && ck_get(w, kPublished) > 0) return 86;
+    if (orig_margin) return orig_margin(v);
+    if (w && ClkToolbarCentred([w toolbar], w)) {
+        CGFloat m = floor((NSWidth([w frame]) - ClkToolbarContentWidth([w toolbar])) / 2);
+        return m > 5 ? m : 5;
+    }
+    return 5;
 }
 
 static IMP orig_tbSize;
@@ -331,9 +341,8 @@ __attribute__((constructor)) static void ck_titlebar_init(void) {
     orig_sendEvent = hook(W, @selector(sendEvent:), (IMP)ck_sendEvent);
     hook(W, @selector(standardWindowButton:), (IMP)ck_standardWindowButton);
     orig_tbSize = hook(W, sel_registerName("_toolbarSizeDidChangeFromOldHeight:"), (IMP)ck_tbSize);
-    /* nur mit AppKit aus patches/…/NSToolbarView.m.sed vorhanden */
-    CGFloat (**margin)(NSView *) = dlsym(RTLD_DEFAULT, "ClokeToolbarLeftMargin");
-    if (margin) *margin = ck_toolbar_margin;
+    orig_margin = ClokeToolbarLeftMargin;
+    ClokeToolbarLeftMargin = ck_toolbar_margin;
     Class V = objc_getClass("NSView");
     Method mv = V ? class_getInstanceMethod(V, @selector(mouseDownCanMoveWindow)) : NULL;
     if (mv) method_setImplementation(mv, (IMP)ck_canMove);

@@ -323,6 +323,20 @@ static void wsHideToolTip(void) {
         return;
     }
 
+    // Umschalttasten: der Server meldet sie als gewöhnliche Tasten mit dem Zustand vor dem Ereignis; macOS meldet NSFlagsChanged
+    // mit dem Zustand danach und nie NSKeyDown (Test fch)
+    if ((me->code == NSKeyDown || me->code == NSKeyUp) && me->keycode >= 54 && me->keycode <= 63) {
+        static const unsigned int bits[] = { NSCommandKeyMask, NSCommandKeyMask, NSShiftKeyMask, NSAlphaShiftKeyMask, NSAlternateKeyMask,
+                                             NSControlKeyMask, NSShiftKeyMask, NSAlternateKeyMask, NSControlKeyMask, NSFunctionKeyMask };
+        unsigned int bit = bits[me->keycode - 54];
+        if (me->repeat || (me->keycode == 57 && me->code == NSKeyUp)) return; // die Feststelltaste schaltet beim Drücken um
+        _modifiers = me->keycode == 57 ? me->mods ^ bit : me->code == NSKeyDown ? me->mods | bit : me->mods & ~bit;
+        if (window == nil) return;
+        [self postEvent: [NSEvent keyEventWithType: NSFlagsChanged location: loc modifierFlags: _modifiers
+                                         timestamp: [NSDate timeIntervalSinceReferenceDate] windowNumber: [window windowNumber] context: nil
+                                        characters: @"" charactersIgnoringModifiers: @"" isARepeat: NO keyCode: me->keycode] atStart: NO];
+        return;
+    }
     _modifiers = me->mods;
     if (me->code == NSLeftMouseDown || me->code == NSRightMouseDown || me->code == NSOtherMouseDown || me->code == NSKeyDown) wsHideToolTip();
     if (window == nil) return;

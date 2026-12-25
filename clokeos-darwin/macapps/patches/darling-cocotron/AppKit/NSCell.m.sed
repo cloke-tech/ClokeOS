@@ -111,3 +111,5 @@ s/^    \[editor setAlignment: \[self alignment\]\];$/&\
         extern NSColor *ClkFieldTextColor(NSCell *, NSColor *);\
         [editor setTextColor: ClkFieldTextColor(self, [(id) self textColor])];\
     }/
+# Vorgabeschrift einer Textzelle: 13 Punkt wie macOS
+/^- \(void\) setType: \(NSCellType\) type \{$/,/^\}/s/systemFontOfSize: 12\.0/systemFontOfSize: 13.0/

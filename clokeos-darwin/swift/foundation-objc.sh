@@ -104,7 +104,8 @@ fo=(); for f in $FILES Bridging FileManagerEnum FoundationMore; do fo+=("$w/src/
 swiftc "${common[@]}" -module-name Foundation -Xfrontend -import-underlying-module -I "$fb" -I "$cmb" \
   -Xcc "-I$fs/Sources/_FoundationCShims/include" "${fo[@]}" -o "$w/out/fnov.o"
 ovc() { m=$1; shift; swiftc "${common[@]}" -module-name "$m" -Xfrontend -import-underlying-module -I "$cmb" "$@" -o "$w/out/ov$m.o"; }
-ovc CoreGraphics "$w/src/CGFloat.swift"
+ovc CoreGraphics "$w/src/CGFloat.swift" "$here/overlay/CoreGraphicsMore.swift"
+ovc AppKit "$here/overlay/AppKitMore.swift"
 own=()   # ObjectiveC/Dispatch/Darwin aus dem 5.3-Stand nur, wenn die Laufzeit sie nicht selbst hat (sonst doppelte Typen und Konformanzen)
 if [ -f "$rt/libswiftDispatch.dylib" ] && [ "$rt" != "$run" ]; then
   own=("$rt/libswiftObjectiveC.dylib" "$rt/libswiftDispatch.dylib")
@@ -170,7 +171,7 @@ exports:
     symbols: [ dummy_sym ]
 ...
 T
-ld -arch $a -dylib -o "$run/fo2.dylib" "$w"/out/fnov.o "$w"/out/ovCoreGraphics.o "${own[@]}" "$w"/out/ovCoreData.o ${swiftui_obj[@]+"${swiftui_obj[@]}"} \
+ld -arch $a -dylib -o "$run/fo2.dylib" "$w"/out/fnov.o "$w"/out/ovCoreGraphics.o "$w"/out/ovAppKit.o "${own[@]}" "$w"/out/ovCoreData.o ${swiftui_obj[@]+"${swiftui_obj[@]}"} \
   "$w"/out/dstub.o "$w"/out/dstub2.o "${aliasargs[@]}" "$run/fo.dylib" "$rt/libswiftCore.dylib" "$rt/libswift_Concurrency.dylib" "$rt/libswiftDarwin.dylib" "$w/out/sys.tbd" \
   -platform_version macos 11.0 11.0 -install_name /usr/lib/sov/fo2.dylib -rpath /usr/lib/swift -not_for_dyld_shared_cache -undefined dynamic_lookup \
   -L"$sdk/usr/lib" -lobjc 2>&1 | grep -v warning || true

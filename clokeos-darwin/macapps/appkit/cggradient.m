@@ -65,8 +65,13 @@ CGGradientRef CGGradientCreateWithColors(CGColorSpaceRef space, CFArrayRef color
 
 void CGGradientRelease(CGGradientRef self) { if (self) CFRelease(self); }
 CGGradientRef CGGradientRetain(CGGradientRef self) { return self ? (CGGradientRef) CFRetain(self) : NULL; }
-CFTypeID CGGradientGetTypeID(void) { return 0; }
 
+/* Gemalt wird mit Streifen und Scheiben, die sich überlappen. Ist der Verlauf nicht durchgehend deckend, entstehen sie in einem eigenen Bild im
+ * Modus „Kopieren" und das fertige Bild kommt einmal in den Kontext (sonst mischten sich die Überlappungen doppelt). */
+static BOOL opaque(ClkCGGradient *g) {
+    for (size_t i = 0; i < g->count; i++) if (g->rgba[i * 4 + 3] < 1) return NO;
+    return YES;
+}
 static void color_at(ClkCGGradient *g, CGFloat t, CGFloat out[4]) {
     size_t n = g->count;
     if (n == 1 || t <= g->loc[0]) { memcpy(out, g->rgba, 4 * sizeof(CGFloat)); return; }
@@ -92,7 +97,7 @@ static void fill_quad(CGContextRef c, CGPoint a, CGPoint b, CGPoint d, CGPoint e
     CGContextFillPath(c);
 }
 
-void CGContextDrawLinearGradient(CGContextRef c, CGGradientRef gradient, CGPoint start, CGPoint end, CGGradientDrawingOptions options) {
+static void linear(CGContextRef c, CGGradientRef gradient, CGPoint start, CGPoint end, CGGradientDrawingOptions options) {
     ClkCGGradient *g = (ClkCGGradient *) gradient;
     if (!c || !g) return;
     CGFloat dx = end.x - start.x, dy = end.y - start.y, len = sqrt(dx * dx + dy * dy);
@@ -139,38 +144,73 @@ void CGContextDrawLinearGradient(CGContextRef c, CGGradientRef gradient, CGPoint
     CGContextRestoreGState(c);
 }
 
-void CGContextDrawRadialGradient(CGContextRef c, CGGradientRef gradient, CGPoint startCenter, CGFloat startRadius,
-                                 CGPoint endCenter, CGFloat endRadius, CGGradientDrawingOptions options) {
+static void radial(CGContextRef c, CGGradientRef gradient, CGPoint p0, CGFloat r0, CGPoint p1, CGFloat r1, CGGradientDrawingOptions options) {
     ClkCGGradient *g = (ClkCGGradient *) gradient;
     if (!c || !g) return;
     CGRect clip = CGContextGetClipBoundingBox(c);
     if (CGRectIsEmpty(clip)) return;
     CGContextSaveGState(c);
+    /* von der großen zur kleinen Scheibe; was außerhalb der großen und innerhalb der kleinen liegt, malen nur die Optionen */
+    BOOL grows = r1 >= r0, outside = options & (grows ? kCGGradientDrawsAfterEndLocation : kCGGradientDrawsBeforeStartLocation),
+         inside = options & (grows ? kCGGradientDrawsBeforeStartLocation : kCGGradientDrawsAfterEndLocation);
+    CGPoint small = grows ? p0 : p1;
+    CGFloat rs = MIN(r0, r1);
+    if (!inside && rs > 0) {
+        CGContextBeginPath(c);
+        CGContextAddRect(c, CGRectInset(CGRectUnion(clip, CGRectMake(small.x - rs, small.y - rs, 2 * rs, 2 * rs)), -1, -1));
+        CGContextAddEllipseInRect(c, CGRectMake(small.x - rs, small.y - rs, 2 * rs, 2 * rs));
+        CGContextEOClip(c);
+    }
     CGFloat col[4];
-    if (options & kCGGradientDrawsAfterEndLocation) {
-        color_at(g, 1, col);
+    if (outside) {
+        color_at(g, grows ? 1 : 0, col);
         CGContextSetRGBFillColor(c, col[0], col[1], col[2], col[3]);
         CGContextFillRect(c, clip);
     }
-    CGFloat span = MAX(fabs(endRadius - startRadius), hypot(endCenter.x - startCenter.x, endCenter.y - startCenter.y));
-    int steps = (int) ceil(span);
-    if (steps < 2) steps = 2;
-    if (steps > 512) steps = 512;
-    for (int i = steps; i >= 0; i--) {
-        CGFloat t = (CGFloat) i / steps;
-        CGFloat r = startRadius + (endRadius - startRadius) * t;
+    int steps = (int) MIN(512, MAX(2, ceil(MAX(fabs(r1 - r0), hypot(p1.x - p0.x, p1.y - p0.y)))));
+    for (int i = 0; i <= steps; i++) {
+        CGFloat t = grows ? 1 - (CGFloat) i / steps : (CGFloat) i / steps, r = r0 + (r1 - r0) * t;
         if (r <= 0) continue;
-        CGPoint p = CGPointMake(startCenter.x + (endCenter.x - startCenter.x) * t, startCenter.y + (endCenter.y - startCenter.y) * t);
-        color_at(g, t, col);
+        CGPoint p = CGPointMake(p0.x + (p1.x - p0.x) * t, p0.y + (p1.y - p0.y) * t);
+        color_at(g, i == steps ? t : grows ? t - 0.5 / steps : t + 0.5 / steps, col);
         CGContextSetRGBFillColor(c, col[0], col[1], col[2], col[3]);
         CGContextFillEllipseInRect(c, CGRectMake(p.x - r, p.y - r, 2 * r, 2 * r));
     }
-    if ((options & kCGGradientDrawsBeforeStartLocation) && startRadius > 0) {
-        color_at(g, 0, col);
-        CGContextSetRGBFillColor(c, col[0], col[1], col[2], col[3]);
-        CGContextFillEllipseInRect(c, CGRectMake(startCenter.x - startRadius, startCenter.y - startRadius, 2 * startRadius, 2 * startRadius));
-    }
     CGContextRestoreGState(c);
+}
+
+extern BOOL ClkContextHasShadow(CGContextRef c);   /* appkit/shadows.m in Onyx2D: ein Schatten fürs Ganze, nicht je Streifen */
+static void through_image(CGContextRef c, CGGradientRef g, void (^draw)(CGContextRef)) {
+    if (!c || !g) return;
+    if (opaque((ClkCGGradient *) g) && !ClkContextHasShadow(c)) { draw(c); return; }
+    CGRect clip = CGContextGetClipBoundingBox(c);
+    if (CGRectIsEmpty(clip)) return;
+    CGAffineTransform ctm = CGContextGetCTM(c);
+    CGRect dev = CGRectIntegral(CGRectApplyAffineTransform(clip, ctm));
+    if (dev.size.width < 1 || dev.size.height < 1 || dev.size.width * dev.size.height > 64e6) return;
+    CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
+    CGContextRef b = CGBitmapContextCreate(NULL, dev.size.width, dev.size.height, 8, (size_t) dev.size.width * 4, rgb,
+                                           kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+    CGColorSpaceRelease(rgb);
+    if (!b) return;
+    CGContextTranslateCTM(b, -dev.origin.x, -dev.origin.y);
+    CGContextConcatCTM(b, ctm);
+    CGContextSetBlendMode(b, kCGBlendModeCopy);
+    draw(b);
+    CGImageRef i = CGBitmapContextCreateImage(b);
+    CGContextSaveGState(c);
+    CGContextConcatCTM(c, CGAffineTransformInvert(ctm));
+    CGContextDrawImage(c, dev, i);
+    CGContextRestoreGState(c);
+    CGImageRelease(i);
+    CGContextRelease(b);
+}
+void CGContextDrawLinearGradient(CGContextRef c, CGGradientRef g, CGPoint start, CGPoint end, CGGradientDrawingOptions options) {
+    through_image(c, g, ^(CGContextRef x) { linear(x, g, start, end, options); });
+}
+void CGContextDrawRadialGradient(CGContextRef c, CGGradientRef g, CGPoint startCenter, CGFloat startRadius, CGPoint endCenter, CGFloat endRadius,
+                                 CGGradientDrawingOptions options) {
+    through_image(c, g, ^(CGContextRef x) { radial(x, g, startCenter, startRadius, endCenter, endRadius, options); });
 }
 
 void CGContextDrawTiledImage(CGContextRef c, CGRect rect, CGImageRef image) {
@@ -191,4 +231,32 @@ void CGContextShowGlyphsAtPositions(CGContextRef c, const CGGlyph *glyphs, const
         CGContextSetTextPosition(c, positions[i].x, positions[i].y);
         CGContextShowGlyphs(c, glyphs + i, 1);
     }
+}
+
+void CGPathAddRelativeArc(CGMutablePathRef p, const CGAffineTransform *m, CGFloat x, CGFloat y, CGFloat radius, CGFloat start, CGFloat delta) {
+    CGPathAddArc(p, m, x, y, radius, start, start + delta, delta < 0);
+}
+
+/* PostScript-Name (Nr. 6) aus der name-Tabelle der Schrift; ohne Tabelle der volle Name ohne Leerzeichen */
+CFStringRef CGFontCopyPostScriptName(CGFontRef font) {
+    if (!font) return NULL;
+    CFStringRef r = NULL;
+    CFDataRef d = CGFontCopyTableForTag(font, 'name');
+    const UInt8 *p = d ? CFDataGetBytePtr(d) : NULL;
+    size_t n = d ? CFDataGetLength(d) : 0;
+    #define U16(o) ((size_t) p[o] << 8 | p[(o) + 1])
+    if (n >= 6) for (size_t i = 0, k = U16(2), base = U16(4); i < k && !r && 6 + (i + 1) * 12 <= n; i++) {
+        size_t e = 6 + i * 12, plat = U16(e), len = U16(e + 8), off = base + U16(e + 10);
+        if (U16(e + 6) != 6 || !len || off + len > n) continue;
+        r = CFStringCreateWithBytes(NULL, p + off, len, plat == 1 ? kCFStringEncodingMacRoman : kCFStringEncodingUTF16BE, false);
+    }
+    #undef U16
+    if (d) CFRelease(d);
+    if (r) return r;
+    CFStringRef full = CGFontCopyFullName(font);
+    if (!full) return NULL;
+    CFMutableStringRef m = CFStringCreateMutableCopy(NULL, 0, full);
+    CFRelease(full);
+    CFStringFindAndReplace(m, CFSTR(" "), CFSTR(""), CFRangeMake(0, CFStringGetLength(m)), 0);
+    return m;
 }

@@ -46,3 +46,13 @@ s/^    FcPattern \*pat = FcNameParse\(\(unsigned char \*\) \[pattern UTF8String\
         _ascent = face->units_per_EM * 0.9521;\
         _descent = -face->units_per_EM * 0.2412;\
     }
+# Schrifttabellen (CGFontCopyTableForTag): die Methode gab es nur als abstrakte
+/^- \(FT_Face\) face \{$/i\
+- (NSData *) copyTableForTag: (uint32_t) tag {\
+    FT_ULong n = 0;\
+    if (FT_Load_Sfnt_Table(_face, tag, 0, NULL, \&n) != 0 || n == 0) return nil;\
+    NSMutableData *d = [[NSMutableData alloc] initWithLength: n];\
+    if (FT_Load_Sfnt_Table(_face, tag, 0, [d mutableBytes], \&n) != 0) { [d release]; return nil; }\
+    return d;\
+}\
+

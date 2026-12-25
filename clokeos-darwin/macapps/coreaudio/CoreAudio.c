@@ -1,7 +1,9 @@
 // Kleinste Core-Audio-HAL für ClokeOS (eigener Code, kein Apple-Code).
 //
 // Öffentliche Schnittstelle wie in Apples <CoreAudio/AudioHardware.h>; dahinter steht genau ein
-// Ausgabegerät, das über /dev/dsp0 (RavynHDAudio, fest 48 kHz, s16le, stereo) spielt. Der IOProc
+// Ausgabegerät, das über /dev/dsp0 (RavynHDAudio, fest 48 kHz, s16le, stereo) spielt. Ohne Soundkarte (der arm64-Kernel hat
+// keinen HD-Audio-Treiber) geht der Ton in einer VM an tools/audio_sink.py auf dem Wirt, sonst läuft das Gerät stumm weiter,
+// damit Transport und Pegel der Programme arbeiten. Der IOProc
 // liefert Float32 interleaved, die Umwandlung nach s16 passiert hier. Eingabe, Aggregate, Listener
 // und mehrere Geräte gibt es nicht (docs/audio-stack.md, Abschnitt "User-space Core Audio shim").
 #include <CoreAudio/CoreAudio.h>
@@ -16,6 +18,13 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <sys/socket.h>
+#include <sys/sysctl.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <arpa/inet.h>
+#include <poll.h>
+#include <errno.h>
 #include <dlfcn.h>
 
 enum { kObjDevice = 2, kObjStream = 3 };
@@ -33,7 +42,9 @@ static UInt32 frames = 512;     // kAudioDevicePropertyBufferFrameSize = Länge 
 static int running, stop_req;
 static pthread_t th;
 static int fd = -1;
-static int to_file;             // Ausgabe in eine Datei (CLOKE_CA_DEVICE): WAV-Kopf, Takt per mach_wait_until
+static int to_file;             // Ausgabe in eine Datei (CLOKE_CA_DEVICE): WAV-Kopf
+static int paced;               // Datei, Netz oder stumm: kein Gerät gibt den Takt vor, also mach_wait_until
+static unsigned long late;      // Blöcke, die beim Takt per Uhr zu spät fertig wurden
 static UInt64 file_bytes;
 // CLOKE_CA_TRACE=1: Gerätestart, IOProcs und unbekannte Eigenschaften auf stderr
 static int ca_trace(void) { static int t = -1; if (t < 0) t = getenv("CLOKE_CA_TRACE") ? atoi(getenv("CLOKE_CA_TRACE")) : 0; return t; }
@@ -138,10 +149,15 @@ static void *io_thread(void *arg) {
     }
     // write() blockiert, wenn der Ringpuffer des Treibers voll ist: das ist der Takt des Geräts
     size_t left = f * CHANNELS * sizeof(short); const char *p = (const char *)pcm;
+    if (fd < 0) left = 0;   // stummes Gerät
     while (left && !stop_req) { ssize_t n = write(fd, p, left); if (n <= 0) break; p += n; left -= n; file_bytes += n; }
     sample += f;
     // Eine Datei blockiert nie: dann gibt die Uhr den Gerätetakt vor (Echtzeit, damit Logic wie mit Hardware spielt)
-    if (to_file) mach_wait_until(t0 + ns_to_host((UInt64)(sample * 1e9 / RATE)));
+    if (paced) {
+      UInt64 due = t0 + ns_to_host((UInt64)(sample * 1e9 / RATE)), t = mach_absolute_time();
+      if (t > due) { late++; if (!to_file && host_to_ns(t - due) > 250000000) t0 += t - due; }   // nach langer Pause nicht im Schnelldurchlauf aufholen
+      else mach_wait_until(due);
+    }
   }
   if (joined && wg_leave) wg_leave(w, tok);
   free(buf); free(mix); free(pcm);
@@ -182,7 +198,7 @@ static Q prop1(AudioObjectID obj, const AudioObjectPropertyAddress *a, void *out
       case kAudioObjectPropertyClass: PUT(UInt32, kAudioDeviceClassID); break;
       case kAudioObjectPropertyOwner: PUT(AudioObjectID, kAudioObjectSystemObject); break;
       case kAudioObjectPropertyName: case kAudioObjectPropertyManufacturer: case kAudioDevicePropertyDeviceUID: case kAudioDevicePropertyModelUID: {
-        const char *s = sel == kAudioObjectPropertyName ? "ClokeOS HDA Output" : sel == kAudioObjectPropertyManufacturer ? "ClokeOS"
+        const char *s = sel == kAudioObjectPropertyName ? "ClokeOS Output" : sel == kAudioObjectPropertyManufacturer ? "ClokeOS"
                       : sel == kAudioDevicePropertyModelUID ? "ClokeOS:HDA" : "ClokeOS:dsp0";
         q.size = sizeof(CFStringRef); q.ok = 1;
         if (out && cap >= q.size) { CFStringRef str = CFStringCreateWithCString(NULL, s, kCFStringEncodingUTF8); memcpy(out, &str, sizeof str); }
@@ -335,6 +351,20 @@ OSStatus AudioDeviceDestroyIOProcID(AudioObjectID dev, AudioDeviceIOProcID id) {
   pthread_mutex_unlock(&lk);
   return r;
 }
+// Ton-Empfänger auf dem Wirt der VM (run.sh mit CLOKEOS_VM_AUDIO=1): nur in einer VM, 10.0.2.2 ist dort immer der Wirt
+static int host_sink(void) {
+  int vm = 0; size_t n = sizeof vm; if (sysctlbyname("kern.hv_vmm_present", &vm, &n, NULL, 0) || !vm) return -1;
+  int s = socket(AF_INET, SOCK_STREAM, 0), on = 1; if (s < 0) return -1;
+  struct sockaddr_in a = { .sin_len = sizeof a, .sin_family = AF_INET, .sin_port = htons(getenv("CLOKE_CA_PORT") ? atoi(getenv("CLOKE_CA_PORT")) : 8733) }; a.sin_addr.s_addr = inet_addr("10.0.2.2");
+  int fl = fcntl(s, F_GETFL, 0); fcntl(s, F_SETFL, fl | O_NONBLOCK); fcntl(s, F_SETFD, FD_CLOEXEC);
+  if (connect(s, (struct sockaddr *)&a, sizeof a) && errno == EINPROGRESS) {
+    struct pollfd p = { s, POLLOUT, 0 }; int e = 0; socklen_t el = sizeof e;
+    if (poll(&p, 1, 300) != 1 || getsockopt(s, SOL_SOCKET, SO_ERROR, &e, &el) || e) { close(s); return -1; }
+  } else if (errno && errno != EINPROGRESS && getpeername(s, (struct sockaddr *)&a, &(socklen_t){ sizeof a })) { close(s); return -1; }
+  fcntl(s, F_SETFL, fl); struct timeval tv = { 0, 200000 };
+  setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on); setsockopt(s, IPPROTO_TCP, TCP_NODELAY, &on, sizeof on); setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+  return s;
+}
 OSStatus AudioDeviceStart(AudioObjectID dev, AudioDeviceIOProcID id) {
   (void)id;
   if (dev != kObjDevice) return kAudioHardwareBadDeviceError;
@@ -343,15 +373,17 @@ OSStatus AudioDeviceStart(AudioObjectID dev, AudioDeviceIOProcID id) {
   static int truncated;   // eine Datei nur beim ersten Start leeren: Logic stoppt und startet das Gerät mehrmals
   fd = open(path ? path : "/dev/dsp0", O_WRONLY | (path ? O_CREAT | (truncated ? 0 : O_TRUNC) : 0), 0644);
   if (path && fd >= 0) truncated = 1;
-  if (ca_trace()) fprintf(stderr, "[CoreAudio] AudioDeviceStart %s -> fd %d\n", path ? path : "/dev/dsp0", fd);
-  if (fd < 0) return kAudioHardwareNotRunningError;
-  struct stat st; to_file = fstat(fd, &st) == 0 && S_ISREG(st.st_mode);
+  const char *where = path ? path : "/dev/dsp0"; paced = 0; late = 0;
+  if (fd < 0 && !path && errno != EBUSY) { fd = host_sink(); paced = 1; where = fd < 0 ? "stumm" : "Wirt der VM"; }
+  if (ca_trace()) fprintf(stderr, "[CoreAudio] AudioDeviceStart %s -> fd %d\n", where, fd);
+  if (fd < 0 && !paced) return kAudioHardwareNotRunningError;
+  struct stat st; to_file = fd >= 0 && !paced && fstat(fd, &st) == 0 && S_ISREG(st.st_mode); if (to_file) paced = 1;
   if (to_file) {
     file_bytes = st.st_size > 44 ? (UInt64)st.st_size - 44 : 0;
     wav_header(fd, file_bytes); lseek(fd, 44 + (off_t)file_bytes, SEEK_SET);
   }
   stop_req = 0; p_min = 1e18; p_max = p_sum = 0; p_n = 0;
-  if (pthread_create(&th, NULL, io_thread, NULL)) { close(fd); return kAudioHardwareIllegalOperationError; }
+  if (pthread_create(&th, NULL, io_thread, NULL)) { if (fd >= 0) close(fd); fd = -1; return kAudioHardwareIllegalOperationError; }
   running = 1;
   return 0;
 }
@@ -364,8 +396,8 @@ OSStatus AudioDeviceStop(AudioObjectID dev, AudioDeviceIOProcID id) {
   if (getenv("CLOKE_CA_KEEPRUNNING")) return 0;   // Versuch: das Gerät läuft weiter, auch wenn der Client es stoppt
   stop_req = 1; pthread_join(th, NULL); running = 0;
   if (to_file) wav_header(fd, file_bytes);
-  if (ca_trace()) fprintf(stderr, "[CoreAudio] AudioDeviceStop, %llu Bytes\n", (unsigned long long)file_bytes);
-  close(fd); fd = -1;
+  if (ca_trace()) fprintf(stderr, "[CoreAudio] AudioDeviceStop, %llu Bytes, %lu Blöcke zu spät\n", (unsigned long long)file_bytes, late);
+  if (fd >= 0) close(fd); fd = -1;
   if (getenv("CLOKE_CA_STATS") && p_n) {
     fprintf(stderr, "CoreAudio: %lu IOProc-Aufrufe, Block %u Frames (%.3f ms), Abstand min/mittel/max %.3f/%.3f/%.3f ms\n",
             p_n + 1, (unsigned)frames, frames * 1e3 / RATE, p_min, p_sum / p_n, p_max);

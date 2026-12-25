@@ -58,7 +58,7 @@ static id common_ancestor(id a, id b) {
     NSInteger _fa, _sa, _rel;
     double _mult, _const, _spfac;
     float _prio;
-    BOOL _active, _archived, _standard;
+    BOOL _active, _archived, _standard, _nibSpace;
     NSString *_ident;
 }
 @end
@@ -103,6 +103,7 @@ static id common_ancestor(id a, id b) {
 
 /* AppKit fragt den symbolischen Standardabstand ab und setzt ihn je Paar ein */
 - (BOOL) _clkStandardSpacing { return _standard; }
+- (BOOL) _clkNibSpacing { return _nibSpace; }             /* Abstand aus einem Nib: Druckknöpfe halten mehr Abstand als in der Formatsprache */
 - (void) _clkSetStandardSpacing: (BOOL) f { _standard = f; }
 - (double) _clkSpacingFactor { return _spfac; }
 - (void) _clkSetSpacingFactor: (double) m { _spfac = m; }
@@ -158,7 +159,7 @@ static id anchor_of(id item, NSInteger a) {
     _const = [c containsValueForKey: @"NSConstantV2"] ? [c decodeDoubleForKey: @"NSConstantV2"] : [c decodeDoubleForKey: @"NSConstant"];
     if ([c containsValueForKey: @"NSPriority"]) _prio = [c decodeIntegerForKey: @"NSPriority"];
     id sym = [c decodeObjectForKey: @"NSSymbolicConstant"];
-    if ([sym isKindOfClass: [NSString class]] && [sym isEqualToString: @"NSSpace"]) _standard = YES;
+    if ([sym isKindOfClass: [NSString class]] && [sym isEqualToString: @"NSSpace"]) _standard = _nibSpace = YES;
     if ([c containsValueForKey: @"NSShouldBeArchived"]) _archived = [c decodeBoolForKey: @"NSShouldBeArchived"];
     _ident = [[c decodeObjectForKey: @"NSLayoutIdentifier"] copy];
     if (!_ident) _ident = [[c decodeObjectForKey: @"NSIdentifier"] copy];

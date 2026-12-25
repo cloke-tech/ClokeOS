@@ -19,8 +19,15 @@
 #import <QuartzCore/CAShapeLayer.h>
 #import <QuartzCore/CATransform3D.h>
 #import <CoreText/CTLine.h>
+#import <CoreText/CTTypesetter.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
+
+CTTypesetterRef CTTypesetterCreateWithAttributedString(CFAttributedStringRef string);
+CFIndex CTTypesetterSuggestLineBreak(CTTypesetterRef typesetter, CFIndex start, double width);
+CTLineRef CTTypesetterCreateLine(CTTypesetterRef typesetter, CFRange range);
+CFTypeID CGFontGetTypeID(void);
+CFStringRef CGFontCopyPostScriptName(CGFontRef font);
 
 static char k_props;
 
@@ -67,6 +74,8 @@ static NSDictionary *g_defaults;
 static id dflt(id l, NSString *k) {
     if ([l isKindOfClass: [CATextLayer class]]) {
         if ([k isEqualToString: @"fontSize"]) return @36.0;
+        if ([k isEqualToString: @"alignmentMode"]) return kCAAlignmentNatural;
+        if ([k isEqualToString: @"truncationMode"]) return @"none";
         if ([k isEqualToString: @"foregroundColor"]) return (id) CGColorGetConstantColor(kCGColorWhite);
     }
     if ([l isKindOfClass: [CAGradientLayer class]]) {
@@ -233,38 +242,90 @@ static void paint_contents(CALayer *l, CGContextRef c, BOOL flipped) {
     CGContextRestoreGState(c);
 }
 
-static void paint_text(CATextLayer *l, CGContextRef c, BOOL flipped) {
+/* --- CATextLayer (gemessen mit compat/txl) --------------------------------------------------------------------------------------------- */
+
+static NSFont *text_font(CATextLayer *l) {
+    id font = get(l, @"font");
+    CGFloat size = g_f(l, @selector(fontSize));
+    NSFont *f = nil;
+    if (font && CFGetTypeID((CFTypeRef) font) == CGFontGetTypeID()) font = [(NSString *) CGFontCopyPostScriptName((CGFontRef) font) autorelease];
+    if ([font isKindOfClass: [NSFont class]]) f = [font pointSize] == size ? font : [NSFont fontWithDescriptor: [font fontDescriptor] size: size];
+    else if ([font isKindOfClass: [NSString class]]) f = [NSFont fontWithName: font size: size];
+    return f ? f : [NSFont systemFontOfSize: size > 0 ? size : 12];
+}
+
+/* Zeilen der Ebene: getrennt bei Zeilenumbrüchen, mit wrapped auch an der Breite; mit truncationMode wird die letzte passende gekürzt */
+static NSArray *text_lines(CATextLayer *l, CGFloat width, CGFloat height) {
     id str = get(l, @"string");
-    if (str == nil) return;
-    NSAttributedString *as = nil;
-    if ([str isKindOfClass: [NSAttributedString class]]) as = [[str retain] autorelease];
-    else {
-        id font = get(l, @"font");
-        CGFloat size = g_f(l, @selector(fontSize));
-        NSFont *f = nil;
-        if ([font isKindOfClass: [NSFont class]]) f = [NSFont fontWithName: [font fontName] size: size];
-        else if ([font isKindOfClass: [NSString class]]) f = [NSFont fontWithName: font size: size];
-        if (f == nil) f = [NSFont systemFontOfSize: size > 0 ? size : 12];
-        NSMutableDictionary *a = [NSMutableDictionary dictionaryWithObject: f forKey: NSFontAttributeName];
-        CGColorRef fg = as_cgcolor(get(l, @"foregroundColor"));
-        if (fg) a[@"CTForegroundColor"] = (id) fg;
-        as = [[[NSAttributedString alloc] initWithString: [str description] attributes: a] autorelease];
+    if (str == nil) return nil;
+    NSMutableDictionary *base = [NSMutableDictionary dictionaryWithObject: text_font(l) forKey: NSFontAttributeName];
+    CGColorRef fg = as_cgcolor(get(l, @"foregroundColor"));
+    if (fg) base[@"CTForegroundColor"] = (id) fg;
+    NSMutableAttributedString *as;
+    if ([str isKindOfClass: [NSAttributedString class]]) {
+        as = [[[NSMutableAttributedString alloc] initWithAttributedString: str] autorelease];
+        for (NSUInteger i = 0; i < [as length];) {   /* wo keine Schrift angegeben ist, gilt die der Ebene */
+            NSRange r;
+            NSDictionary *d = [as attributesAtIndex: i effectiveRange: &r];
+            if (d[NSFontAttributeName] == nil) [as addAttribute: NSFontAttributeName value: base[NSFontAttributeName] range: r];
+            i = NSMaxRange(r);
+        }
+    } else as = [[[NSMutableAttributedString alloc] initWithString: [str description] attributes: base] autorelease];
+    NSString *t = [as string], *mode = get(l, @"truncationMode");
+    BOOL wrap = g_b(l, @selector(wrapped)), cut = [mode isEqual: @"start"] || [mode isEqual: @"middle"] || [mode isEqual: @"end"];
+    NSMutableArray *out = [NSMutableArray array];
+    CTTypesetterRef ts = CTTypesetterCreateWithAttributedString((CFAttributedStringRef) as);
+    if (ts == NULL) return nil;
+    CGFloat y = 0;
+    for (NSUInteger i = 0, n = [t length]; i < n;) {
+        NSUInteger stop, next;
+        [t getLineStart: NULL end: &next contentsEnd: &stop forRange: NSMakeRange(i, 0)];
+        NSUInteger len = stop - i, whole = len;
+        if (wrap && len) { CFIndex k = CTTypesetterSuggestLineBreak(ts, i, width); if (k > 0 && (NSUInteger) k < len) len = k; }
+        CTLineRef line = CTTypesetterCreateLine(ts, CFRangeMake(i, len));
+        CGFloat asc = 0, desc = 0, lead = 0;
+        double w = line ? CTLineGetTypographicBounds(line, &asc, &desc, &lead) - (wrap ? CTLineGetTrailingWhitespaceWidth(line) : 0) : 0;
+        BOOL last = len < whole && y + 2 * (asc + desc + lead) > height + 0.5;
+        if (line && cut && (w > width + 0.01 || last)) {
+            CTLineRef full = last ? CTTypesetterCreateLine(ts, CFRangeMake(i, whole)) : (CTLineRef) CFRetain(line);
+            NSAttributedString *dots = [[[NSAttributedString alloc] initWithString: @"\u2026" attributes: [as attributesAtIndex: i effectiveRange: NULL]] autorelease];
+            CTLineRef tok = CTLineCreateWithAttributedString((CFAttributedStringRef) dots);
+            CTLineRef sh = CTLineCreateTruncatedLine(full, width, [mode isEqual: @"start"] ? kCTLineTruncationStart
+                                                     : [mode isEqual: @"middle"] ? kCTLineTruncationMiddle : kCTLineTruncationEnd, tok);
+            if (tok) CFRelease(tok);
+            CFRelease(full);
+            if (sh) { CFRelease(line); line = sh; w = CTLineGetTypographicBounds(line, NULL, NULL, NULL); }
+        }
+        if (line) { [out addObject: @[(id) line, @(w), @(asc), @(desc + lead)]]; CFRelease(line); }
+        y += asc + desc + lead;
+        i = len < whole ? i + len : next;
+        if (last) break;
     }
-    CTLineRef line = CTLineCreateWithAttributedString((CFAttributedStringRef) as);
-    if (line == NULL) return;
-    CGFloat asc = 0, desc = 0;
-    double w = CTLineGetTypographicBounds(line, &asc, &desc, NULL);
-    CGRect b = [l bounds];
+    CFRelease(ts);
+    return out;
+}
+
+/* Text oben in der Ebene, nicht beschnitten; ein gekippter Kontext (contentsAreFlipped) wird aufrecht gestellt */
+static void t_draw(CATextLayer *l, SEL cmd, CGContextRef c) {
+    CGRect b = {CGPointZero, [l bounds].size};   /* der Ursprung der Ebene zählt bei Apple nicht */
     NSString *al = get(l, @"alignmentMode");
-    CGFloat x = CGRectGetMinX(b);
-    if ([al isEqualToString: kCAAlignmentCenter]) x = CGRectGetMidX(b) - w / 2;
-    else if ([al isEqualToString: kCAAlignmentRight]) x = CGRectGetMaxX(b) - w;
-    upright_begin(c, b, flipped);
+    CGFloat y = CGRectGetMaxY(b);
+    upright_begin(c, b, CGContextGetCTM(c).d < 0);
     CGContextSetTextMatrix(c, CGAffineTransformIdentity);
-    CGContextSetTextPosition(c, x, CGRectGetMaxY(b) - asc);   /* CATextLayer: Text oben in der Ebene */
-    CTLineDraw(line, c);
+    for (NSArray *e in text_lines(l, b.size.width, b.size.height)) {
+        CGFloat w = [e[1] doubleValue], x = CGRectGetMinX(b);
+        if ([al isEqualToString: kCAAlignmentCenter]) x = CGRectGetMidX(b) - w / 2;
+        else if ([al isEqualToString: kCAAlignmentRight]) x = CGRectGetMaxX(b) - w;
+        CGContextSetTextPosition(c, x, y - [e[2] doubleValue]);
+        CTLineDraw((CTLineRef) e[0], c);
+        y -= [e[2] doubleValue] + [e[3] doubleValue];
+    }
     CGContextRestoreGState(c);
-    CFRelease(line);
+}
+static CGSize t_preferred(CATextLayer *l, SEL cmd) {
+    CGFloat w = 0, h = 0;
+    for (NSArray *e in text_lines(l, 1e6, 1e6)) { w = MAX(w, [e[1] doubleValue]); h += [e[2] doubleValue] + [e[3] doubleValue]; }
+    return CGSizeMake(ceil(w), ceil(h));
 }
 
 static void paint_shape(CALayer *l, CGContextRef c) {
@@ -340,11 +401,11 @@ static BOOL display_by_delegate(CALayer *l) {
 static void paint_own_content(CALayer *l, CGContextRef c, BOOL flipped) {
     display_by_delegate(l);
     if ([l contents] != nil) { paint_contents(l, c, flipped); return; }
-    if ([l isKindOfClass: [CATextLayer class]]) { paint_text((CATextLayer *) l, c, flipped); return; }
     if ([l isKindOfClass: [CAGradientLayer class]]) { paint_gradient(l, c, flipped); return; }
     if ([l isKindOfClass: [CAShapeLayer class]]) { paint_shape(l, c); return; }
     id d = [l delegate];
-    BOOL custom = overrides([l class], @selector(drawInContext:), [CALayer class]);
+    /* Textebenen immer über drawInContext:, Unterklassen richten den Text dort aus (_MATextLayer) */
+    BOOL custom = [l isKindOfClass: [CATextLayer class]] || overrides([l class], @selector(drawInContext:), [CALayer class]);
     if (custom || (d && ![d isKindOfClass: [NSView class]] && [d respondsToSelector: @selector(drawLayer:inContext:)])) {
         upright_begin(c, [l bounds], flipped);
         @try { [l drawInContext: c]; } @catch (id e) {}
@@ -507,6 +568,10 @@ __attribute__((constructor)) static void clk_softlayers_init(void) {
         {"wrapped", 'b'}, {"allowsFontSubpixelQuantization", 'b'},
     };
     for (size_t i = 0; T && i < sizeof tp / sizeof *tp; i++) add_prop(T, tp[i].name, tp[i].type, YES);
+    if (T) {
+        class_replaceMethod(T, @selector(drawInContext:), (IMP) t_draw, "v@:^{CGContext=}");
+        class_replaceMethod(T, sel_registerName("preferredFrameSize"), (IMP) t_preferred, "{CGSize=dd}@:");
+    }
     Class G = objc_getClass("CAGradientLayer");
     struct { const char *name; char type; } gp[] = { {"colors", 'o'}, {"locations", 'o'}, {"startPoint", 'p'}, {"endPoint", 'p'}, {"type", 'o'} };
     for (size_t i = 0; G && i < sizeof gp / sizeof *gp; i++) add_prop(G, gp[i].name, gp[i].type, YES);
