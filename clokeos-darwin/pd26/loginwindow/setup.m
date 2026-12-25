@@ -2,38 +2,29 @@
 // von AppKit, damit Tastatur und Fokus genauso laufen wie beim Passwortfeld.
 
 #import "setup.h"
+#import "CLSymbols.h"
 #import "l10n.h"
 #include "pdaccounts.h"
 #include <math.h>
 #include <pwd.h>
 
-enum { PageHello, PageLanguage, PageRegion, PageAccount, PageLook, PageCount };
+enum { PageHello, PageLanguage, PageRegion, PageZone, PageKeyboard, PageAccount, PageLook, PageCount };
 enum { FieldFull, FieldName, FieldPassword, FieldVerify, FieldCount };
 // Bedienelemente für Zeiger und Tastatur; Zeilen, Bilder und Felder zählen ab ihrem Anfang weiter
-enum { CtlNone, CtlGo, CtlBack, CtlNext, CtlRow = 100, CtlLook = 200, CtlField = 300 };
+enum { CtlNone, CtlGo, CtlBack, CtlNext, CtlLook = 200, CtlField = 300, CtlRow = 1000 };
 
 #define CARD_W 780
 #define CARD_H 560
 #define CARD_R 30
 #define ROW_H 30
+#define N_(text) (text)      // für l10n.py: übersetzt wird beim Zeichnen
 #define HELLO_SIZE 118
 
-// Länder und Regionen mit ihrer Zeitzone in /usr/share/zoneinfo (build.sh bringt die Zonen vom Mac mit)
-static const struct { NSString *name, *zone; } regions[] = {
-    { @"United States (Eastern)", @"America/New_York" }, { @"United States (Central)", @"America/Chicago" },
-    { @"United States (Pacific)", @"America/Los_Angeles" }, { @"United Kingdom", @"Europe/London" },
-    { @"Germany", @"Europe/Berlin" }, { @"Austria", @"Europe/Vienna" }, { @"Switzerland", @"Europe/Zurich" },
-    { @"France", @"Europe/Paris" }, { @"Spain", @"Europe/Madrid" }, { @"Italy", @"Europe/Rome" },
-    { @"Netherlands", @"Europe/Amsterdam" }, { @"Japan", @"Asia/Tokyo" },
-};
-#define REGION_COUNT (int)(sizeof(regions) / sizeof(regions[0]))
-
-// die Begrüßung und der Knopf darunter wechseln gemeinsam die Sprache
 static const struct { NSString *hello, *go; } greetings[] = {
     { @"hello", @"Get Started" }, { @"hallo", @"Los geht's" }, { @"bonjour", @"Commencer" },
     { @"hola", @"Empezar" }, { @"ciao", @"Inizia" }, { @"olá", @"Começar" },
     { @"hej", @"Kom igång" }, { @"привет", @"Начать" }, { @"こんにちは", @"はじめる" },
-    { @"你好", @"开始使用" },
+    { @"你好", @"开始使用" }, { @"cześć", @"Zaczynamy" }, { @"merhaba", @"Başlayın" },
 };
 #define HELLO_COUNT (int)(sizeof(greetings) / sizeof(greetings[0]))
 
@@ -94,17 +85,24 @@ static CGFloat drawWrapped(NSString *text, NSRect r, NSDictionary *attrs, BOOL c
 }
 
 @implementation SetupView {
+    NSString *_announced;       // Tastatur, die der Compositor gerade benutzt
     CLBackdrop *_backdrop;
     NSImage *_logo, *_shots[2];
-    int _page, _region, _focus;      // _focus: Feld der Account-Seite
+    int _page, _focus;               // _focus: Feld der Account-Seite
+    NSArray *_names, *_values;       // Liste der Seite (Sprachen, Regionen, Zeitzonen, Tastaturen)
+    int _picked;                     // gewählte Zeile, -1 keine
+    CGFloat _scroll;
+    NSRect _list;
+    NSMutableString *_typed;         // Anfangsbuchstaben, die zur Zeile springen
+    NSTimeInterval _typedAt;
     int _hover, _down, _key;         // Element unter dem Zeiger, gedrückt, mit Tab erreicht
     BOOL _inside, _nameEdited;
     NSDate *_start;
     NSTimer *_timer;
     int _word;
     CGFloat _alpha, _wide;
-    NSRect _go, _back, _next, _rows[16], _fieldRects[FieldCount], _looks[3], _helloRect;
-    int _rowCount, _drawnPage;
+    NSRect _go, _back, _next, _fieldRects[FieldCount], _looks[3], _helloRect;
+    int _drawnPage;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame backdrop:(CLBackdrop *)backdrop
@@ -118,7 +116,9 @@ static CGFloat drawWrapped(NSString *text, NSRect r, NSDictionary *attrs, BOOL c
     // vorgewählt ist immer Englisch, die eigene Sprache kommt auf der nächsten Seite
     language = [@"en" copy];
     CLSetLanguage(language);
-    _region = -1;
+    region = [CLLanguageRegion(language) copy];
+    _typed = [[NSMutableString alloc] init];
+    _picked = -1;
     for (int i = 0; i < FieldCount; i++)
         fields[i] = [[NSMutableString alloc] init];
     _start = [[NSDate date] retain];
@@ -167,6 +167,15 @@ static CGFloat drawWrapped(NSString *text, NSRect r, NSDictionary *attrs, BOOL c
 // nur die Karte neu zeichnen, solange die Seite eine Karte ist; der Hintergrund bleibt (spart unter Emulation viel)
 - (void)redraw
 {
+    // der volle Name in der gewählten Tastatur, Accountname und Passwort mit lateinischen Buchstaben
+    if (_page == PageAccount && keyboard != nil) {
+        NSString *now = _focus == FieldFull ? keyboard : CLKeyboardLatin(keyboard);
+        if (![now isEqualToString:_announced]) {
+            [_announced release];
+            _announced = [now copy];
+            CLKeyboardAnnounce(now, NO);
+        }
+    }
     if (_page == PageHello || _drawnPage == PageHello)
         [self setNeedsDisplay:YES];
     else
@@ -198,9 +207,9 @@ static CGFloat drawWrapped(NSString *text, NSRect r, NSDictionary *attrs, BOOL c
         return CtlNext;
     if (NSPointInRect(p, _back))
         return CtlBack;
-    for (int i = 0; i < _rowCount; i++) {
-        if (NSPointInRect(p, _rows[i]))
-            return CtlRow + i;
+    if ([self hasList] && NSPointInRect(p, NSInsetRect(_list, 5, 5))) {
+        int i = (int)floor((p.y - NSMinY(_list) - 5 + _scroll) / ROW_H);
+        return i >= 0 && i < (int)[_names count] ? CtlRow + i : CtlNone;
     }
     for (int i = 0; _page == PageLook && i < 3; i++) {
         if (NSPointInRect(p, _looks[i]))
@@ -213,14 +222,40 @@ static CGFloat drawWrapped(NSString *text, NSRect r, NSDictionary *attrs, BOOL c
     return CtlNone;
 }
 
+- (BOOL)hasList
+{
+    return _page == PageLanguage || _page == PageRegion || _page == PageZone || _page == PageKeyboard;
+}
+
+- (NSRect)rowRect:(int)i
+{
+    return NSMakeRect(NSMinX(_list) + 5, NSMinY(_list) + 5 + i * ROW_H - _scroll, NSWidth(_list) - 10, ROW_H);
+}
+
+- (void)scrollTo:(CGFloat)y
+{
+    CGFloat most = MAX(0, [_names count] * ROW_H + 10 - NSHeight(_list));
+
+    _scroll = round(MAX(0, MIN(most, y)));
+    [self setNeedsDisplayInRect:NSInsetRect(_list, -2, -2)];
+}
+
+- (void)scrollWheel:(NSEvent *)event
+{
+    CGFloat by = CLScrollDelta(event);
+
+    if ([self hasList] && by != 0)
+        [self scrollTo:_scroll - by * ROW_H];
+}
+
 - (NSRect)rectOf:(int)ctl
 {
+    if (ctl >= CtlRow)
+        return [self hasList] ? NSIntersectionRect([self rowRect:ctl - CtlRow], _list) : NSZeroRect;
     if (ctl >= CtlField)
         return ctl - CtlField < FieldCount ? _fieldRects[ctl - CtlField] : NSZeroRect;
     if (ctl >= CtlLook)
         return ctl - CtlLook < 3 ? NSInsetRect(_looks[ctl - CtlLook], -8, -8) : NSZeroRect;
-    if (ctl >= CtlRow)
-        return ctl - CtlRow < 16 ? _rows[ctl - CtlRow] : NSZeroRect;
     return ctl == CtlGo ? _go : ctl == CtlBack ? _back : ctl == CtlNext ? _next : NSZeroRect;
 }
 
@@ -283,6 +318,10 @@ static CGFloat drawWrapped(NSString *text, NSRect r, NSDictionary *attrs, BOOL c
         [p stroke];
         break;
     }
+    case PageZone:
+    case PageKeyboard:
+        CLDrawSymbol(page == PageZone ? @"clock" : @"keyboard", NSMakeRect(c.x - 27, c.y - 27, 54, 54), accent(1), CLSymbolLine, 1.2);
+        break;
     case PageRegion: {     // Stecknadel
         CGFloat r = 16;
         [p appendBezierPathWithArcWithCenter:NSMakePoint(c.x, c.y - 6) radius:r startAngle:150 endAngle:30 clockwise:NO];
@@ -312,34 +351,36 @@ static CGFloat drawWrapped(NSString *text, NSRect r, NSDictionary *attrs, BOOL c
     }
 }
 
-- (void)drawList:(NSArray *)names selected:(int)sel in:(NSRect)r
+- (void)drawList:(NSRect)r
 {
     NSBezierPath *box = [NSBezierPath bezierPathWithRoundedRect:r xRadius:16 yRadius:16];
+    int count = (int)[_names count];
+    BOOL first = NSIsEmptyRect(_list);
 
+    _list = r;
+    if (first && _picked >= 0)      // die Vorauswahl steht in der Mitte
+        _scroll = round(MAX(0, MIN(MAX(0, count * ROW_H + 10 - NSHeight(r)), _picked * ROW_H - NSHeight(r) / 2 + ROW_H)));
     [rgb(30, 10, 60, .045) setFill];
     [box fill];
-    _rowCount = (int)MIN([names count], 16);
-    // passt die Liste nicht in die Höhe, kommt sie in zwei Spalten
-    int perColumn = (int)((NSHeight(r) - 10) / ROW_H), columns = _rowCount > perColumn ? 2 : 1;
-    if (columns == 2)
-        perColumn = (_rowCount + 1) / 2;
-    CGFloat colW = (NSWidth(r) - 10) / columns;
-    for (int i = 0; i < _rowCount; i++) {
-        NSRect row = NSMakeRect(NSMinX(r) + 5 + (i / perColumn) * colW, NSMinY(r) + 5 + (i % perColumn) * ROW_H, colW, ROW_H);
-        BOOL on = i == sel;
+    [NSGraphicsContext saveGraphicsState];
+    [box addClip];
+    for (int i = MAX(0, (int)((_scroll - 5) / ROW_H)); i < count; i++) {
+        NSRect row = [self rowRect:i];
+        BOOL on = i == _picked;
         unsigned state = [self stateOf:CtlRow + i];
         NSDictionary *a = @{ NSFontAttributeName: sfont(on ? 600 : 400, 13.5),
                              NSForegroundColorAttributeName: on ? [NSColor whiteColor] : rgb(0x1d, 0x1a, 0x24, 1) };
 
-        _rows[i] = row;
+        if (NSMinY(row) >= NSMaxY(r))
+            break;
         if (on) {
             CLDrawGlass(NSInsetRect(row, 1, 1), 11, CLGlassProminent, nil, (state & ~CLFocused) | CLFlat, nil);
         } else if (state & (CLHover | CLPressed)) {
             [accent(state & CLPressed ? .20 : .10) setFill];
             [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(row, 1, 1) xRadius:11 yRadius:11] fill];
         }
-        NSSize s = [names[i] sizeWithAttributes:a];
-        [names[i] drawAtPoint:NSMakePoint(NSMinX(row) + 14, floor(NSMidY(row) - s.height / 2)) withAttributes:a];
+        NSSize s = [_names[i] sizeWithAttributes:a];
+        [_names[i] drawAtPoint:NSMakePoint(NSMinX(row) + 14, floor(NSMidY(row) - s.height / 2)) withAttributes:a];
         if (on) {   // Haken wie in den Listen von macOS
             NSBezierPath *tick = [NSBezierPath bezierPath];
             CGFloat tx = NSMaxX(row) - 22, ty = NSMidY(row);
@@ -352,6 +393,12 @@ static CGFloat drawWrapped(NSString *text, NSRect r, NSDictionary *attrs, BOOL c
             [[NSColor whiteColor] setStroke];
             [tick stroke];
         }
+    }
+    [NSGraphicsContext restoreGraphicsState];
+    if (count * ROW_H + 10 > NSHeight(r)) {     // schmaler Rollbalken wie bei macOS
+        CGFloat all = count * ROW_H + 10, h = MAX(28, NSHeight(r) * NSHeight(r) / all), y = (NSHeight(r) - h - 12) * _scroll / (all - NSHeight(r));
+        [rgb(0, 0, 0, .28) setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(NSMaxX(r) - 9, NSMinY(r) + 6 + y, 5, h) xRadius:2.5 yRadius:2.5] fill];
     }
 }
 
@@ -471,8 +518,8 @@ static CGFloat drawWrapped(NSString *text, NSRect r, NSDictionary *attrs, BOOL c
 
 - (BOOL)canContinue
 {
-    if (_page == PageRegion)
-        return _region >= 0;
+    if ([self hasList])
+        return _picked >= 0;
     if (_page == PageAccount)
         return [fields[FieldFull] length] > 0 && [fields[FieldName] length] > 0;
     return YES;
@@ -482,7 +529,7 @@ static CGFloat drawWrapped(NSString *text, NSRect r, NSDictionary *attrs, BOOL c
 {
     NSRect c = [self card];
     NSPoint icon = NSMakePoint(NSMidX(c), NSMinY(c) + 62);
-    NSString *title = @"", *sub = @"";
+    NSString *title = @"", *sub = N_(@"");
     NSDictionary *ta = @{ NSFontAttributeName: sfont(700, 25), NSForegroundColorAttributeName: rgb(0x1d, 0x1a, 0x24, 1), NSKernAttributeName: @-.35 };
 
     // die Karte: stark getöntes Glas, am Rand bricht es das Bild dahinter
@@ -490,20 +537,28 @@ static CGFloat drawWrapped(NSString *text, NSRect r, NSDictionary *attrs, BOOL c
 
     switch (_page) {
     case PageLanguage:
-        title = @"Select Your Language";
-        sub = @"ClokeOS, the login window and the apps use this language. You can change it later in System Settings.";
+        title = N_(@"Select Your Language");
+        sub = N_(@"ClokeOS, the login window and the apps use this language. You can change it later in Settings.");
         break;
     case PageRegion:
-        title = @"Select Your Country or Region";
-        sub = @"Sets the time zone of this computer.";
+        title = N_(@"Select Your Country or Region");
+        sub = N_(@"Sets how dates, times and numbers look, and the time zone.");
+        break;
+    case PageZone:
+        title = N_(@"Select Your Time Zone");
+        sub = N_(@"Choose a city in your time zone.");
+        break;
+    case PageKeyboard:
+        title = N_(@"Select Your Keyboard");
+        sub = N_(@"Choose the layout printed on your keys. You can add more in Settings.");
         break;
     case PageAccount:
-        title = @"Create a Computer Account";
-        sub = @"Fill out the following information to create your computer account. Without a password, pressing Return logs you in.";
+        title = N_(@"Create a Computer Account");
+        sub = N_(@"Fill out the following information to create your computer account. Without a password, pressing Return logs you in.");
         break;
     case PageLook:
-        title = @"Choose Your Look";
-        sub = @"Select an appearance. You can change it later in System Settings or in Control Center.";
+        title = N_(@"Choose Your Look");
+        sub = N_(@"Select an appearance. You can change it later in Settings or in Control Center.");
         break;
     }
     [self drawIcon:_page at:icon];
@@ -511,25 +566,11 @@ static CGFloat drawWrapped(NSString *text, NSRect r, NSDictionary *attrs, BOOL c
     drawWrapped(NSLocalizedString(sub, @""), NSMakeRect(NSMinX(c) + 100, NSMinY(c) + 145, NSWidth(c) - 200, 44),
                 @{ NSFontAttributeName: sfont(400, 13), NSForegroundColorAttributeName: rgb(0x4d, 0x48, 0x57, 1) }, YES);
 
-    NSRect list = NSMakeRect(NSMidX(c) - 180, NSMinY(c) + 204, 360, 0);
-    _rowCount = 0;
+    if ([self hasList]) {
+        CGFloat top = NSMinY(c) + 204, room = NSMaxY(c) - 90 - top;
+        [self drawList:NSMakeRect(NSMidX(c) - 180, top, 360, MIN(room, [_names count] * ROW_H + 10))];
+    }
     switch (_page) {
-    case PageLanguage: {
-        list.size.height = 2 * ROW_H + 10;
-        [self drawList:@[ @"English", @"Deutsch" ] selected:[language isEqualToString:@"de"] ? 1 : 0 in:list];
-        break;
-    }
-    case PageRegion: {
-        NSMutableArray *names = [NSMutableArray array];
-        for (int i = 0; i < REGION_COUNT; i++)
-            [names addObject:NSLocalizedString(regions[i].name, @"")];
-        list = NSMakeRect(NSMidX(c) - 260, NSMinY(c) + 204, 520, 0);
-        list.size.height = MIN(REGION_COUNT * ROW_H + 10, NSMaxY(c) - 90 - NSMinY(list));
-        if (REGION_COUNT * ROW_H + 10 > NSHeight(list))
-            list.size.height = ((REGION_COUNT + 1) / 2) * ROW_H + 10;
-        [self drawList:names selected:_region in:list];
-        break;
-    }
     case PageAccount:
         [self drawFields:c];
         break;
@@ -628,17 +669,22 @@ static CGFloat drawWrapped(NSString *text, NSRect r, NSDictionary *attrs, BOOL c
     _hover = _key = CtlNone;
     switch (_page) {
     case PageHello:
-        _page = PageLanguage;
+        [self show:PageLanguage];
         break;
     case PageLanguage:
-        _page = PageRegion;
-        if (_region < 0)   // Vorschlag aus der Sprache
-            _region = [language isEqualToString:@"de"] ? 4 : 0;
+        [self show:PageRegion];
         break;
     case PageRegion:
+        // die Zeitzone fragt er nur, wo es mehrere gibt
         [zone release];
-        zone = [regions[_region].zone copy];
-        _page = PageAccount;
+        zone = [[CLZones(region) firstObject] copy];
+        [self show:[CLZones(region) count] > 1 ? PageZone : PageKeyboard];
+        break;
+    case PageZone:
+        [self show:PageKeyboard];
+        break;
+    case PageKeyboard:
+        [self show:PageAccount];
         _focus = FieldFull;
         break;
     case PageAccount: {
@@ -659,21 +705,94 @@ static CGFloat drawWrapped(NSString *text, NSRect r, NSDictionary *attrs, BOOL c
 - (void)back
 {
     if (_page > PageHello)
-        _page--;
+        [self show:_page - (_page == PageKeyboard && [CLZones(region) count] < 2 ? 2 : 1)];
     _hover = _key = CtlNone;
     [self redraw];
 }
 
+// Seite wechseln und ihre Liste füllen, das Übliche für das bisher Gewählte ist vorgewählt
+- (void)show:(int)page
+{
+    NSMutableArray *names = [NSMutableArray array], *values = [NSMutableArray array];
+    NSString *wanted = nil;
+
+    _page = page;
+    if (page == PageLanguage) {
+        for (NSString *l in CLLanguages()) {
+            [values addObject:l];
+            [names addObject:CLLanguageName(l)];
+        }
+        wanted = language;
+    } else if (page == PageRegion) {
+        for (NSArray *r in CLRegions(language)) {
+            [values addObject:r[0]];
+            [names addObject:r[1]];
+        }
+        wanted = region;
+    } else if (page == PageZone) {
+        for (NSString *z in CLZones(region)) {
+            [values addObject:z];
+            [names addObject:CLZoneCity(z)];
+        }
+        wanted = zone;
+    } else if (page == PageKeyboard) {
+        NSMutableArray *all = [NSMutableArray array];
+        for (NSString *k in CLKeyboards())
+            [all addObject:@[ k, CLKeyboardName(k, language) ]];
+        [all sortUsingComparator:^NSComparisonResult(NSArray *a, NSArray *b) {
+            return [a[1] compare:b[1] options:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch];
+        }];
+        for (NSArray *k in all) {
+            [values addObject:k[0]];
+            [names addObject:k[1]];
+        }
+        [keyboard release];
+        keyboard = [CLKeyboardSuggestion(language, region) copy];
+        wanted = keyboard;
+    }
+    [_names release];
+    [_values release];
+    _names = [names retain];
+    _values = [values retain];
+    _picked = [values containsObject:wanted] ? (int)[values indexOfObject:wanted] : [values count] ? 0 : -1;
+    _scroll = 0;
+    _list = NSZeroRect;
+}
+
 - (void)pickRow:(int)i
 {
+    NSString **slot = _page == PageLanguage ? &language : _page == PageRegion ? &region : _page == PageZone ? &zone : &keyboard;
+
+    if (i < 0 || i >= (int)[_values count])
+        return;
+    _picked = i;
+    [*slot release];
+    *slot = [_values[i] copy];
     if (_page == PageLanguage) {
-        [language release];
-        language = [(i == 1 ? @"de" : @"en") copy];
         CLSetLanguage(language);
-    } else if (_page == PageRegion) {
-        _region = i;
+        [region release];
+        region = [CLLanguageRegion(language) copy];
     }
+    NSRect row = [self rowRect:i];
+    if (NSMinY(row) < NSMinY(_list) + 5)
+        [self scrollTo:i * ROW_H];
+    else if (NSMaxY(row) > NSMaxY(_list) - 5)
+        [self scrollTo:(i + 1) * ROW_H + 10 - NSHeight(_list)];
     [self redraw];
+}
+
+// Buchstaben springen zur ersten Zeile, die so anfängt
+- (void)jumpTo:(NSString *)letters at:(NSTimeInterval)now
+{
+    if (now - _typedAt > 1)
+        [_typed setString:@""];
+    _typedAt = now;
+    [_typed appendString:letters];
+    for (NSUInteger i = 0; i < [_names count]; i++)
+        if ([_names[i] rangeOfString:_typed options:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch | NSAnchoredSearch].location == 0) {
+            [self pickRow:(int)i];
+            return;
+        }
 }
 
 - (NSPoint)pointOf:(NSEvent *)event
@@ -706,13 +825,13 @@ static CGFloat drawWrapped(NSString *text, NSRect r, NSDictionary *attrs, BOOL c
         [self refresh:ctl];
         return;
     }
-    if (ctl >= CtlField)
-        _focus = ctl - CtlField;
-    else if (ctl >= CtlLook)
-        look = ctl - CtlLook;
-    else
+    if (ctl >= CtlRow)
         [self pickRow:ctl - CtlRow];
-    if ([event clickCount] == 2 && ctl < CtlField)
+    else if (ctl >= CtlField)
+        _focus = ctl - CtlField;
+    else
+        look = ctl - CtlLook;
+    if ([event clickCount] == 2 && (ctl >= CtlRow || ctl < CtlField))
         [self next];
     [self redraw];
 }
@@ -748,7 +867,6 @@ static CGFloat drawWrapped(NSString *text, NSRect r, NSDictionary *attrs, BOOL c
 {
     NSString *chars = [event characters];
     unichar c = [chars length] ? [chars characterAtIndex:0] : 0;
-    int sel = _page == PageLanguage ? ([language isEqualToString:@"de"] ? 1 : 0) : _region;
     BOOL button = _key == CtlBack || _key == CtlNext || _key == CtlGo;
 
     if (c >= 0x20 && c < 0x7f && ([event modifierFlags] & (NSCommandKeyMask | NSControlKeyMask)))
@@ -777,10 +895,15 @@ static CGFloat drawWrapped(NSString *text, NSRect r, NSDictionary *attrs, BOOL c
         [self redraw];
         return;
     }
-    if ((_page == PageLanguage || _page == PageRegion) && (c == NSUpArrowFunctionKey || c == NSDownArrowFunctionKey)) {
-        int n = _page == PageLanguage ? 2 : REGION_COUNT;
-        sel = c == NSUpArrowFunctionKey ? MAX(0, sel - 1) : MIN(n - 1, sel + 1);
-        [self pickRow:sel];
+    if ([self hasList]) {
+        int shown = MAX(1, (int)(NSHeight(_list) / ROW_H) - 1), n = (int)[_names count];
+
+        if (c == NSUpArrowFunctionKey || c == NSDownArrowFunctionKey)
+            [self pickRow:MAX(0, MIN(n - 1, _picked + (c == NSUpArrowFunctionKey ? -1 : 1)))];
+        else if (c == NSPageUpFunctionKey || c == NSPageDownFunctionKey)
+            [self pickRow:MAX(0, MIN(n - 1, _picked + (c == NSPageUpFunctionKey ? -shown : shown)))];
+        else if (c >= 0x20 && c < 0xf700)
+            [self jumpTo:chars at:[event timestamp]];
         return;
     }
     if (_page == PageLook && (c == NSLeftArrowFunctionKey || c == NSRightArrowFunctionKey)) {

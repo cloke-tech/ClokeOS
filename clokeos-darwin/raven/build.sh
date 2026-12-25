@@ -22,7 +22,7 @@ stage="$1"
 # Basis-Image: das von config.sh (PureDarwin 20.5, X11-Desktop) oder RAVEN_BASE_IMG, z. B. das PureDarwin-26.5-Image von pd26/build.sh
 # (Wayland, kein X11: Raven zeigt seine Fenster dann über den Wayland-Desktop, Sysroot und libc++ kommen aus diesem Image)
 PD_IMG="${RAVEN_BASE_IMG:-$PD_IMG}"
-pd26=0; case "$(basename "$PD_IMG")" in *-26.*|*wayland-2[6-9]*) pd26=1 ;; esac
+pd26=0; case "$(basename "$PD_IMG")" in *-26.*|*wayland-2[6-9]*|*wayland-20[2-9][0-9]*) pd26=1 ;; esac
 # x86_64: Upstream 013f61b mit raven-darwin-013f61b.patch (raven startet raven-runtime; Agent, Landlock und Warm-Host sind Linux-only und
 # unter Darwin aus, Rust-Crates für x86_64-apple-darwin). arm64 bleibt bei 387c718, weil raven-arm64.patch (Unicorn) nur dort passt.
 if [ "$CLOKE_ARCH" = x86_64 ]; then
@@ -64,7 +64,8 @@ fi
 # Sysroot für den X11-Desktop: Header und Bibliotheken (xcb, xkbcommon, freetype, png) kommen aus dem PureDarwin-Image, pixman
 # wird aus dem Quelltext gebaut (meson aus einer venv)
 sys="$R/sysroot"
-[ "$(cat "$sys/.image" 2>/dev/null)" = "$(basename "$PD_IMG")" ] || rm -rf "$sys"
+sysid="$(basename "$PD_IMG") pd26=$pd26"     # Abbild und Desktop-Art: mit der falschen Art gebaut fehlt Raven die Fensterausgabe
+[ "$(cat "$sys/.image" 2>/dev/null)" = "$sysid" ] || rm -rf "$sys"
 if [ ! -f "$sys/lib/libpixman-1.a" ]; then
   rm -rf "$sys"; mkdir -p "$sys/lib/pkgconfig"
   read -r root_start _ < <(gpt_part "$PD_IMG" "$GUID_LINUX_FS")
@@ -122,7 +123,7 @@ PC
     "$DEBUGFS" -R "dump /lib/pkgconfig/$f.pc $sys/lib/pkgconfig/$f.pc" "$fs0" >/dev/null 2>&1
   done
   fi
-  basename "$PD_IMG" > "$sys/.image"
+  echo "$sysid" > "$sys/.image"
   # Verknüpfungen kommen aus dem Image als leere Dateien: durch die versionierte Bibliothek ersetzen
   for f in "$sys"/lib/*.dylib; do
     [ -s "$f" ] && continue

@@ -4,8 +4,8 @@
 Befund am HP 15s (RTL8821CE): Während eines Scans wird empfangen, nach der Auth-Nachricht kommt nur noch das ACK und dann
 zwei Sekunden lang kein Interrupt, auch keine Beacons. Der Empfang steht also ganz.
 
-1. Antenne: Der RTL8821CE teilt sie sich mit Bluetooth. Ohne Bluetooth-Treiber (PD hat keinen für die Koexistenz) bekommt
-   der Chip sie nur in kurzen Fenstern. Deshalb gilt er als reine WLAN-Platine.
+1. Antenne: Der RTL8821CE teilt sie sich mit Bluetooth. Ohne laufenden Bluetooth-Teil bekommt das WLAN sie nur in kurzen
+   Fenstern. Deshalb gilt er als reine WLAN-Platine, bis pdbluetoothd meldet, dass Bluetooth läuft (kern.pd_btcoex).
 2. Aufwachen: Nach einem Scan schaltet rtw88 im Leerlauf (IPS) die Hardware ab und braucht ein "nicht mehr idle" von
    LinuxKPI. Das kam nur beim ersten Anlegen des Kanalkontexts; jetzt auch, wenn er schon da ist.
 3. ASPM: Linux schützt den 8821CE vor PCIe-L1, wenn die Bridge darüber von Intel ist. PureDarwin zeigt den Treibern keine
@@ -36,8 +36,42 @@ def patch(name, *pairs, folder=d):
     open(p, "w").write(s)
 
 
-patch("main.c", ("\twifi_only = !rtwdev->efuse.btcoex;\n",
-                 "\twifi_only = true;\t/* ClokeOS: Antenne dem WLAN, kein Bluetooth-Koexistenz-Treiber */\n"))
+# Antenne: allein für das WLAN, solange Bluetooth aus ist. pdbluetoothd setzt kern.pd_btcoex (kernel/wakeups.patch), wenn der
+# Bluetooth-Teil derselben Karte läuft; dann teilen sich beide die Zeit. Umgeschaltet wird im laufenden Betrieb, die Verbindung bleibt
+patch("main.c",
+      ("int rtw_power_on(struct rtw_dev *rtwdev)\n{", """/* ClokeOS: gehört die Antenne dem WLAN allein? */
+extern int pd_sysctlbyname(const char *, void *, size_t *, void *, size_t) __asm__("_sysctlbyname");
+static bool pd_wifi_only = true;
+
+static bool
+pd_antenna_alone(struct rtw_dev *rtwdev)
+{
+	int on = 0;
+	size_t size = sizeof(on);
+
+	return !(rtwdev->efuse.btcoex && pd_sysctlbyname("kern.pd_btcoex", &on, &size, NULL, 0) == 0 && on != 0);
+}
+
+static void
+pd_antenna_check(struct rtw_dev *rtwdev)
+{
+	if (pd_antenna_alone(rtwdev) == pd_wifi_only)
+		return;
+	pd_wifi_only = !pd_wifi_only;
+	rtw_info(rtwdev, "antenna: %s\\n", pd_wifi_only ? "Wi-Fi alone" : "shared with Bluetooth");
+	rtw_coex_power_on_setting(rtwdev);
+	rtw_coex_init_hw_config(rtwdev, pd_wifi_only);
+	rtwdev->coex.freeze = false;
+	rtw_coex_wl_status_change_notify(rtwdev, 0);
+}
+
+int rtw_power_on(struct rtw_dev *rtwdev)
+{"""),
+      ("\twifi_only = !rtwdev->efuse.btcoex;\n", "\twifi_only = pd_wifi_only = pd_antenna_alone(rtwdev);\n"),
+      ("static void rtw_watch_dog_work(struct work_struct *work)\n{", "static void pd_antenna_check(struct rtw_dev *rtwdev);\n\n"
+       "static void rtw_watch_dog_work(struct work_struct *work)\n{"),
+      ("\trtw_leave_lps(rtwdev);\n\trtw_coex_wl_status_check(rtwdev);\n",
+       "\trtw_leave_lps(rtwdev);\n\tpd_antenna_check(rtwdev);\n\trtw_coex_wl_status_check(rtwdev);\n"))
 patch("linux_80211.c", ("\tif (vif->bss_conf.chanctx_conf == chanctx_conf) {\n\t\tif (!changed_set) {",
                         "\tif (vif->bss_conf.chanctx_conf == chanctx_conf) {\n\t\t/* ClokeOS: Chip nach IPS wieder aufwecken */\n"
                         "\t\tlkpi_hw_conf_idle(hw, false);\n\t\tif (!changed_set) {"), folder=lkpi)
@@ -127,7 +161,7 @@ lkpi_dbg_hex_(const void *p, int len, const char *pre, int fl)
 
 patch("pci.h", ("\tbool rx_no_aspm;\n",
                 "\tbool rx_no_aspm;\n\tstruct delayed_work pd_poll;\t/* ClokeOS: Wächter */\n\tu8 pd_rx_stuck, pd_irq_stuck;\n"
-                "\tu32 pd_rescued;\n\tint pd_dump;\t\t/* Ausgaben nach der Auth-Nachricht */\n"))
+                "\tu32 pd_rescued;\n\tunsigned long pd_alert;\t/* bis dahin oft nachsehen (jiffies) */\n\tint pd_dump;\t\t/* Ausgaben nach der Auth-Nachricht */\n"))
 
 DUMP = r'''
 	if (rtwpci->pd_dump > 0) {
@@ -167,6 +201,7 @@ static void rtw_pci_pd_poll(struct work_struct *work)
 	rtwpci->pd_rx_stuck = nr ? rtwpci->pd_rx_stuck + 1 : 0;
 	rtwpci->pd_irq_stuck = pend ? rtwpci->pd_irq_stuck + 1 : 0;
 	if (rtwpci->pd_irq_stuck >= 2 || rtwpci->pd_rx_stuck >= 2) {
+		rtwpci->pd_alert = jiffies + msecs_to_jiffies(30000);
 		if (++rtwpci->pd_rescued <= 20 || rtwpci->pd_rescued % 500 == 0)
 			rtw_info(rtwdev, "pd: hole Interrupt nach #%u (hisr %08x, %u Frames)\n",
 				 rtwpci->pd_rescued, pend, nr);
@@ -179,8 +214,11 @@ static void rtw_pci_pd_poll(struct work_struct *work)
 		rtwpci->pd_irq_stuck = rtwpci->pd_rx_stuck = 0;
 	}
 ''' + DUMP + r'''
+	/* 50 Mal in der Sekunde nur 30 s nach dem Start und nach jedem Hänger, sonst 5 Mal: das Nachsehen weckt den Prozessor.
+	 * Liegt gerade etwas, entscheidet erst die nächste Runde, ob es hängt; die kommt dann schnell. */
 	if (rtwpci->running)
-		schedule_delayed_work(&rtwpci->pd_poll, msecs_to_jiffies(20));
+		schedule_delayed_work(&rtwpci->pd_poll, msecs_to_jiffies(
+			(long)(rtwpci->pd_alert - jiffies) > 0 || rtwpci->pd_dump > 0 || nr || pend ? 20 : 200));
 }
 
 static int rtw_pci_io_mapping(struct rtw_dev *rtwdev,'''
@@ -193,6 +231,7 @@ patch("pci.c",
        "static int rtw_pci_start(struct rtw_dev *rtwdev)\n{"),
       ("\trtw_pci_enable_interrupt(rtwdev, rtwpci, false);\n\tspin_unlock_bh(&rtwpci->irq_lock);\n\n\treturn 0;\n}",
        "\trtw_pci_enable_interrupt(rtwdev, rtwpci, false);\n\tspin_unlock_bh(&rtwpci->irq_lock);\n"
+       "\trtwpci->pd_alert = jiffies + msecs_to_jiffies(30000);\n"
        "\tschedule_delayed_work(&rtwpci->pd_poll, msecs_to_jiffies(20));\n\n\treturn 0;\n}"),
       ("\tsynchronize_irq(pdev->irq);\n\trtw_pci_napi_stop(rtwdev);\n",
        "\tcancel_delayed_work_sync(&rtwpci->pd_poll);\n\tsynchronize_irq(pdev->irq);\n\trtw_pci_napi_stop(rtwdev);\n"),

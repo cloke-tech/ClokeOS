@@ -55,6 +55,7 @@ static NSUInteger enumerate(NSFastEnumerationState *state, const id *items, NSUI
 
 @implementation __NSArray0
 CLOKE_IMMORTAL
+- (Class)classForCoder { return [NSArray class]; } // Archive nennen die öffentliche Klasse, sonst legt das Lesen diese hier an
 - (NSUInteger)count { return 0; }
 - (id)objectAtIndex:(NSUInteger)index {
   [NSException raise:NSRangeException format:@"*** -[__NSArray0 objectAtIndex:]: index %lu beyond bounds for empty array",
@@ -68,6 +69,7 @@ CLOKE_IMMORTAL
 
 @implementation __NSDictionary0
 CLOKE_IMMORTAL
+- (Class)classForCoder { return [NSDictionary class]; } // Archive nennen die öffentliche Klasse, sonst legt das Lesen diese hier an
 - (NSUInteger)count { return 0; }
 - (id)objectForKey:(id)key { return nil; }
 - (NSEnumerator *)keyEnumerator { return [(NSArray *)(void *)&__NSArray0__struct objectEnumerator]; }
@@ -78,6 +80,7 @@ CLOKE_IMMORTAL
 
 @implementation NSConstantArray
 CLOKE_IMMORTAL
+- (Class)classForCoder { return [NSArray class]; } // Archive nennen die öffentliche Klasse, sonst legt das Lesen diese hier an
 - (NSUInteger)count { return _count; }
 - (id)objectAtIndex:(NSUInteger)index {
   if (index >= _count)
@@ -95,6 +98,7 @@ CLOKE_IMMORTAL
 
 @implementation NSConstantDictionary
 CLOKE_IMMORTAL
+- (Class)classForCoder { return [NSDictionary class]; } // Archive nennen die öffentliche Klasse, sonst legt das Lesen diese hier an
 - (NSUInteger)count { return _count; }
 - (id)objectForKey:(id)key {
   if (!key) return nil;

@@ -372,12 +372,68 @@ error0:
 	return NULL;
 }
 
+/* what the pressed keys mean, and who has to know */
+static void
+update_modifiers(struct keyboard *keyboard)
+{
+	struct keyboard_modifier_state modifier_state;
+	struct xkb *xkb = &keyboard->xkb;
+	struct keyboard_handler *handler;
+
+	modifier_state.depressed =
+	    xkb_state_serialize_mods(xkb->state, XKB_STATE_DEPRESSED);
+	modifier_state.latched =
+	    xkb_state_serialize_mods(xkb->state, XKB_STATE_LATCHED);
+	modifier_state.locked =
+	    xkb_state_serialize_mods(xkb->state, XKB_STATE_LOCKED);
+	modifier_state.group =
+	    xkb_state_serialize_layout(xkb->state, XKB_STATE_LAYOUT_EFFECTIVE);
+	// ClokeOS: with Command or Control held, Cyrillic, Greek or Arabic keyboards type Latin letters, so shortcuts work as on the Mac
+	if (xkb_keymap_num_layouts(xkb->keymap.map) > 1 &&
+	    ((modifier_state.depressed | modifier_state.latched) &
+	     (1u << xkb->indices.ctrl | 1u << xkb->indices.super)))
+		modifier_state.group = 1;
+
+	if (modifier_state.depressed != keyboard->modifier_state.depressed ||
+	    modifier_state.latched != keyboard->modifier_state.latched ||
+	    modifier_state.locked != keyboard->modifier_state.locked ||
+	    modifier_state.group != keyboard->modifier_state.group) {
+		uint32_t mods_active =
+		    modifier_state.depressed | modifier_state.latched;
+
+		/* Update keyboard modifier state. */
+		keyboard->modifier_state = modifier_state;
+		keyboard->modifiers = 0;
+		if (mods_active & (1 << keyboard->xkb.indices.ctrl)) {
+			keyboard->modifiers |= SWC_MOD_CTRL;
+		}
+		if (mods_active & (1 << keyboard->xkb.indices.alt)) {
+			keyboard->modifiers |= SWC_MOD_ALT;
+		}
+		if (mods_active & (1 << keyboard->xkb.indices.super)) {
+			keyboard->modifiers |= SWC_MOD_LOGO;
+		}
+		if (mods_active & (1 << keyboard->xkb.indices.shift)) {
+			keyboard->modifiers |= SWC_MOD_SHIFT;
+		}
+
+		/* Run any modifier handlers. */
+		wl_list_for_each(handler, &keyboard->handlers, link)
+		{
+			if (handler->modifiers) {
+				handler->modifiers(keyboard, &modifier_state);
+			}
+		}
+	}
+}
+
 // swaps in a keymap built from new rule names and sends it to every bound client
 bool
 keyboard_set_keymap(struct keyboard *keyboard, struct xkb_rule_names *names)
 {
 	struct xkb next = keyboard->xkb, old = keyboard->xkb;
 	struct wl_resource *resource;
+	struct key *key;
 
 	if (!(next.keymap.map = xkb_keymap_new_from_names(next.context, names, 0))) {
 		WARNING("Could not create XKB keymap for layout %s\n", names->layout);
@@ -396,6 +452,10 @@ keyboard_set_keymap(struct keyboard *keyboard, struct xkb_rule_names *names)
 	keyboard->xkb = next;
 	keyboard->modifier_state = (struct keyboard_modifier_state){0};
 	keyboard->modifiers = 0;
+	/* ClokeOS: Caps Lock and the keys held down stay as they are, so holding Control and tapping Space goes through all layouts. */
+	xkb_state_update_mask(next.state, 0, 0, xkb_state_serialize_mods(old.state, XKB_STATE_LOCKED), 0, 0, 0);
+	wl_array_for_each(key, &keyboard->keys)
+	    xkb_state_update_key(next.state, XKB_KEY(key->press.value), XKB_KEY_DOWN);
 	munmap(old.keymap.area, old.keymap.size);
 	close(old.keymap.fd);
 	xkb_state_unref(old.state);
@@ -407,6 +467,7 @@ keyboard_set_keymap(struct keyboard *keyboard, struct xkb_rule_names *names)
 	wl_resource_for_each(resource, &keyboard->focus.inactive)
 	    wl_keyboard_send_keymap(resource, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1,
 	                            next.keymap.fd, next.keymap.size);
+	update_modifiers(keyboard);
 	client_handle_modifiers(keyboard, &keyboard->modifier_state);
 	return true;
 }
@@ -543,7 +604,6 @@ keyboard_handle_key(struct keyboard *keyboard,
                     uint32_t state)
 {
 	struct key *key;
-	struct keyboard_modifier_state modifier_state;
 	enum xkb_key_direction direction;
 	struct xkb *xkb = &keyboard->xkb;
 	struct keyboard_handler *handler;
@@ -606,44 +666,5 @@ update_xkb_state:
 	    state == WL_KEYBOARD_KEY_STATE_PRESSED ? XKB_KEY_DOWN : XKB_KEY_UP;
 	xkb_state_update_key(xkb->state, XKB_KEY(value), direction);
 
-	modifier_state.depressed =
-	    xkb_state_serialize_mods(xkb->state, XKB_STATE_DEPRESSED);
-	modifier_state.latched =
-	    xkb_state_serialize_mods(xkb->state, XKB_STATE_LATCHED);
-	modifier_state.locked =
-	    xkb_state_serialize_mods(xkb->state, XKB_STATE_LOCKED);
-	modifier_state.group =
-	    xkb_state_serialize_layout(xkb->state, XKB_STATE_LAYOUT_EFFECTIVE);
-
-	if (modifier_state.depressed != keyboard->modifier_state.depressed ||
-	    modifier_state.latched != keyboard->modifier_state.latched ||
-	    modifier_state.locked != keyboard->modifier_state.locked ||
-	    modifier_state.group != keyboard->modifier_state.group) {
-		uint32_t mods_active =
-		    modifier_state.depressed | modifier_state.latched;
-
-		/* Update keyboard modifier state. */
-		keyboard->modifier_state = modifier_state;
-		keyboard->modifiers = 0;
-		if (mods_active & (1 << keyboard->xkb.indices.ctrl)) {
-			keyboard->modifiers |= SWC_MOD_CTRL;
-		}
-		if (mods_active & (1 << keyboard->xkb.indices.alt)) {
-			keyboard->modifiers |= SWC_MOD_ALT;
-		}
-		if (mods_active & (1 << keyboard->xkb.indices.super)) {
-			keyboard->modifiers |= SWC_MOD_LOGO;
-		}
-		if (mods_active & (1 << keyboard->xkb.indices.shift)) {
-			keyboard->modifiers |= SWC_MOD_SHIFT;
-		}
-
-		/* Run any modifier handlers. */
-		wl_list_for_each(handler, &keyboard->handlers, link)
-		{
-			if (handler->modifiers) {
-				handler->modifiers(keyboard, &modifier_state);
-			}
-		}
-	}
+	update_modifiers(keyboard);
 }

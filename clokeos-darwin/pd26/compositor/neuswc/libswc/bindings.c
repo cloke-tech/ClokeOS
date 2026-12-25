@@ -92,8 +92,11 @@ find_binding(struct wl_array *bindings, uint32_t modifiers, uint32_t value)
 	return NULL;
 }
 
+/* ClokeOS: more than one keyboard layout in use (seat-darwin.c) */
+bool several_layouts;
+
 static struct binding *
-find_key_binding(uint32_t modifiers, uint32_t key)
+lookup_key_binding(uint32_t modifiers, uint32_t key)
 {
 	struct binding *binding;
 	struct xkb *xkb = &swc.seat->keyboard->xkb;
@@ -112,15 +115,27 @@ find_key_binding(uint32_t modifiers, uint32_t key)
 
 	/* Then try the keysym associated with shift-level 0 for the key. */
 	layout = xkb_state_key_get_layout(xkb->state, XKB_KEY(key));
-	xkb_keymap_key_get_syms_by_level(xkb->keymap.map, XKB_KEY(key), layout, 0,
-	                                 &keysyms);
+	if (xkb_keymap_key_get_syms_by_level(xkb->keymap.map, XKB_KEY(key), layout,
+	                                     0, &keysyms) > 0)
+		binding = find_binding(&key_bindings, modifiers, keysyms[0]);
 
-	if (!keysyms) {
+	/* ClokeOS: layouts without Latin letters carry a Latin one for shortcuts. */
+	if (!binding && xkb_keymap_num_layouts(xkb->keymap.map) > 1 &&
+	    xkb_keymap_key_get_syms_by_level(xkb->keymap.map, XKB_KEY(key), 1, 0,
+	                                     &keysyms) > 0)
+		binding = find_binding(&key_bindings, modifiers, keysyms[0]);
+
+	return binding;
+}
+
+static struct binding *
+find_key_binding(uint32_t modifiers, uint32_t key)
+{
+	struct binding *binding = lookup_key_binding(modifiers, key);
+
+	/* ClokeOS: with a single layout Control-Space belongs to the apps. */
+	if (binding && binding->value == XKB_KEY_space && binding->modifiers == SWC_MOD_CTRL && !several_layouts)
 		return NULL;
-	}
-
-	binding = find_binding(&key_bindings, modifiers, keysyms[0]);
-
 	return binding;
 }
 

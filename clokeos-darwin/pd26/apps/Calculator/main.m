@@ -10,6 +10,7 @@
 #include <math.h>
 
 #import "CLGlass.h"
+#import "CLRegion.h"
 
 #define TITLE_H 34
 #define DISPLAY_H 78
@@ -104,6 +105,8 @@ static const struct { NSString *label; KeyKind kind; int span; } keys[] = {
 
 - (NSString *)labelOfKey:(NSUInteger)index
 {
+    if ([keys[index].label isEqualToString:@"."])
+        return CLDecimalMark();
     // AC clears everything until something is typed, then it only clears the entry
     if (index == 0)
         return [_current isEqualToString:@"0"] && _fresh ? @"AC" : @"C";
@@ -120,11 +123,12 @@ static const struct { NSString *label; KeyKind kind; int span; } keys[] = {
     NSDictionary *opOn = @{ NSFontAttributeName: CLFont(27, 500), NSForegroundColorAttributeName: CLAccent() };
     CGFloat size = [_current length] > 7 ? MAX(28, 52 - ([_current length] - 7) * 6) : 52;
     NSDictionary *display = @{ NSFontAttributeName: font(@"Inter-Light", size), NSForegroundColorAttributeName: ink };
-    NSSize ds = [_current sizeWithAttributes:display];
+    NSString *shown = [self displayValue];
+    NSSize ds = [shown sizeWithAttributes:display];
 
     [rgb(0x1d, 0x1b, 0x22) setFill];
     NSRectFill(b);
-    [_current drawAtPoint:NSMakePoint(CALC_W - EDGE - 6 - ds.width, TITLE_H + DISPLAY_H - 2 - ds.height) withAttributes:display];
+    [shown drawAtPoint:NSMakePoint(CALC_W - EDGE - 6 - ds.width, TITLE_H + DISPLAY_H - 2 - ds.height) withAttributes:display];
 
     for (NSUInteger i = 0; i < KEY_COUNT; i++) {
         NSRect r = [self rectOfKey:i];
@@ -184,6 +188,9 @@ static const struct { NSString *label; KeyKind kind; int span; } keys[] = {
 
 - (void)press:(NSString *)key
 {
+    // gerechnet wird mit Punkt, gezeigt mit dem Zeichen der Region
+    if ([key isEqualToString:CLDecimalMark()])
+        key = @".";
     unichar c = [key length] == 1 ? [key characterAtIndex:0] : 0;
 
     if (c >= '0' && c <= '9') {
@@ -233,11 +240,18 @@ static const struct { NSString *label; KeyKind kind; int span; } keys[] = {
 
 - (NSString *)displayValue
 {
-    return _current;
+    return CLDecimal(_current);
 }
 
 - (void)setDisplayValue:(NSString *)value
 {
+    // "1.234,56" und "1,234.56": das letzte der beiden Zeichen trennt die Nachkommastellen; eines allein gilt wie in der Region
+    NSRange dot = [value rangeOfString:@"." options:NSBackwardsSearch], sign = [value rangeOfString:@"," options:NSBackwardsSearch];
+    BOOL byComma = sign.location != NSNotFound && (dot.location == NSNotFound ? [CLDecimalMark() isEqualToString:@","] : sign.location > dot.location);
+
+    value = [value stringByReplacingOccurrencesOfString:byComma ? @"." : @"," withString:@""];
+    if (byComma)
+        value = [value stringByReplacingOccurrencesOfString:@"," withString:@"."];
     double v = [value doubleValue];
 
     if ([[value stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] length] == 0)

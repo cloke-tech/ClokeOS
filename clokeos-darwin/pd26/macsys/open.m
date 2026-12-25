@@ -13,13 +13,21 @@
 #include <sys/stat.h>
 #import "clokerun.h"
 
-static BOOL de(void)
+// ein Werkzeug ohne Bundle: seine Texte liegen in der Sprachliste des Systems (pd26/build.sh, l10n.py flach)
+static NSString *T(NSString *english)
 {
-    NSString *l = [[NSLocale preferredLanguages] firstObject] ?: @"";
-    const char *e = getenv("LANG");
-    return [l hasPrefix:@"de"] || (e && !strncmp(e, "de", 2));
+    static NSDictionary *table;
+
+    for (NSString *l in table ? nil : [NSLocale preferredLanguages])     // die erste Sprache, die es gibt; für "en" ist die Datei leer
+        for (NSString *name in @[ l, [[l componentsSeparatedByString:@"-"] firstObject] ]) {
+            NSString *file = [@"/System/Library/Themes/Default.theme/Languages" stringByAppendingPathComponent:name];
+
+            if (!table && access([file fileSystemRepresentation], F_OK) == 0)
+                table = [NSDictionary dictionaryWithContentsOfFile:file] ?: @{};
+        }
+    table = table ?: @{};
+    return table[english] ?: english;
 }
-#define T(en, dd) (de() ? (dd) : (en))
 
 // Vor dem ersten Fenster: PDs NSApplication stellt Ereignisse erst zu, wenn ein Hauptmenü veröffentlicht ist
 static void ui(void)
@@ -30,7 +38,7 @@ static void ui(void)
     NSMenu *bar = [NSMenu new];
     NSMenuItem *it = [bar addItemWithTitle:@"open" action:NULL keyEquivalent:@""];
     NSMenu *m = [[NSMenu alloc] initWithTitle:@"open"];
-    [m addItemWithTitle:T(@"Quit", @"Beenden") action:@selector(terminate:) keyEquivalent:@"q"];
+    [m addItemWithTitle:T(@"Quit") action:@selector(terminate:) keyEquivalent:@"q"];
     it.submenu = m;
     NSApp.mainMenu = bar;
 }
@@ -48,7 +56,7 @@ static void message(NSString *title, NSString *text)
 static int run(NSString *tool, NSArray *args, NSString **output)
 {
     if (![[NSFileManager defaultManager] isExecutableFileAtPath:tool]) {
-        if (output) *output = [NSString stringWithFormat:T(@"%@ is missing.", @"%@ fehlt."), tool];
+        if (output) *output = [NSString stringWithFormat:T(@"%@ is missing."), tool];
         return 127;
     }
     NSData *d = nil;
@@ -106,7 +114,7 @@ static BOOL openInTerminal(NSString *path)
     NSString *quoted = [path stringByReplacingOccurrencesOfString:@"'" withString:@"'\\''"];
     NSString *script = [NSString stringWithFormat:@"#!/bin/sh\nrm -f \"$0\"\nexport SHELL=/bin/zsh\ncd \"$HOME\"\n"
                         "/usr/bin/a64run '%@'\nprintf '\\n[%@ %%d]\\n' \"$?\"\nexec /bin/zsh -l\n",
-                        quoted, T(@"Program ended with status", @"Programm beendet mit Status")];
+                        quoted, T(@"Program ended with status")];
     NSData *d = [script dataUsingEncoding:NSUTF8StringEncoding];
     BOOL ok = write(fd, d.bytes, d.length) == (ssize_t)d.length && fchmod(fd, 0700) == 0;
     close(fd);
@@ -130,7 +138,7 @@ static BOOL openDMG(NSString *path)
         if ([l hasPrefix:@"ERROR "]) err = [l substringFromIndex:6];
     }
     if (rc || !vol) {
-        message([NSString stringWithFormat:T(@"“%@” could not be opened.", @"„%@“ ließ sich nicht öffnen."), path.lastPathComponent],
+        message([NSString stringWithFormat:T(@"“%@” could not be opened."), path.lastPathComponent],
                 err ?: out);
         return NO;
     }
@@ -141,18 +149,17 @@ static BOOL openPKG(NSString *path)
 {
     NSString *name = path.lastPathComponent;
     NSAlert *a = [NSAlert new];
-    a.messageText = [NSString stringWithFormat:T(@"Install “%@”?", @"„%@“ installieren?"), name];
-    a.informativeText = T(@"The package is installed on the system volume. Its scripts are not run.",
-                          @"Das Paket wird auf dem Systemvolume installiert. Seine Skripte werden nicht ausgeführt.");
-    [a addButtonWithTitle:T(@"Install", @"Installieren")];
-    [a addButtonWithTitle:T(@"Cancel", @"Abbrechen")];
+    a.messageText = [NSString stringWithFormat:T(@"Install “%@”?"), name];
+    a.informativeText = T(@"The package is installed on the system volume. Its scripts are not run.");
+    [a addButtonWithTitle:T(@"Install")];
+    [a addButtonWithTitle:T(@"Cancel")];
     if (ClokeRunAlert(a) != NSAlertFirstButtonReturn) return YES;
     NSString *out = nil;
     int rc = run(@"/usr/sbin/clokeos-pkginstall", @[ path ], &out);
     if (rc == 0)
-        message([NSString stringWithFormat:T(@"“%@” was installed.", @"„%@“ wurde installiert."), name], nil);
+        message([NSString stringWithFormat:T(@"“%@” was installed."), name], nil);
     else
-        message([NSString stringWithFormat:T(@"“%@” could not be installed.", @"„%@“ ließ sich nicht installieren."), name], out);
+        message([NSString stringWithFormat:T(@"“%@” could not be installed."), name], out);
     return rc == 0;
 }
 
@@ -160,17 +167,16 @@ static BOOL openIPA(NSString *path)
 {
     NSString *tool = @"/usr/libexec/clokeos-ipa", *name = path.lastPathComponent, *out = nil, *app = nil;
     NSAlert *a = [NSAlert new];
-    a.messageText = [NSString stringWithFormat:T(@"Install “%@”?", @"„%@“ installieren?"), name];
-    a.informativeText = T(@"The iPhone or iPad app is added to your applications and then opened.",
-                          @"Das iPhone- oder iPad-Programm kommt zu deinen Programmen und wird dann geöffnet.");
-    [a addButtonWithTitle:T(@"Install", @"Installieren")];
-    [a addButtonWithTitle:T(@"Cancel", @"Abbrechen")];
+    a.messageText = [NSString stringWithFormat:T(@"Install “%@”?"), name];
+    a.informativeText = T(@"The iPhone or iPad app is added to your applications and then opened.");
+    [a addButtonWithTitle:T(@"Install")];
+    [a addButtonWithTitle:T(@"Cancel")];
     if (ClokeRunAlert(a) != NSAlertFirstButtonReturn) return YES;
     int rc = run(tool, @[ @"install", path ], &out);
     for (NSString *l in [out componentsSeparatedByString:@"\n"])
         if ([l hasPrefix:@"Installed "]) app = [l substringFromIndex:10];
     if (rc || !app) {
-        message([NSString stringWithFormat:T(@"“%@” could not be installed.", @"„%@“ ließ sich nicht installieren."), name],
+        message([NSString stringWithFormat:T(@"“%@” could not be installed."), name],
                 [out stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]);
         return NO;
     }

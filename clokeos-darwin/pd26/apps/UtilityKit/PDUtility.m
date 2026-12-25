@@ -95,7 +95,7 @@ NSString *PDBytes(double n)
     }
     if (i == 0)
         return [NSString stringWithFormat:@"%.0f B", n];
-    return [NSString stringWithFormat:n < 10 ? @"%.2f %@" : n < 100 ? @"%.1f %@" : @"%.0f %@", n, units[i]];
+    return CLDecimal([NSString stringWithFormat:n < 10 ? @"%.2f %@" : n < 100 ? @"%.1f %@" : @"%.0f %@", n, units[i]]);
 }
 
 NSDictionary *PDText(NSFont *font, NSColor *color)

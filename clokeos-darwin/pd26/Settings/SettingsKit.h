@@ -4,6 +4,7 @@
 #import "SettingsView.h"
 #import "SettingsData.h"
 #import "CLGlass.h"
+#import "CLRegion.h"
 #import "CLIcons.h"
 #import "CLSymbols.h"
 #import "RunTool.h"
@@ -126,6 +127,23 @@ NSArray *action(NSString *title, BOOL button, void (^block)(void));
 - (CGFloat)drawMouseAt:(CGFloat)y;
 - (void)loadFingers;
 - (CGFloat)drawPasswordAt:(CGFloat)y;
+@end
+
+// RegionPane.m
+@interface SettingsView (RegionPane)
+- (NSMenu *)menu:(NSString *)title entries:(NSArray *)all;
+- (CGFloat)drawLanguageAt:(CGFloat)y;
+- (void)shareLanguage;
+- (CGFloat)drawLayoutsAt:(CGFloat)y;
+@end
+
+// BluetoothPane.m
+NSString *CKBluetoothTitle(void);       // Name des Geräts, dessen Seite offen ist
+@interface SettingsView (BluetoothPane)
+- (void)loadBluetooth;
+- (void)bluetoothWatch:(NSNotification *)n;
+- (CGFloat)drawBluetoothAt:(CGFloat)y;
+- (CGFloat)drawDeviceAt:(CGFloat)y;
 @end
 
 // GeneralPanes.m

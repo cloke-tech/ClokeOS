@@ -1,0 +1,7 @@
+"no NVIDIA card in this computer works with nouveau in ClokeOS" = "No NVIDIA card in this computer works with nouveau in ClokeOS.";
+"no NVIDIA card in this computer works with this driver" = "No NVIDIA card in this computer works with this driver.";
+"no start options found for this system" = "No start options found for this system.";
+"NVIDIA's driver needs a computer with an x86-64 processor" = "NVIDIA’s driver needs a computer with an x86-64 processor.";
+"the file is not the one ClokeOS knows (SHA-256 differs), nothing was installed" = "The file is not the one ClokeOS knows (its SHA-256 differs). Nothing was installed.";
+"the NVIDIA card does not answer" = "The NVIDIA card does not answer.";
+"the NVIDIA driver is not installed yet" = "The NVIDIA driver is not installed yet.";

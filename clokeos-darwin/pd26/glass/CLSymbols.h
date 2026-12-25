@@ -17,6 +17,7 @@ BOOL CLHasSymbol(NSString *name);
 void CLDrawSymbol(NSString *name, NSRect r, NSColor *color, CLSymbolStyle style, CGFloat weight);
 NSImage *CLSymbolImage(NSString *name, CGFloat size, NSColor *color, CLSymbolStyle style);
 // Kachel wie in den Einstellungen: farbiges Glas mit weißem Zeichen; symbol nil: nur die Kachel
+void CLDrawKeyboardMark(NSString *mark, NSRect r, NSColor *color);
 void CLDrawTile(NSRect r, NSColor *color, NSString *symbol, unsigned state);
 // die festen Kachelfarben: red orange yellow green mint teal blue indigo purple pink brown gray graphite
 NSColor *CLTileColor(NSString *name);

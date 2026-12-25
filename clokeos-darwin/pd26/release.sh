@@ -23,11 +23,14 @@ python3 "$here/scrub.py" "$img"
 
 echo "Packen"
 xz -T0 -6 -k -f "$img"
-(cd "$out" && shasum -a 256 "$(basename "$img").xz" > SHA256SUMS)
-# Manifest für Softwareupdate und Wiederherstellung (ein Format, Schlüssel update= = Datei-Update des Systembaums)
+# FFmpeg steht unter der LGPL: der Quelltext liegt neben dem Abbild
+tar -C "${CLOKEOS_MEDIA:-$HOME/ClokeOS-work/pd26/media}" --exclude .git --uid 0 --gid 0 --uname root --gname wheel -cf - ffmpeg | xz -T0 -6 > "$out/ffmpeg-6.0.2-source.tar.xz"
+(cd "$out" && shasum -a 256 "$(basename "$img").xz" "$(basename "$upd")" ffmpeg-6.0.2-source.tar.xz > SHA256SUMS)
+# Manifest für Softwareupdate (Schlüssel update= = Datei-Update des Systembaums). clokeos-<arch>.txt gehört ClokeOS 3.0: dessen
+# Online-Installer und Wiederherstellung holen damit ihre Dateien aus dem neuesten Release, sie liegen deshalb weiter bei
 rawsize=$(xz -l --robot "$upd" | awk '$1 == "totals" { print $5 }')
 {
   echo "version=$version"; echo "build=$CLOKEOS_BUILD"; echo "codename=Venus"; echo "arch=x86_64"
   echo "update=$(basename "$upd") $rawsize $(stat -f %z "$upd") $(shasum -a 256 "$upd" | cut -d' ' -f1)"
-} > "$out/clokeos-x86_64.txt"
+} > "$out/clokeos4-x86_64.txt"
 ls -la "$out"

@@ -13,6 +13,7 @@
 #import "CLGlass.h"
 #import "CLAsk.h"
 #import "CLIcons.h"
+#import "CLSymbols.h"
 #include <sys/sysctl.h>
 #include <sys/stat.h>
 #include <libproc.h>
@@ -344,8 +345,9 @@ static void ntStartGlyph(NSRect r)
     // rechts: Uhrzeit und Datum, zweizeilig rechtsbündig
     NSDate *now = [NSDate date];
     NSDateFormatter *tf = [[NSDateFormatter alloc] init], *df = [[NSDateFormatter alloc] init];
-    [tf setDateFormat:@"HH:mm"];
-    [df setDateFormat:@"dd.MM.yyyy"];
+    [tf setDateStyle:NSDateFormatterNoStyle];
+    [tf setTimeStyle:NSDateFormatterShortStyle];
+    [df setDateFormat:[NSDateFormatter dateFormatFromTemplate:@"ddMMyyyy" options:0 locale:nil] ?: @"dd.MM.yyyy"];
     NSFont *f = [NSFont fontWithName:@"Inter-Regular" size:11.5] ?: [NSFont systemFontOfSize:11.5];
     NSDictionary *at = @{ NSFontAttributeName: f, NSForegroundColorAttributeName: ckFg(dark) };
     NSString *t = [tf stringFromDate:now], *d = [df stringFromDate:now];
@@ -353,29 +355,10 @@ static void ntStartGlyph(NSRect r)
     CGFloat right = NSMaxX(b) - 14;
     [t drawAtPoint:NSMakePoint(right - ts.width, NSMidY(b) + 1) withAttributes:at];
     [d drawAtPoint:NSMakePoint(right - ds.width, NSMidY(b) - ds.height - 1) withAttributes:at];
-    // Infobereich: Lautsprecher und Netz als schlichte Zeichen links der Uhr
-    CGFloat tx = right - MAX(ts.width, ds.width) - 22;
-    NSBezierPath *spk = [NSBezierPath bezierPath];
-    [spk moveToPoint:NSMakePoint(tx - 10, NSMidY(b) - 3)]; [spk lineToPoint:NSMakePoint(tx - 7, NSMidY(b) - 3)];
-    [spk lineToPoint:NSMakePoint(tx - 3, NSMidY(b) - 7)]; [spk lineToPoint:NSMakePoint(tx - 3, NSMidY(b) + 7)];
-    [spk lineToPoint:NSMakePoint(tx - 7, NSMidY(b) + 3)]; [spk lineToPoint:NSMakePoint(tx - 10, NSMidY(b) + 3)]; [spk closePath];
-    [ckFg(dark) setFill]; [spk fill];
-    NSBezierPath *wave = [NSBezierPath bezierPath];
-    [wave appendBezierPathWithArcWithCenter:NSMakePoint(tx - 3, NSMidY(b)) radius:5 startAngle:-40 endAngle:40];
-    [wave setLineWidth:1.3]; [ckFg(dark) setStroke]; [wave stroke];
-    // Netz: drei Bögen
-    CGFloat nx = tx - 30;
-    for (int i = 1; i <= 3; i++) {
-        NSBezierPath *a = [NSBezierPath bezierPath];
-        [a appendBezierPathWithArcWithCenter:NSMakePoint(nx, NSMidY(b) - 6) radius:2.6 + i * 3.6 startAngle:50 endAngle:130];
-        [a setLineWidth:1.4]; [a stroke];
-    }
-    // unten der volle Keil wie beim WLAN-Zeichen von Windows 11 und macOS
-    NSBezierPath *wedge = [NSBezierPath bezierPath];
-    [wedge moveToPoint:NSMakePoint(nx, NSMidY(b) - 6)];
-    [wedge appendBezierPathWithArcWithCenter:NSMakePoint(nx, NSMidY(b) - 6) radius:2.6 startAngle:50 endAngle:130];
-    [wedge closePath];
-    [ckFg(dark) setFill]; [wedge fill];
+    // Infobereich: Lautsprecher und Netz links der Uhr
+    CGFloat tx = right - MAX(ts.width, ds.width) - 34;
+    CLDrawSymbol(@"volume-2", NSMakeRect(tx, NSMidY(b) - 9, 18, 18), ckFg(dark), CLSymbolLine, 1.9);
+    CLDrawSymbol(@"wifi", NSMakeRect(tx - 28, NSMidY(b) - 9, 18, 18), ckFg(dark), CLSymbolLine, 1.9);
 }
 
 - (void)drawRect:(NSRect)dirty

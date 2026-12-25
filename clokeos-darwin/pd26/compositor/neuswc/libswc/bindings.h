@@ -36,4 +36,7 @@ bindings_initialize(void);
 void
 bindings_finalize(void);
 
+/* ClokeOS: more than one keyboard layout in use, Control-Space switches (seat-darwin.c) */
+extern bool several_layouts;
+
 #endif

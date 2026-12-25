@@ -2,6 +2,7 @@
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 
 #import <AppKit/AppKit.h>
+#import "CLGlass.h"
 #import "PDUtility.h"
 #import "CLIcons.h"
 #include <sys/stat.h>
@@ -636,7 +637,7 @@ static int levelOf(NSString *msg)
 {
     CGFloat max = MAX(0, [_shown count] * LINE_H + 8 - NSHeight([self tailRect]));
 
-    _scroll = MIN(MAX(_scroll - [event deltaY] * LINE_H * 3, 0), max);
+    _scroll = MIN(MAX(_scroll - CLScrollDelta(event) * LINE_H * 3, 0), max);
     // scrolled back to the end it follows again
     _follow = _scroll >= max - 1;
     [self setNeedsDisplay:YES];

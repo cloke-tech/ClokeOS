@@ -4,7 +4,6 @@
 #import "SettingsKit.h"
 #import "AccountSheet.h"
 #include "fp_client.h"
-#include <Carbon/Carbon.h>
 
 @interface SettingsView (Accounts)
 - (NSDictionary *)me;
@@ -47,31 +46,11 @@ static double heldValue;
 
 #pragma mark Tastatur
 
-// Carbon's keyboard layouts, choosing one selects it for every app and the compositor
-- (NSDictionary *)keyboardLayoutRow
-{
-    NSArray *sources = [(NSArray *)TISCreateInputSourceList(NULL, false) autorelease];
-    NSMutableArray *names = [NSMutableArray array];
-    NSUInteger selected = 0;
-
-    for (NSUInteger i = 0; i < [sources count]; i++) {
-        TISInputSourceRef source = (TISInputSourceRef)sources[i];
-
-        [names addObject:T((NSString *)TISGetInputSourceProperty(source, kTISPropertyLocalizedName))];
-        if (CFBooleanGetValue(TISGetInputSourceProperty(source, kTISPropertyInputSourceIsSelected)))
-            selected = i;
-    }
-    return [self popupRow:T(@"Keyboard layout") items:names selected:selected pick:^(NSUInteger i) {
-        TISSelectInputSource((TISInputSourceRef)sources[i]);
-        [self setNeedsDisplay:YES];
-    }];
-}
-
 - (CGFloat)drawKeyboardAt:(CGFloat)y
 {
     NSArray *caps = @[ @"", @"ctrl", @"esc", @"off" ];
     NSUInteger chosen = [caps indexOfObject:PDArgonValue(@"KEY_CAPS", @"")];
-    NSArray *shortcuts = @[ @[ T(@"Search"), @"⌘ Space" ], @[ T(@"Lock Screen"), @"⌃ ⌘ Q" ], @[ T(@"Picture of the whole screen"), @"⇧ ⌘ 3" ],
+    NSArray *shortcuts = @[ @[ T(@"Search"), @"⌘ Space" ], @[ T(@"Next keyboard, if there are several"), @"⌃ Space" ], @[ T(@"Lock Screen"), @"⌃ ⌘ Q" ], @[ T(@"Picture of the whole screen"), @"⇧ ⌘ 3" ],
                             @[ T(@"Screenshot options"), @"⇧ ⌘ 5" ], @[ T(@"Quit the application"), @"⌘ Q" ], @[ T(@"Close the window"), @"⌘ W" ],
                             @[ T(@"Minimize the window"), @"⌘ M" ] ];
     NSMutableArray *rows = [NSMutableArray array];
@@ -84,8 +63,8 @@ static double heldValue;
         [self argonSlider:T(@"Delay until repeat") low:T(@"Long") high:T(@"Short") key:@"KEY_DELAY" standard:500 format:@"%.0f"
                        to:^double(double v) { return 1 - log(v / 180) / log(1500 / 180.); } from:^double(double p) { return 180 * pow(1500 / 180., 1 - p); }],
     ] at:y];
-    y = [self title:T(@"Text Input") at:y];
-    y = [self card:@[ [self keyboardLayoutRow] ] at:y];
+    y = [self title:T(@"Keyboards") at:y];
+    y = [self drawLayoutsAt:y];
     y = [self title:T(@"Modifier Keys") at:y];
     y = [self card:@[
         [self switchRow:T(@"Swap Option and Command") sub:T(@"For PC keyboards: the key next to the space bar becomes Command, as on a Mac keyboard.")

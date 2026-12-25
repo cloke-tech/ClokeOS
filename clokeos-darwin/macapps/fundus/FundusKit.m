@@ -40,17 +40,20 @@ static NSString *resources(void) {
 NSString *FKLanguage(void) {
 	static NSString *lang;
 	if (lang) return lang;
+	NSMutableArray *wanted = [NSMutableArray array];
 	const char *e = getenv("CLOKE_LANG");
 	char buf[16] = "";
-	if (e && *e) snprintf(buf, sizeof buf, "%s", e);
-	else {
-		FILE *f = fopen("/etc/clokeos-language", "r");
-		if (f) { if (!fgets(buf, sizeof buf, f)) buf[0] = 0; fclose(f); }
-	}
-	buf[2] = 0;
-	NSString *l = [NSString stringWithUTF8String:buf];
-	NSArray *known = @[ @"en", @"de", @"fr", @"es", @"it" ];
-	lang = [known containsObject:l] ? l : @"en";
+	if (e && *e) [wanted addObject:[NSString stringWithUTF8String:e]];
+	// ClokeOS 4: die Sprachen der Person; 3.0 kennt nur die Datei des Systems
+	if (access("/System/Library/Themes/Default.theme/Languages", F_OK) == 0)
+		[wanted addObjectsFromArray:[NSLocale preferredLanguages] ?: @[]];
+	FILE *f = fopen("/etc/clokeos-language", "r");
+	if (f) { if (fgets(buf, sizeof buf, f)) { buf[strcspn(buf, "\n")] = 0; [wanted addObject:[NSString stringWithUTF8String:buf]]; } fclose(f); }
+	for (NSString *w in wanted)		// "pt-BR" wie es ist, "de-AT" und "de_DE" als "de"
+		for (NSString *l in @[ w, [w length] > 2 ? [w substringToIndex:2] : w ])
+			if (!lang && [[NSFileManager defaultManager] fileExistsAtPath:[resources() stringByAppendingPathComponent:[l stringByAppendingString:@".lproj/Localizable.strings"]]])
+				lang = [l copy];
+	if (!lang) lang = @"en";
 	return lang;
 }
 

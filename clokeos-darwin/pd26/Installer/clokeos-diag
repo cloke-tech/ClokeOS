@@ -1,31 +1,31 @@
 #!/bin/bash
-# ClokeOS: nur auf dem Teststick, nie in einem Release. Schreibt nach dem Start mehrfach auf den EFI-Teil des Sticks, was Kernel,
-# Grafik und WLAN tun (am Mac lesbar), damit Ergebnisse von echter Hardware ohne Netz zurückkommen. Jeder Start bekommt eigene
-# Dateien, so hinterlässt auch ein schwarzer Bildschirm Spuren:
-#   start<n>-1.txt   die erste Minute, darin das Laden des Grafiktreibers
-#   start<n>-2.txt   danach, mit den WLAN-Versuchen
-[ -e /.pd-install-media ] || exit 0
-c=/var/db/clokeos-diag.count
+# ClokeOS: nur auf dem Teststick, nie in einem Release. Schreibt, was Kernel, Grafik, WLAN, Bluetooth und Schlaf tun, auf den EFI-Teil
+# des Sticks (am Mac lesbar), damit Ergebnisse von echter Hardware ohne Netz zurückkommen. Jeder Start bekommt eigene Dateien, so
+# hinterlässt auch ein schwarzer Bildschirm Spuren:
+#   start<n>-1.txt        die erste Minute, darin das Laden des Grafiktreibers
+#   start<n>-2.txt        danach, alle zwei Minuten und nach jedem Aufwachen neu geschrieben
+#   geraete<n>.txt.gz     einmal je Start: der ganze Gerätebaum mit den ACPI-Tabellen
+# Hat WLAN nach vier Minuten keine Adresse, stellt es die Antenne auf den Verbund mit Bluetooth um (kern.pd_btcoex) und notiert das.
+c=/var/db/clokeos-diag.count; j=/tmp/diag-join.txt
 n=$(( $(cat $c 2>/dev/null || echo 0) + 1 )); echo $n > $c
-save() { /usr/local/bin/save-log "start$n-$1.txt" >/dev/null 2>&1; }
-
-# Anmeldung mit absichtlich falschem Passwort. "Check the password" nach wenigen Sekunden heißt: Authentifizierung, Assoziation und
-# Schlüsselaustausch mit dem Zugangspunkt funktionieren. Nach 45 Sekunden: der Schlüsselaustausch hängt. "didn't accept": schon die
-# Authentifizierung kommt nicht durch
-versuche() {
-	wifiutil scan > /tmp/diag-scan.txt 2>&1
-	for t in 1 2 3; do
-		s=$(date +%s)
-		m=$(wifiutil -n join "Maxi-Mix" "falsches-passwort-test" 2>&1)
-		echo "$(date +%T) nach $(( $(date +%s) - s )) s: ${m:-verbunden}" >> /tmp/diag-join.txt
-		sleep 5
-	done
-}
+save() { /usr/local/bin/save-log "start$n-$1.txt" > /dev/null 2>&1; }
+netz() { ifconfig | grep 'inet ' | grep -qv '127\.0\.0\.1'; }
 
 save 1
 for wait in 10 15 30; do sleep "$wait"; save 1; done
-sleep 60; save 2
-versuche; save 2
-sleep 120; save 2
-versuche; save 2
-for wait in 120 240 300; do sleep "$wait"; save 2; done
+ioreg -l -w0 | gzip > /tmp/geraete.gz
+EXTRA=/tmp/geraete.gz EXTRANAME=geraete$n.txt.gz save 2
+last=$(date +%s); start=$last; saved=$last; hat=
+while sleep 5; do
+	now=$(date +%s)
+	if [ $((now - last)) -gt 25 ]; then
+		echo "$(date +%T) aufgewacht, $((now - last)) s ohne Takt" >> $j
+		sleep 8; save 2; saved=$now
+	fi
+	if [ -z "$hat" ] && netz; then hat=1; echo "$(date +%T) Netz nach $((now - start)) s, pd_btcoex $(sysctl -n kern.pd_btcoex)" >> $j; save 2; saved=$now; fi
+	if [ -z "$hat" ] && [ $((now - start)) -gt 240 ] && [ "$(sysctl -n kern.pd_btcoex)" = 0 ]; then
+		sysctl -w kern.pd_btcoex=1 > /dev/null; echo "$(date +%T) ohne Netz: Antenne umgestellt" >> $j
+	fi
+	[ $((now - saved)) -gt 120 ] && { save 2; saved=$now; }
+	last=$(date +%s)
+done

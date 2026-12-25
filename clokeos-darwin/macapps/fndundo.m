@@ -12,6 +12,7 @@ NSString *const NSUndoManagerDidUndoChangeNotification = @"NSUndoManagerDidUndoC
 NSString *const NSUndoManagerWillRedoChangeNotification = @"NSUndoManagerWillRedoChangeNotification";
 NSString *const NSUndoManagerDidRedoChangeNotification = @"NSUndoManagerDidRedoChangeNotification";
 NSString *const NSUndoManagerGroupIsDiscardableKey = @"NSUndoManagerGroupIsDiscardableKey";
+NSString *const NSDetailedErrorsKey = @"NSDetailedErrors"; // seit macOS 26 von Foundation ausgeführt (CoreData hat es weiterhin)
 
 /* Ein Schritt: Nachricht, Block oder eine Gruppe von Schritten */
 @interface _ClkUndoStep : NSObject {

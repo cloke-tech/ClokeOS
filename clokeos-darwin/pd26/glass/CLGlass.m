@@ -96,6 +96,12 @@ static unsigned serial;
 
 id CLGlobalPref(NSString *key)
 {
+    static int night = -1;      // Programme, die immer dunkel sind (Installer), sagen das in ihrer Info.plist; das gilt so auch für ihre Menüs
+
+    if (night < 0)
+        night = [[[NSBundle mainBundle] objectForInfoDictionaryKey:@"ClokeOSDark"] boolValue];
+    if (night && [key isEqualToString:@"AppleInterfaceStyle"])
+        return @"Dark";
     return [(id)CFPreferencesCopyAppValue((CFStringRef)key, kCFPreferencesAnyApplication) autorelease];
 }
 
@@ -120,6 +126,21 @@ static BOOL accessibility(CFStringRef key, int *kept)
         *kept = [v respondsToSelector:@selector(boolValue)] && [v boolValue];
     }
     return *kept;
+}
+
+CGFloat CLScrollDelta(NSEvent *event)
+{
+    NSWindow *w = [event window];
+    CGFloat y = [event deltaY];
+    NSEvent *next;
+
+    // nur was gleich dahinter wartet: ein Klick dazwischen behält seinen Platz
+    while (w != nil && (next = [w nextEventMatchingMask:NSAnyEventMask untilDate:[NSDate distantPast] inMode:NSEventTrackingRunLoopMode dequeue:NO]) != nil &&
+           [next type] == NSScrollWheel && [next window] == w) {
+        next = [w nextEventMatchingMask:NSAnyEventMask untilDate:[NSDate distantPast] inMode:NSEventTrackingRunLoopMode dequeue:YES];
+        y += [next deltaY];
+    }
+    return y;
 }
 
 BOOL CLReduceTransparency(void) { return accessibility(CFSTR("reduceTransparency"), &plain); }
@@ -737,14 +758,18 @@ void CLDrawSwitch(NSRect r, BOOL on, unsigned state)
 void CLMenuOpen(BOOL open)
 {
     static int state = NOTIFY_TOKEN_INVALID, dismiss;
+    static _Atomic(BOOL) own;
 
     // die Schleife des Menüs belegt die Hauptwarteschlange; der Merker darf von überall kommen
     if (state == NOTIFY_TOKEN_INVALID) {
         notify_register_check("org.clokeos.menu.open", &state);
         notify_register_dispatch("org.clokeos.menu.dismiss", &dismiss, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^(int t) {
-            [NSMenu _pdCancelTracking];
+            // die Meldung geht an alle: ohne eigenes offenes Menü bräche sie das nächste ab
+            if (own)
+                [NSMenu _pdCancelTracking];
         });
     }
+    own = open;
     notify_set_state(state, open ? (uint64_t)getpid() : 0);
     notify_post("org.clokeos.menu.open");
 }

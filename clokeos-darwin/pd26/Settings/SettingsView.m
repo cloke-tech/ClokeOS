@@ -6,6 +6,7 @@
  * SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
  */
 
+#import "CLAsk.h"
 #import "SettingsKit.h"
 #import "PDWiFiUI.h"
 #import "CLField.h"
@@ -40,6 +41,8 @@ static NSArray *pages(void)
     battery = PDBattery() != nil;
     all = [@[
         @[ @"wifi", @"Wi-Fi", @"wifi", @"blue", @"", @[ T(@"Known Networks"), T(@"Other Networks"), T(@"Forget"), T(@"Signal") ] ],
+        @[ @"bluetooth", @"Bluetooth", @"bluetooth", @"blue", @"", @[ @"AirPods", T(@"Headphones"), T(@"Noise Control"), T(@"Spatial Audio") ] ],
+        @[ @"device", @"", @"bluetooth", @"blue", @"bluetooth", @[] ],      // Seite eines Geräts, der Name kommt von dort
         @[ @"network", T(@"Network"), @"globe", @"blue", @"", @[ T(@"Ethernet"), T(@"IP address"), @"DNS" ] ],
         @[ @"power", battery ? T(@"Battery") : T(@"Energy"), battery ? @"battery-full" : @"zap", battery ? @"green" : @"orange", @"",
            @[ T(@"Low Power Mode"), T(@"When the lid is closed"), T(@"Power button"), T(@"Sleep"), T(@"Battery health") ] ],
@@ -55,12 +58,13 @@ static NSArray *pages(void)
         @[ @"lock", T(@"Lock Screen"), @"lock", @"graphite", @"", @[ T(@"Require password after the display turns off"), T(@"Turn display off when inactive") ] ],
         @[ @"password", T(@"Fingerprint & Password"), @"fingerprint-pattern", @"red", @"", @[ T(@"Fingerprints"), T(@"Change Password…") ] ],
         @[ @"users", T(@"Users & Groups"), @"users", @"blue", @"", @[ T(@"Add User…"), T(@"Administrator"), T(@"Groups") ] ],
-        @[ @"keyboard", T(@"Keyboard"), @"keyboard", @"gray", @"", @[ T(@"Key repeat rate"), T(@"Delay until repeat"), T(@"Keyboard layout"), T(@"Swap Option and Command"), T(@"Caps Lock key"), T(@"Shortcuts") ] ],
+        @[ @"keyboard", T(@"Keyboard"), @"keyboard", @"gray", @"", @[ T(@"Key repeat rate"), T(@"Delay until repeat"), T(@"Add a keyboard"), T(@"Swap Option and Command"), T(@"Caps Lock key"), T(@"Shortcuts") ] ],
         @[ @"mouse", T(@"Mouse"), @"mouse", @"gray", @"", @[ T(@"Pointer speed"), T(@"Pointer acceleration"), T(@"Natural scrolling"), T(@"Scrolling speed"), T(@"Primary button") ] ],
 
         @[ @"about", T(@"About"), @"info", @"gray", @"general", @[ T(@"Processor"), T(@"Memory"), T(@"Kernel"), T(@"Computer name") ] ],
         @[ @"update", T(@"Software Update"), @"cloud-download", @"teal", @"general", @[ T(@"Check Now") ] ],
         @[ @"storage", T(@"Storage"), @"hard-drive", @"gray", @"general", @[ T(@"Applications"), T(@"Trash") ] ],
+        @[ @"language", T(@"Language & Region"), @"languages", @"indigo", @"general", @[ T(@"Language"), T(@"Region"), T(@"Login Window") ] ],
         @[ @"clock", T(@"Date & Time"), @"clock", @"blue", @"general", @[ T(@"Set date and time automatically"), T(@"Time zone"), T(@"24-hour clock") ] ],
         @[ @"login", T(@"Login Items & Extensions"), @"list-checks", @"indigo", @"general", @[ T(@"Open at Login") ] ],
         @[ @"services", T(@"Background Services"), @"server", @"indigo", @"login", @[ @"launchd" ] ],
@@ -75,7 +79,7 @@ static NSArray *pages(void)
 // die Gruppen der Seitenleiste
 static NSArray *sidebar(void)
 {
-    return @[ @[ @"wifi", @"network", @"power" ],
+    return @[ @[ @"wifi", @"bluetooth", @"network", @"power" ],
               @[ @"general", @"accessibility", @"appearance", @"menubar", @"dock", @"displays", @"graphics", @"wallpaper" ],
               @[ @"sound" ],
               @[ @"lock", @"password", @"users" ],
@@ -194,6 +198,8 @@ static NSArray *renderChoices;
             [self loadFingers];
     } else if ([pane isEqualToString:@"power"] || [pane isEqualToString:@"lock"]) {
         [self loadPower];
+    } else if ([pane isEqualToString:@"bluetooth"] || [pane isEqualToString:@"device"]) {
+        [self loadBluetooth];
     } else if ([pane isEqualToString:@"wallpaper"]) {
         [self loadWallpapers];
     } else if ([pane isEqualToString:@"storage"]) {
@@ -208,6 +214,7 @@ static NSArray *renderChoices;
         [_displayModes release];
         _displayModes = (NSArray *)CGDisplayCopyAllDisplayModes(CGMainDisplayID(), NULL);
     }
+    [self bluetoothWatch:nil];
     [[CKGraphics shared] watch:[pane isEqualToString:@"graphics"]];
     if ([pane isEqualToString:@"graphics"])
         [[CKGraphics shared] refresh];
@@ -274,7 +281,7 @@ static NSArray *renderChoices;
 // Kennungen, die andere Programme und ältere Aufrufe benutzen, gelten weiter
 - (void)showPane:(NSString *)pane
 {
-    NSString *new = @{ @"input": @"mouse", @"battery": @"power", @"bluetooth": @"network" }[pane];
+    NSString *new = @{ @"input": @"mouse", @"battery": @"power" }[pane];
 
     pane = new ?: pane;
     if (paneInfo(pane) == nil)
@@ -1272,7 +1279,7 @@ static NSString *shortName(NSString *real)
         NSMutableArray *list = [NSMutableArray array];
 
         for (NSArray *d in outputs) {
-            NSString *rate = [NSString stringWithFormat:NSLocalizedString(@"%.1f kHz", @""), [d[2] doubleValue] / 1000];
+            NSString *rate = CLDecimal([NSString stringWithFormat:NSLocalizedString(@"%.1f kHz", @""), [d[2] doubleValue] / 1000]);
             NSString *value = [d[0] unsignedIntValue] == out ? [NSString stringWithFormat:NSLocalizedString(@"%@, in use", @""), rate] : rate;
             [list addObject:[self valueRow:d[1] value:value]];
         }
@@ -1641,12 +1648,12 @@ static NSString *upTool(void)
     SEL drawer;
 
     if (drawers == nil)
-        drawers = [@{ @"wifi": @"drawWiFiAt:", @"network": @"drawNetworkAt:", @"power": @"drawPowerAt:", @"general": @"drawGeneralAt:",
+        drawers = [@{ @"wifi": @"drawWiFiAt:", @"bluetooth": @"drawBluetoothAt:", @"device": @"drawDeviceAt:", @"network": @"drawNetworkAt:", @"power": @"drawPowerAt:", @"general": @"drawGeneralAt:",
                       @"accessibility": @"drawAccessibilityAt:", @"appearance": @"drawAppearanceAt:", @"menubar": @"drawMenuBarAt:",
                       @"dock": @"drawDockAt:", @"displays": @"drawDisplaysAt:", @"graphics": @"drawGraphicsAt:", @"wallpaper": @"drawWallpaperAt:",
                       @"sound": @"drawSoundAt:", @"lock": @"drawLockAt:", @"password": @"drawPasswordAt:", @"users": @"drawUsersAt:",
                       @"keyboard": @"drawKeyboardAt:", @"mouse": @"drawMouseAt:", @"about": @"drawAboutAt:", @"update": @"drawUpdateAt:",
-                      @"storage": @"drawStorageAt:", @"clock": @"drawClockAt:", @"login": @"drawLoginItemsAt:", @"services": @"drawServicesAt:",
+                      @"storage": @"drawStorageAt:", @"language": @"drawLanguageAt:", @"clock": @"drawClockAt:", @"login": @"drawLoginItemsAt:", @"services": @"drawServicesAt:",
                       @"kexts": @"drawKextsAt:", @"sharing": @"drawSharingAt:", @"boot": @"drawBootAt:", @"session": @"drawSessionAt:" } retain];
     drawer = NSSelectorFromString(drawers[_pane] ?: @"drawGeneralAt:");
     return ((CGFloat (*)(id, SEL, CGFloat))[self methodForSelector:drawer])(self, drawer, y + 14);
@@ -1768,16 +1775,20 @@ static BOOL matches(NSString *text, NSString *filter)
     return [text rangeOfString:filter options:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch].location != NSNotFound;
 }
 
+// eine Unterseite gehört zu ihrer Zeile in der Leiste
+static NSString *sideRowOf(NSString *pane)
+{
+    while ([paneInfo(pane)[4] length] > 0)
+        pane = paneInfo(pane)[4];
+    return pane;
+}
+
 - (void)drawSidebar
 {
     NSRect b = [self bounds], search = [self searchRect], list = [self listRect];
-    NSString *parent = paneInfo(_pane)[4], *open = _pane;
+    NSString *open = sideRowOf(_pane);
     CGFloat y = NSMinY(list) - _sideScroll;
 
-    while ([parent length] > 0) {       // eine Unterseite gehört zu ihrer Zeile in der Leiste
-        open = parent;
-        parent = paneInfo(open)[4];
-    }
     [side() setFill];
     NSRectFill(NSMakeRect(0, 0, SIDE_W - 1, NSHeight(b)));
     [content() setFill];
@@ -1845,7 +1856,7 @@ static BOOL matches(NSString *text, NSString *filter)
 {
     NSRect b = [self bounds], c = NSMakeRect(SIDE_W + 14, (TB_H - 32) / 2, 66, 32);
     NSDictionary *a = attrs(@"Inter-SemiBold", 15, ink());
-    NSString *name = fitted(paneInfo(_pane)[1], a, NSWidth(b) - NSMaxX(c) - 28);
+    NSString *name = fitted([_pane isEqualToString:@"device"] ? CKBluetoothTitle() : paneInfo(_pane)[1], a, NSWidth(b) - NSMaxX(c) - 28);
 
     [content() setFill];
     NSRectFill(NSMakeRect(SIDE_W, 0, NSWidth(b) - SIDE_W, TB_H));
@@ -1878,9 +1889,10 @@ static BOOL matches(NSString *text, NSString *filter)
     [move concat];
     y = [self drawPaneAt:TB_H - _scroll];
     _contentHeight = y + _scroll - TB_H + 6;
-    // nach einem Wechsel des Fensters oder der Seite steht nichts mehr über das Ende hinaus
-    if (_scroll > MAX(0, _contentHeight - view)) {
-        _scroll = MAX(0, _contentHeight - view);
+    // nach einem Wechsel des Fensters oder der Seite steht nichts mehr über das Ende hinaus. Gerollt wird um ganze Punkte: mit
+    // Bruchteilen runden die Zeilen jedes Mal anders, die Höhe schwankt, und die Seite zeichnet sich an ihrem Ende ohne Pause neu
+    if (_scroll > MAX(0, ceil(_contentHeight - view))) {
+        _scroll = MAX(0, ceil(_contentHeight - view));
         [self performSelector:@selector(redraw) withObject:nil afterDelay:0];
     }
     if (_contentHeight > view) {
@@ -1892,7 +1904,7 @@ static BOOL matches(NSString *text, NSString *filter)
 
             if ([[NSApp currentEvent] type] == NSLeftMouseDown)
                 grab = (p.y >= top && p.y < top + h) ? p.y - top : h / 2;
-            _scroll = MIN(MAX((p.y - grab - TB_H) / (view - h) * (total - view), 0), total - view);
+            _scroll = MIN(MAX(round((p.y - grab - TB_H) / (view - h) * (total - view)), 0), ceil(total - view));
             [self setNeedsDisplay:YES];
         }];
     }
@@ -1906,10 +1918,23 @@ static BOOL matches(NSString *text, NSString *filter)
     [self setNeedsDisplay:YES];
 }
 
+// ein offener Dialog hat Vorrang vor dem Fenster dahinter: Klicks holen ihn nach vorn, Tasten gehen an ihn
+static NSWindow *dialogFirst(void)
+{
+    for (NSWindow *w in [NSApp windows])
+        if ([w isVisible] && ([[w contentView] isKindOfClass:[CLAsk class]] || [[w contentView] isKindOfClass:NSClassFromString(@"AccountSheetView")])) {
+            [w makeKeyAndOrderFront:nil];
+            return w;
+        }
+    return nil;
+}
+
 - (void)mouseDown:(NSEvent *)event
 {
     NSPoint p = [self convertPoint:[event locationInWindow] fromView:nil];
 
+    if (dialogFirst() != nil)
+        return;
     if (NSPointInRect(p, [self searchRect]))        // neben den Buchstaben, auf Lupe oder Rand
         [_searchField focus];
     for (SettingsHit *h in [_sideHits reverseObjectEnumerator]) {
@@ -1962,12 +1987,12 @@ static BOOL matches(NSString *text, NSString *filter)
 
 - (void)scrollWheel:(NSEvent *)event
 {
-    CGFloat by = [event deltaY] * LINE_SCROLL;
+    CGFloat by = CLScrollDelta(event) * LINE_SCROLL;
 
     if ([self convertPoint:[event locationInWindow] fromView:nil].x < SIDE_W)
         _sideScroll = MIN(MAX(_sideScroll - by, 0), MAX(0, _sideHeight - NSHeight([self listRect])));
     else
-        _scroll = MIN(MAX(_scroll - by, 0), MAX(0, _contentHeight - (NSHeight([self bounds]) - TB_H)));
+        _scroll = MIN(MAX(round(_scroll - by), 0), MAX(0, ceil(_contentHeight - (NSHeight([self bounds]) - TB_H))));
     [self setNeedsDisplay:YES];
 }
 
@@ -1979,7 +2004,7 @@ static BOOL matches(NSString *text, NSString *filter)
 
     for (NSArray *group in sidebar())
         [all addObjectsFromArray:group];
-    at = [all indexOfObject:_pane];
+    at = [all indexOfObject:sideRowOf(_pane)];
     if (at == NSNotFound)
         at = [all indexOfObject:@"general"];
     if ((by < 0 && at == 0) || (by > 0 && at + 1 >= [all count]))
@@ -1992,6 +2017,12 @@ static BOOL matches(NSString *text, NSString *filter)
     NSString *chars = [event characters];
     unichar c = [chars length] > 0 ? [chars characterAtIndex:0] : 0;
 
+    // der Compositor gibt dem angeklickten Fenster die Tastatur, auch wenn der Dialog für AppKit vorn ist
+    NSWindow *dialog = dialogFirst();
+    if (dialog != nil) {
+        [[dialog firstResponder] keyDown:event];
+        return;
+    }
     if (!([event modifierFlags] & NSCommandKeyMask) && (c == NSUpArrowFunctionKey || c == NSDownArrowFunctionKey)) {
         [self step:c == NSUpArrowFunctionKey ? -1 : 1];
         return;

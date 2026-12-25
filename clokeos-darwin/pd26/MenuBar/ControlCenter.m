@@ -9,6 +9,8 @@
 
 #import "ControlCenter.h"
 #import "CLGlass.h"
+#import "CLBluetooth.h"
+#import "CLSymbols.h"
 #import "MenuBarView.h"
 #import "PDWiFiUI.h"
 #import <CoreAudio/CoreAudio.h>
@@ -123,7 +125,22 @@ typedef enum { HitNone, HitWiFi, HitBluetooth, HitDark, HitShot, HitVolume, HitS
 @public
     __unsafe_unretained ControlCenter *_owner;
     Hit _pressed;
+    BOOL _bluetooth;        // statt der Kacheln die Seite mit den Bluetooth-Geräten
+    NSString *_down;        // dort: gedrücktes Element
 }
+- (CGFloat)height;
+@end
+
+// ein Element der Bluetooth-Seite
+@interface CCItem : NSObject {
+@public
+    NSString *kind, *title, *symbol, *command;
+    NSRect rect;
+    NSDictionary *device;
+    BOOL on;
+}
+@end
+@implementation CCItem
 @end
 
 @interface ControlCenter () {
@@ -131,6 +148,7 @@ typedef enum { HitNone, HitWiFi, HitBluetooth, HitDark, HitShot, HitVolume, HitS
     CCView *_view;
 }
 - (void)close;
+- (void)fit;
 @end
 
 @implementation CCView
@@ -239,6 +257,139 @@ static void speakerGlyph(NSPoint c, NSColor *ink)
     [p fill];
 }
 
+#pragma mark Bluetooth-Seite
+
+// Kopfzeile, gekoppelte Geräte, unter dem verbundenen Kopfhörer Geräuschmodus und Raumklang, zuletzt der Weg in die Einstellungen
+- (NSArray *)items
+{
+    NSMutableArray *out = [NSMutableArray array];
+    __block CGFloat y = PAD;
+    CGFloat w = W - 2 * PAD;
+    CCItem *(^add)(NSString *, CGFloat, CGFloat, CGFloat) = ^CCItem *(NSString *kind, CGFloat x, CGFloat width, CGFloat h) {
+        CCItem *i = [[CCItem alloc] init];
+        i->kind = kind;
+        i->rect = NSMakeRect(x, y, width, h);
+        [out addObject:i];
+        return i;
+    };
+    BOOL open = NO, any = NO;
+
+    add(@"back", PAD, w - 60, 30);
+    CCItem *power = add(@"power", W - PAD - 48, 44, 30);
+    power->on = CLBluetoothPower();
+    power->command = power->on ? @"power off" : @"power on";
+    y += 38;
+    for (NSDictionary *d in CLBluetoothPower() ? CLBluetoothDevices() : @[]) {
+        if (![d[@"paired"] boolValue]) continue;
+        any = YES;
+        CCItem *i = add(@"device", PAD, w, 46);
+        i->device = d;
+        i->on = [d[@"connected"] boolValue];
+        i->command = [d[@"kind"] isEqualToString:@"input"] ? nil : [NSString stringWithFormat:i->on ? @"disconnect %@" : @"connect %@", d[@"id"]];
+        y += 46;
+        if (!i->on || open || ![d[@"audio"] boolValue]) continue;
+        open = YES;     // die Wahl nur für den ersten verbundenen Kopfhörer, die anderen stehen in den Einstellungen
+        for (NSArray *set in @[ @[ @"mode", CLBluetoothModes(d) ], @[ @"spatial", CLBluetoothSpatial(d) ] ]) {
+            NSArray *all = set[1];
+            if ([all count] == 0) continue;
+            for (NSUInteger k = 0; k < [all count]; k++) {
+                CCItem *c = add(@"choice", PAD + 6 + k * ((w - 12) / [all count]), (w - 12) / [all count], 68);
+                c->title = all[k][1];
+                c->symbol = all[k][2];
+                c->on = [d[set[0]] intValue] == [all[k][0] intValue];
+                c->command = [NSString stringWithFormat:@"set %@ %@ %@", d[@"id"], set[0], all[k][0]];
+            }
+            y += 70;
+        }
+    }
+    if (!any) {
+        CCItem *i = add(@"note", PAD, w, 40);
+        i->title = !CLBluetoothUsable() ? NSLocalizedString(@"No Bluetooth hardware", @"") : !CLBluetoothPower() ? NSLocalizedString(@"Bluetooth is off", @"")
+                                                                                                             : NSLocalizedString(@"No devices yet", @"");
+        y += 40;
+    }
+    y += 8;
+    CCItem *s = add(@"settings", PAD, w, 34);
+    s->title = NSLocalizedString(@"Bluetooth Settings…", @"");
+    return out;
+}
+
+- (CGFloat)height
+{
+    return _bluetooth ? NSMaxY(((CCItem *)[[self items] lastObject])->rect) + PAD : H;
+}
+
+- (CCItem *)itemAt:(NSPoint)p
+{
+    for (CCItem *i in [self items])
+        if (![i->kind isEqualToString:@"note"] && NSPointInRect(p, i->rect)) return i;
+    return nil;
+}
+
+- (void)drawBluetooth
+{
+    BOOL dark = isDark();
+    NSColor *ink = dark ? rgba(0xf6, 0xf3, 0xfa, 1) : rgba(0x16, 0x13, 0x1e, 1);
+    NSColor *sub = dark ? [NSColor colorWithCalibratedWhite:1 alpha:.6] : [NSColor colorWithCalibratedWhite:0 alpha:.5];
+    NSArray *items = [self items];
+    CGFloat top = -1, bottom = 0;
+
+    for (CCItem *i in items)
+        if (![i->kind isEqualToString:@"back"] && ![i->kind isEqualToString:@"power"] && ![i->kind isEqualToString:@"settings"]) {
+            if (top < 0) top = NSMinY(i->rect);
+            bottom = MAX(bottom, NSMaxY(i->rect));
+        }
+    if (top >= 0) tile(NSMakeRect(PAD, top, W - 2 * PAD, bottom - top + 2), dark);
+    for (CCItem *i in items) {
+        NSRect r = i->rect;
+        if ([i->kind isEqualToString:@"back"]) {
+            CLDrawSymbol(@"chevron-left", NSMakeRect(NSMinX(r) + 1, NSMidY(r) - 8, 16, 16), ink, CLSymbolLine, 2.4);
+            [@"Bluetooth" drawAtPoint:NSMakePoint(NSMinX(r) + 24, NSMidY(r) - 9) withAttributes:font(14, YES, ink)];
+        } else if ([i->kind isEqualToString:@"power"]) {
+            if (CLBluetoothUsable()) CLDrawSwitch(NSMakeRect(NSMinX(r) + 4, NSMidY(r) - 11, 38, 22), i->on, dark ? CLDark : 0);
+        } else if ([i->kind isEqualToString:@"device"]) {
+            NSString *sym = CLBluetoothSymbol(i->device), *status = CLBluetoothStatus(i->device);
+            circle(NSMakePoint(NSMinX(r) + 26, NSMidY(r)), i->on, dark);
+            CLDrawSymbol(sym, NSMakeRect(NSMinX(r) + 17, NSMidY(r) - 9, 18, 18), i->on ? [NSColor whiteColor] : ink, [sym hasPrefix:@"earbud"] ? CLSymbolFill : CLSymbolLine, 2.2);
+            [CLBluetoothName(i->device) drawInRect:NSMakeRect(NSMinX(r) + 48, NSMidY(r) - (status ? 15 : 8), NSWidth(r) - 58, 16) withAttributes:font(12.5, YES, ink)];
+            [status drawInRect:NSMakeRect(NSMinX(r) + 48, NSMidY(r) + 1, NSWidth(r) - 58, 15) withAttributes:font(11, NO, sub)];
+        } else if ([i->kind isEqualToString:@"choice"]) {
+            NSDictionary *a = font(9.5, i->on, i->on ? ink : sub);
+            NSPoint c = NSMakePoint(floor(NSMidX(r)), NSMinY(r) + 21);
+            NSString *t = i->title;
+            circle(c, i->on, dark);
+            CLDrawSymbol(i->symbol, NSMakeRect(c.x - 9, c.y - 9, 18, 18), i->on ? [NSColor whiteColor] : ink, [i->symbol hasPrefix:@"circle"] ? CLSymbolLine : CLSymbolFill, 2);
+            // zu lange Namen in zwei Zeilen
+            NSArray *words = [t sizeWithAttributes:a].width > NSWidth(r) - 2 ? [t componentsSeparatedByString:@" "] : @[ t ];
+            CGFloat ty = NSMinY(r) + 41;
+            for (NSString *part in words) {
+                [part drawAtPoint:NSMakePoint(floor(c.x - [part sizeWithAttributes:a].width / 2), ty) withAttributes:a];
+                ty += 11.5;
+            }
+        } else {
+            BOOL settings = [i->kind isEqualToString:@"settings"];
+            NSDictionary *a = font(12.5, NO, settings ? ink : sub);
+            NSSize z = [i->title sizeWithAttributes:a];
+            if (settings && [_down isEqualToString:@"settings"]) tile(r, dark);
+            [i->title drawAtPoint:NSMakePoint(NSMidX(r) - z.width / 2, NSMidY(r) - z.height / 2) withAttributes:a];
+        }
+    }
+}
+
+- (void)press:(CCItem *)i
+{
+    if ([i->kind isEqualToString:@"back"]) {
+        _bluetooth = NO;
+        [_owner fit];
+    } else if ([i->kind isEqualToString:@"settings"]) {
+        CFPreferencesSetAppValue(CFSTR("OpenPane"), CFSTR("bluetooth"), CFSTR("org.puredarwin.Settings"));
+        CFPreferencesAppSynchronize(CFSTR("org.puredarwin.Settings"));
+        [self open:@"/Applications/Settings.app"];
+    } else if (i->command) {
+        CLBluetoothSend(i->command);
+    }
+}
+
 - (void)drawNT
 {
     BOOL dark = isDark();
@@ -256,7 +407,7 @@ static void speakerGlyph(NSPoint c, NSColor *ink)
     NSString *labels[6] = { !wifi.hardware ? NSLocalizedString(@"No Wi-Fi", @"") : wifi.current.ssid ?: @"Wi-Fi", @"Bluetooth",
                             NSLocalizedString(@"Dark Mode", @""), NSLocalizedString(@"Screenshot", @""),
                             NSLocalizedString(@"Windows Layout", @""), NSLocalizedString(@"Mute", @"") };
-    BOOL on[6] = { wifiOn, YES, dark, NO, YES, muted };
+    BOOL on[6] = { wifiOn, CLBluetoothPower(), dark, NO, YES, muted };
     NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init];
     [ps setAlignment:NSTextAlignmentCenter];
     [ps setLineBreakMode:NSLineBreakByTruncatingTail];
@@ -352,6 +503,8 @@ static void speakerGlyph(NSPoint c, NSColor *ink)
     NSRectFill([self bounds]);
     CLDrawPanel([self bounds], R, nil, dark ? .42 : .34, dark ? CLDark : 0);
 
+    if (_bluetooth) { [self drawBluetooth]; return; }
+
     // WLAN + Bluetooth
     tile([self connectRect], dark);
     NSRect wr = [self wifiRow], br = [self btRow];
@@ -363,10 +516,15 @@ static void speakerGlyph(NSPoint c, NSColor *ink)
                  : wifi.current.ssid ?: NSLocalizedString(@"Not Connected", @"");
     [ws drawInRect:NSMakeRect(NSMinX(wr) + 48, NSMidY(wr) + 1, NSWidth(wr) - 54, 16) withAttributes:font(11, NO, sub)];
 
-    circle(NSMakePoint(NSMinX(br) + 26, NSMidY(br)), YES, dark);
-    bluetoothGlyph(NSMakePoint(NSMinX(br) + 26, NSMidY(br)), [NSColor whiteColor]);
+    BOOL btOn = CLBluetoothPower();
+    NSDictionary *first = [CLBluetoothDevices() firstObject];
+    NSString *bs = !CLBluetoothUsable() ? NSLocalizedString(@"No Hardware", @"") : !btOn ? NSLocalizedString(@"Off", @"")
+                 : [first[@"connected"] boolValue] ? CLBluetoothName(first) : NSLocalizedString(@"Not Connected", @"");
+    circle(NSMakePoint(NSMinX(br) + 26, NSMidY(br)), btOn, dark);
+    bluetoothGlyph(NSMakePoint(NSMinX(br) + 26, NSMidY(br)), btOn ? [NSColor whiteColor] : ink);
     [@"Bluetooth" drawAtPoint:NSMakePoint(NSMinX(br) + 48, NSMidY(br) - 15) withAttributes:font(12.5, YES, ink)];
-    [NSLocalizedString(@"Devices…", @"") drawAtPoint:NSMakePoint(NSMinX(br) + 48, NSMidY(br) + 1) withAttributes:font(11, NO, sub)];
+    [bs drawInRect:NSMakeRect(NSMinX(br) + 48, NSMidY(br) + 1, NSWidth(br) - 52, 16) withAttributes:font(11, NO, sub)];
+    CLDrawSymbol(@"chevron-right", NSMakeRect(NSMaxX(br) - 20, NSMidY(br) - 13, 12, 12), sub, CLSymbolLine, 2.6);
 
     // Dunkelmodus
     NSRect dr = [self darkRect];
@@ -463,6 +621,12 @@ static void speakerGlyph(NSPoint c, NSColor *ink)
 - (void)mouseDown:(NSEvent *)e
 {
     NSPoint p = [self convertPoint:[e locationInWindow] fromView:nil];
+    if (_bluetooth) {
+        CCItem *i = [self itemAt:p];
+        _down = i ? i->command ?: i->kind : nil;
+        [self setNeedsDisplay:YES];
+        return;
+    }
     _pressed = [self hitAt:p];
     if (_pressed == HitVolume) [self volumeAt:p];
     [self setNeedsDisplay:YES];
@@ -481,6 +645,14 @@ static void speakerGlyph(NSPoint c, NSColor *ink)
 
 - (void)mouseUp:(NSEvent *)e
 {
+    if (_bluetooth) {
+        CCItem *i = [self itemAt:[self convertPoint:[e locationInWindow] fromView:nil]];
+        BOOL same = i && [_down isEqualToString:i->command ?: i->kind];
+        _down = nil;
+        [self setNeedsDisplay:YES];
+        if (same) [self press:i];
+        return;
+    }
     Hit h = [self hitAt:[self convertPoint:[e locationInWindow] fromView:nil]];
     Hit was = _pressed;
     _pressed = HitNone;
@@ -489,7 +661,13 @@ static void speakerGlyph(NSPoint c, NSColor *ink)
     case HitWiFi:
         if ([PDWiFi shared].hardware) [[PDWiFi shared] setPower:![PDWiFi shared].powered];
         break;
-    case HitBluetooth: [self open:@"/Applications/Settings.app"]; return;
+    case HitBluetooth: {
+        // der runde Knopf schaltet, daneben geht es zu den Geräten; im NT-Modus schaltet die ganze Fläche
+        CGFloat x = [self convertPoint:[e locationInWindow] fromView:nil].x;
+        if (CLBluetoothUsable() && (ntOn() || x < NSMinX([self btRow]) + 46)) CLBluetoothSend(CLBluetoothPower() ? @"power off" : @"power on");
+        else if (!ntOn()) { _bluetooth = YES; [_owner fit]; }
+        break;
+    }
     case HitDark: setDark(!isDark()); break;
     case HitShot: [self open:@"/Applications/Utilities/Screenshot.app"]; return;
     case HitSettings: [self open:@"/Applications/Settings.app"]; return;
@@ -529,6 +707,20 @@ static void speakerGlyph(NSPoint c, NSColor *ink)
 
 - (void)redraw:(id)unused
 {
+    if ([self isOpen] && _view->_bluetooth) [self fit];
+    [_view setNeedsDisplay:YES];
+}
+
+// Fenster oben rechts, so hoch wie sein Inhalt
+- (void)fit
+{
+    NSRect screen = [[NSScreen mainScreen] frame], f = [_panel frame];
+    CGFloat h = [_view height];
+
+    if (ntOn() || NSHeight(f) == h) return;
+    [_panel setFrame:NSMakeRect(NSMaxX(screen) - W - 8, NSMaxY(screen) - MenuBarHeight - 6 - h, W, h) display:NO];
+    [_view setFrame:NSMakeRect(0, 0, W, h)];
+    if ([_panel respondsToSelector:@selector(_setBackgroundBlurInset:radius:)]) [_panel _setBackgroundBlurInset:0 radius:R];
     [_view setNeedsDisplay:YES];
 }
 
@@ -554,10 +746,12 @@ static void speakerGlyph(NSPoint c, NSColor *ink)
         [nc addObserver:self selector:@selector(resigned:) name:NSWindowDidResignKeyNotification object:_panel];
         [nc addObserver:self selector:@selector(redraw:) name:PDWiFiChangedNotification object:nil];
         [nc addObserver:self selector:@selector(redraw:) name:SoundChangedNotification object:nil];
+        [nc addObserver:self selector:@selector(redraw:) name:CLBluetoothChanged object:nil];
         [[NSDistributedNotificationCenter defaultCenter] addObserver:self selector:@selector(redraw:)
                                                                 name:@"AppleInterfaceThemeChangedNotification" object:nil];
     }
     NSRect screen = [[NSScreen mainScreen] frame];
+    _view->_bluetooth = NO;
     // im NT-Modus wie die Schnelleinstellungen von Windows 11: unten rechts über der Taskleiste (52 hoch)
     if (ntOn()) {
         [_panel setFrame:NSMakeRect(NSMaxX(screen) - NW - 12, NSMinY(screen) + 52 + 12, NW, NH) display:NO];

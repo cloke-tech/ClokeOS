@@ -7,6 +7,7 @@
  */
 
 #import "Report.h"
+#import "CLRegion.h"
 #include <sys/sysctl.h>
 #include <sys/utsname.h>
 #include <sys/socket.h>
@@ -265,7 +266,7 @@ static NSArray *overview(void)
     [rows addObject:@[ NSLocalizedString(@"Total Number of Cores", @""), [NSString stringWithFormat:@"%llu", sysctlNumber("hw.physicalcpu")] ]];
     [rows addObject:@[ NSLocalizedString(@"Threads", @""), [NSString stringWithFormat:@"%llu", sysctlNumber("hw.logicalcpu")] ]];
     if (sysctlNumber("hw.cpufrequency") > 0)
-        [rows addObject:@[ NSLocalizedString(@"Processor Speed", @""), [NSString stringWithFormat:NSLocalizedString(@"%.2f GHz", @""), sysctlNumber("hw.cpufrequency") / 1e9] ]];
+        [rows addObject:@[ NSLocalizedString(@"Processor Speed", @""), CLDecimal([NSString stringWithFormat:NSLocalizedString(@"%.2f GHz", @""), sysctlNumber("hw.cpufrequency") / 1e9]) ]];
     if (sysctlNumber("hw.l2cachesize") > 0)
         [rows addObject:@[ NSLocalizedString(@"L2 Cache", @""), bytes(sysctlNumber("hw.l2cachesize")) ]];
     if (sysctlNumber("hw.l3cachesize") > 0)

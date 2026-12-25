@@ -5,12 +5,15 @@
 
 #import "SoundMenu.h"
 #import "CLSymbols.h"
+#import "CLGlass.h"
+#import "CLBluetooth.h"
 #import "PDWiFiUI.h"
 #import "MenuBarView.h"
 #import <CoreAudio/CoreAudio.h>
 
 #define MenuW 292
 #define Inset 5
+#define GlassR 14       // ClokeOS: Ecken des Fensters, die Markierung liegt konzentrisch darin
 #define HeadH 32
 #define SliderH 34
 #define TitleH 24
@@ -18,6 +21,10 @@
 #define SepH 11
 
 NSString *const SoundChangedNotification = @"SoundChangedNotification";
+
+@interface NSWindow (PDBlur)
+- (void)_setBackgroundBlurInset:(CGFloat)inset radius:(CGFloat)radius;
+@end
 
 static NSColor *c(int r, int g, int b, CGFloat a)
 {
@@ -85,6 +92,19 @@ static NSString *nameOf(AudioDeviceID d)
     return CFBridgingRelease(s);
 }
 
+// ClokeOS: das Bluetooth-Gerät hinter einem Ausgang (Kennung "bluetooth:<Adresse>" aus pd26/bluetooth/audio.c), sonst nil
+static NSDictionary *bluetoothOf(AudioDeviceID d)
+{
+    AudioObjectPropertyAddress a = addr(kAudioDevicePropertyDeviceUID, kAudioObjectPropertyScopeGlobal);
+    CFStringRef s = NULL;
+    UInt32 size = sizeof(s);
+
+    if (d == kAudioObjectUnknown || AudioObjectGetPropertyData(d, &a, 0, NULL, &size, &s) != noErr || s == NULL)
+        return nil;
+    NSString *uid = CFBridgingRelease(s);
+    return [uid hasPrefix:@"bluetooth:"] ? CLBluetoothDevice([uid substringFromIndex:10]) : nil;
+}
+
 // the devices with an output stream, in coreaudiod's order
 static NSArray *outputDevices(void)
 {
@@ -114,6 +134,8 @@ static OSStatus soundChanged(AudioObjectID object, UInt32 n, const AudioObjectPr
     NSString *title;
     AudioDeviceID device;
     CGFloat y, h;
+    NSString *command;      // ClokeOS: für den Bluetooth-Dienst
+    BOOL on;
 }
 @end
 
@@ -195,6 +217,21 @@ static OSStatus soundChanged(AudioObjectID object, UInt32 n, const AudioObjectPr
         for (NSNumber *d in devices)
             [self add:@"device" title:nameOf([d unsignedIntValue]) device:[d unsignedIntValue] h:ItemH at:&y];
     }
+    // ClokeOS: spielt der Ton auf Kopfhörern, die das können, stehen Geräuschmodus und Raumklang gleich hier
+    NSDictionary *bt = bluetoothOf(defaultOutput());
+    for (NSArray *set in bt != nil ? @[ @[ @"mode", NSLocalizedString(@"Noise Control", @""), CLBluetoothModes(bt) ],
+                                        @[ @"spatial", NSLocalizedString(@"Spatial Audio", @""), CLBluetoothSpatial(bt) ] ] : @[]) {
+        if ([set[2] count] == 0)
+            continue;
+        [self add:@"sep" title:nil device:0 h:SepH at:&y];
+        [self add:@"title" title:set[1] device:0 h:TitleH at:&y];
+        for (NSArray *c in set[2]) {
+            [self add:@"choice" title:c[1] device:0 h:ItemH at:&y];
+            SoundItem *i = [_items lastObject];
+            i->on = [bt[set[0]] intValue] == [c[0] intValue];
+            i->command = [NSString stringWithFormat:@"set %@ %@ %@", bt[@"id"], set[0], c[0]];
+        }
+    }
     [self add:@"sep" title:nil device:0 h:SepH at:&y];
     [self add:@"settings" title:NSLocalizedString(@"Sound Settings…", @"") device:0 h:ItemH at:&y];
     return y + Inset;
@@ -202,7 +239,7 @@ static OSStatus soundChanged(AudioObjectID object, UInt32 n, const AudioObjectPr
 
 - (BOOL)clickable:(SoundItem *)i
 {
-    return [i->kind isEqualToString:@"device"] || [i->kind isEqualToString:@"settings"];
+    return [i->kind isEqualToString:@"device"] || [i->kind isEqualToString:@"settings"] || i->command != nil;
 }
 
 - (NSRect)speakerRect:(SoundItem *)i
@@ -227,15 +264,12 @@ static void drawSpeaker(NSRect r, Float32 level, BOOL muted, NSColor *ink)
     NSRect b = [self bounds];
     NSColor *ink = dark() ? c(0xee, 0xee, 0xee, 1) : c(0x1b, 0x1b, 0x1b, 1);
     NSColor *muted = c(0x8a, 0x8a, 0x8a, 1), *accent = PDSystemAccent();
-    NSBezierPath *frame = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(b, 0.5, 0.5) xRadius:8 yRadius:8];
     AudioDeviceID current = defaultOutput();
 
     [[NSColor clearColor] set];
     NSRectFillUsingOperation(b, NSCompositeCopy);
-    [(dark() ? c(44, 44, 46, 0.96) : c(250, 247, 245, 0.97)) setFill];
-    [frame fill];
-    [(dark() ? c(255, 255, 255, 0.12) : c(0, 0, 0, 0.12)) setStroke];
-    [frame stroke];
+    // ClokeOS: Glas wie das Kontrollzentrum, die Unschärfe dahinter macht der Compositor
+    CLDrawPanel(b, GlassR, nil, dark() ? .62 : .60, dark() ? CLDark : 0);
 
     for (NSUInteger k = 0; k < [_items count]; k++) {
         SoundItem *i = _items[k];
@@ -245,7 +279,7 @@ static void drawSpeaker(NSRect r, Float32 level, BOOL muted, NSColor *ink)
 
         if (hot) {
             [accent setFill];
-            [[NSBezierPath bezierPathWithRoundedRect:r xRadius:5 yRadius:5] fill];
+            [[NSBezierPath bezierPathWithRoundedRect:r xRadius:GlassR - Inset yRadius:GlassR - Inset] fill];
         }
         if ([i->kind isEqualToString:@"head"]) {
             [i->title drawAtPoint:NSMakePoint(NSMinX(r) + 5, NSMidY(r) - 8) withAttributes:t(@"Inter-SemiBold", 13, ink)];
@@ -276,6 +310,16 @@ static void drawSpeaker(NSRect r, Float32 level, BOOL muted, NSColor *ink)
             [[NSBezierPath bezierPathWithRect:NSMakeRect(NSMinX(r) + 3, NSMidY(r), NSWidth(r) - 6, 1)] fill];
         } else if ([i->kind isEqualToString:@"device"]) {
             if (i->device == current)
+                [@"✓" drawAtPoint:NSMakePoint(NSMinX(r) + 6, NSMidY(r) - 8) withAttributes:t(@"Inter-Regular", 13, fg)];
+            [i->title drawAtPoint:NSMakePoint(NSMinX(r) + 24, NSMidY(r) - 8) withAttributes:t(@"Inter-Regular", 13, fg)];
+            int level = CLBluetoothLevel(bluetoothOf(i->device));
+            if (level >= 0) {
+                NSString *s = [NSString stringWithFormat:@"%d %%", level];
+                NSDictionary *a = t(@"Inter-Regular", 12, hot ? fg : muted);
+                [s drawAtPoint:NSMakePoint(NSMaxX(r) - 9 - [s sizeWithAttributes:a].width, NSMidY(r) - 7.5) withAttributes:a];
+            }
+        } else if (i->command != nil) {
+            if (i->on)
                 [@"✓" drawAtPoint:NSMakePoint(NSMinX(r) + 6, NSMidY(r) - 8) withAttributes:t(@"Inter-Regular", 13, fg)];
             [i->title drawAtPoint:NSMakePoint(NSMinX(r) + 24, NSMidY(r) - 8) withAttributes:t(@"Inter-Regular", 13, fg)];
         } else {
@@ -354,6 +398,8 @@ static void drawSpeaker(NSRect r, Float32 level, BOOL muted, NSColor *ink)
         AudioDeviceID d = i->device;
         AudioObjectSetPropertyData(kAudioObjectSystemObject, &a, 0, NULL, sizeof(d), &d);
         [_owner relayout];
+    } else if (i->command != nil) {
+        CLBluetoothSend(i->command);    // der neue Zustand kommt vom Kopfhörer zurück
     } else if ([i->kind isEqualToString:@"settings"]) {
         [_owner close];
         // Settings opens on the pane named here, as the menu bar's other shortcuts do
@@ -392,6 +438,8 @@ static void drawSpeaker(NSRect r, Float32 level, BOOL muted, NSColor *ink)
     if (shared == nil) {
         shared = [[SoundMenu alloc] init];
         [shared watchDevices];
+        [[NSNotificationCenter defaultCenter] addObserver:shared selector:@selector(bluetoothChanged:) name:CLBluetoothChanged object:nil];
+        CLBluetoothStart();
     }
     return shared;
 }
@@ -429,6 +477,26 @@ static void drawSpeaker(NSRect r, Float32 level, BOOL muted, NSColor *ink)
     return defaultOutput() != kAudioObjectUnknown;
 }
 
+// ClokeOS: Zeichen in der Leiste, wenn der Ton auf Bluetooth-Kopfhörern spielt
+- (NSString *)outputSymbol
+{
+    NSDictionary *d = bluetoothOf(defaultOutput());
+
+    return d != nil ? CLBluetoothSymbol(d) : nil;
+}
+
+- (void)bluetoothChanged:(NSNotification *)n
+{
+    static NSString *before;
+    NSString *now = [self outputSymbol] ?: @"";
+
+    [self relayout];
+    if (![now isEqualToString:before]) {
+        before = now;
+        [[NSNotificationCenter defaultCenter] postNotificationName:SoundChangedNotification object:nil];
+    }
+}
+
 - (BOOL)silent
 {
     AudioDeviceID d = defaultOutput();
@@ -451,6 +519,9 @@ static void drawSpeaker(NSRect r, Float32 level, BOOL muted, NSColor *ink)
     h = [_view rebuild];
     [_panel setFrame:NSMakeRect(MIN(_x, NSMaxX(screen) - MenuW - 6), NSMaxY(screen) - MenuBarHeight - 2 - h, MenuW, h) display:NO];
     [_view setFrame:NSMakeRect(0, 0, MenuW, h)];
+    // ClokeOS: the compositor keeps the blurred area it was told, so it has to hear about the new height
+    if ([_panel respondsToSelector:@selector(_setBackgroundBlurInset:radius:)])
+        [(id)_panel _setBackgroundBlurInset:0 radius:GlassR];
     [_view setNeedsDisplay:YES];
 }
 

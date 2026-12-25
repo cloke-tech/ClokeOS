@@ -1,6 +1,7 @@
 // GraphicsPane.m - was die Seite „Grafik“ liest und auslöst, über das Werkzeug cloke-graphics (pd26/drivers)
 
 #import "GraphicsPane.h"
+#import "CLGlass.h"
 #import "RunTool.h"
 #include <unistd.h>
 
@@ -139,7 +140,7 @@ static void runTool(NSArray *arguments, BOOL root, void (^line)(NSString *), voi
 
 - (void)scrollWheel:(NSEvent *)event
 {
-    [self scrollTo:_scroll - [event deltaY] * ([event hasPreciseScrollingDeltas] ? 1 : 3 * LINE_H)];
+    [self scrollTo:_scroll - CLScrollDelta(event) * ([event hasPreciseScrollingDeltas] ? 1 : 3 * LINE_H)];
 }
 
 // Tasten blättern nur: Zustimmen soll niemand aus Versehen

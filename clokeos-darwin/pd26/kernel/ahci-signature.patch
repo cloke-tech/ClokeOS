@@ -1,0 +1,27 @@
+--- a/src/Kernel/Extensions/Storage/RavynAHCIPort/RavynAHCIPort.cpp
++++ b/src/Kernel/Extensions/Storage/RavynAHCIPort/RavynAHCIPort.cpp
+@@ -418,7 +418,11 @@
+                 det == PORT_SSTS_DET_PRESENT
+                  ? "<<DEVICE PRESENT>>" : "(no device)");
+ 
+-        if (det != PORT_SSTS_DET_PRESENT || sig != PORT_SIG_SATA)
++        /* ClokeOS: the signature comes with the first FIS, so it reads all ones as
++         * long as nobody turned the receive engine on. That is the firmware's job
++         * only for the ports it looked at (not with fast boot, not in QEMU with a
++         * boot order). identifyDevice() brings the port up and checks it then. */
++        if (det != PORT_SSTS_DET_PRESENT || (sig != PORT_SIG_SATA && sig != 0xFFFFFFFFU))
+             continue;   /* no device, or an ATAPI/other non-disk signature */
+ 
+         PortState &portState = fPorts[p];
+@@ -1110,6 +1114,11 @@
+     if (!rebasePort(portState))
+         return false;
+ 
++    if (portRead32(portState.port, PORT_SIG) != PORT_SIG_SATA) {
++        AHCI_Debug("Port %u signature %08x is not a disk", portState.port, portRead32(portState.port, PORT_SIG));
++        return false;
++    }
++
+     if (!issueCommand(portState,
+                       ATA_CMD_IDENTIFY,
+                       0,

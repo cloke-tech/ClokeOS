@@ -61,3 +61,9 @@ menus_escape(void)
 	notify_post("org.clokeos.menu.dismiss");
 	return true;
 }
+
+bool
+menus_open(void)
+{
+	return menu_owner() != 0;
+}

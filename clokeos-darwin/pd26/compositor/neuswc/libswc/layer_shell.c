@@ -144,9 +144,18 @@ exclusive_size(struct layer_surface *surface)
 	}
 }
 
+// Dock and menu bar are the surfaces at the edge that reserve room there (compositor.c, cover_bars)
+static void
+update_bar(struct layer_surface *surface)
+{
+	if (surface->view)
+		surface->view->bar_edge = surface->current.layer >= ZWLR_LAYER_SHELL_V1_LAYER_TOP && exclusive_size(surface) > 0 ? exclusive_edge(surface) : 0;
+}
+
 static void
 update_usable_geometry(struct layer_surface *surface)
 {
+	update_bar(surface);
 	if (!surface->screen) {
 		return;
 	}
@@ -180,6 +189,7 @@ restack_layer(struct layer_surface *surface, bool raise)
 	}
 
 	surface->view->always_top = always_top;
+	update_bar(surface);
 	compositor_view_set_stack_layer(surface->view, stack_layer, raise);
 }
 

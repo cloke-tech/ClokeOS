@@ -7,6 +7,10 @@
 #include "pdaccounts.h"
 // ClokeOS: Texte auf Englisch und Deutsch, Einrichtungsassistent beim ersten Start
 #import "l10n.h"
+#include "cl_keyboards.h"
+#import "CLSymbols.h"
+#import "Battery.h"
+#include "pdwifi.h"
 #import "setup.h"
 #include "fp_client.h"
 // privat in SystemConfiguration (PD hat das Symbol), im SDK nicht deklariert
@@ -221,7 +225,7 @@ static id personPref(Person *p, NSString *domain, NSString *key)
 }
 
 // Bedienelemente des Anmeldefensters; HitFace + i ist die Person i
-typedef enum { HitNone, HitSubmit, HitRestart, HitShutDown, HitField, HitFace = 100 } Hit;
+typedef enum { HitNone, HitSubmit, HitRestart, HitShutDown, HitField, HitInput, HitFace = 100 } Hit;
 
 // Fortschritt eines Updates, das beim Start eingespielt wird (clokeos-update boot), in Prozent
 #define UPDATE_STATUS "/var/run/clokeos-update"
@@ -254,7 +258,13 @@ typedef enum { HitNone, HitSubmit, HitRestart, HitShutDown, HitField, HitFace = 
     id _target;
     SEL _action;
     NSString *_placeholder;
+    NSArray *_keyboards;        // mit lateinischen Buchstaben, umschaltbar ab zwei
+    NSString *_keyboard;
+    NSRect _inputRect;
 }
+- (void)loadKeyboards:(Person *)p;
+- (void)loadLanguage:(Person *)p;
+- (void)nextKeyboard;
 - (void)loadLook;
 - (Person *)person;
 - (void)reset;
@@ -425,42 +435,92 @@ typedef enum { HitNone, HitSubmit, HitRestart, HitShutDown, HitField, HitFace = 
            (_key == ctl ? CLFocused : 0) | (_dark ? CLDark : 0);
 }
 
+// gesperrt spricht das Fenster die Sprache der Person, sonst die des Systems
+- (void)loadLanguage:(Person *)p
+{
+    NSDictionary *system = [NSDictionary dictionaryWithContentsOfFile:@"/Library/Preferences/.GlobalPreferences.plist"];
+    id languages = p ? personPref(p, @".GlobalPreferences", @"AppleLanguages") : nil, locale = p ? personPref(p, @".GlobalPreferences", @"AppleLocale") : nil;
+    BOOL own = [languages isKindOfClass:[NSArray class]] && [languages count] > 0;
+    NSString *language = CLLanguageMatch(own ? languages : system[@"AppleLanguages"]);
+
+    if (!own || ![locale isKindOfClass:[NSString class]])
+        locale = own ? nil : system[@"AppleLocale"];
+    CLSetLocale(language, CLLocaleRegion(locale) ?: CLLanguageRegion(language));
+    [self setNeedsDisplay:YES];
+}
+
+// die Tastaturen, mit denen sich hier ein Passwort tippen lässt: die der Person oder vor der Anmeldung die des Systems
+- (void)loadKeyboards:(Person *)p
+{
+    NSDictionary *saved = nil;
+    NSMutableArray *all = [NSMutableArray array];
+
+    if (p != nil)
+        saved = [NSDictionary dictionaryWithContentsOfFile:[p->home stringByAppendingPathComponent:@"Library/Preferences/org.clokeos.input.plist"]];
+    if (saved == nil)
+        saved = [NSDictionary dictionaryWithContentsOfFile:@"/Library/Preferences/org.clokeos.input.plist"];
+    for (NSString *ident in saved[@"Layouts"] ?: @[ saved[@"Current"] ?: @"US" ])
+        if (![all containsObject:CLKeyboardLatin(ident)])
+            [all addObject:CLKeyboardLatin(ident)];
+    [_keyboards release];
+    _keyboards = [all retain];
+    [_keyboard release];
+    _keyboard = [([all containsObject:saved[@"Current"]] ? saved[@"Current"] : all[0]) copy];
+    CLKeyboardAnnounce(_keyboard, [all count] > 1);
+    [self setNeedsDisplay:YES];
+}
+
+- (void)nextKeyboard
+{
+    if ([_keyboards count] < 2)
+        return;
+    NSString *next = _keyboards[([_keyboards indexOfObject:_keyboard] + 1) % [_keyboards count]];
+    [_keyboard release];
+    _keyboard = [next copy];
+    CLKeyboardAnnounce(_keyboard, YES);
+    [self setNeedsDisplayInRect:NSInsetRect(_inputRect, -6, -6)];
+}
+
 // wi-fi and sound in the top corner, as the menu bar would have them
+// mit einem Netz verbunden? höchstens alle 10 Sekunden neu gefragt
+static BOOL wifiJoined(void)
+{
+    static CFAbsoluteTime asked;
+    static BOOL joined;
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    pdwifi_network n;
+
+    if (asked == 0 || now - asked > 10) {
+        asked = now;
+        joined = pdwifi_interface() != NULL && pdwifi_current(&n) != 0;
+    }
+    return joined;
+}
+
 - (void)drawStatus
 {
     NSRect b = [self bounds];
-    CGFloat x = NSMaxX(b) - 14 - 16, y = 13;
-    NSBezierPath *p = [NSBezierPath bezierPath];
+    CGFloat x = NSMaxX(b) - 14, y = 13;
+    CKBattery battery = CKBatteryNow();
 
+    // von rechts: Akku (wenn es einen gibt), WLAN (wenn verbunden), Tastatur (wenn es mehrere gibt)
     [NSGraphicsContext saveGraphicsState];
     [textShadow(2, .25) set];
-    [white(1) set];
-    // sound: a speaker and two waves
-    [p moveToPoint:NSMakePoint(x, y - 3)];
-    [p lineToPoint:NSMakePoint(x + 3, y - 3)];
-    [p lineToPoint:NSMakePoint(x + 7, y - 6.5)];
-    [p lineToPoint:NSMakePoint(x + 7, y + 6.5)];
-    [p lineToPoint:NSMakePoint(x + 3, y + 3)];
-    [p lineToPoint:NSMakePoint(x, y + 3)];
-    [p closePath];
-    [p fill];
-    for (int i = 0; i < 2; i++) {
-        NSBezierPath *w = [NSBezierPath bezierPath];
-
-        [w appendBezierPathWithArcWithCenter:NSMakePoint(x + 7, y) radius:4 + 4 * i startAngle:-45 endAngle:45];
-        [w setLineWidth:1.5];
-        [w stroke];
+    if (battery.present) {
+        x -= 25;
+        CKDrawBattery(battery, NSMakeRect(x, y - 6, 25, 12), white(1));
+        x -= 12;
     }
-    // wi-fi: three arcs over a dot
-    x -= 32;
-    for (int i = 0; i < 3; i++) {
-        NSBezierPath *w = [NSBezierPath bezierPath];
-
-        [w appendBezierPathWithArcWithCenter:NSMakePoint(x + 8, y + 5) radius:3 + 3.5 * i startAngle:225 endAngle:315];
-        [w setLineWidth:1.6];
-        [w stroke];
+    if (wifiJoined()) {
+        x -= 18;
+        CLDrawSymbol(@"wifi", NSMakeRect(x, y - 9, 18, 18), white(1), CLSymbolLine, 2.1);
+        x -= 12;
     }
-    [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(x + 6.6, y + 3.6, 2.8, 2.8)] fill];
+    _inputRect = NSZeroRect;
+    if ([_keyboards count] > 1) {
+        _inputRect = NSMakeRect(x - 22, y - 7, 22, 14);
+        CLDrawKeyboardMark(CLKeyboardMark(_keyboard), _inputRect, white(1));
+    }
     [NSGraphicsContext restoreGraphicsState];
 }
 
@@ -475,8 +535,10 @@ typedef enum { HitNone, HitSubmit, HitRestart, HitShutDown, HitField, HitFace = 
     NSDictionary *dateAttrs, *timeAttrs;
 
     [df setLocale:CLLocale()];
-    [df setDateFormat:[CLLanguage() isEqualToString:@"de"] ? @"EEEE, d. MMMM" : @"EEEE, MMMM d"];
+    [df setDateFormat:[NSDateFormatter dateFormatFromTemplate:@"EEEEMMMMd" options:0 locale:CLLocale()] ?: @"EEEE, MMMM d"];
     date = [df stringFromDate:now];
+    if ([date length] > 1)      // "vendredi 25 décembre" steht hier für sich, also groß am Anfang
+        date = [[[date substringToIndex:1] uppercaseString] stringByAppendingString:[date substringFromIndex:1]];
     [df setDateFormat:_clock24 ? @"H:mm" : @"h:mm"];
     time = [df stringFromDate:now];
 
@@ -642,30 +704,6 @@ typedef enum { HitNone, HitSubmit, HitRestart, HitShutDown, HitField, HitFace = 
     }
 }
 
-- (void)drawPowerSymbol:(int)which in:(NSRect)r
-{
-    NSBezierPath *p = [NSBezierPath bezierPath];
-    NSPoint c = NSMakePoint(NSMidX(r), NSMidY(r));
-
-    [p setLineWidth:1.6];
-    [p setLineCapStyle:NSRoundLineCapStyle];
-    if (which == 0) {
-        // restart: most of a circle with an arrowhead
-        [p appendBezierPathWithArcWithCenter:c radius:6.5 startAngle:-60 endAngle:240 clockwise:NO];
-        [p moveToPoint:NSMakePoint(c.x + 6.5, c.y - 9)];
-        [p lineToPoint:NSMakePoint(c.x + 3.5, c.y - 5.6)];
-        [p lineToPoint:NSMakePoint(c.x + 7.5, c.y - 4)];
-    } else {
-        // shut down: the power symbol
-        [p appendBezierPathWithArcWithCenter:c radius:6.5 startAngle:-55 endAngle:235 clockwise:NO];
-        [p moveToPoint:NSMakePoint(c.x, c.y - 8.5)];
-        [p lineToPoint:NSMakePoint(c.x, c.y - 1)];
-    }
-    [white(1) setStroke];
-    [p stroke];
-}
-
-// Neustart und Ausschalten unten in der Mitte; den Ruhezustand kann PureDarwin noch nicht, also gibt es keinen Knopf dafür
 - (void)drawPower
 {
     NSRect b = [self bounds];
@@ -680,7 +718,7 @@ typedef enum { HitNone, HitSubmit, HitRestart, HitShutDown, HitField, HitFace = 
 
         _powerRects[i] = NSUnionRect(circle, NSMakeRect(NSMidX(circle) - ls.width / 2, NSMaxY(circle) + 7, ls.width, ls.height));
         CLDrawGlass(circle, -1, CLGlassRegular, nil, [self stateOf:HitRestart + i], _backdrop);
-        [self drawPowerSymbol:i in:circle];
+        CLDrawSymbol(i ? @"power" : @"rotate-cw", NSInsetRect(circle, 12, 12), white(1), CLSymbolLine, 2);
         [labels[i] drawAtPoint:NSMakePoint(floor(NSMidX(circle) - ls.width / 2), NSMaxY(circle) + 7) withAttributes:attrs];
     }
 }
@@ -777,6 +815,8 @@ typedef enum { HitNone, HitSubmit, HitRestart, HitShutDown, HitField, HitFace = 
     }
     if (NSPointInRect(p, _fieldRect))
         return HitField;
+    if ([_keyboards count] > 1 && NSPointInRect(p, NSInsetRect(_inputRect, -6, -6)))
+        return HitInput;
     for (int i = 0; i < 2; i++) {
         if (NSPointInRect(p, _powerRects[i]))
             return (Hit)(HitRestart + i);
@@ -814,6 +854,8 @@ typedef enum { HitNone, HitSubmit, HitRestart, HitShutDown, HitField, HitFace = 
         [_target performSelector:@selector(restart:) withObject:self];
     else if (ctl == HitShutDown)
         [_target performSelector:@selector(shutDown:) withObject:self];
+    else if (ctl == HitInput)
+        [self nextKeyboard];
 }
 
 - (void)mouseMoved:(NSEvent *)event
@@ -867,6 +909,11 @@ typedef enum { HitNone, HitSubmit, HitRestart, HitShutDown, HitField, HitFace = 
 
     if (_busy || _lockedUntil != nil || _update >= 0)
         return;
+    // gesperrt gehen Kürzel am Compositor vorbei hierher
+    if (([event modifierFlags] & NSControlKeyMask) && ([[event charactersIgnoringModifiers] isEqualToString:@" "] || c == 0)) {
+        [self nextKeyboard];
+        return;
+    }
     // Kürzel wie Befehl-A tippen nichts ins Feld
     if (c >= 0x20 && c < 0x7f && ([event modifierFlags] & (NSCommandKeyMask | NSControlKeyMask)))
         return;
@@ -1147,6 +1194,8 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
     if (mine == nil)
         return;
     _view->_locked = YES;
+    [_view loadLanguage:mine];
+    [_view loadKeyboards:mine];
     [_view->_people release];
     _view->_people = [@[ mine ] retain];
     _view->_current = 0;
@@ -1164,6 +1213,10 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
 // erst die Sperre auf, dann das Fenster weg: der Compositor gibt die Tastatur sonst keinem Fenster darunter
 - (void)unlock
 {
+    // zurück zur Tastatur, mit der die Person vor dem Sperren schrieb
+    NSString *mine = personPref([_view person], @"org.clokeos.input", @"Current");
+    if (mine != nil)
+        CLKeyboardAnnounce(mine, [personPref([_view person], @"org.clokeos.input", @"Layouts") count] > 1);
     _view->_locked = NO;
     [self removeLock];
     [_window performSelector:@selector(orderOut:) withObject:nil afterDelay:0.08];
@@ -1172,6 +1225,9 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
 
 - (void)showLogin
 {
+    // vor der Anmeldung gelten Sprache und Tastatur des Systems, die der letzten Person sind mit ihr gegangen
+    [_view loadLanguage:nil];
+    [_view loadKeyboards:nil];
     if (_view->_locked) {   // die gesperrte Sitzung ist zu Ende gegangen
         _view->_locked = NO;
         [self reloadPeople];
@@ -1218,8 +1274,10 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
     envp[6] = envDisplay;
     // ClokeOS: Sprache der Person (AppleLanguages, vom Assistenten oder den Einstellungen)
     NSArray *langs = personPref(p, @".GlobalPreferences", @"AppleLanguages");
-    BOOL german = [langs isKindOfClass:[NSArray class]] && [langs count] && [langs[0] hasPrefix:@"de"];
-    envp[7] = german ? (char *)"LANG=de_DE.UTF-8" : (char *)"LANG=en_US.UTF-8";
+    NSString *lang = CLLanguageMatch(langs);
+    static char envLang[64];
+    snprintf(envLang, sizeof(envLang), "LANG=%.2s_%s.UTF-8", [lang UTF8String], [CLLanguageRegion(lang) UTF8String]);
+    envp[7] = envLang;
     snprintf(_mark, sizeof(_mark), SESSION_KEY "%08x%08x", arc4random(), arc4random());
     envp[8] = _mark;
     envp[9] = NULL;
@@ -1543,6 +1601,10 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
     notify_register_dispatch(LOCK_NOTIFY, &token, dispatch_get_main_queue(), ^(int t) {
         [self lock];
     });
+    notify_register_dispatch(CL_KEYBOARD_NEXT, &token, dispatch_get_main_queue(), ^(int t) {
+        if (_session == 0 && _setup == 0)    // in der Sitzung schaltet die Menüleiste um
+            [_view nextKeyboard];
+    });
     notify_register_dispatch(POWER_STATE_NOTIFY, &token, dispatch_get_main_queue(), ^(int t) {
         [self watchScreen];
     });
@@ -1593,6 +1655,7 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
         if ([((Person *)people[i])->account isEqualToString:last])
             _view->_current = i;
     }
+    [_view loadKeyboards:nil];
     [_view loadLook];
 
     _window = [[LoginWindow alloc] initWithContentRect:screen styleMask:NSBorderlessWindowMask backing:NSBackingStoreBuffered defer:NO];
@@ -1819,14 +1882,19 @@ static void mergePrefs(NSString *path, NSDictionary *values, uid_t uid, gid_t gi
     // Sprache für das Anmeldefenster (systemweit) und für die Person
     mergePrefs(@"/Library/Preferences/.GlobalPreferences.plist",
                @{ @"AppleLanguages": @[ setup->language ],
-                  @"AppleLocale": [setup->language isEqualToString:@"de"] ? @"de_DE" : @"en_US" }, 0, 0);
+                  @"AppleLocale": CLLocaleIdentifier(setup->language, setup->region) }, 0, 0);
+    // die Tastatur gilt auch vor der Anmeldung; wer keine lateinischen Buchstaben hat, bekommt eine mit dazu (Passwörter, Adressen)
+    NSArray *layouts = [CLKeyboardLatin(setup->keyboard) isEqualToString:setup->keyboard] ? @[ setup->keyboard ] : @[ setup->keyboard, @"US" ];
+    NSDictionary *input = @{ @"Layouts": layouts, @"Current": setup->keyboard };
+    mergePrefs(@"/Library/Preferences/org.clokeos.input.plist", input, 0, 0);
+    mergePrefs([created->home stringByAppendingPathComponent:@"Library/Preferences/org.clokeos.input.plist"], input, created->uid, created->gid);
     look = setup->look == 1 ? @{ @"AppleInterfaceStyle": @"Dark", @"AppleInterfaceStyleSwitchesAutomatically": [NSNull null] }
          : setup->look == 2 ? @{ @"AppleInterfaceStyle": [NSNull null], @"AppleInterfaceStyleSwitchesAutomatically": @YES }
                             : @{ @"AppleInterfaceStyle": [NSNull null], @"AppleInterfaceStyleSwitchesAutomatically": [NSNull null] };
     NSMutableDictionary *mine = [NSMutableDictionary dictionaryWithDictionary:look];
     mine[@"AppleLanguages"] = @[ setup->language ];
     // PDs CFLocale nimmt das Gebietsschema (Datum, Uhrzeit, Zahlen) nur aus AppleLocale, nicht aus der Sprache
-    mine[@"AppleLocale"] = [setup->language isEqualToString:@"de"] ? @"de_DE" : @"en_US";
+    mine[@"AppleLocale"] = CLLocaleIdentifier(setup->language, setup->region);
     mergePrefs([created->home stringByAppendingPathComponent:@"Library/Preferences/.GlobalPreferences.plist"], mine,
                created->uid, created->gid);
 
@@ -1857,6 +1925,8 @@ static void mergePrefs(NSString *path, NSDictionary *values, uid_t uid, gid_t gi
         if ([((Person *)_view->_people[i])->account isEqualToString:account])
             _view->_current = i;
     }
+    [_view loadLanguage:nil];
+    [_view loadKeyboards:nil];
     [_view reset];
     [_view loadLook];
     [_window setContentView:_view];

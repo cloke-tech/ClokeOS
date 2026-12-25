@@ -2,7 +2,8 @@
 # ClokeOS-Korrekturen an einem PureDarwin-Checkout anbringen (von kernel.sh in der Linux-VM aufgerufen):
 #   kernel-tree.sh <pd-checkout> <commit> [wlan-debug 0|1]
 # Setzt den Checkout auf den Commit zurück, holt jüngere Korrekturen von PureDarwin nach, die dieser Stand noch nicht hat
-# (kernel/upstream, unverändert: Dateisystem ext4, DMA, Ramdisk, USB 2), und ändert dann:
+# (kernel/upstream, unverändert: Dateisystem ext4, DMA, Ramdisk, USB 2, Tempo der Linux-Treiber, langsame SATA-Platten), und ändert dann:
+#   RavynAHCIPort   kernel/ahci-signature.patch  SATA-Platten, die die Firmware beim Start nicht angefasst hat
 #   PDACPIPlatform  kernel/pdacpi-i2c-pci.patch   I2C-Controller als PCI-Geräte (Touchpad des HP 15s)
 #   PDACPIPlatform  kernel/pdacpi-power.patch     Leerlauf mit MWAIT und HWP (sysctl machdep.power.*), Deckel am Notebook
 #   i915, amdgpu    kernel/pdfb-power.patch       Bildschirm aus und an, Helligkeit in feinen Stufen

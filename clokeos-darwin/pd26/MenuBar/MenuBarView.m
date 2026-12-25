@@ -10,6 +10,8 @@
 #include <notify.h>
 #import "WiFiMenu.h"
 #import "SoundMenu.h"
+#import "InputMenu.h"
+#import "CLRegion.h"
 #import "PDWiFiUI.h"
 #import "AboutPanel.h"
 #import "ControlCenter.h"
@@ -427,6 +429,10 @@ static NSImage *loadImage(NSString *name)
     [PDWiFi shared];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(wifiChanged:) name:SoundChangedNotification object:nil];
     [SoundMenu shared];
+    // die Tastatur der Person: der Compositor läuft als root und erfährt sie von hier
+    CLKeyboardAnnounce(CLKeyboardCurrent(), [CLKeyboardLayouts() count] > 1);
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(wifiChanged:) name:CLKeyboardChanged object:nil];
+    [[NSDistributedNotificationCenter defaultCenter] addObserver:self selector:@selector(keyboardChanged:) name:CLKeyboardChanged object:nil];
     return self;
 }
 
@@ -436,6 +442,12 @@ static BOOL shown(CFStringRef key, BOOL preset)
     Boolean valid = false, v = CFPreferencesGetAppBooleanValue(key, CFSTR("org.puredarwin.MenuBar"), &valid);
 
     return valid ? v : preset;
+}
+
+- (void)keyboardChanged:(NSNotification *)note
+{
+    [self readStatus];
+    [self setNeedsDisplay:YES];
 }
 
 // ClokeOS: rechts wie CloakServer WLAN, Ton, Akku, Lupe (Spotlight), Kontrollzentrum, Uhr; WLAN und Akku nur in Geräten, die beides haben
@@ -452,6 +464,8 @@ static BOOL shown(CFStringRef key, BOOL preset)
         [status addObject:@"volume"];
     if (_battery.present && shown(CFSTR("ShowBattery"), YES))
         [status addObject:@"battery"];
+    if ([CLKeyboardLayouts() count] > 1 && shown(CFSTR("ShowInput"), YES))
+        [status addObject:@"input"];
     [status addObjectsFromArray:@[ @"search", @"cc" ]];
     _status = status;
 }
@@ -706,9 +720,12 @@ static NSAppearance *backdropAppearance(void)
         PDWiFi *wifi = [PDWiFi shared];
 
         PDDrawWiFiGlyph(r, wifi.current ? [wifi.current bars] : 0, [color colorWithAlphaComponent:wifi.powered ? 1 : 0.35], NO);
+    } else if ([name isEqualToString:@"input"]) {
+        CLDrawKeyboardMark(CLKeyboardMark(CLKeyboardCurrent()), NSMakeRect(NSMidX(r) - 11, NSMidY(r) - 7, 22, 14), color);
     } else if ([name isEqualToString:@"volume"]) {
         BOOL silent = [[SoundMenu shared] silent];
-        CLDrawSymbol(silent ? @"volume-x" : [[SoundMenu shared] level] < .4 ? @"volume-1" : @"volume-2", NSInsetRect(r, -1, -1),
+        NSString *worn = [[SoundMenu shared] outputSymbol];
+        CLDrawSymbol(worn ?: (silent ? @"volume-x" : [[SoundMenu shared] level] < .4 ? @"volume-1" : @"volume-2"), NSInsetRect(r, -1, -1),
                      silent ? [color colorWithAlphaComponent:.5] : color, CLSymbolFill, 2);
     } else
         CLDrawSymbol([name isEqualToString:@"cc"] ? @"control-center" : name, NSInsetRect(r, -.5, -.5), color, CLSymbolLine, 2.2);
@@ -753,7 +770,8 @@ static NSAppearance *backdropAppearance(void)
         NSRect slot = [self statusRect:name];
 
         // the speaker and the signal are highlighted while their menu is open
-        if (([name isEqualToString:@"volume"] && [[SoundMenu shared] isOpen]) || ([name isEqualToString:@"wifi"] && [[WiFiMenu shared] isOpen]))
+        if (([name isEqualToString:@"volume"] && [[SoundMenu shared] isOpen]) || ([name isEqualToString:@"wifi"] && [[WiFiMenu shared] isOpen]) ||
+            ([name isEqualToString:@"input"] && [[InputMenu shared] isOpen]))
             [self drawHighlight:slot];
         [self drawStatus:name in:slot];
     }
@@ -1203,6 +1221,8 @@ static NSAppearance *backdropAppearance(void)
             [[SoundMenu shared] toggleAtX:left.x];
         else if ([name isEqualToString:@"wifi"])
             [[WiFiMenu shared] toggleAtX:left.x];
+        else if ([name isEqualToString:@"input"])
+            [[InputMenu shared] toggleAtX:left.x];
         else
             [[ControlCenter shared] toggle];
         [self setNeedsDisplay:YES];

@@ -1,0 +1,37 @@
+// CLMediaView.h - ClokeOS: ein Film oder ein Musikstück mit Bedienfeld, für den Player und die Vorschau (ohne ARC)
+#import <AppKit/AppKit.h>
+#include "clmedia.h"
+
+extern NSString *const CLMediaChanged;     // Zustand oder Titel haben sich geändert
+
+@interface CLMediaView : NSView {
+    cl_media *_media;
+    NSString *_path;
+    NSImage *_cover;
+    NSTimer *_timer;
+    const uint8_t *_pixels;
+    int _w, _h, _stride;
+    CGFloat _alpha;             // wie sichtbar das Bedienfeld ist
+    NSTimeInterval _moved;      // letzte Bewegung der Maus
+    int _held;                  // Regler unter der Maus
+    BOOL _waiting, _muted;
+    float _volume;
+    char _awake[128];
+    NSString *_caption;
+}
++ (BOOL)canPlay:(NSString *)path;          // nach der Endung
+- (BOOL)openPath:(NSString *)path error:(NSString **)why;
+- (void)close;
+- (cl_media *)media;
+- (NSString *)path;
+- (NSString *)title;
+- (NSSize)pictureSize;                     // 0 bei Musik
+- (BOOL)isPlaying;
+- (IBAction)togglePlay:(id)sender;
+- (IBAction)skipBack:(id)sender;
+- (IBAction)skipForward:(id)sender;
+- (IBAction)toggleMute:(id)sender;
+- (IBAction)toggleFullScreen:(id)sender;
+- (IBAction)selectTrack:(id)sender;        // tag = Spur, representedObject = Art
+- (void)addTracksTo:(NSMenu *)menu;
+@end

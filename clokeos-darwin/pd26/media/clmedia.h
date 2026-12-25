@@ -1,0 +1,48 @@
+// clmedia.h - ClokeOS: Filme und Musik öffnen, abspielen, Standbilder daraus. Darunter liegt FFmpeg (ffmpeg.sh), der Ton geht über den
+// normalen Ausgang des Systems. Player, Vorschau und Musik benutzen dasselbe. Alles außer cl_still() darf nur ein Faden aufrufen.
+#ifndef CLMEDIA_H
+#define CLMEDIA_H
+#include <stdbool.h>
+#include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct cl_media cl_media;
+struct cl_info {
+	double duration;                    // Sekunden, 0 = unbekannt
+	int width, height;                  // so groß, wie das Bild gemeint ist (Seitenverhältnis der Bildpunkte eingerechnet)
+	bool video, audio, cover;           // cover: ein eingebettetes Titelbild
+	double fps;
+	int rate, channels, track, year;
+	char title[256], artist[256], album[256], container[64], vcodec[32], acodec[32];
+};
+struct cl_track { int id; char name[96]; bool on; };
+enum { CL_AUDIO, CL_SUBTITLE };
+
+cl_media *cl_open(const char *path, char *error, int size);     // NULL und ein Grund, wenn es keine Mediendatei ist
+void cl_close(cl_media *m);
+const struct cl_info *cl_info(cl_media *m);
+bool cl_attach(cl_media *m, const char *subtitles);             // eine Untertiteldatei neben dem Film
+
+void cl_play(cl_media *m);
+void cl_pause(cl_media *m);
+bool cl_playing(cl_media *m);
+bool cl_ended(cl_media *m);
+void cl_seek(cl_media *m, double seconds);
+double cl_time(cl_media *m);                                    // was gerade zu hören ist
+void cl_volume(cl_media *m, float volume);                      // 0 bis 1
+int cl_tracks(cl_media *m, int kind, struct cl_track *out, int max);
+void cl_select(cl_media *m, int kind, int id);                  // id -1: keine Untertitel
+const char *cl_caption(cl_media *m);                            // der Untertitel von jetzt oder NULL; gilt bis zum nächsten Aufruf
+
+// das Bild von jetzt, 32 Bit BGRA; true, wenn es ein neues ist. Die Bildpunkte gelten bis zum nächsten Aufruf.
+void cl_size(cl_media *m, int width, int height);               // so groß wird es gezeichnet, dann muss niemand mehr skalieren
+bool cl_picture(cl_media *m, const uint8_t **pixels, int *width, int *height, int *stride);
+
+// ein Standbild, höchstens max Punkte breit und hoch: Titelbild, Bild aus dem Film oder das Bild selbst. free() gibt es frei.
+uint8_t *cl_still(const char *path, int max, int *width, int *height);
+#ifdef __cplusplus
+}
+#endif
+#endif

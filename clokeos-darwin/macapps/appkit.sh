@@ -306,10 +306,15 @@ framework QuartzCore A 1.2 1.11 "$obj/qc" "$(fwlib CoreGraphics)" "$(fwlib Onyx2
   "$pd/usr/lib/libSystem.B.dylib" "$pd/usr/lib/system/libdyld.dylib"
 
 # --- CoreData ----------------------------------------------------------------------------------
+# Eigene Fassung (coredata/) statt der von Cocotron: liest und schreibt die Ablageformate des Mac. SQLite kommt aus libs.sh.
 echo "Baue CoreData"
-sources CoreData CoreData_sources > "$obj/cd.list"
-compile_all "$obj/cd" "$src/CoreData" "$obj/cd.list" -I"$src/CoreData"
-framework CoreData A 1 1 "$obj/cd" "$cf" "$fnd" "${sys[@]}"
+[ -f "$out/root/usr/lib/libsqlite3.dylib" ] && [ -f "$out/libs-include/sqlite3.h" ] || CLOKEOS_WORK="$WORK" bash "$M/libs.sh" >/dev/null
+printf '%s\n' "$M"/coredata/*.m > "$obj/cd.list"
+[ -z "$(find "$M/coredata/CD.h" -newer "$obj/cd/.flags" 2>/dev/null)" ] || rm -f "$obj/cd"/*.o
+compile_all "$obj/cd" "$M/coredata" "$obj/cd.list" -idirafter "$out/libs-include"
+# die beiden Aufrufe fehlen der libSystem aus PureDarwin 20.5, gegen die x86_64 linkt; auf PD 26.5 bringt libdispatch sie mit
+framework CoreData A 1 1 "$obj/cd" "$cf" "$fnd" "$out/root/usr/lib/libsqlite3.dylib" "${sys[@]}" \
+  -Wl,-U,_dispatch_get_specific -Wl,-U,_dispatch_queue_set_specific -Wl,-not_for_dyld_shared_cache
 
 # --- AppKit ------------------------------------------------------------------------------------
 echo "Baue AppKit"

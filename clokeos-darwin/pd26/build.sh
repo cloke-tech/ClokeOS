@@ -43,15 +43,18 @@ cc_mac() {   # <ausgabe> <quellen...>: Objective-C mit ARC für die Architektur 
 # PDs libSystem hat ___chkstk_darwin für arm64 nicht: große Stapelrahmen (WLAN-Listen, Einstellungen) würden ins Leere springen
 xcrun clang -arch $A -mmacosx-version-min=$MINV -c "$top/libcompat/chkstk.S" -o "$stage/chkstk.o"
 # Knöpfe, Felder und Flächen aus Liquid Glass, Zeichen und farbige Symbole (pd26/glass) für die selbst gezeichneten Programme, ohne ARC
-for g in CLGlass CLSymbols CLIcons CLAgent CLField CLAsk; do
+for g in CLGlass CLSymbols CLIcons CLAgent CLField CLAsk CLBluetooth CLRegion; do
   xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -fno-objc-arc -Wno-deprecated-declarations -Wno-unguarded-availability-new \
     -I"$here/include" -include "$here/include/pdprivate.h" -c "$here/glass/$g.m" -o "$stage/glass-$g.o"
 done
-xcrun ld -r -arch $A "$stage"/glass-CL{Glass,Symbols,Icons,Agent,Field,Ask}.o -o "$stage/CLGlass.o"
+# als Archiv, nicht mit "ld -r": Apples Linker verwechselt dabei auf x86_64 Texte mit Umlauten und Sonderzeichen (alle zeigen auf den ersten)
+xcrun libtool -static -o "$stage/CLGlass.a" "$stage"/glass-CL{Glass,Symbols,Icons,Agent,Field,Ask,Bluetooth,Region}.o
 
 echo "Thema"
 # Liquid Glass für alle Programme mit PDs AppKit (pd26/theme). Als Default.theme gilt es ohne Voreinstellung, auch nach einem Update.
 th="$stage/Default.theme"; rm -rf "$th"; mkdir -p "$th/Glass.bundle/Contents/MacOS"
+# an diesen Dateien sehen alle Programme, welche Sprachen es gibt (glass/CLRegion.m, CLLanguages); darin die Texte von /usr/bin/open
+rm -rf "$th/Languages"; python3 "$here/l10n/l10n.py" flach "$th/Languages" open
 cp "$here/theme/Info.plist" "$th/"; cp "$here/theme/Glass-Info.plist" "$th/Glass.bundle/Contents/Info.plist"
 # das Thema wird in jedes Programm geladen, auch in die mit eigenem Baukasten: seine Klassen heißen darum anders
 own=(-DCLBackdrop=CLThemeBackdrop -DCLSubmenu=CLThemeSubmenu -DCLLookObserver=CLThemeLookObserver)
@@ -60,11 +63,12 @@ xcrun clang -arch $A -mmacosx-version-min=$MINV -bundle -O2 -fno-objc-arc -Wno-d
   -framework AppKit -framework Foundation -o "$th/Glass.bundle/Contents/MacOS/Glass"
 
 echo "Dock"
-cc_mac "$stage/bin/Dock" "$here/Dock/main.m" "$stage/CLGlass.o" "$stage/chkstk.o"
+rm -rf "$stage/l10n/Dock"; python3 "$here/l10n/l10n.py" bau "$stage/l10n/Dock" Dock
+cc_mac "$stage/bin/Dock" "$here/Dock/main.m" -Wl,-force_load,"$stage/CLGlass.a" "$stage/chkstk.o"
 
 echo "MenuBar"
 # PureDarwins WLAN-Teile (wifiutil, PDWiFiUI.m, pdwifi.c) aus demselben Stand wie der Kernel (nix.sh), wie dort in die Leiste gebaut; ohne ARC
-w="$here/MenuBar/wifi"
+w="$here/MenuBar/wifi"; rm -rf "$stage/l10n/MenuBar"; python3 "$here/l10n/l10n.py" bau "$stage/l10n/MenuBar" MenuBar
 xcrun clang -arch $A -mmacosx-version-min=$MINV -fno-objc-arc -Wno-deprecated-declarations -Wno-unguarded-availability-new \
   -I"$here/include" -I"$w" -I"$here/glass" -include "$here/include/pdprivate.h" -c "$w/PDWiFiUI.m" -o "$stage/PDWiFiUI.o"
 xcrun clang -arch $A -mmacosx-version-min=$MINV -I"$w" -c "$w/pdwifi.c" -o "$stage/pdwifi.o"
@@ -72,7 +76,7 @@ xcrun clang -arch $A -mmacosx-version-min=$MINV -I"$w" -c "$w/pdwifi.c" -o "$sta
 xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -fno-stack-protector -Wl,-bind_at_load -I"$w" "$w/wifiutil.c" "$w/pdwifi.c" "$stage/chkstk.o" -o "$stage/bin/wifiutil"
 # Untermenüs neben dem Menü (sonst im Thema, das es mit dem AppKit der arm64-Basis noch nicht gibt), ohne ARC
 xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -fno-objc-arc -Wno-deprecated-declarations -c "$here/theme/CLSubmenu.m" -o "$stage/CLSubmenu.o"
-cc_mac "$stage/bin/MenuBar" "$here"/MenuBar/*.m "$stage/CLGlass.o" "$stage/CLSubmenu.o" "$stage/PDWiFiUI.o" "$stage/pdwifi.o" "$stage/chkstk.o" -I"$w" -framework IOKit -framework CoreAudio
+cc_mac "$stage/bin/MenuBar" "$here"/MenuBar/*.m -Wl,-force_load,"$stage/CLGlass.a" "$stage/CLSubmenu.o" "$stage/PDWiFiUI.o" "$stage/pdwifi.o" "$stage/chkstk.o" -I"$w" -framework IOKit -framework CoreAudio
 mb="$stage/menubar"; rm -rf "$mb"; mkdir -p "$mb"
 r() { swift "$here/MenuBar/art/render.swift" "$here/MenuBar/art/$1.svg" "$mb/$2" "$3"; }
 r logo beak.png 16; r logo beak@2x.png 32; r spot search.png 16; r spot search@2x.png 32; r cc cc.png 16; r cc cc@2x.png 32
@@ -80,23 +84,25 @@ r logo-gradient beak-large.png 192; r spot search-large.png 44
 
 echo "Launchpad"
 lp="$stage/Launchpad.app/Contents"; rm -rf "$stage/Launchpad.app"; mkdir -p "$lp/MacOS" "$lp/Resources"
-cc_mac "$lp/MacOS/Launchpad" "$here/Launchpad/main.m" "$stage/CLGlass.o" "$stage/chkstk.o"
-cp "$here/Launchpad/Info.plist" "$lp/"
+cc_mac "$lp/MacOS/Launchpad" "$here/Launchpad/main.m" -Wl,-force_load,"$stage/CLGlass.a" "$stage/chkstk.o"
+cp "$here/Launchpad/Info.plist" "$lp/"; python3 "$here/l10n/l10n.py" bau "$lp/Resources" Launchpad
 
 echo "App Store"
 st="$stage/App Store.app/Contents"; rm -rf "$stage/App Store.app"; mkdir -p "$st/MacOS" "$st/Resources"
-cc_mac "$st/MacOS/App Store" "$here/Store/main.m" "$stage/CLGlass.o" "$stage/chkstk.o"
-cp "$here/Store/Info.plist" "$st/"
+cc_mac "$st/MacOS/App Store" "$here/Store/main.m" -Wl,-force_load,"$stage/CLGlass.a" "$stage/chkstk.o"
+cp "$here/Store/Info.plist" "$st/"; python3 "$here/l10n/l10n.py" bau "$st/Resources" "App Store"
 
 echo "Anmeldung"
 # Anmeldefenster mit Einrichtungsassistent (pd26/loginwindow, Fork von PDs loginwindow, ohne ARC wie das Original)
-lw="$stage/loginwindow.app/Contents"; rm -rf "$stage/loginwindow.app"; mkdir -p "$lw/MacOS"
+lw="$stage/loginwindow.app/Contents"; rm -rf "$stage/loginwindow.app"; mkdir -p "$lw/MacOS" "$lw/Resources"
 xcrun clang -arch $A -mmacosx-version-min=$MINV -c "$here/loginwindow/pdaccounts.c" -o "$stage/pdaccounts.o"
 for c in pdaccounts_client fp_client; do xcrun clang -arch $A -mmacosx-version-min=$MINV -c "$here/loginwindow/$c.c" -o "$stage/$c.o"; done
+xcrun clang -arch $A -mmacosx-version-min=$MINV -Wno-deprecated-declarations -c "$here/MenuBar/wifi/pdwifi.c" -o "$stage/lw-pdwifi.o"
+xcrun clang -arch $A -mmacosx-version-min=$MINV -fobjc-arc -Wno-deprecated-declarations -I"$here/glass" -include "$here/include/pdprivate.h" -c "$here/MenuBar/Battery.m" -o "$stage/lw-battery.o"
 xcrun clang -arch $A -mmacosx-version-min=$MINV -fno-objc-arc -fblocks -Wno-deprecated-declarations -Wno-unguarded-availability-new \
-  -Wno-objc-method-access -I"$here/include" -I"$here/glass" -include "$here/include/pdprivate.h" "$here"/loginwindow/{main,setup,l10n}.m "$stage/CLGlass.o" "$stage/chkstk.o" "$stage/pdaccounts.o" "$stage/pdaccounts_client.o" "$stage/fp_client.o" \
+  -Wno-objc-method-access -I"$here/include" -I"$here/glass" -I"$here/MenuBar" -I"$here/MenuBar/wifi" -include "$here/include/pdprivate.h" "$stage/lw-pdwifi.o" "$stage/lw-battery.o" "$here"/loginwindow/{main,setup,l10n}.m -Wl,-force_load,"$stage/CLGlass.a" "$stage/chkstk.o" "$stage/pdaccounts.o" "$stage/pdaccounts_client.o" "$stage/fp_client.o" \
   -framework AppKit -framework Foundation -framework SystemConfiguration -framework IOKit -o "$lw/MacOS/loginwindow"
-cp "$here/loginwindow/Info.plist" "$lw/"
+cp "$here/loginwindow/Info.plist" "$lw/"; python3 "$here/l10n/l10n.py" bau "$lw/Resources" loginwindow
 
 echo "Energie"
 # Deckel, Ein/Aus-Taste, Untätigkeit, Schlaf (pd26/power): ersetzt PDs pdpowerd
@@ -104,15 +110,30 @@ xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -Wall -Wno-deprecated-declar
 xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -Wall -I"$here/include" "$here/power/caffeinate.c" -o "$stage/caffeinate"
 xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -Wall -I"$here/MenuBar/wifi" "$here/power/cloke-netwatch.c" "$here/MenuBar/wifi/pdwifi.c" -o "$stage/cloke-netwatch"
 
+echo "Bluetooth"
+# Kopfhörer und AirPods (pd26/bluetooth, Fork von PureDarwins pdbluetoothd) und der Tondienst, der sie als Ausgang führt (pd26/coreaudiod)
+bluetooth_parts() {
+  local cc="xcrun clang -arch $A -mmacosx-version-min=$MINV" o="$stage/bluetooth"
+  mkdir -p "$o"; rm -f "$o/pdbluetoothd"
+  xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -Wall -Wno-deprecated-declarations -Wno-unguarded-availability-new "$here/coreaudiod/coreaudiod.c" "$stage/chkstk.o" -framework IOKit -framework CoreFoundation -o "$o/coreaudiod"
+  codesign -f -s - --entitlements "$here/coreaudiod/coreaudiod.entitlements" "$o/coreaudiod" 2>/dev/null
+  if ! "$here/bluetooth/fetch.sh"; then echo "  übersprungen: NimBLE und Mbed TLS nicht erreichbar, PureDarwins Dienst bleibt"; return 0; fi
+  CLOKEOS_BT_CC="$cc" "$here/bluetooth/build.sh" "$o" -Wno-unguarded-availability-new
+  codesign -f -s - --entitlements "$here/bluetooth/pdbluetoothd.entitlements" "$o/pdbluetoothd" 2>/dev/null
+  mkdir -p "$o/licenses"; cp "${BT_SRC:-$HOME/ClokeOS-work/pd26/bt-src}/nimble/LICENSE" "$o/licenses/NimBLE-LICENSE"
+  cp "${BT_SRC:-$HOME/ClokeOS-work/pd26/bt-src}/nimble/NOTICE" "$o/licenses/NimBLE-NOTICE"; cp "${BT_SRC:-$HOME/ClokeOS-work/pd26/bt-src}/mbedtls/LICENSE" "$o/licenses/MbedTLS-LICENSE"
+}
+bluetooth_parts
+
 echo "Einstellungen"
 # ClokeOS-Fassung von PureDarwins Settings (pd26/Settings, ohne ARC wie das Original): ersetzt /Applications/Settings.app
 se="$stage/Settings.app/Contents"; rm -rf "$stage/Settings.app"; mkdir -p "$se/MacOS" "$se/Resources"
 xcrun clang -arch $A -mmacosx-version-min=$MINV -fno-objc-arc -fblocks -Wno-deprecated-declarations -Wno-unguarded-availability-new \
   -Wno-objc-method-access -I"$here/Settings" -I"$here/include" -I"$here/glass" -I"$here/loginwindow" -I"$here/MenuBar/wifi" -include "$here/include/pdprivate.h" \
-  "$here"/Settings/{main,SettingsView,Kit,PowerPanes,LookPanes,InputPanes,GeneralPanes,SettingsData,AccountSheet,SoundPane,GraphicsPane,RunTool}.m "$stage/CLGlass.o" "$stage/chkstk.o" "$stage/PDWiFiUI.o" "$stage/pdwifi.o" "$stage/pdaccounts_client.o" "$stage/fp_client.o" \
+  "$here"/Settings/{main,SettingsView,Kit,PowerPanes,LookPanes,InputPanes,GeneralPanes,RegionPane,SettingsData,AccountSheet,SoundPane,GraphicsPane,BluetoothPane,RunTool}.m -Wl,-force_load,"$stage/CLGlass.a" "$stage/chkstk.o" "$stage/PDWiFiUI.o" "$stage/pdwifi.o" "$stage/pdaccounts_client.o" "$stage/fp_client.o" \
   -framework AppKit -framework Foundation -framework IOKit -framework CoreAudio -framework SystemConfiguration -framework Carbon -Wl,-bind_at_load -o "$se/MacOS/Settings"
 cp "$here/Settings/Info.plist" "$se/"
-for l in "$here"/Settings/*.lproj; do mkdir -p "$se/Resources/$(basename "$l")"; cp "$l"/*.strings "$se/Resources/$(basename "$l")/"; done
+python3 "$here/l10n/l10n.py" bau "$se/Resources" Settings
 
 echo "Web"
 # Browser (pd26/Web, Fork von PureDarwins Web): GTK-Oberfläche in C, Menüs und Hell/Dunkel über Foundation. Die Köpfe kommen aus Homebrew
@@ -131,7 +152,7 @@ web_app() {
     xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -fobjc-arc -Wno-deprecated-declarations -Wno-unused-command-line-argument $gtk -I"$here/include" \
       "$here"/Web/*.c "$here/Web/system.m" "$wl"/lib{gtk-3.0,gdk-3.0,pango-1.0.0,gio-2.0.0,gobject-2.0.0,glib-2.0.0,cairo.2,webkit2gtk-4.1.0}.dylib \
       -framework Foundation -Wl,-w -o "$we/MacOS/Web"
-    cp "$here/Web/Info.plist" "$we/"; cp -R "$here/Web/Resources/." "$we/Resources/"
+    cp "$here/Web/Info.plist" "$we/"; cp -R "$here/Web/Resources/." "$we/Resources/"; python3 "$here/l10n/l10n.py" bau "$we/Resources" Web
   else
     echo "  übersprungen: braucht 'brew install gtk+3' und ein Basis-Image mit WebKitGTK"
   fi
@@ -149,15 +170,41 @@ app_mac() {   # <ordner> <name des Programms> [weitere Quellen und Schalter...]
   local d="$1" n="$2"; shift 2
   xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -fno-objc-arc -fblocks -Wno-deprecated-declarations -Wno-unguarded-availability-new \
     -Wno-objc-method-access -I"$here/include" -I"$here/glass" -I"$here/apps/UtilityKit" -include "$here/include/pdprivate.h" "$here/apps/$d"/*.m "$@" \
-    "$stage/PDUtility.o" "$stage/CLGlass.o" "$stage/chkstk.o" -framework AppKit -framework Foundation -framework CoreText -framework IOKit -o "$stage/apps/$n"
+    "$stage/PDUtility.o" -Wl,-force_load,"$stage/CLGlass.a" "$stage/chkstk.o" -framework AppKit -framework Foundation -framework CoreText -framework IOKit -o "$stage/apps/$n"
 }
 pids=()
 for a in Activity Calculator Disks ImageViewer Logs Screenshot TextEditor; do app_mac $a $a & pids+=($!); done
+for a in Activity Calculator Disks ImageViewer Logs Screenshot TextEditor SystemInformation Terminal; do rm -rf "$stage/l10n/$a"; python3 "$here/l10n/l10n.py" bau "$stage/l10n/$a" $a & pids+=($!); done
 app_mac SystemInformation "System Information" & pids+=($!)
 mkdir -p "$stage/vterm"
 for f in "$vt"/src/*.c; do xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -std=c99 -w -I"$vt/include" -c "$f" -o "$stage/vterm/$(basename "$f" .c).o"; done
 app_mac Terminal Terminal -I"$vt/include" "$stage/vterm"/*.o & pids+=($!)
 for p in "${pids[@]}"; do wait "$p"; done
+
+echo "Medien"
+# Filme und Musik: FFmpeg (media/ffmpeg.sh, einmal gebaut), darüber libclmedia, das Werkzeug cmedia (Vorschaubilder), der Player
+md="${CLOKEOS_MEDIA:-$HOME/ClokeOS-work/pd26/media}"; [ -d "$md/$A/lib" ] || bash "$here/media/ffmpeg.sh" $A
+ml="$stage/media"; rm -rf "$ml" "$stage/Player.app"; mkdir -p "$ml" "$stage/Player.app/Contents/MacOS" "$stage/Player.app/Contents/Resources"
+for l in "$md/$A"/lib/*.dylib; do case "$(basename "$l")" in *.[0-9].dylib|*.[0-9][0-9].dylib) cp -L "$l" "$ml/"; strip -x "$ml/$(basename "$l")" 2>/dev/null;; esac; done
+mc=(xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -Wno-deprecated-declarations -fno-stack-check -I"$md/$A/include" -L"$md/$A/lib")
+"${mc[@]}" -dynamiclib -install_name /Library/ClokeOS/Media/libclmedia.dylib "$here/media/clmedia.c" -lavformat -lavcodec -lswresample -lswscale -lavutil -framework AudioToolbox -framework CoreAudio -o "$ml/libclmedia.dylib"
+"${mc[@]}" "$here/media/cmedia.c" "$ml/libclmedia.dylib" -lavformat -lavcodec -lavutil -lz -o "$ml/cmedia"
+gui_media() {   # <ausgabe> <quellen...>
+  local o="$1"; shift
+  xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -fno-objc-arc -fblocks -Wno-deprecated-declarations -Wno-unguarded-availability-new -Wno-objc-method-access \
+    -I"$here/include" -I"$here/glass" -I"$here/media" -I"$here/apps/UtilityKit" -include "$here/include/pdprivate.h" "$@" "$here/media/CLMediaView.m" "$here/apps/UtilityKit/PDUtility.m" \
+    "$ml/libclmedia.dylib" -Wl,-force_load,"$stage/CLGlass.a" "$stage/chkstk.o" -framework AppKit -framework Foundation -framework CoreText -framework IOKit -o "$o"
+}
+mkdir -p "$stage/media-doc"; cp "$md/ffmpeg/COPYING.LGPLv2.1" "$md/ffmpeg/LICENSE.md" "$stage/media-doc/"
+cat > "$stage/media-doc/README" <<'DOC'
+/Library/ClokeOS/Media holds unmodified FFmpeg 6.0.2 libraries (https://ffmpeg.org), built as shared libraries under the
+GNU Lesser General Public License 2.1 or later, see COPYING.LGPLv2.1. You may replace them with your own build.
+Source: ffmpeg-6.0.2-source.tar.xz next to the ClokeOS download, or commit b37bf81a7a9782438e4fe06a249329e279694494 of
+https://git.ffmpeg.org/ffmpeg.git. Build script: clokeos-darwin/pd26/media/ffmpeg.sh in the ClokeOS repository.
+DOC
+cp "$here/Player/Info.plist" "$stage/Player.app/Contents/"
+gui_media "$stage/Player.app/Contents/MacOS/Player" "$here/Player/main.m"
+python3 "$here/l10n/l10n.py" bau "$stage/Player.app/Contents/Resources" Player
 
 # Installer (pdinstall, e2fsprogs, Release-Image) gibt es bisher nur für x86_64
 if [ "$A" != arm64 ]; then
@@ -165,9 +212,9 @@ echo "Installer"
 # „ClokeOS installieren“ (pd26/Installer, PDs Installer umbenannt) über pdinstall; startet auf dem Installationsmedium
 ins="$stage/Install ClokeOS.app/Contents"; rm -rf "$stage/Install ClokeOS.app"; mkdir -p "$ins/MacOS" "$ins/Resources"
 xcrun clang -arch x86_64 -mmacosx-version-min=10.15 -fno-objc-arc -fblocks -Wno-deprecated-declarations -Wno-unguarded-availability-new \
-  -Wno-objc-method-access -I"$here/include" -I"$here/glass" -I"$here/MenuBar/wifi" -include "$here/include/pdprivate.h" "$here/Installer/main.m" "$stage/CLGlass.o" \
+  -Wno-objc-method-access -I"$here/include" -I"$here/glass" -I"$here/MenuBar/wifi" -include "$here/include/pdprivate.h" "$here/Installer/main.m" -Wl,-force_load,"$stage/CLGlass.a" \
   "$stage/PDWiFiUI.o" "$stage/pdwifi.o" -framework AppKit -framework Foundation -framework IOKit -o "$ins/MacOS/Installer"
-cp "$here/Installer/Info.plist" "$ins/"; cp -R "$here/Installer/en.lproj" "$here/Installer/de.lproj" "$ins/Resources/"
+cp "$here/Installer/Info.plist" "$ins/"; python3 "$here/l10n/l10n.py" bau "$ins/Resources" Installer
 for n in beak-white beak-mark beak-grey; do cp "$stage/menubar/beak-large.png" "$ins/Resources/$n.png"; done
 fi
 
@@ -253,9 +300,11 @@ screenshot /Applications/Utilities/Screenshot.app
 sysinfo /Applications/Utilities/System Information.app
 terminal /Applications/Utilities/Terminal.app
 APPS
-cp "$ic/apps/settings.png" "$se/Resources/AppIcon.png"; cp "$ic/apps/launchpad.png" "$lp/Resources/AppIcon.png"
+cp "$ic/apps/player.png" "$stage/Player.app/Contents/Resources/AppIcon.png"; cp "$ic/apps/settings.png" "$se/Resources/AppIcon.png"; cp "$ic/apps/launchpad.png" "$lp/Resources/AppIcon.png"
 [ "$A" = arm64 ] || cp "$ic/apps/installer.png" "$ins/Resources/AppIcon.png"
 [ ! -d "$stage/Web.app" ] || args+=("$stage/Web.app=/Applications/Web.app")
+args+=("$stage/bluetooth/coreaudiod=/usr/sbin/coreaudiod")
+[ ! -x "$stage/bluetooth/pdbluetoothd" ] || args+=("$stage/bluetooth/pdbluetoothd=/usr/sbin/pdbluetoothd" "$stage/bluetooth/btutil=/usr/bin/btutil" "$stage/bluetooth/licenses=/usr/share/doc/pdbluetoothd")
 args+=("$here/session/gtk-3.0.ini=/etc/gtk-3.0/settings.ini")
 args+=("$stage/Launchpad.app=/System/Applications/Launchpad.app" "$stage/Settings.app=/Applications/Settings.app")
 args+=("$stage/compositor/neuswc=/bin/neuswc" "$stage/compositor/pddecor=/System/Library/CoreServices/pddecor.app/Contents/MacOS/pddecor")
@@ -284,7 +333,7 @@ if [ -d "$stage/mac/Library/ClokeOS/MacFrameworks/AppKit.framework" ]; then
   sips -Z 64 -s format tiff "$ic/apps/application.png" --out "$mr/NSApplicationIcon.tiff" >/dev/null
   sips -Z 32 -s format tiff "$ic/items/caution.png" --out "$mr/NSAlertPanelExclamation.tiff" >/dev/null
   args+=("@$stage/mac/Library/ClokeOS/MacFrameworks=/Library/ClokeOS/MacFrameworks" "@$stage/mac/Library/ClokeOS/MacLibs=/Library/ClokeOS/MacLibs"
-         "$stage/mac/Applications/Hallo.app=/Applications/Hallo.app")
+         "$stage/mac/Applications/Hallo.app=/Library/ClokeOS/Examples/Hallo.app")   # Prüfprogramm für cloke doctor, nicht im Launchpad
   for f in "$stage/mac/usr/lib"/lib{sqlite3,xml2,xml2.2,bz2,bz2.1.0,pcre,pcre.0,xar,xar.1}.dylib; do [ -e "$f" ] && args+=("$f=/usr/lib/$(basename "$f")"); done
   # Swift-Foundation-Overlay (swift/pd26-overlay.sh): fo.dylib, fo2.dylib, combine.dylib, Darlings Foundation re-exportiert sie; dazu die
   # Swift-Module, die PD 26.5 nicht hat (nur neue Dateien in /usr/lib/swift, PDs eigene Laufzeit bleibt)
@@ -320,8 +369,20 @@ args+=("$stage/GlobalPreferences.plist=/Library/Preferences/.GlobalPreferences.p
 args+=("$stage/apps/Calculator=/Applications/Calculator.app/Contents/MacOS/Calculator" "$stage/apps/ImageViewer=/Applications/Image Viewer.app/Contents/MacOS/ImageViewer"
        "$stage/apps/TextEditor=/Applications/Text Editor.app/Contents/MacOS/TextEditor")
 for a in Activity Disks Logs Screenshot "System Information" Terminal; do args+=("$stage/apps/$a=/Applications/Utilities/$a.app/Contents/MacOS/$a"); done
-# ihre Texte kommen aus dem Fork (ClokeOS statt PureDarwin im Wortlaut)
-for l in "$here"/apps/Activity/*.lproj; do args+=("$l=/Applications/Utilities/Activity.app/Contents/Resources/$(basename "$l")"); done
+# ihre Texte in allen Sprachen, auch die von Dock und Menüleiste, deren Bündel aus dem Basis-Image kommen
+while read -r a b; do for l in "$stage/l10n/$a"/*.lproj; do args+=("$l=$b/Contents/Resources/$(basename "$l")"); done; done <<'APPS'
+Dock /System/Library/CoreServices/Dock.app
+MenuBar /System/Library/CoreServices/MenuBar.app
+Calculator /Applications/Calculator.app
+ImageViewer /Applications/Image Viewer.app
+TextEditor /Applications/Text Editor.app
+Activity /Applications/Utilities/Activity.app
+Disks /Applications/Utilities/Disks.app
+Logs /Applications/Utilities/Logs.app
+Screenshot /Applications/Utilities/Screenshot.app
+SystemInformation /Applications/Utilities/System Information.app
+Terminal /Applications/Utilities/Terminal.app
+APPS
 # Anmeldung, Einrichtung und Branding: loginwindow mit Assistent, Sitzungsskripte, Rechnername, clokefetch,
 # Zeitzonen vom Mac (PD hat keine; der Assistent verlinkt /etc/localtime)
 # Zonen wie bei macOS unter /var/db/timezone/zoneinfo (dort sucht PDs CFTimeZone), /usr/share/zoneinfo als Link dorthin
@@ -340,6 +401,7 @@ lz="$HOME/ClokeOS-work/sysroot/x86_64-5970582305ef"; mkdir -p "$stage/lzinc"; cp
 xcrun clang -arch x86_64 -mmacosx-version-min=10.15 -DPLATFORM_MacOSX=1 -DRELEASES_REPO="\"cloke-tech/ClokeOS\"" -std=gnu11 -O2 -w \
   -I"$stage/lzinc" "$top/recovery/installer.c" -lcurl "$lz/libs/liblzma.a" -o "$stage/clokeos-installer"
 e2="$HOME/ClokeOS-work/out/e2fsprogs-x86_64"; [ -x "$e2/mke2fs" ] || "$top/recovery/e2fsprogs.sh" x86_64
+args+=("$ml=/Library/ClokeOS/Media" "$stage/media-doc=/usr/share/doc/ffmpeg" "$stage/Player.app=/Applications/Player.app")
 args+=("$stage/Install ClokeOS.app=/Applications/Install ClokeOS.app" "$here/Installer/pdinstall=/sbin/pdinstall"
        "$stage/clokeos-installer=/usr/libexec/clokeos-installer" "$stage/clokeos-installer=/sbin/clokeos-installer")
 for t in mke2fs e2fsck tune2fs resize2fs; do args+=("$e2/$t=/sbin/$t"); done
@@ -402,5 +464,5 @@ if [ -n "${CLOKEOS_UPDATE_TAR:-}" ]; then
   done < "$CLOKEOS_INJECT_LIST"
   [ -z "${CLOKEOS_KERNEL:-}" ] || cp "$CLOKEOS_KERNEL" "$ur/usr/standalone/ClokeOS/kernel"
   python3 "$here/scrub.py" "$ur"
-  COPYFILE_DISABLE=1 tar -C "$ur" -cf - . | xz -T0 -6 > "$CLOKEOS_UPDATE_TAR"
+  COPYFILE_DISABLE=1 tar -C "$ur" --uid 0 --gid 0 --uname root --gname wheel -cf - . | xz -T0 -6 > "$CLOKEOS_UPDATE_TAR"
 fi

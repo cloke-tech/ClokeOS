@@ -4,6 +4,7 @@
 
 #import <AppKit/AppKit.h>
 #import "CLGlass.h"
+#import "CLRegion.h"
 
 #define PD_TOOLBAR_H 52
 #define PD_STATUS_H 26

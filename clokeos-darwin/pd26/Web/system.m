@@ -160,7 +160,11 @@ static void on_menus(void (^block)(void))
         [nc addObserver:self selector:@selector(again:) name:PDMenuServerStartedNotification object:nil];
         [nc addObserver:self selector:@selector(look:) name:@"AppleInterfaceThemeChangedNotification" object:nil];
         [nc addObserver:self selector:@selector(look:) name:@"org.clokeos.LookChanged" object:nil];
-        [[NSRunLoop currentRunLoop] addPort:[NSPort port] forMode:NSDefaultRunLoopMode];
+        // der Anschluss hält die Schleife wach und muss leben bleiben: PDs NSPort meldet beim Freigeben sein Ende mit sich selbst als
+        // Objekt, und das Leeren des Pools greift dann auf freigegebenen Speicher zu (Web stürzte so manchmal beim Start ab)
+        static NSPort *awake;
+        awake = [NSPort port];
+        [[NSRunLoop currentRunLoop] addPort:awake forMode:NSDefaultRunLoopMode];
     }
     for (;;)
         @autoreleasepool {

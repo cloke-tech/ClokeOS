@@ -3,8 +3,8 @@
 
   scrub.py <datei|ordner> ...
 
-/Users/<name> aus Debug- und assert-Pfaden wird durch einen gleich langen neutralen Namen ersetzt, Größen und Adressen
-bleiben gleich. Danach bricht das Skript ab, wenn der Name noch vorkommt oder eine von Apple signierte Datei dabei ist
+/Users/<name> aus Debug- und assert-Pfaden wird durch einen gleich langen neutralen Namen ersetzt, ebenso der Name allein (mingw
+macht aus Pfaden Symbolnamen wie _head__Users_<name>_…); Größen und Adressen bleiben gleich. Danach bricht das Skript ab, wenn der Name noch vorkommt oder eine von Apple signierte Datei dabei ist
 (Zertifikat „Apple Code Signing Certification Authority“ als DER-Text; der bloße Name in Quelltext und Headern zählt nicht).
 """
 import mmap, os, re, sys
@@ -13,6 +13,8 @@ home = os.path.expanduser("~").encode()
 base, name = home.rsplit(b"/", 1)
 new = base + b"/" + (b"clokeos-build" + b"_" * len(name))[:len(name)]
 assert len(new) == len(home) and new != home
+alone = (b"clokeos_build" + b"_" * len(name))[:len(name)]
+assert len(name) >= 6, "Kontoname zu kurz, um ihn gefahrlos überall zu ersetzen"
 # DER: UTF8String (0x0c) oder PrintableString (0x13) mit genau diesem Namen, wie im Zertifikat einer Apple-Signatur
 CA = b"Apple Code Signing Certification Authority"
 SIGNED = re.compile(rb"[\x0c\x13]" + re.escape(bytes([len(CA)])) + CA)
@@ -35,19 +37,20 @@ for arg in sys.argv[1:]:
         if os.path.getsize(f) == 0:
             continue
         with open(f, "rb") as h, mmap.mmap(h.fileno(), 0, access=mmap.ACCESS_READ) as m:
-            at, i = [], m.find(home)
+            at, i = [], m.find(name)
             while i >= 0:
-                at.append(i)
-                i = m.find(home, i + 1)
+                j = i - len(base) - 1
+                at.append((j, new) if j >= 0 and m[j:i] == base + b"/" else (i, alone))
+                i = m.find(name, i + 1)
             if SIGNED.search(m):
                 bad.append(f)
         if at:
             mode = os.stat(f).st_mode
             os.chmod(f, mode | 0o200)
             with open(f, "r+b") as h:
-                for i in at:
+                for i, text in at:
                     h.seek(i)
-                    h.write(new)
+                    h.write(text)
             os.chmod(f, mode)
             total += len(at)
 if bad:

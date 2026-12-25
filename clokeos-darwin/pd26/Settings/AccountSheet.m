@@ -3,6 +3,7 @@
 
 // ClokeOS: echte Textfelder (glass/CLField), Glas-Knöpfe und das Zeichen der Seite; aussehen wie der WLAN-Dialog
 
+#import "CLAsk.h"
 #import "AccountSheet.h"
 #import "CLField.h"
 #import "CLGlass.h"
@@ -235,6 +236,7 @@ static NSArray *wrapped(NSString *text, NSDictionary *a, CGFloat width)
 - (void)close
 {
     [[self window] orderOut:nil];
+    CLDialogGone([self window]);
     [[self window] autorelease];
 }
 

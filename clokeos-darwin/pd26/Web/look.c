@@ -77,9 +77,10 @@ static void draw_icon(cairo_t *c, Icon icon)
     case ICON_UP: cairo_move_to(c, 3.2, 10); cairo_line_to(c, 8, 5.2); cairo_line_to(c, 12.8, 10); break;
     case ICON_DOWN: cairo_move_to(c, 3.2, 6); cairo_line_to(c, 8, 10.8); cairo_line_to(c, 12.8, 6); break;
     case ICON_RELOAD:
-        cairo_arc(c, 8, 8, 5.2, -.35, G_PI * 1.62);
+        cairo_arc(c, 8, 8.8, 5.3, 0, G_PI * 1.5);
+        cairo_line_to(c, 9.9, 3.5);
         cairo_stroke(c);
-        cairo_move_to(c, 13.4, 2.9); cairo_line_to(c, 13.1, 6.3); cairo_line_to(c, 9.8, 5.9);
+        cairo_move_to(c, 7.6, 1.15); cairo_line_to(c, 9.95, 3.5); cairo_line_to(c, 7.6, 5.85);
         break;
     case ICON_STOP: case ICON_CLOSE:
         cairo_move_to(c, 4, 4); cairo_line_to(c, 12, 12); cairo_move_to(c, 12, 4); cairo_line_to(c, 4, 12);
