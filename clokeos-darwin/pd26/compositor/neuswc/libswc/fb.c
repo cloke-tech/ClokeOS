@@ -15,6 +15,8 @@
 #include <time.h>
 #include <unistd.h>
 #include <sys/resource.h>
+#include <sys/types.h>
+#include <sys/sysctl.h>
 #include <string.h>
 #include <wayland-server.h>
 #include <wld/pixman.h>

@@ -1,0 +1,202 @@
+WebKitGTK 2.54.2 on PureDarwin arm64 with Apple's clang and SDK. Apply after PureDarwin's
+nix/pkgs/apps/webkitgtk-gtk-port-on-darwin.patch: patch -p1 < clokeos.patch
+
+--- a/Source/JavaScriptCore/heap/StructureAlignedMemoryAllocator.cpp
++++ b/Source/JavaScriptCore/heap/StructureAlignedMemoryAllocator.cpp
+@@ -34,7 +34,7 @@
+ #include <wtf/BitVector.h>
+ #include <wtf/RAMSize.h>
+ 
+-#if OS(DARWIN)
++#if PLATFORM(COCOA)
+ #include <wtf/cocoa/Entitlements.h>
+ #endif
+ #if CPU(ADDRESS64)
+--- a/Source/JavaScriptCore/runtime/Options.cpp
++++ b/Source/JavaScriptCore/runtime/Options.cpp
+@@ -1017,7 +1017,7 @@
+         FOR_EACH_JSC_EXPERIMENTAL_OPTION(DISABLE_TIERS);
+     }
+ 
+-#if OS(DARWIN)
++#if USE(OS_LOG)
+     if (useOSLogOptionHasChanged) {
+         initializeDatafileToUseOSLog();
+         useOSLogOptionHasChanged = false;
+--- a/Source/ThirdParty/skia/CMakeLists.txt
++++ b/Source/ThirdParty/skia/CMakeLists.txt
+@@ -239,6 +239,7 @@
+     src/core/SkStream.cpp
+     src/core/SkStrike.cpp
+     src/core/SkStrikeCache.cpp
++    src/core/SkStrikeRef.cpp
+     src/core/SkStrikeSpec.cpp
+     src/core/SkString.cpp
+     src/core/SkStringUtils.cpp
+--- a/Source/WTF/CMakeLists.txt
++++ b/Source/WTF/CMakeLists.txt
+@@ -2,6 +2,6 @@
+ 
+ add_subdirectory(wtf)
+ 
+-if (APPLE AND NOT USE_APPLE_INTERNAL_SDK)
++if (APPLE AND NOT USE_APPLE_INTERNAL_SDK AND NOT PORT STREQUAL "GTK")
+     file(COPY ${WTF_DIR}/icu/unicode DESTINATION ${ICU_INCLUDE_DIRS})
+ endif ()
+--- a/Source/WTF/wtf/generic/MemoryFootprintGeneric.cpp
++++ b/Source/WTF/wtf/generic/MemoryFootprintGeneric.cpp
+@@ -28,7 +28,7 @@
+ #include <wtf/AvailableMemory.h>
+ #include <wtf/MemoryFootprint.h>
+ #include <wtf/Platform.h>
+-#if defined(CLOKEOS_PD)
++#if OS(DARWIN)
+ #include <mach/mach.h>
+ #endif
+ 
+@@ -36,13 +36,12 @@
+ 
+ size_t memoryFootprint()
+ {
+-#if defined(CLOKEOS_PD)
+-    // ClokeOS (PureDarwin): Mach statt /proc
++#if OS(DARWIN)
+     task_vm_info_data_t info;
+     mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+     if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &count) != KERN_SUCCESS)
+         return 0;
+-    return static_cast<size_t>(info.phys_footprint);
++    return info.phys_footprint;
+ #else
+     auto memoryUse = memoryStatus();
+     return memoryUse.memoryFootprint;
+--- a/Source/WebCore/CMakeLists.txt
++++ b/Source/WebCore/CMakeLists.txt
+@@ -3280,7 +3280,7 @@
+ # Force CXX linker -- swiftc mishandles -I include paths during linking.
+ set_target_properties(WebCore PROPERTIES LINKER_LANGUAGE CXX)
+ 
+-if (APPLE)
++if ("${PORT}" STREQUAL "Mac")
+     # Use target_link_options with LINKER: so CMake translates these for
+     # whichever linker driver is used (clang or swiftc).
+     target_link_options(WebCore PRIVATE
+--- a/Source/WebCore/platform/graphics/DMABufBuffer.cpp
++++ b/Source/WebCore/platform/graphics/DMABufBuffer.cpp
+@@ -179,4 +179,11 @@
+ 
+ } // namespace WebCore
+ 
++#else
++
++// ClokeOS: without GBM no dma-buf ever arrives, but the GTK UI process still refers to this one
++namespace WebCore {
++EGLImage DMABufBuffer::createEGLImage(GLDisplay&, const Attributes&) { return nullptr; }
++}
++
+ #endif // USE(GBM)
+--- a/Source/WebKit/CMakeLists.txt
++++ b/Source/WebKit/CMakeLists.txt
+@@ -774,7 +774,7 @@
+     WebCore
+     bmalloc
+ )
+-if (APPLE)
++if ("${PORT}" STREQUAL "Mac")
+     list(APPEND WebKit_FRAMEWORKS WebKitLegacy)
+ endif ()
+ if (USE_APPLE_INTERNAL_SDK)
+--- a/Source/WebKit/UIProcess/API/C/WKPagePrivate.h
++++ b/Source/WebKit/UIProcess/API/C/WKPagePrivate.h
+@@ -244,7 +244,7 @@
+ typedef void (*WKPageDoAfterProcessingAllPendingMouseEventsFunction)(void* functionContext);
+ WK_EXPORT void WKPageDoAfterProcessingAllPendingMouseEvents(WKPageRef page, void* context, WKPageDoAfterProcessingAllPendingMouseEventsFunction function);
+ 
+-#if !(defined(__APPLE__) && !defined(CLOKEOS_PD))
++#if !defined(__APPLE__) || defined(BUILDING_GTK__)
+ typedef void (*WKPageDoAfterProcessingAllPendingKeyEventsFunction)(void* functionContext);
+ WK_EXPORT void WKPageDoAfterProcessingAllPendingKeyEvents(WKPageRef page, void* context, WKPageDoAfterProcessingAllPendingKeyEventsFunction function);
+ 
+--- a/Source/WebKit/UIProcess/API/glib/WebKitProtocolHandler.cpp
++++ b/Source/WebKit/UIProcess/API/glib/WebKitProtocolHandler.cpp
+@@ -203,9 +203,6 @@
+     return buffers.toString();
+ }
+ 
+-#if !USE(LIBDRM)
+-static String renderBufferDescription(WebKitURISchemeRequest*) { return { }; }
+-#endif
+ #if USE(LIBDRM)
+ 
+ // Base on function 'drmGetFormatName' from 'https://gitlab.freedesktop.org/mesa/drm/-/blob/main/xf86drm.c'.
+@@ -760,7 +757,7 @@
+         if (hasEGLContext)
+             addEGLInfo(hardwareAccelerationObject);
+     } else {
+-#if PLATFORM(GTK)
++#if PLATFORM(GTK) && USE(LIBDRM)
+         addTableRow(hardwareAccelerationObject, "Buffer format"_s, renderBufferDescription(request));
+ #endif
+     }
+--- a/Source/bmalloc/bmalloc/BPlatform.h
++++ b/Source/bmalloc/bmalloc/BPlatform.h
+@@ -96,7 +96,10 @@
+ #endif
+ #elif TARGET_OS_MAC
+ #define BOS_MAC 1
++/* ClokeOS: the GTK port on Darwin is not a Cocoa port, WTF's PlatformCocoa sources are not there */
++#if !defined(BUILDING_GTK__)
+ #define BPLATFORM_MAC 1
++#endif
+ #endif
+ #endif
+ 
+--- a/Source/cmake/FindICU.cmake
++++ b/Source/cmake/FindICU.cmake
+@@ -1,5 +1,5 @@
+ 
+-if (APPLE)
++if (APPLE AND NOT PORT STREQUAL "GTK")
+     if (USE_APPLE_INTERNAL_SDK)
+         set(ICU_INCLUDE_DIRS ${CMAKE_OSX_SYSROOT}/usr/local/include)
+     else ()
+--- a/Source/cmake/WebKitFS.cmake
++++ b/Source/cmake/WebKitFS.cmake
+@@ -84,7 +84,7 @@
+ # On Apple platforms, some targets build as framework bundles. Point their
+ # HEADERS variables to the inside of the framework bundle.
+ set(USE_FRAMEWORK_BUNDLES OFF)
+-if (APPLE)
++if (APPLE AND NOT PORT STREQUAL "GTK")
+     set(USE_FRAMEWORK_BUNDLES ON)
+     if (PORT STREQUAL Mac)
+         set(_version "Versions/A/")
+--- a/Source/cmake/WebKitMacros.cmake
++++ b/Source/cmake/WebKitMacros.cmake
+@@ -165,7 +165,7 @@
+ # ELF clang when an executable reuses a library PCH (-fPIE vs -fPIC). Fall back
+ # to a per-target prefix header on those ports.
+ function(WEBKIT_REUSE_PREFIX_HEADER _target _from _header)
+-    if (COMPILER_IS_CLANG AND APPLE)
++    if (COMPILER_IS_CLANG AND APPLE AND NOT PORT STREQUAL "GTK")
+         target_precompile_headers(${_target} REUSE_FROM ${_from})
+     else ()
+         WEBKIT_ADD_PREFIX_HEADER(${_target} ${_header} PREFIX_NO_CODEGEN ${ARGN})
+@@ -173,7 +173,7 @@
+ endfunction()
+ 
+ function(_WEBKIT_ADD_PCH_OBJECT _target)
+-    if (NOT (COMPILER_IS_CLANG AND APPLE))
++    if (NOT (COMPILER_IS_CLANG AND APPLE) OR PORT STREQUAL "GTK")
+         return()
+     endif ()
+     cmake_parse_arguments(PARSE_ARGV 1 _PO "PREFIX_NO_CODEGEN" "" "PREFIX_LANGUAGES")
+@@ -235,7 +235,7 @@
+         string(JOIN "," _lang_genex ${ARGN})
+         target_precompile_headers(${_target} PRIVATE
+             "$<$<COMPILE_LANGUAGE:${_lang_genex}>:${CMAKE_CURRENT_SOURCE_DIR}/${_header}>")
+-        if (APPLE)
++        if (APPLE AND NOT PORT STREQUAL "GTK")
+             # FIXME: Upstream clang does not appear to propagate parent-PCH state to consumers
+             # of the child PCH (webkit.org/b/314763). Until that is root-caused, build the child
+             # prefix as a standalone PCH on non-Apple clang; the child header #includes its parent.

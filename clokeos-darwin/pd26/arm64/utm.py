@@ -83,10 +83,10 @@ def main():
                         'Notes': 'ClokeOS 4.0 Venus (arm64). Shut down from the ClokeOS menu, then stop the machine in UTM.'},
         'System': {'Architecture': 'aarch64', 'Target': 'virt', 'CPU': 'default', 'CPUCount': 4, 'CPUFlagsAdd': [], 'CPUFlagsRemove': [],
                    'ForceMulticore': False, 'JITCacheSize': 0, 'MemorySize': 4096},
-        # wie run.sh: GICv3, virtio-gpu, virtio-blk, virtio-net
-        'QEMU': {'Hypervisor': True, 'UEFIBoot': True, 'MachinePropertyOverride': 'gic-version=3', 'AdditionalArguments': [], 'BalloonDevice': False,
+        # wie run.sh: virtio-gpu, virtio-blk, virtio-net; mit GL zeichnet die Grafikkarte des Mac den Schreibtisch, ohne rechnet es die CPU der VM
+        'QEMU': {'Hypervisor': True, 'UEFIBoot': True, 'AdditionalArguments': [], 'BalloonDevice': False,
                  'DebugLog': False, 'PS2Controller': False, 'RNGDevice': False, 'RTCLocalTime': False, 'TPMDevice': False, 'TSO': False},
-        'Display': [{'Hardware': 'virtio-gpu-pci', 'DynamicResolution': False, 'NativeResolution': False, 'DownscalingFilter': 'Linear',
+        'Display': [{'Hardware': 'virtio-gpu-gl-pci', 'DynamicResolution': False, 'NativeResolution': False, 'DownscalingFilter': 'Linear',
                      'UpscalingFilter': 'Linear'}],
         'Drive': [{'Identifier': disk, 'ImageName': disk + '.qcow2', 'ImageType': 'Disk', 'Interface': 'VirtIO', 'InterfaceVersion': 1, 'ReadOnly': False}],
         'Input': {'MaximumUsbShare': 3, 'UsbBusSupport': '3.0', 'UsbSharing': False},

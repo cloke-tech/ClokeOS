@@ -3,7 +3,7 @@
 #
 #   pd26/webkit/build.sh sysroot <basis-arm64.img>    Header und Bibliotheken aus dem Abbild
 #   pd26/webkit/build.sh gpg-error <quellbaum>        Quellbaum = libgpg-error-1.59 (webkit/gpgerror.sh holt ihn)
-#   pd26/webkit/build.sh cmake   <quellbaum>          Quellbaum = webkitgtk-2.54.2 mit PDs webkitgtk-gtk-port-on-darwin.patch
+#   pd26/webkit/build.sh cmake   <quellbaum>          Quellbaum = webkitgtk-2.54.2 mit PDs webkitgtk-gtk-port-on-darwin.patch und clokeos.patch
 #   pd26/webkit/build.sh bau     [-jN]
 #   pd26/webkit/build.sh tls     <quellbaum>          Quellbaum = glib-networking 2.80; ohne dieses Modul gibt es kein https
 #   pd26/webkit/build.sh ablage                       fertige Dateien nach $W/stage (pd26/build.sh nimmt sie von dort)
@@ -38,7 +38,7 @@ sysroot() {
     z="$(basename "$z")"; [ -e "$SR/$n/$l" ] || { for d in "$SR/$n" "$SR/lib" "$SR/usr/lib"; do [ -f "$d/$z" ] && [ "$d/$z" != "$SR/$n/$l" ] && { ln -sf "$d/$z" "$SR/$n/$l"; break; }; done; }
   done < "$W/verweise-${n%/lib}"; done; done
   [ -d "$SR/pkgconfig" ] && mv "$SR/pkgconfig" "$SR/lib/pkgconfig"; [ -d "$SR/glib-2.0" ] && mv "$SR/glib-2.0" "$SR/lib/glib-2.0"
-  mkdir -p "$SR/usr/lib/system"; D "rdump /usr/lib/system $SR/usr/lib"
+  D "rdump /usr/lib/system $SR/usr/lib"
   find "$SR" -type f -size 0 -delete
   # die .pc-Dateien nennen /nix/store/<hash>-<paket>, im Sysroot liegt alles flach
   for n in "$SR"/lib/pkgconfig/*.pc; do [ -L "$n" ] || sed -i '' -E 's#/nix/store/[^/ ]+##g' "$n"; done
@@ -75,7 +75,7 @@ konfig() {
   # kleine Lücken zwischen Apples Headern und PDs libSystem
   xcrun clang -target $T -isysroot "$SDK" -O2 -fno-builtin -c "$here/luecken.c" -o "$W/luecken.o"
   local c="-DKERN_NOT_FOUND=56 -DUSE_TZONE_MALLOC=0 -DWL_EGL_PLATFORM=1 -fno-stack-check -Qunused-arguments -w -isystem $SR/glinc"
-  local l="-nostdlib -L$SR/usr/lib -L$SR/lib -Wl,-no_fixup_chains -Wl,-dead_strip_dylibs -Wl,-not_for_dyld_shared_cache $W/luecken.o"
+  local l="-nostdlib -L$SR/usr/lib -L$SR/lib -Wl,-no_fixup_chains -Wl,-dead_strip_dylibs -Wl,-not_for_dyld_shared_cache -Wl,-U,__NSConcreteStackBlock $W/luecken.o"
   export PKG_CONFIG_LIBDIR="$SR/lib/pkgconfig:$SR/share/pkgconfig" PKG_CONFIG_SYSROOT_DIR="$SR"; unset PKG_CONFIG_PATH
   cmake -S "$src" -B "$B" -G Ninja \
     -DCMAKE_SYSTEM_NAME=Darwin -DCMAKE_SYSTEM_PROCESSOR=arm64 -DCMAKE_CROSSCOMPILING=ON -DCMAKE_BUILD_TYPE=Release \
@@ -83,7 +83,7 @@ konfig() {
     -DCMAKE_C_COMPILER="$(xcrun -f clang)" -DCMAKE_CXX_COMPILER="$(xcrun -f clang++)" \
     -DCMAKE_C_FLAGS="$c -isystem $SR/include" -DCMAKE_CXX_FLAGS="$c -nostdinc++ -isystem $SR/usr/include/c++/v1 -isystem $SR/include" \
     -DCMAKE_EXE_LINKER_FLAGS="$l" -DCMAKE_SHARED_LINKER_FLAGS="$l" -DCMAKE_MODULE_LINKER_FLAGS="$l" \
-    -DCMAKE_C_STANDARD_LIBRARIES="-lSystem" -DCMAKE_CXX_STANDARD_LIBRARIES="-lc++ -lc++abi -lSystem" \
+    -DCMAKE_C_STANDARD_LIBRARIES="-lSystem" -DCMAKE_CXX_STANDARD_LIBRARIES="-lsharpyuv -lc++ -lc++abi -lSystem" \
     -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_NAME_DIR=/usr/lib -DCMAKE_INSTALL_RPATH=/usr/lib -DCMAKE_SKIP_BUILD_RPATH=ON -DCMAKE_BUILD_WITH_INSTALL_NAME_DIR=ON \
     -DCMAKE_PREFIX_PATH="$SR;$SR/usr" -DCMAKE_LIBRARY_PATH="$SR/lib;$SR/usr/lib" -DCMAKE_INCLUDE_PATH="$SR/include" -DCMAKE_FIND_ROOT_PATH="$SR;$SR/usr" -DCMAKE_FIND_ROOT_PATH_MODE_PROGRAM=NEVER -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=BOTH \
     -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=BOTH -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH -DCMAKE_FIND_USE_CMAKE_SYSTEM_PATH=OFF -DCMAKE_FIND_FRAMEWORK=NEVER \
