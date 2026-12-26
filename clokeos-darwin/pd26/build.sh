@@ -372,21 +372,10 @@ args+=("$stage/GlobalPreferences.plist=/Library/Preferences/.GlobalPreferences.p
 args+=("$stage/apps/Calculator=/Applications/Calculator.app/Contents/MacOS/Calculator" "$stage/apps/ImageViewer=/Applications/Image Viewer.app/Contents/MacOS/ImageViewer"
        "$stage/apps/TextEditor=/Applications/Text Editor.app/Contents/MacOS/TextEditor")
 for a in Activity Disks Logs Screenshot "System Information" Terminal; do args+=("$stage/apps/$a=/Applications/Utilities/$a.app/Contents/MacOS/$a"); done
-# die arm64-Basis ist älter und kennt diese Bündel noch nicht: ihre Info.plist dazulegen, sonst startet "open" sie nicht
+# arm64: eigenes sudo mit derselben Regel wie auf x86_64 (Gruppe admin ohne Kennwort), setuid am Ende gesetzt; das der Basis kennt nur root
 if [ "$A" = arm64 ]; then
-  for a in Activity Disks Logs Screenshot; do args+=("$here/apps/$a/Info.plist=/Applications/Utilities/$a.app/Contents/Info.plist"); done
-  args+=("$here/apps/ImageViewer/Info.plist=/Applications/Image Viewer.app/Contents/Info.plist" "$here/apps/TextEditor/Info.plist=/Applications/Text Editor.app/Contents/Info.plist")
-  # weder sudo noch su: kleines eigenes mit derselben Regel wie auf x86_64 (Gruppe admin ohne Kennwort), setuid am Ende gesetzt
   xcrun clang -arch arm64 -mmacosx-version-min=$MINV -Wall -O2 -fno-stack-check -Wl,-sectcreate,__RESTRICT,__restrict,/dev/null "$here/arm64/sudo.c" -o "$stage/sudo"
   args+=("$stage/sudo=/usr/bin/sudo")
-  # Schriften der neueren Basis (Emoji, Chinesisch, Japanisch, Koreanisch ...) aus deren x86_64-Abbild, falls es da ist
-  fb="${CLOKEOS_FONT_BASE:-$HOME/ClokeOS-work/download/pd-2026.12/puredarwin-wayland-2026.12.20261212.1945.24f0058-x86_64.img}"
-  if [ -f "$fb" ]; then
-    rm -rf "$stage/fonts"; mkdir -p "$stage/fonts"
-    ( source "$top/config.sh" >/dev/null; read -r s _ < <(gpt_part "$fb" "$GUID_LINUX_FS")
-      for d in CourierPrime Liberation NotoEmoji NotoSansCJK SymbolsNerdFont TeXGyre; do "$DEBUGFS" -R "rdump /System/Library/Fonts/$d $stage/fonts" "$fb?offset=$((s * 512))" >/dev/null 2>&1 || true; done )
-    for d in "$stage/fonts"/*/; do [ -d "$d" ] && args+=("${d%/}=/System/Library/Fonts/$(basename "$d")"); done
-  fi
 fi
 # ihre Texte in allen Sprachen, auch die von Dock und Menüleiste, deren Bündel aus dem Basis-Image kommen
 while read -r a b; do for l in "$stage/l10n/$a"/*.lproj; do args+=("$l=$b/Contents/Resources/$(basename "$l")"); done; done <<'APPS'
@@ -466,6 +455,9 @@ if [ "$A" != arm64 ]; then echo "a64run"; "$here/a64run.sh" "$base" "$out" "$sta
 # Benutzer bei jedem Programmstart alle Schriften neu. Mit 0775 weicht es auf ~/.cache/fontconfig aus.
 ( source "$top/config.sh" >/dev/null; read -r s _ < <(gpt_part "$out" "$GUID_LINUX_FS")
   "$DEBUGFS" -w -R "sif /var/cache/fontconfig mode 040775" "$out?offset=$((s * 512))" 2>&1 | grep -v "^debugfs " || true )
+# arm64: das Abbild ist schon die fertige Platte. PDs Konto "user" muss heraus, damit der Einrichtungsassistent kommt; auf x86_64
+# macht das der Installer (Installer/pdinstall). CLOKEOS_KEEP_USER=1 lässt es für Prüfungen über die serielle Konsole drin.
+if [ "$A" = arm64 ] && [ -z "${CLOKEOS_KEEP_USER:-}" ]; then echo "Konto der Basis entfernen"; "$here/arm64/ohne-konto.sh" "$out"; fi
 # debugfs lässt beim Wachsen des Wurzelordners einen leeren, verwaisten Ordner zurück: Dateisystem prüfen und in Ordnung bringen
 echo "Dateisystem"
 ( source "$top/config.sh" >/dev/null; read -r s _ < <(gpt_part "$out" "$GUID_LINUX_FS"); fs="$out?offset=$((s * 512))"; fsck="$(dirname "$DEBUGFS")/e2fsck"

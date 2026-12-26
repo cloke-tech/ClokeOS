@@ -1,4 +1,5 @@
-#!/bin/sh
+#!/bin/bash
+# ClokeOS: bash, weil /bin/sh hier zsh ist und dessen wait die CPU rund 40-mal in der Sekunde weckt, solange die Sitzung läuft
 # ClokeOS: PureDarwins pd-user-session ohne das Terminal beim Anmelden (wie macOS öffnet ClokeOS nach der Anmeldung
 # nur den Schreibtisch, Dock und Menüleiste)
 # pd-user-session - the desktop for the person who just logged in, run by loginwindow through gui-session, as that person

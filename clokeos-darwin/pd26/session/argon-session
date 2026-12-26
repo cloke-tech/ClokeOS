@@ -1,4 +1,5 @@
-#!/bin/sh
+#!/bin/bash
+# ClokeOS: bash, weil /bin/sh hier zsh ist und dessen wait die CPU rund 40-mal in der Sekunde weckt, solange die Sitzung läuft
 # ClokeOS: PureDarwins argon-session mit einer Änderung: das Anmeldefenster kommt immer, auch ohne Konto (dann zeigt
 # es den Einrichtungsassistenten, pd26/loginwindow). Ohne loginwindow bleibt PDs root-Sitzung als Rückfall.
 #
@@ -56,14 +57,15 @@ while [ ! -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]; do
         wait "$compositor"
         exit 1
     fi
-    if [ "$attempt" -ge 60 ]; then
+    if [ "$attempt" -ge 110 ]; then
         echo "argon-session: timed out waiting for $WAYLAND_DISPLAY" >&2
         kill "$compositor" 2>/dev/null
         wait "$compositor"
         exit 1
     fi
     attempt=$((attempt + 1))
-    sleep 1
+    # ClokeOS: die ersten fünf Sekunden in kurzen Schritten, meist ist der Compositor sofort da
+    if [ "$attempt" -le 50 ]; then sleep 0.1; else sleep 1; fi
 done
 
 # with local accounts the screen asks who is there, the compositor stays up across logins

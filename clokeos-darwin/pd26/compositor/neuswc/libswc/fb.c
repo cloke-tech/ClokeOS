@@ -427,8 +427,12 @@ gpu_renderer(void)
 	fprintf(stderr, "neuswc: the framebuffer can scan out GPU resources, starting GL\n");
 	// with several GPUs mesa's default may be one with no display, so take the display's own
 	char display_gpu[16];
+	size_t dri_table = 0;
 	renderer = NULL;
-	if (framebuffer_gpu_scanout_available() && framebuffer_gpu_pci_id(display_gpu, sizeof(display_gpu))) {
+	// ClokeOS: without the DRM table (virtio on arm64 has none) the display's own GPU cannot be looked up at all, and
+	// the tries below only held every session up for four seconds
+	if (framebuffer_gpu_scanout_available() && sysctlbyname("kern.pd_dri.devices", NULL, &dri_table, NULL, 0) == 0 &&
+	    framebuffer_gpu_pci_id(display_gpu, sizeof(display_gpu))) {
 		// the display can come up before its GPU can make a GL context: on an Ivy Bridge laptop the first try
 		// sometimes failed and the whole session stayed on the CPU, so give it a few seconds before giving up
 		for (int try = 1; try <= GL_START_TRIES; try++) {

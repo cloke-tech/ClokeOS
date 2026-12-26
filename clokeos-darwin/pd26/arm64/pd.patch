@@ -1,66 +1,8 @@
-diff --git a/nix/arm64.nix b/nix/arm64.nix
-index 9a49b66d..2dc8af96 100644
---- a/nix/arm64.nix
-+++ b/nix/arm64.nix
-@@ -1625,27 +1625,27 @@ let
-     inherit nativeLd;
-     # the arm64 builds of the packages not yet in nix/pd/packages.nix, by their scope names
-     bridge = {
--      atspi2CoreNoxBuild = throw "nix/pd: no arm64 build of atspi2CoreNoxBuild";
--      cairoGobjectNoxBuild = throw "nix/pd: no arm64 build of cairoGobjectNoxBuild";
-+      atspi2CoreNoxBuild = atspi2CoreArm64NoxBuild;   # ClokeOS: arm64-virt-Argon
-+      cairoGobjectNoxBuild = cairoGobjectArm64NoxBuild;   # ClokeOS: arm64-virt-Argon
-       clang = clangCrossArm64Build;
-       compilerRt = compilerRtArm64Build;
-       darwinCrossToolchain = darwinCrossToolchain;
--      glu = throw "nix/pd: no arm64 build of glu";
--      gtk3NoxBuild = throw "nix/pd: no arm64 build of gtk3NoxBuild";
--      harfbuzzNoxBuild = throw "nix/pd: no arm64 build of harfbuzzNoxBuild";
-+      glu = gluArm64Build;   # ClokeOS: arm64-virt-Argon
-+      gtk3NoxBuild = gtk3Arm64NoxBuild;   # ClokeOS: arm64-virt-Argon
-+      harfbuzzNoxBuild = harfbuzzArm64NoxBuild;   # ClokeOS: arm64-virt-Argon
-       hostOtool = hostOtoolArm64Build;
--      libepoxyNoxBuild = throw "nix/pd: no arm64 build of libepoxyNoxBuild";
-+      libepoxyNoxBuild = libepoxyArm64NoxBuild;   # ClokeOS: arm64-virt-Argon
-       llvm = llvmCrossArm64Build;
--      mesa = throw "nix/pd: no arm64 build of mesa";
--      mesaDefaultBuild = throw "nix/pd: no arm64 build of mesaDefaultBuild";
-+      mesa = mesaArm64Build;   # ClokeOS: arm64-virt-Argon
-+      mesaDefaultBuild = mesaArm64Build;   # ClokeOS: arm64-virt-Argon
-       metalObjcPdNoxBuild = throw "nix/pd: no arm64 build of metalObjcPdNoxBuild";
-       metalPd = throw "nix/pd: no arm64 build of metalPd";
-       nativeLd = nativeLd;
--      openglFramework = throw "nix/pd: no arm64 build of openglFramework";
-+      openglFramework = openglFrameworkArm64NoxBuild;   # ClokeOS: arm64-virt-Argon
-       opensslThreadsBuild = opensslThreadsArm64Build;
--      pangoNoxBuild = throw "nix/pd: no arm64 build of pangoNoxBuild";
-+      pangoNoxBuild = pangoArm64NoxBuild;   # ClokeOS: arm64-virt-Argon
-       utilityApp = throw "nix/pd: no arm64 build of utilityApp";
--      xkbcommonNoxBuild = throw "nix/pd: no arm64 build of xkbcommonNoxBuild";
-+      xkbcommonNoxBuild = xkbcommonArm64NoxBuild;   # ClokeOS: arm64-virt-Argon
-     };
-     # what arm64 builds differently from the shared definitions
-     overrides = {
-diff --git a/nix/pkgs/mesa/mesa.nix b/nix/pkgs/mesa/mesa.nix
-index f01ce95c..9ff673c9 100644
---- a/nix/pkgs/mesa/mesa.nix
-+++ b/nix/pkgs/mesa/mesa.nix
-@@ -347,6 +347,10 @@ EOF
- 
-   configurePhase = ''
-     runHook preConfigure
-+    # ClokeOS: unter Rosetta findet Python seine withPackages-Umgebung nicht (sys.prefix = Basis-Python)
-+    mkdir -p "$TMPDIR/pysite"
-+    echo "import site; site.addsitedir('${pythonEnv}/${python3.sitePackages}')" > "$TMPDIR/pysite/sitecustomize.py"
-+    export PYTHONPATH="$TMPDIR/pysite"
-     export PATH="${llvm}/usr/bin:${nativeMesonTools}/bin:${waylandScanner}/bin:$PATH"
- 
-     mkdir -p sdk
-diff --git a/src/Kernel/Extensions/PDArmPlatformExpert/PDArmGIC.cpp b/src/Kernel/Extensions/PDArmPlatformExpert/PDArmGIC.cpp
-index 3a5559bc..6674642e 100644
---- a/src/Kernel/Extensions/PDArmPlatformExpert/PDArmGIC.cpp
-+++ b/src/Kernel/Extensions/PDArmPlatformExpert/PDArmGIC.cpp
-@@ -71,6 +71,19 @@ static bool
+diff --git a/src/Kernel/Extensions/Platform/PDArmPlatformExpert/PDArmGIC.cpp b/src/Kernel/Extensions/Platform/PDArmPlatformExpert/PDArmGIC.cpp
+index b63db9c4c..2479dadfd 100644
+--- a/src/Kernel/Extensions/Platform/PDArmPlatformExpert/PDArmGIC.cpp
++++ b/src/Kernel/Extensions/Platform/PDArmPlatformExpert/PDArmGIC.cpp
+@@ -72,6 +72,19 @@ static bool
  gic_is_v2(void)
  {
  #if !defined(__arm__) || defined(__arm64__)
@@ -81,13 +23,13 @@ index 3a5559bc..6674642e 100644
  	__asm__ volatile ("mrs %0, ID_AA64PFR0_EL1" : "=r"(pfr0));
  	return ((pfr0 >> 24) & 0xf) == 0;
 diff --git a/src/Kernel/xnu/bsd/kern/mach_loader.c b/src/Kernel/xnu/bsd/kern/mach_loader.c
-index 29d3db57..2f07148a 100644
+index 1c2ab1f83..236fbc174 100644
 --- a/src/Kernel/xnu/bsd/kern/mach_loader.c
 +++ b/src/Kernel/xnu/bsd/kern/mach_loader.c
-@@ -1090,8 +1090,9 @@ load_machfile(
- 	}
- #endif /* __ARM_MIXED_PAGE_SIZE__ */
- 	if (enforce_hard_pagezero && result->is_64bit_addr && (header->cputype == CPU_TYPE_ARM64)) {
+@@ -1153,8 +1153,9 @@ load_machfile(
+ 	 */
+ 	if (enforce_hard_pagezero && result->is_64bit_addr && (header->cputype == CPU_TYPE_ARM64) &&
+ 	    vm_map_page_shift(map) != FOURK_PAGE_SHIFT) {
 -		/* 64 bit ARM binary must have "hard page zero" of 4GB to cover the lower 32 bit address space */
 -		if (vm_map_has_hard_pagezero(map, 0x100000000) == FALSE) {
 +		// ClokeOS: a program linked with a smaller __PAGEZERO may use the low 4GB, as on x86_64
@@ -96,24 +38,11 @@ index 29d3db57..2f07148a 100644
  			imgp->ip_free_map = map;
  			return LOAD_BADMACHO;
  		}
-diff --git a/src/Kernel/xnu/config/MASTER.arm64.virt b/src/Kernel/xnu/config/MASTER.arm64.virt
-index 8ccc6472..0048a01f 100644
---- a/src/Kernel/xnu/config/MASTER.arm64.virt
-+++ b/src/Kernel/xnu/config/MASTER.arm64.virt
-@@ -68,7 +68,7 @@
- #  VM_DEV =         [ VM_BASE dynamic_codesigning ]
- #  VM_DEBUG =       [ VM_BASE dynamic_codesigning ]
- #  SECURITY_BASE =     [ config_macf config_audit kernel_integrity config_secure_bsd_root config_csr config_csr_from_dt ]
--#  SECURITY_RELEASE = [ SECURITY_BASE ]
-+#  SECURITY_RELEASE = [ SECURITY_BASE config_setuid ]
- #  SECURITY_DEV =     [ SECURITY_BASE config_setuid config_kas_info ]
- #  SECURITY_DEBUG =   [ SECURITY_BASE config_setuid config_kas_info ]
- #  RELEASE =        [ KERNEL_RELEASE BSD_RELEASE FILESYS_RELEASE NFS_RELEASE SKYWALK_RELEASE NETWORKING_RELEASE PF MULTIPATH VPN IOKIT_RELEASE LIBKERN_RELEASE PERF_DBG_RELEASE MACH_RELEASE SCHED_RELEASE VM_RELEASE SECURITY_RELEASE ]
 diff --git a/src/Kernel/xnu/osfmk/arm64/sleh.c b/src/Kernel/xnu/osfmk/arm64/sleh.c
-index f970731d..fc35442a 100644
+index 91f0a1773..541963cc0 100644
 --- a/src/Kernel/xnu/osfmk/arm64/sleh.c
 +++ b/src/Kernel/xnu/osfmk/arm64/sleh.c
-@@ -4129,6 +4129,17 @@ sleh_irq(arm_saved_state_t *state)
+@@ -4159,6 +4159,17 @@ sleh_irq(arm_saved_state_t *state)
  static void
  pd_gicv2_startup(void)
  {
@@ -131,38 +60,3 @@ index f970731d..fc35442a 100644
  	// ID_AA64PFR0_EL1.GIC: 0 means no GICv3 system register interface
  	if (((__builtin_arm_rsr64("ID_AA64PFR0_EL1") >> 24) & 0xf) == 0) {
  		pd_gicv2_cpuif = ml_io_map(PD_GICV2_GICC_PHYS, 0x2000);
-diff --git a/src/Userspace/loginwindow/main.m b/src/Userspace/loginwindow/main.m
-index 873dbd8e..8fd0aad6 100644
---- a/src/Userspace/loginwindow/main.m
-+++ b/src/Userspace/loginwindow/main.m
-@@ -1078,13 +1078,20 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
- @end
- 
- // a crash prints where it happened, the session log otherwise only sees loginwindow vanish
-+#if defined(__arm64__) || defined(__aarch64__)   // ClokeOS: arm64
-+#define CLOKE_PC __pc
-+#define CLOKE_FP __fp
-+#else
-+#define CLOKE_PC __rip
-+#define CLOKE_FP __rbp
-+#endif
- static void crashed(int sig, siginfo_t *info, void *context)
- {
-     void *frames[48];
-     int count = backtrace(frames, 48);
- 
-     ucontext_t *uc = context;
--    void *pc = (void *)uc->uc_mcontext->__ss.__rip;
-+    void *pc = (void *)uc->uc_mcontext->__ss.CLOKE_PC;
-     Dl_info at;
- 
-     fprintf(stderr, "loginwindow: signal %d at %p\n", sig, info->si_addr);
-@@ -1094,7 +1101,7 @@ static void crashed(int sig, siginfo_t *info, void *context)
-     else
-         fprintf(stderr, "  pc %p\n", pc);
-     // callers from the saved frame pointers
--    void **fp = (void **)uc->uc_mcontext->__ss.__rbp;
-+    void **fp = (void **)uc->uc_mcontext->__ss.CLOKE_FP;
- 
-     for (int i = 0; i < 16 && fp != NULL && ((uintptr_t)fp & 7) == 0; i++) {
-         void *ret = fp[1];
