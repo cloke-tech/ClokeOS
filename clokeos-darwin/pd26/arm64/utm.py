@@ -5,9 +5,10 @@ Vergrößert eine Kopie des Abbilds (GPT, ext4) auf die gewünschte Plattengrö�
 Braucht e2fsprogs und qemu aus Homebrew."""
 import os, plistlib, random, shutil, struct, subprocess, sys, uuid, zlib
 
-def grow(path, size):
-    """letzte Partition bis ans Ende ziehen, beide GPT-Köpfe neu schreiben; liefert (Start, Länge) in Byte"""
-    os.truncate(path, size)
+def grow(path, size, write_it):
+    """letzte Partition bis ans Ende der Platte (size Byte) rechnen; liefert (Start, Länge) in Byte. write_it schreibt beide GPT-Köpfe neu"""
+    if write_it:
+        os.truncate(path, size)
     with open(path, 'r+b') as f:
         f.seek(512)
         head = bytearray(f.read(512))
@@ -32,9 +33,10 @@ def grow(path, size):
             struct.pack_into('<I', head, 16, zlib.crc32(bytes(head[:hsize])))
             f.seek(entries * 512); f.write(ent)
             f.seek(my * 512); f.write(head)
-        write(1, end_lba, table)
-        write(end_lba, 1, end_lba - tsize)
-        f.seek(446 + 12); f.write(struct.pack('<I', min(end_lba, 0xffffffff)))     # Schutz-MBR
+        if write_it:
+            write(1, end_lba, table)
+            write(end_lba, 1, end_lba - tsize)
+            f.seek(446 + 12); f.write(struct.pack('<I', min(end_lba, 0xffffffff)))     # Schutz-MBR
     return start * 512, (end + 1 - start) * 512
 
 def tool(name):
@@ -53,12 +55,16 @@ def main():
     raw = os.path.join(data, 'raw.img')
     if subprocess.run(['cp', '-c', img, raw], stderr=subprocess.DEVNULL).returncode:
         shutil.copyfile(img, raw)
-    off, length = grow(raw, gb << 30)
+    off, length = grow(raw, gb << 30, False)
     fs = '%s?offset=%d' % (raw, off)
     r = subprocess.run([tool('e2fsck'), '-f', '-p', fs], capture_output=True, text=True)
     if r.returncode > 1:
         sys.exit('e2fsck: ' + r.stdout + r.stderr)
-    subprocess.run([tool('resize2fs'), fs, str(length // 4096)], check=True, stdout=subprocess.DEVNULL)
+    # resize2fs kürzt eine größere Datei am Ende auf die Größe des Dateisystems, ohne den Versatz zu beachten: vorher genau so lang
+    # machen, dann bleibt alles stehen, und die Partitionstabelle erst danach schreiben
+    os.truncate(raw, length)
+    subprocess.run([tool('resize2fs'), fs, str(length // 4096)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    grow(raw, gb << 30, True)
     r = subprocess.run([tool('e2fsck'), '-f', '-n', fs], capture_output=True, text=True)
     print(r.stdout.strip().split('\n')[-1])
     if r.returncode:

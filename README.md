@@ -6,7 +6,7 @@
 
 ### [Download ClokeOS 4.0 "Venus" beta](https://github.com/cloke-tech/ClokeOS/releases/latest)
 
-For x86_64 PCs and virtual machines. For arm64 there is [ClokeOS 3.0](https://github.com/cloke-tech/ClokeOS/releases/tag/v3.0).
+For x86_64 PCs and virtual machines, and as an early arm64 image for virtual machines on Macs with Apple silicon.
 
 ## A look around
 
@@ -29,7 +29,7 @@ For x86_64 PCs and virtual machines. For arm64 there is [ClokeOS 3.0](https://gi
 | Linux | tux, ClokeOS' Linux layer | Firefox, GTK apps, OpenGL and Vulkan |
 | Windows | Raven | Steam installs and starts |
 | Android | Android Translation Layer | F-Droid apps, `.apk` by double click |
-| iPhone | ClokeOS' own UIKit | unencrypted `.ipa`, on arm64 (not in this download) |
+| iPhone | ClokeOS' own UIKit | unencrypted `.ipa`, on arm64 |
 
 `cloke install <name>` in the Terminal finds an app in all of these sources.
 
@@ -40,6 +40,12 @@ For x86_64 PCs and virtual machines. For arm64 there is [ClokeOS 3.0](https://gi
 3. Start from it with Secure Boot off and choose **Install ClokeOS**. The disk you pick is erased.
 
 A setup assistant does the rest. 3.0 cannot be updated to 4.0, it is a new installation.
+
+### On a Mac with Apple silicon
+
+Unpack `clokeos-4.0-arm64.img.xz` and attach it in [UTM](https://mac.getutm.app) as a VirtIO disk of a virtualized machine: UEFI, 4 GB of memory, display `virtio-gpu-pci`. It starts right into the setup assistant, nothing to install.
+
+This image is early. It has no web browser, no Windows apps, no sound and no software update yet, and after Shut Down you stop the machine in UTM.
 
 ## It is a beta
 

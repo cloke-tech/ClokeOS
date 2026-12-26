@@ -1,5 +1,3 @@
-0e59641d2b3c676192195c5d7a1b332f41ff1288
- 0 files changed
 diff --git a/nix/arm64.nix b/nix/arm64.nix
 index 9a49b66d..2dc8af96 100644
 --- a/nix/arm64.nix
@@ -83,9 +81,10 @@ index 3a5559bc..6674642e 100644
  	__asm__ volatile ("mrs %0, ID_AA64PFR0_EL1" : "=r"(pfr0));
  	return ((pfr0 >> 24) & 0xf) == 0;
 diff --git a/src/Kernel/xnu/bsd/kern/mach_loader.c b/src/Kernel/xnu/bsd/kern/mach_loader.c
+index 29d3db57..2f07148a 100644
 --- a/src/Kernel/xnu/bsd/kern/mach_loader.c
 +++ b/src/Kernel/xnu/bsd/kern/mach_loader.c
-@@ -1090,8 +1090,9 @@
+@@ -1090,8 +1090,9 @@ load_machfile(
  	}
  #endif /* __ARM_MIXED_PAGE_SIZE__ */
  	if (enforce_hard_pagezero && result->is_64bit_addr && (header->cputype == CPU_TYPE_ARM64)) {
@@ -97,6 +96,19 @@ diff --git a/src/Kernel/xnu/bsd/kern/mach_loader.c b/src/Kernel/xnu/bsd/kern/mac
  			imgp->ip_free_map = map;
  			return LOAD_BADMACHO;
  		}
+diff --git a/src/Kernel/xnu/config/MASTER.arm64.virt b/src/Kernel/xnu/config/MASTER.arm64.virt
+index 8ccc6472..0048a01f 100644
+--- a/src/Kernel/xnu/config/MASTER.arm64.virt
++++ b/src/Kernel/xnu/config/MASTER.arm64.virt
+@@ -68,7 +68,7 @@
+ #  VM_DEV =         [ VM_BASE dynamic_codesigning ]
+ #  VM_DEBUG =       [ VM_BASE dynamic_codesigning ]
+ #  SECURITY_BASE =     [ config_macf config_audit kernel_integrity config_secure_bsd_root config_csr config_csr_from_dt ]
+-#  SECURITY_RELEASE = [ SECURITY_BASE ]
++#  SECURITY_RELEASE = [ SECURITY_BASE config_setuid ]
+ #  SECURITY_DEV =     [ SECURITY_BASE config_setuid config_kas_info ]
+ #  SECURITY_DEBUG =   [ SECURITY_BASE config_setuid config_kas_info ]
+ #  RELEASE =        [ KERNEL_RELEASE BSD_RELEASE FILESYS_RELEASE NFS_RELEASE SKYWALK_RELEASE NETWORKING_RELEASE PF MULTIPATH VPN IOKIT_RELEASE LIBKERN_RELEASE PERF_DBG_RELEASE MACH_RELEASE SCHED_RELEASE VM_RELEASE SECURITY_RELEASE ]
 diff --git a/src/Kernel/xnu/osfmk/arm64/sleh.c b/src/Kernel/xnu/osfmk/arm64/sleh.c
 index f970731d..fc35442a 100644
 --- a/src/Kernel/xnu/osfmk/arm64/sleh.c

@@ -439,7 +439,7 @@ for d in pdpowerd net-hotplug wifi-autojoin; do args+=("$here/power/org.puredarw
 [ -n "${CLOKEOS_NO_TUX:-}" ] || while IFS= read -r a; do args+=("$a"); done < <(cat "$stage/tux/inject.args" "$stage/android/inject.args")
 while IFS= read -r a; do args+=("$a"); done < "$stage/drivers/inject.args"
 auxkc=/Library/KernelCollections/AuxiliaryKernelExtensions.kc
-[ -z "${CLOKEOS_KERNEL:-}" ] || args+=("$CLOKEOS_KERNEL.aux.kc=$auxkc")
+[ -z "${CLOKEOS_KERNEL:-}" ] || [ ! -f "$CLOKEOS_KERNEL.aux.kc" ] || args+=("$CLOKEOS_KERNEL.aux.kc=$auxkc")   # arm64 hat nur den Kernel
 [ -n "${CLOKEOS_NO_IOS:-}" ] || while IFS= read -r a; do args+=("$a"); done < "$stage/ios/inject.args"
 # arm64: PDs Swift-Laufzeit maskiert den isa wie macOS, PDs libobjc packt ihn wie iOS (pd26/arm64/isamask.py)
 if [ "$A" = arm64 ]; then
