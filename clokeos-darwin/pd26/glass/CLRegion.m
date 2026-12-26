@@ -4,15 +4,34 @@
 #include <unistd.h>
 #import "cl_keyboards.h"
 #import <notify.h>
+#import <objc/runtime.h>
 
 #if __has_feature(objc_arc)
 #define KEEP(x) (x)
 #define LATER(x) (x)
 #define TAKE(x) (__bridge_transfer id)(x)
+#define CF(type, x) (__bridge type)(x)
 #else
 #define KEEP(x) [(x) retain]
 #define LATER(x) [(x) autorelease]
 #define TAKE(x) [(id)(x) autorelease]
+#define CF(type, x) (type)(x)
+#endif
+
+#if defined(__arm64__)
+// Die Foundation der arm64-Basis (PureDarwin 26.5) kennt displayNameForKey:value: noch nicht, neuere Stände bringen es mit:
+// nur ergänzen, wo es fehlt
+static id displayName(id self, SEL _cmd, id key, id value)
+{
+    CFStringRef name = value ? CFLocaleCopyDisplayNameForPropertyValue(CF(CFLocaleRef, self), CF(CFStringRef, key), CF(CFStringRef, value)) : NULL;
+
+    return name ? TAKE(name) : nil;
+}
+
+__attribute__((constructor)) static void addDisplayName(void)
+{
+    class_addMethod([NSLocale class], @selector(displayNameForKey:value:), (IMP)displayName, "@@:@@");
+}
 #endif
 
 NSString *CLDecimalMark(void)

@@ -287,7 +287,10 @@ fr=/System/Library/CoreServices/Finder.app/Contents/Resources
 for n in folder folder-documents folder-download folder-music folder-pictures folder-videos user-desktop user-home volume; do
   icon 96 "$ic/items/$n.png" "$fr/$n.png"; icon 32 "$ic/items/$n.png" "$fr/$n-small.png"; done
 for n in files settings terminal; do icon 96 "$ic/apps/$n.png" "$fr/$n.png"; icon 32 "$ic/apps/$n.png" "$fr/$n-small.png"; done
-while read -r n b; do icon 256 "$ic/apps/$n.png" "$b/Contents/Resources/AppIcon.png"; done <<'APPS'
+while read -r n b; do
+  # die arm64-Basis hat kein WebKitGTK und damit kein Web: keine leere Hülle mit Symbol anlegen
+  if [ "$A" = arm64 ] && [ "$n" = web ] && [ ! -d "$stage/Web.app" ]; then continue; fi
+  icon 256 "$ic/apps/$n.png" "$b/Contents/Resources/AppIcon.png"; done <<'APPS'
 files /System/Library/CoreServices/Finder.app
 calculator /Applications/Calculator.app
 imageviewer /Applications/Image Viewer.app
@@ -394,6 +397,7 @@ CODENAME=Venus
 BUILD=${CLOKEOS_BUILD:-}
 BASE="PureDarwin 26.5"
 REL
+args+=("$ml=/Library/ClokeOS/Media" "$stage/media-doc=/usr/share/doc/ffmpeg" "$stage/Player.app=/Applications/Player.app")
 if [ "$A" != arm64 ]; then
 # PD 26.5 hat weder newfs_msdos noch e2fsprogs: FAT32 schreibt clokeos-installer (recovery/installer.c aus 3.0),
 # ext4 die statischen e2fsprogs aus recovery/e2fsprogs.sh
@@ -401,7 +405,6 @@ lz="$HOME/ClokeOS-work/sysroot/x86_64-5970582305ef"; mkdir -p "$stage/lzinc"; cp
 xcrun clang -arch x86_64 -mmacosx-version-min=10.15 -DPLATFORM_MacOSX=1 -DRELEASES_REPO="\"cloke-tech/ClokeOS\"" -std=gnu11 -O2 -w \
   -I"$stage/lzinc" "$top/recovery/installer.c" -lcurl "$lz/libs/liblzma.a" -o "$stage/clokeos-installer"
 e2="$HOME/ClokeOS-work/out/e2fsprogs-x86_64"; [ -x "$e2/mke2fs" ] || "$top/recovery/e2fsprogs.sh" x86_64
-args+=("$ml=/Library/ClokeOS/Media" "$stage/media-doc=/usr/share/doc/ffmpeg" "$stage/Player.app=/Applications/Player.app")
 args+=("$stage/Install ClokeOS.app=/Applications/Install ClokeOS.app" "$here/Installer/pdinstall=/sbin/pdinstall"
        "$stage/clokeos-installer=/usr/libexec/clokeos-installer" "$stage/clokeos-installer=/sbin/clokeos-installer")
 for t in mke2fs e2fsck tune2fs resize2fs; do args+=("$e2/$t=/sbin/$t"); done
