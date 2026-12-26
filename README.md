@@ -6,7 +6,7 @@
 
 ### [Download ClokeOS 4.0 "Venus" beta](https://github.com/cloke-tech/ClokeOS/releases/latest)
 
-For x86_64 PCs and virtual machines, and as an early arm64 image for virtual machines on Macs with Apple silicon.
+For x86_64 PCs and virtual machines, and as an arm64 image for virtual machines on Macs with Apple silicon.
 
 ## A look around
 
@@ -43,9 +43,9 @@ A setup assistant does the rest. 3.0 cannot be updated to 4.0, it is a new insta
 
 ### On a Mac with Apple silicon
 
-Unpack `clokeos-4.0-arm64.img.xz` and attach it in [UTM](https://mac.getutm.app) as a VirtIO disk of a virtualized machine: UEFI, 4 GB of memory, display `virtio-gpu-pci`. It starts right into the setup assistant, nothing to install.
+Unpack `clokeos-4.0-arm64.img.xz` and attach it in [UTM](https://mac.getutm.app) as a VirtIO disk of a virtualized machine: UEFI, 4 GB of memory, display `virtio-gpu-gl-pci` (the Mac's GPU then draws the desktop). It starts right into the setup assistant, nothing to install.
 
-This image is early. It has no web browser, no Windows apps, no sound and no software update yet, and after Shut Down you stop the machine in UTM.
+Web, Homebrew, Mac and Linux apps are in. Windows apps and software update are not there yet, and sound is untested. After Shut Down, stop the machine in UTM.
 
 ## It is a beta
 

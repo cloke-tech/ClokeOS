@@ -77,5 +77,13 @@ if [ -n "${CLOKEOS_ARM64_EXTRA:-}" ]; then
   echo "Zugaben"; args=(); while IFS= read -r f; do args+=("@$CLOKEOS_ARM64_EXTRA/$f=/$f"); done < <(cd "$CLOKEOS_ARM64_EXTRA" && find . -mindepth 1 -maxdepth 1 -type d | sed 's|^\./||')
   "$top/pd26/inject.sh" "$out" "${args[@]}" >/dev/null
 fi
+# PDs posix_spawnattr_init lässt psa_4k ungesetzt, Programmstarts scheitern dann zufällig (arm64/spawn4k.py)
+k="$tmp/libsystem_kernel.dylib"; "$DEBUGFS" -R "dump /usr/lib/system/libsystem_kernel.dylib $k" "$fs" >/dev/null 2>&1
+python3 -I "$top/pd26/arm64/spawn4k.py" "$k"; codesign -f -s - "$k" 2>/dev/null
+"$top/pd26/inject.sh" "$out" "$k=/usr/lib/system/libsystem_kernel.dylib" >/dev/null
+# libepoxy (GTK, WebKit) öffnet libEGL.dylib ohne Versionsnummer
+for v in EGL.1 GLESv2.2; do
+  "$DEBUGFS" -R "stat /usr/lib/lib${v%.*}.dylib" "$fs" 2>/dev/null | grep -q 'Type:' || "$DEBUGFS" -w -R "symlink /usr/lib/lib${v%.*}.dylib lib$v.dylib" "$fs" >/dev/null 2>&1
+done
 "$sbin/e2fsck" -fn "$fs" >/dev/null 2>&1 || "$sbin/e2fsck" -fy "$fs" >/dev/null 2>&1 || true
 echo "fertig: $out"

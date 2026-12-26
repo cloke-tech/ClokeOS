@@ -97,14 +97,6 @@ r="$st/root/usr/lib"
   "$st/open=/usr/bin/open" "$st/clokeos-dmg=/usr/libexec/clokeos-dmg" "$st/clokeos-pkginstall=/usr/sbin/clokeos-pkginstall" \
   "$st/clokemenubridge=/usr/libexec/clokemenubridge" | tail -1
 
-# Homebrew packt seine Bottles in einer Sandbox mit eigenem Terminal aus, sobald es /usr/bin/sandbox-exec gibt. Auf PDs arm64-Kernel wird
-# der Helfer dabei meist mit SIGKILL beendet (Ursache offen, auch ohne sandbox-exec im Befehl). Das Werkzeug liegt deshalb in
-# /usr/libexec; Homebrew meldet "Sandbox unavailable" und arbeitet wie auf Linux ohne sie
-if "$DEBUGFS" -R "stat /usr/bin/sandbox-exec" "$ifs" 2>/dev/null | grep -q 'Type: regular'; then
-  printf 'rm /usr/libexec/sandbox-exec\nln /usr/bin/sandbox-exec /usr/libexec/sandbox-exec\nunlink /usr/bin/sandbox-exec\n' > "$st/sandbox.debugfs"
-  "$DEBUGFS" -w -f "$st/sandbox.debugfs" "$ifs" >/dev/null 2>&1
-fi
-
 echo "macOS-Pfade"
 names() { "$DEBUGFS" -R "ls -p $1" "$ifs" 2>/dev/null | awk -F/ 'NF > 5 && $6 != "." && $6 != ".." { print $6 }' | sort -u; }
 names /bin > "$st/bin.txt"; names /usr/bin > "$st/usrbin.txt"; names /usr/sbin > "$st/usrsbin.txt"

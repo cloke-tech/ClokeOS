@@ -132,5 +132,10 @@ case "${1:?sysroot, cmake, bau oder ablage}" in
   bau) shift; ninja -C "$B" "${@:--j9}" ;;
   tls) tls "$2" ;;
   ablage) rm -rf "$W/stage"; DESTDIR="$W/stage" ninja -C "$B" install >/dev/null
-    find "$W/stage/usr/lib" -name '*.dylib' -type f -exec xcrun strip -x {} \; -exec codesign -f -s - {} \; ; du -sh "$W/stage" ;;
+    # pd26/build.sh holt libwebkit2gtk-4.1.0.dylib mit debugfs aus dem Basis-Image, und das folgt keinen Verweisen: Die echten Dateien
+    # tragen deshalb den Installationsnamen. libwayland liegt bei PD in /lib
+    for n in webkit2gtk javascriptcoregtk; do f="$W/stage/usr/lib/lib$n-4.1.0.dylib"; [ ! -L "$f" ] || { r=$(readlink "$f"); rm "$f"; mv "${f%/*}/${r##*/}" "$f"; }; done
+    find "$W/stage/usr/lib" "$W/stage/usr/libexec" -type f \( -name '*.dylib' -o -name '*.so' -o -name 'WebKit*Process' \) | while read -r f; do
+      xcrun strip -x "$f"; for w in client server; do install_name_tool -change "@rpath/libwayland-$w.0.dylib" "/lib/libwayland-$w.0.dylib" "$f"; done; codesign -f -s - "$f"; done
+    du -sh "$W/stage" ;;
 esac
