@@ -45,7 +45,7 @@ A setup assistant does the rest. 3.0 cannot be updated to 4.0, it is a new insta
 
 Unpack `clokeos-4.0-arm64.img.xz` and attach it in [UTM](https://mac.getutm.app) as a VirtIO disk of a virtualized machine: UEFI, 4 GB of memory, display `virtio-gpu-gl-pci` (the Mac's GPU then draws the desktop). It starts right into the setup assistant, nothing to install.
 
-Web, Homebrew, Mac and Linux apps are in. Windows apps and software update are not there yet, and sound is untested. After Shut Down, stop the machine in UTM.
+Web, Homebrew, Mac and Linux apps are in. Windows apps and software update are not there yet, and sound is untested. If the machine does not turn itself off after Shut Down, stop it in UTM.
 
 ## It is a beta
 
