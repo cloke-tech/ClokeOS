@@ -12,6 +12,8 @@ out="${1:-$HOME/ClokeOS-work/dist/pd26-$version}"
 mkdir -p "$out"
 img="$out/clokeos-$version-x86_64.img"
 upd="$out/clokeos-$version-update-x86_64.tar.xz"
+# PureDarwins Basisabbild darf gepackt daliegen
+[ -f "$base" ] || { [ -f "$base.zst" ] && echo "Basis entpacken" && zstd -q -d "$base.zst" -o "$base"; } || { echo "Basisabbild fehlt: $base" >&2; exit 1; }
 # Kernel und Zusatztreiber mit ClokeOS' Korrekturen (Touchpad, WLAN, Grafik, NVIDIA)
 echo "Kernel"
 "$here/kernel.sh" "$out/kernel" | tail -1
