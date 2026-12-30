@@ -16,7 +16,7 @@
 # Kernel und Zusatztreiber passen nur zusammen, der Kernel liegt aber auf der EFI-Partition. Ein Update legt beide unter
 # /usr/standalone/ClokeOS ab, "boot" setzt sie gemeinsam ein; so gelingt es auch einem System, dessen altes Skript das Update entpackt hat.
 # Zum Testen ohne GitHub: CLOKEOS_RELEASES_URL (Ordner mit clokeos4-<arch>.txt) und CLOKEOS_RELEASES_API (JSON des Releases).
-import hashlib, json, lzma, os, platform, pwd, re, stat, subprocess, sys, tarfile, time
+import glob, hashlib, json, lzma, os, platform, pwd, re, stat, subprocess, sys, tarfile, time
 
 REPO = "cloke-tech/ClokeOS"
 URL = os.environ.get("CLOKEOS_RELEASES_URL", f"https://github.com/{REPO}/releases/latest/download")
@@ -209,7 +209,19 @@ def install_kernel():
     return r.returncode == 0
 
 
+def rights():
+    # Konten und sudoers nur für root: Systeme bis 4B2 kamen mit den offenen Rechten des Basis-Images
+    for name, mode in (("etc/master.passwd", 0o600), ("etc/sudoers", 0o440), ("var/db/dslocal/nodes/Default/users/*.plist", 0o600)):
+        for path in glob.glob(os.path.join(ROOT, name)):
+            try:
+                if not os.path.islink(path) and stat.S_IMODE(os.stat(path).st_mode) & ~mode:
+                    os.chmod(path, mode)
+            except OSError as e:
+                say(f"{path}: {e.strerror}")
+
+
 def boot():
+    rights()
     stay_awake("Software Update")
     try:
         boot_()
