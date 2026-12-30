@@ -18,7 +18,7 @@ fw=System/Library/Frameworks
 
 target=x86_64-apple-macos11.0
 [ "$CLOKE_ARCH" = arm64 ] && target=arm64-apple-macos11.0
-flags=(-target "$target" -dynamiclib -nostdlib -O2 -Wl,-no_fixup_chains -Wl,-platform_version,macos,11.0,11.5)
+flags=(-target "$target" -dynamiclib -nostdlib -O2 -Wl,-no_fixup_chains -Wl,-U,___CFConstantStringClassReference -Wl,-not_for_dyld_shared_cache -Wl,-platform_version,macos,11.0,11.5)
 # Was Mac-Programme aus CoreServices und Carbon importieren und weder PureDarwins CoreServices noch carbon.c haben (Importliste von
 # macapps/stubs.sh, falls vorhanden): Marken, die 0 zurückgeben, damit dyld bindet (Logic Pro: Spotlight, Apple Events, HIToolbox …)
 extra=()
