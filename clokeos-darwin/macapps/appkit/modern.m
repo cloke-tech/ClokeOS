@@ -148,6 +148,7 @@ static id symbol_file(NSString *name) {
 }
 NSImage *ClkSymbolImage(NSString *name, CGFloat side);   /* symbols.m */
 NSImage *ClkSystemImage(NSString *name);                 /* sysimages.m */
+NSImage *ClkSymbolPoint(NSString *name, CGFloat pt, CGFloat weight);   /* symshapes.m: Maße wie am Mac */
 static id symbol_missing(NSString *name) {
     if (getenv("CLOKE_TRACE")) {
         static NSMutableSet *seen;
@@ -161,7 +162,7 @@ static id img_symbol(Class c, SEL s, id name, id other) {
     /* Namen mit "/" kennt auch Apple nicht: nil, damit der Ersatzweg des Programms greift (Logic Pro fragt "/waveform", dann "waveform") */
     if ([name isKindOfClass: [NSString class]] && [name hasPrefix: @"/"]) return nil;
     id img = symbol_file(name);
-    if (img == nil && (img = ClkSymbolImage(name, 16))) { clk_name_symbol(img, name); return img; }
+    if (img == nil && ((img = ClkSymbolPoint(name, 13, 1)) || (img = ClkSymbolImage(name, 16)))) { clk_name_symbol(img, name); return img; }
     if (img == nil) return symbol_missing(name);
     img = [[img copy] autorelease];
     clk_name_symbol(img, name);
@@ -405,8 +406,10 @@ static id img_with_config(NSImage *self, SEL s, NSImageSymbolConfiguration *cfg)
     CGFloat (^factor)(NSImageSymbolConfiguration *) = ^CGFloat(NSImageSymbolConfiguration *c) {
         return c == nil ? 1 : (c->_size > 0 ? c->_size / 13 : 1) * (c->_scale == 1 ? 0.79 : c->_scale == 3 ? 1.29 : 1); };
     CGFloat f = factor(all) / factor(old);
-    NSImage *img = self;
-    if (name && fabs(f - 1) > 0.02) {
+    NSImage *img = self, *own = name && !symbol_file(name) ? ClkSymbolPoint(name, 13 * factor(all), MAX(.3, 1 + all->_weight * 1.1)) : nil;
+    if (own)
+        img = own;
+    else if (name && fabs(f - 1) > 0.02) {
         NSSize z = [self size];
         NSImage *big = [[[NSImage alloc] initWithContentsOfFile: [NSString stringWithFormat: @"/Library/ClokeOS/Symbols/%@@4x.png", name]] autorelease];
         if (!big && !symbol_file(name) && (big = ClkSymbolImage(name, round(z.width * f)))) z.height = z.width;
@@ -431,6 +434,7 @@ NSImage *ClkSymbolSized(NSImage *img, CGFloat side) {
     CGFloat f = side / MAX(z.width, z.height);
     if (fabs(f - 1) < .03) return img;
     NSImage *big = [[[NSImage alloc] initWithContentsOfFile: [NSString stringWithFormat: @"/Library/ClokeOS/Symbols/%@@4x.png", name]] autorelease];
+    if (!big && (big = ClkSymbolPoint(name, 13 * f, 1))) return big;
     if (!big) big = ClkSymbolImage(name, side), z = NSMakeSize(1, 1), f = side;
     [big setScalesWhenResized: YES];
     [big setSize: NSMakeSize(round(z.width * f), round(z.height * f))];
@@ -813,7 +817,7 @@ static BOOL tfc_vcenter(id self, SEL s) { return [objc_getAssociatedObject(self,
 static NSInteger tfc_typesetter(id self, SEL s) { return 2; /* NSTypesetterBehavior_10_4 */ }
 
 /* Vorlagenbilder (isTemplate) zeichnen Bedienelemente bei Apple in der Schriftfarbe des Elements (hell in der dunklen Darstellung). Hilfe für
- * die Zellen (NSGraphicsStyle-, NSImageCell-Patches): Kopie des Bildes, mit der Farbe über seinen Deckungsbereich gefüllt (source-atop) */
+ * die Zellen (NSGraphicsStyle-, NSImageCell-Patches): Kopie des Bildes, mit der Farbe (samt ihrer Deckkraft) gefüllt (source-in) */
 /* contentTintColor von NSButton und NSImageView: färbt Vorlagenbilder des Elements, das gerade zeichnet */
 static char k_tint;
 static id ctl_tint(id self, SEL s) { return objc_getAssociatedObject(self, &k_tint); }
@@ -822,6 +826,7 @@ static void ctl_settint(NSView *self, SEL s, NSColor *c) {
     objc_setAssociatedObject(self, &k_tint, c, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [self setNeedsDisplay: YES];
 }
+CLK_VISIBLE id ClkContentTint(void) { return [NSView focusView] ? ctl_tint([NSView focusView], NULL) : nil; }
 static id img_tinted(NSImage *self, SEL s, NSColor *color) {
     NSColor *own = [NSView focusView] ? ctl_tint([NSView focusView], s) : nil;
     if (own) color = own;
@@ -832,7 +837,7 @@ static id img_tinted(NSImage *self, SEL s, NSColor *color) {
     [t lockFocus];
     [self drawInRect: r fromRect: NSZeroRect operation: NSCompositeSourceOver fraction: 1.0];
     [color set];
-    NSRectFillUsingOperation(r, NSCompositeSourceAtop);
+    NSRectFillUsingOperation(r, NSCompositeSourceIn);
     [t unlockFocus];
     return t;
 }
