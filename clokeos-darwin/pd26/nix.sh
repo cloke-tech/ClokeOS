@@ -6,7 +6,7 @@
 #                       (v2026.12): PureDarwin hat dort den NVIDIA-Lader, i915 und die WLAN-Treiber weiterentwickelt
 nixvm="${CLOKEOS_NIX_VM:-pdnix}"
 nixpd="${CLOKEOS_NIX_PD:-pd-main}"
-pdmain="${CLOKEOS_PD26_MAIN:-88547f14b2c0fd48ab4ee78cf89b6b7310d41986}"
+pdmain="${CLOKEOS_PD26_MAIN:-5ee7658af6f0a81551802f22aedd9fc867db82b4}"
 
 # <befehle>: in der VM ausführen; Ein- und Ausgabe werden durchgereicht, auch Binärdaten
 nix_vm() { limactl shell --workdir / "$nixvm" -- bash -c "export NIX_CONFIG='experimental-features = nix-command flakes'; set -euo pipefail; cd ~; $1"; }

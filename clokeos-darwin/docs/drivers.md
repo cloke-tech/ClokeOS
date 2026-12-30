@@ -10,7 +10,7 @@ does not work, and how the optional NVIDIA driver gets in. State of 2026-12-23.
 
 | Part | Built by | Ends up in the image as |
 |---|---|---|
-| Boot kernel collection and auxiliary kernel collection | `pd26/kernel.sh`: PureDarwin's Nix recipe on commit `88547f14` with ClokeOS's patches | `EFI/BOOT/kernel` on the EFI partition, `/Library/KernelCollections/AuxiliaryKernelExtensions.kc` |
+| Boot kernel collection and auxiliary kernel collection | `pd26/kernel.sh`: PureDarwin's Nix recipe on commit `5ee7658a` (2026-12-30) with ClokeOS's patches | `EFI/BOOT/kernel` on the EFI partition, `/Library/KernelCollections/AuxiliaryKernelExtensions.kc` |
 | `cloke-drivers`, `cloke-bootargs`, `cloke-unzstd` | `pd26/drivers/build.sh`, Apple clang | `/usr/libexec` |
 | `cloke-graphics` (Python) | as is | `/usr/bin` |
 | `cloke-nvml` (a small Linux program) | `pd26/drivers/build.sh`, clang and `ld.lld` for Linux | `/usr/libexec` |
@@ -55,12 +55,11 @@ The last two lines are PureDarwin's own build cache. With it a kernel build comp
 
 `pd26/kernel-tree.sh` applies them to a clean checkout:
 
+* `ahci-signature.patch`: SATA disks the firmware did not touch while starting.
 * `pdacpi-i2c-pci.patch`: Intel LPSS I2C controllers that are PCI devices, so the HP 15s touchpad is found.
-* `upstream/*.patch`: five later fixes of PureDarwin, unchanged: lost and mixed-up files on ext4, two for DMA bounce pages, one for
-  the ramdisk, one for USB 2 bulk transfers.
+* `upstream/*.patch`: later fixes of PureDarwin, unchanged. The folder exists only while the commit above lacks something we need;
+  at `5ee7658a` nothing is missing.
 * `pdacpi-power.patch`: idle with MWAIT, hardware P-states, the lid, residency counters (`machdep.power.*`).
-* `pdfb-power.patch`: Intel and AMD displays can be switched off and on, and their brightness goes in fine steps.
-* `pdhid-select.patch`: keyboard and mouse wake a waiting program (`select`, `kqueue`) instead of being asked all the time.
 * `wakeups.patch`: fewer wakeups while idle, none that could be avoided while asleep (`pd26.md`, "Sleep, lid and idle"): USB and
   serial backstops, the touchpad's polling and its sleep mode, the headphone jack.
 * `iogopfb-handover.patch`: the framebuffer of the firmware says which driver is expected to take over (`PDDRMExpected`), and
@@ -70,6 +69,16 @@ The last two lines are PureDarwin's own build cache. With it a kernel build comp
   authentication frame. The script gives the antenna to Wi-Fi alone (nothing coordinates it with Bluetooth), wakes the chip after
   a scan, switches PCIe L1 and CLKREQ off, keeps the chip out of idle power saving, sets the channel before authenticating, and
   polls for frames the interrupt missed. Which of these was the cause is open until the next test on the machine.
+
+Two patches of 4.0 Beta 2 are gone, PureDarwin does both itself now: waiting for keyboard and mouse with `select` and `kqueue`, and
+switching displays off and dimming them. The latter is a new interface, the IOService class `PDDisplayPanel` with one entry per
+panel (`PanelPriority`, `PanelLevel`, `PanelRange`, `PanelOn`; user client type 0, selector 0 sets the level, 1 the power).
+`pd26/include/clokepanel.h` is our side of it, for Settings and `cloke-powerd`.
+
+**Known fault in 4.0 Beta 2:** a kernel panic (page fault at address 0x14e) while starting on computers with a Realtek RTL8821CE.
+`rtw_pci_probe` asked the PCI bridge above the card for its vendor, and PureDarwin finds no bridge for this card. PureDarwin has
+fixed it since. With Beta 2, the start after a panic works because `cloke-drivers` then leaves the extra drivers out; the boot
+argument `-noaux` does the same by hand.
 
 ## From the firmware's picture to the driver's
 

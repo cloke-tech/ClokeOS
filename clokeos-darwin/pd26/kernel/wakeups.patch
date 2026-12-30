@@ -1,11 +1,13 @@
+diff --git a/src/Kernel/Extensions/Audio/RavynHDAudio/RavynHDAudio.cpp b/src/Kernel/Extensions/Audio/RavynHDAudio/RavynHDAudio.cpp
+index 959e9e1a..20cae205 100644
 --- a/src/Kernel/Extensions/Audio/RavynHDAudio/RavynHDAudio.cpp
 +++ b/src/Kernel/Extensions/Audio/RavynHDAudio/RavynHDAudio.cpp
-@@ -7,7 +7,17 @@
+@@ -7,6 +7,16 @@
  #include <IOKit/audio/IOAudioLevelControl.h>
  #include <IOKit/audio/IOAudioToggleControl.h>
  #include <IOKit/audio/IOAudioTypes.h>
 +#include <sys/sysctl.h>
- 
++
 +// ClokeOS: kern.pd_asleep, set by cloke-powerd while the computer sleeps. Then nobody looks at what polling would find
 +static bool pdAsleep(void)
 +{
@@ -14,11 +16,10 @@
 +
 +    return sysctlbyname("kern.pd_asleep", &on, &size, NULL, 0) == 0 && on != 0;
 +}
-+
+ 
  #define super IOAudioDevice
  OSDefineMetaClassAndStructors(RavynHDAudio, IOAudioDevice);
- 
-@@ -672,7 +682,7 @@
+@@ -672,7 +682,7 @@ void RavynHDAudio::jackTimerFired(OSObject *owner, IOTimerEventSource *sender)
      if (!self || !self->fHpPin || !self->fRegs)
          return;
      self->applyJack(self->pinPresent(self->fHpPin));
@@ -27,9 +28,11 @@
  }
  
  bool RavynHDAudio::programWidgets(uint8_t codecAddr, uint16_t afgNid)
+diff --git a/src/Kernel/Extensions/Bus/PDDesignWareI2C/PDDesignWareI2C.cpp b/src/Kernel/Extensions/Bus/PDDesignWareI2C/PDDesignWareI2C.cpp
+index b1068b2b..a6af6a82 100644
 --- a/src/Kernel/Extensions/Bus/PDDesignWareI2C/PDDesignWareI2C.cpp
 +++ b/src/Kernel/Extensions/Bus/PDDesignWareI2C/PDDesignWareI2C.cpp
-@@ -222,6 +222,13 @@
+@@ -222,6 +222,13 @@ PDDesignWareI2C::transferLocked(UInt8 addr, const UInt8 *tx, UInt32 txLen, UInt8
              ret = kIOReturnTimeout;
              break;
          }
@@ -43,6 +46,8 @@
          IODelay(10);
          waited += 10;
      }
+diff --git a/src/Kernel/Extensions/Input/PDI2CHID/PDI2CHIDDevice.cpp b/src/Kernel/Extensions/Input/PDI2CHID/PDI2CHIDDevice.cpp
+index 73854110..a230ae40 100644
 --- a/src/Kernel/Extensions/Input/PDI2CHID/PDI2CHIDDevice.cpp
 +++ b/src/Kernel/Extensions/Input/PDI2CHID/PDI2CHIDDevice.cpp
 @@ -5,6 +5,7 @@
@@ -53,7 +58,7 @@
  #include <pexpert/pexpert.h>
  
  #define super IOHIDDevice
-@@ -16,7 +17,11 @@
+@@ -16,7 +17,11 @@ OSDefineMetaClassAndStructors(PDI2CHIDDevice, IOHIDDevice);
  #define HID_OP_SET_REPORT       0x03
  #define HID_OP_SET_POWER        0x08
  #define HID_POWER_ON            0x00
@@ -65,7 +70,7 @@
  #define REPORTS_LOGGED          8       // then quiet. the console may be the only readout
  #define DRAIN_MAX               8       // input reads per interrupt
  #define CONTROLLER_WAIT_NS      (5ULL * 1000 * 1000 * 1000)
-@@ -258,8 +263,95 @@
+@@ -281,8 +286,95 @@ void
  PDI2CHIDDevice::timerAction(OSObject *owner, IOTimerEventSource *sender)
  {
      PDI2CHIDDevice *self = OSDynamicCast(PDI2CHIDDevice, owner);
@@ -124,11 +129,11 @@
 +    fSuspended = false;
 +    fQuietMs = 0;
 +    fLastLength = 0;
-+    if (fInterrupt != NULL) {
-+        fInterrupt->enable();
-+    }
++    // a timer next to an interrupt means the interrupt had to be turned off (interruptAction)
 +    if (fTimer != NULL) {
 +        fTimer->setTimeoutMS(60);
++    } else if (fInterrupt != NULL) {
++        fInterrupt->enable();
 +    }
 +    return r;
 +}
@@ -163,9 +168,11 @@
  }
  
  IOReturn
+diff --git a/src/Kernel/Extensions/Input/PDI2CHID/PDI2CHIDDevice.h b/src/Kernel/Extensions/Input/PDI2CHID/PDI2CHIDDevice.h
+index d01451ec..66255f14 100644
 --- a/src/Kernel/Extensions/Input/PDI2CHID/PDI2CHIDDevice.h
 +++ b/src/Kernel/Extensions/Input/PDI2CHID/PDI2CHIDDevice.h
-@@ -20,6 +20,8 @@
+@@ -20,6 +20,8 @@ public:
      virtual bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
      virtual void stop(IOService *provider) APPLE_KEXT_OVERRIDE;
      virtual void free(void) APPLE_KEXT_OVERRIDE;
@@ -174,8 +181,8 @@
      virtual IOReturn newReportDescriptor(IOMemoryDescriptor **descriptor) const APPLE_KEXT_OVERRIDE;
      virtual OSString *newTransportString(void) const APPLE_KEXT_OVERRIDE;
      virtual OSNumber *newVendorIDNumber(void) const APPLE_KEXT_OVERRIDE;
-@@ -39,6 +41,8 @@
-     bool readInput(bool polled);
+@@ -40,6 +42,8 @@ private:
+     bool startPolling(void);
      static void interruptAction(OSObject *owner, IOInterruptEventSource *sender, int count);
      static void timerAction(OSObject *owner, IOTimerEventSource *sender);
 +    static IOReturn suspendAction(OSObject *owner, void *on, void *, void *, void *);
@@ -183,23 +190,25 @@
  
      PDI2CDevice *fBus;
      OSData *fDescriptor;
-@@ -47,6 +51,8 @@
+@@ -48,6 +52,8 @@ private:
      UInt16 fCommandRegister, fDataRegister, fMaxInput;
      UInt16 fVendorID, fProductID, fVersionID;
-     UInt32 fReports, fLastLength;
+     UInt32 fReports, fLastLength, fEmptyInterrupts;
 +    UInt32 fQuietMs;        // since the last report, while polled
 +    bool fSuspended;
      UInt8 fBuffer[kMaxReport], fLast[kMaxReport];
  };
  
+diff --git a/src/Kernel/Extensions/USB/RavynXHCIPort/RavynXHCIPort.cpp b/src/Kernel/Extensions/USB/RavynXHCIPort/RavynXHCIPort.cpp
+index 3b66874b..fb55e702 100644
 --- a/src/Kernel/Extensions/USB/RavynXHCIPort/RavynXHCIPort.cpp
 +++ b/src/Kernel/Extensions/USB/RavynXHCIPort/RavynXHCIPort.cpp
-@@ -36,7 +36,17 @@
+@@ -36,6 +36,16 @@
  #include "RavynXHCIMassStorageDisk.h"
  #include "RavynXHCIUSBBus.h"
  #include <IOKit/usb/IOUSBDevice.h>
 +#include <sys/sysctl.h>
- 
++
 +// ClokeOS: kern.pd_asleep, set by cloke-powerd while the computer sleeps. Then nobody looks at what polling would find
 +static bool pdAsleep(void)
 +{
@@ -208,11 +217,10 @@
 +
 +    return sysctlbyname("kern.pd_asleep", &on, &size, NULL, 0) == 0 && on != 0;
 +}
-+
+ 
  #if defined(__x86_64__)
  // the kernel's xHCI Debug Capability console, started by the loader (pexpert/i386/pe_xhci_dbc.c).
- // A host controller reset clears the DbC registers, so the controller that carries it
-@@ -709,6 +719,7 @@
+@@ -709,6 +719,7 @@ bool RavynXHCIPort::start(IOService *provider)
      fMSCDMA = NULL;
      fEventWaitChannel = 0;
      fEventGeneration = 0;
@@ -220,7 +228,7 @@
      fPortChangePending = false;
      fHotplugWaitChannel = 0;
      fUSBBus = NULL;
-@@ -1690,8 +1701,12 @@
+@@ -1690,8 +1701,12 @@ void RavynXHCIPort::hotplugLoop()
          pollHubPorts();
          if (fInterruptsEnabled) {
              // a port status change event ends the wait early, the deadline still covers hubs
@@ -234,7 +242,7 @@
              IOLockLock(fEventWaitLock);
              if (!fPortChangePending)
                  IOLockSleepDeadline(fEventWaitLock, &fHotplugWaitChannel, deadline, THREAD_UNINT);
-@@ -3749,6 +3764,12 @@
+@@ -3749,6 +3764,12 @@ IOReturn RavynXHCIPort::abortBulk(UInt32 slotId, UInt8 epNum, bool in, bool rese
      return ok ? kIOReturnSuccess : kIOReturnIOError;
  }
  
@@ -247,7 +255,7 @@
  void RavynXHCIPort::wakeBulkThread()
  {
      if (!fEventWaitLock)
-@@ -3809,7 +3830,8 @@
+@@ -3809,7 +3830,8 @@ IOReturn RavynXHCIPort::bulkSync(UInt32 slotId, UInt8 epNum, bool in, IOMemoryDe
              IORecursiveLockUnlock(fDeliverLock);
          }
          uint64_t until;
@@ -257,7 +265,7 @@
          if (deadline && !aborted && deadline < until)
              until = deadline;
          IOLockLock(fEventWaitLock);
-@@ -4074,17 +4096,30 @@
+@@ -4074,17 +4096,30 @@ void RavynXHCIPort::bulkThread(void *arg, wait_result_t)
  {
      RavynXHCIPort *self = (RavynXHCIPort *)arg;
      self->fBulkThread = current_thread();
@@ -290,9 +298,11 @@
          IOLockUnlock(self->fEventWaitLock);
      }
      thread_terminate(current_thread());
+diff --git a/src/Kernel/Extensions/USB/RavynXHCIPort/RavynXHCIPort.h b/src/Kernel/Extensions/USB/RavynXHCIPort/RavynXHCIPort.h
+index a75255c9..45c1e3ee 100644
 --- a/src/Kernel/Extensions/USB/RavynXHCIPort/RavynXHCIPort.h
 +++ b/src/Kernel/Extensions/USB/RavynXHCIPort/RavynXHCIPort.h
-@@ -178,6 +178,7 @@
+@@ -178,6 +178,7 @@ private:
      UInt32                 fPolledEvents;
      UInt32                 fTornEvents;
      uint64_t               fLastIntrTime;
@@ -300,7 +310,7 @@
  
      // IOUSBController-shaped view of this port, backing IOUSBDevice/IOUSBInterface for slots
      // enumerateSlotDevice() doesn't handle as hub or mass storage (see RavynXHCIUSBBus)
-@@ -308,6 +309,7 @@
+@@ -308,6 +309,7 @@ private:
      void deliverBulkCompletions();
      void waitEndpointIdle(BulkEndpoint *be);
      void wakeBulkThread();
@@ -308,9 +318,11 @@
      bool recordBulkEvent(UInt32 slot, UInt32 dci, UInt64 param, UInt32 status);
      void deliverIsochCompletions(UInt32 slot, UInt32 dci);
      void releaseEndpoint(BulkEndpoint *be);
+diff --git a/src/Kernel/xnu/bsd/kern/kern_mib.c b/src/Kernel/xnu/bsd/kern/kern_mib.c
+index cd06d9f1..77a58e6b 100644
 --- a/src/Kernel/xnu/bsd/kern/kern_mib.c
 +++ b/src/Kernel/xnu/bsd/kern/kern_mib.c
-@@ -205,6 +205,12 @@
+@@ -205,6 +205,12 @@ SYSCTL_EXTENSIBLE_NODE(, CTL_MACHDEP, machdep, CTLFLAG_RW | CTLFLAG_LOCKED, 0,
  SYSCTL_NODE(, CTL_USER, user, CTLFLAG_RW | CTLFLAG_LOCKED, 0,
      "user-level");
  
@@ -323,9 +335,11 @@
  SYSCTL_NODE(_kern, OID_AUTO, bridge, CTLFLAG_RW | CTLFLAG_LOCKED, 0,
      "bridge");
  
+diff --git a/src/Kernel/xnu/osfmk/console/serial_general.c b/src/Kernel/xnu/osfmk/console/serial_general.c
+index 8a633acd..fb036220 100644
 --- a/src/Kernel/xnu/osfmk/console/serial_general.c
 +++ b/src/Kernel/xnu/osfmk/console/serial_general.c
-@@ -84,6 +84,8 @@
+@@ -84,6 +84,8 @@ pd_serial_line_feed(int chr)
  	return pd_serial_line_filter(chr);
  }
  
@@ -334,7 +348,7 @@
  SECURITY_READ_ONLY_LATE(unsigned int) serialmode;                               /* Serial mode keyboard and console control */
  
  /*
-@@ -123,19 +125,28 @@
+@@ -123,19 +125,28 @@ serial_keyboard_poll(void)
  {
  	int chr;
  	uint64_t next;
