@@ -109,7 +109,9 @@ static char clk_style_key, clk_colauto_key, clk_hl_key;\
 - (NSRect) rectOfColumn: (NSInteger) column {\
     NSInteger numberOfRows = [self numberOfRows];\
     NSInteger i, count = [_tableColumns count];\
-    CGFloat pad = [self _clkColumnPad], half = _intercellSpacing.width / 2;\
+    /* der Abstand teilt sich auf ganze Punkte: abgerundet links der Zelle, der Rest rechts (Test thi) */\
+    CGFloat left = floor(_intercellSpacing.width / 2), right = _intercellSpacing.width - left;\
+    CGFloat pad = [self _clkColumnPad], endPad = [self effectiveStyle] == 4 ? right : pad;\
     NSRect rect;\
 \
     if (column < 0 || column >= count) {\
@@ -117,11 +119,15 @@ static char clk_style_key, clk_colauto_key, clk_hl_key;\
                     format: @"rectOfColumn: invalid index %ld (valid {%d, %lu})",\
                             (long) column, 0, (unsigned long) count];\
     }\
+    if ([[_tableColumns objectAtIndex: column] isHidden])\
+        return NSZeroRect;\
+    NSInteger erste = [self _clkFirstColumn], letzte = [self _clkLastColumn];\
     rect.origin.x = [self _clkColumnStart];\
     rect.origin.y = 0.;\
-    for (i = 0; i < column; i++)\
-        rect.origin.x += [[_tableColumns objectAtIndex: i] width] + (i == 0 ? pad : half) + half;\
-    rect.size.width = [[_tableColumns objectAtIndex: column] width] + (column == 0 ? pad : half) + (column == count - 1 ? pad : half);\
+    for (i = erste; i < column; i++)\
+        if (![[_tableColumns objectAtIndex: i] isHidden])\
+            rect.origin.x += [[_tableColumns objectAtIndex: i] width] + (i == erste ? pad : left) + right;\
+    rect.size.width = [[_tableColumns objectAtIndex: column] width] + (column == erste ? pad : left) + (column == letzte ? endPad : right);\
     rect.size.height = 2 * [self _clkRowTop];\
     for (i = 0; i < numberOfRows; i++)\
         rect.size.height += rowHeightAtIndex(self, i) + _intercellSpacing.height;\
@@ -154,7 +160,7 @@ static char clk_style_key, clk_colauto_key, clk_hl_key;\
     if (rect.size.width > 0 \&\& rect.size.height > 0)\
         for (i = 0; i < count; i++) {\
             NSRect c = [self rectOfColumn: i];\
-            if (NSMaxX(c) > rect.origin.x \&\& c.origin.x < NSMaxX(rect))\
+            if (c.size.width > 0 && NSMaxX(c) > rect.origin.x \&\& c.origin.x < NSMaxX(rect))\
                 [set addIndex: i];\
         }\
     return set;\
@@ -177,7 +183,7 @@ static char clk_style_key, clk_colauto_key, clk_hl_key;\
 \
     for (i = 0; i < count; i++) {\
         NSRect c = [self rectOfColumn: i];\
-        if (NSMaxX(c) > rect.origin.x && c.origin.x <= NSMaxX(rect)) {\
+        if (c.size.width > 0 && NSMaxX(c) > rect.origin.x && c.origin.x <= NSMaxX(rect)) {\
             if (first < 0)\
                 first = i;\
             last = i;\
@@ -189,8 +195,10 @@ static char clk_style_key, clk_colauto_key, clk_hl_key;\
 - (NSRect) frameOfCellAtColumn: (NSInteger) column row: (NSInteger) row {\
     if (column < 0 || column >= [self numberOfColumns] || row < 0 || row >= [self numberOfRows])\
         return NSZeroRect;\
+    if ([[_tableColumns objectAtIndex: column] isHidden])\
+        return NSZeroRect;\
     NSRect c = [self rectOfColumn: column], r = [self rectOfRow: row];\
-    return NSMakeRect(c.origin.x + (column == 0 ? [self _clkColumnPad] : _intercellSpacing.width / 2),\
+    return NSMakeRect(c.origin.x + (column == [self _clkFirstColumn] ? [self _clkColumnPad] : floor(_intercellSpacing.width / 2)),\
                       r.origin.y + floor(_intercellSpacing.height / 2),\
                       [[_tableColumns objectAtIndex: column] width], MAX(0, r.size.height - _intercellSpacing.height));\
 }
@@ -200,12 +208,30 @@ static char clk_style_key, clk_colauto_key, clk_hl_key;\
 }
 /^- \(CGFloat\) _displayWidthOfColumns \{$/,/^\}$/c\
 - (CGFloat) _displayWidthOfColumns {\
-    NSInteger i, count = [_tableColumns count];\
-    CGFloat result = 2 * ([self _clkColumnStart] + [self _clkColumnPad]) + MAX(0, count - 1) * _intercellSpacing.width;\
+    NSInteger n = 0;\
+    CGFloat result = 2 * [self _clkColumnStart] + ([self effectiveStyle] == 4 ? _intercellSpacing.width : 2 * [self _clkColumnPad]);\
 \
-    for (i = 0; i < count; ++i)\
-        result += [[_tableColumns objectAtIndex: i] width];\
-    return result;\
+    for (NSTableColumn *c in _tableColumns)\
+        if (![c isHidden]) {\
+            result += [c width];\
+            n++;\
+        }\
+    return result + MAX(0, n - 1) * _intercellSpacing.width;\
+}\
+/* erste und letzte sichtbare Spalte (Test thi); ohne sichtbare die erste und letzte überhaupt */\
+- (NSInteger) _clkFirstColumn {\
+    NSInteger i, count = [_tableColumns count];\
+    for (i = 0; i < count; i++)\
+        if (![[_tableColumns objectAtIndex: i] isHidden])\
+            return i;\
+    return 0;\
+}\
+- (NSInteger) _clkLastColumn {\
+    NSInteger i, count = [_tableColumns count];\
+    for (i = count - 1; i >= 0; i--)\
+        if (![[_tableColumns objectAtIndex: i] isHidden])\
+            return i;\
+    return count - 1;\
 }\
 /* verteilt eine Breitenänderung gleichmäßig auf Spalten, die noch Spielraum bis zu ihrer kleinsten/größten Breite haben */\
 - (void) _clkDistribute: (CGFloat) delta from: (NSInteger) first count: (NSInteger) n {\
@@ -213,6 +239,8 @@ static char clk_style_key, clk_colauto_key, clk_hl_key;\
         NSInteger free = 0, i;\
         for (i = first; i < first + n; i++) {\
             NSTableColumn *c = [_tableColumns objectAtIndex: i];\
+            if ([c isHidden])\
+                continue;\
             if (delta > 0 ? [c width] < [c maxWidth] : [c width] > [c minWidth])\
                 free++;\
         }\
@@ -222,13 +250,23 @@ static char clk_style_key, clk_colauto_key, clk_hl_key;\
         for (i = first; i < first + n; i++) {\
             NSTableColumn *c = [_tableColumns objectAtIndex: i];\
             CGFloat w = [c width], want;\
-            if (!(delta > 0 ? w < [c maxWidth] : w > [c minWidth]))\
+            if ([c isHidden] || !(delta > 0 ? w < [c maxWidth] : w > [c minWidth]))\
                 continue;\
             want = MIN([c maxWidth], MAX([c minWidth], w + part));\
             rest += w + part - want;\
             [c setWidth: want];\
         }\
         delta = rest;\
+    }\
+    /* auf ganze Bildpunkte */\
+    CGFloat scale = [self window] == nil ? 1 : ((CGFloat (*)(id, SEL)) objc_msgSend)([self window], sel_registerName("backingScaleFactor"));\
+    if (!(scale > 0))\
+        scale = 1;\
+    for (NSInteger i = first; i < first + n; i++) {\
+        NSTableColumn *c = [_tableColumns objectAtIndex: i];\
+        CGFloat w = floor([c width] * scale + 0.01) / scale;\
+        if (![c isHidden] && w != [c width] && w >= [c minWidth])\
+            [c setWidth: w];\
     }\
 }\
 - (void) _clkFitColumns {\
@@ -242,9 +280,9 @@ static char clk_style_key, clk_colauto_key, clk_hl_key;\
     if (style == 1)\
         [self _clkDistribute: delta from: 0 count: count];\
     else if (style == 5 || style == 2)\
-        [self _clkDistribute: delta from: 0 count: 1];\
+        [self _clkDistribute: delta from: [self _clkFirstColumn] count: 1];\
     else\
-        [self _clkDistribute: delta from: count - 1 count: 1];\
+        [self _clkDistribute: delta from: [self _clkLastColumn] count: 1];\
     [self setNeedsDisplay: YES];\
 }
 /^- \(void\) sizeLastColumnToFit \{$/,/^\}$/c\
@@ -253,18 +291,25 @@ static char clk_style_key, clk_colauto_key, clk_hl_key;\
     NSInteger count = [_tableColumns count];\
 \
     if (count > 0 && [clip isKindOfClass: [NSClipView class]]) {\
-        [self _clkDistribute: [clip bounds].size.width - [self _displayWidthOfColumns] from: count - 1 count: 1];\
+        [self _clkDistribute: [clip bounds].size.width - [self _displayWidthOfColumns] from: [self _clkLastColumn] count: 1];\
+        [self tile];\
         [self setNeedsDisplay: YES];\
     }\
 }
 /^- \(void\) resizeWithOldSuperviewSize: \(NSSize\) oldSize \{$/,/^\}$/c\
 - (void) resizeWithOldSuperviewSize: (NSSize) oldSize {\
-    [self _clkFitColumns];\
+    /* nur eine andere Breite verteilt die Spalten neu, das erste Einsetzen nicht (Tests tabt, thi) */\
+    if ([[self superview] bounds].size.width != oldSize.width)\
+        [self _clkFitColumns];\
     [self tile];\
 }
 /^- \(void\) sizeToFit \{$/,/^\}$/c\
 - (void) sizeToFit {\
-    [self _clkFitColumns];\
+    if ([self columnAutoresizingStyle] == 0 && [_tableColumns count] > 0) {\
+        NSView *clip = [[self superview] isKindOfClass: [NSClipView class]] ? [self superview] : self;\
+        [self _clkDistribute: [clip bounds].size.width - [self _displayWidthOfColumns] from: 0 count: [_tableColumns count]];\
+    } else\
+        [self _clkFitColumns];\
     [self tile];\
 }
 /^- \(void\) highlightSelectionInClipRect: \(NSRect\) rect \{$/,/^\}$/c\
@@ -303,7 +348,9 @@ s/^    if \(numberOfRows > 0\) \{$/    if ([[self superview] isKindOfClass: [NSC
         [full drawWithFrame: [self _clkFullWidthFrameForRow: row] inView: self];\
         return;\
     }\
-&/
+&\
+        if ([[_tableColumns objectAtIndex: drawThisColumn] isHidden])\
+            continue;/
 s/^        _gridColor = \[\[keyed decodeObjectForKey: @"NSGridColor"\] retain\];$/&\
         if ([keyed containsValueForKey: @"NSTableViewStyle"])\
             [self setStyle: [keyed decodeIntegerForKey: @"NSTableViewStyle"]];\
@@ -318,6 +365,8 @@ s/^#import <AppKit\/NSTableCornerView\.h>$/&\
 #include <math.h>\
 @interface NSTableView (ClkGeometry)\
 - (CGFloat) _displayWidthOfColumns;\
+- (NSInteger) _clkFirstColumn;\
+- (NSInteger) _clkLastColumn;\
 - (CGFloat) _clkColumnStart;\
 - (CGFloat) _clkColumnPad;\
 - (void) _clkAskHeights: (NSIndexSet *) indexSet;\
@@ -388,3 +437,5 @@ s/^    _selectedRowIndexes = \[\[NSIndexSet alloc\] init\];$/    extern void Clk
 s/^                                      _standardRowHeight \+$/                                      ClkTableHeadHeight(_standardRowHeight +/
 s/^                                              _intercellSpacing\.height\)\];$/                                              _intercellSpacing.height))];/
 }
+# ClokeOS: die Höhe gibt die erste sichtbare Spalte
+s/^        size\.height = \[self rectOfColumn: 0\]\.size\.height;$/        size.height = [self rectOfColumn: [self _clkFirstColumn]].size.height;/

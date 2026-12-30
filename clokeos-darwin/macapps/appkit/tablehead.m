@@ -130,7 +130,24 @@ void ClkTableDefaults(CGFloat *row, NSSize *spacing) {
 }
 CGFloat ClkTableHeadHeight(CGFloat old) { return dyld_get_program_sdk_version() >= 0x000b0000 ? 28 : old; }
 
+@interface NSTableView (ClkColumns)
+- (NSInteger) _clkFirstColumn;
+@end
+void ClkTableNeedsLayout(NSTableView *t);
+static char k_hidden;
 @implementation NSTableColumn (ClkHead)
+/* versteckte Spalte: Breite bleibt gemerkt, Platz und Zeichnen entfallen, die übrigen teilen sich die Breite neu (Test thi) */
+- (BOOL) isHidden { return objc_getAssociatedObject(self, &k_hidden) != nil; }
+- (void) setHidden: (BOOL) v {
+    if (v == [self isHidden]) return;
+    objc_setAssociatedObject(self, &k_hidden, v ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSTableView *t = [self tableView];
+    if (!t) return;
+    if ([t columnAutoresizingStyle] != 0) [t sizeToFit]; else [t tile];
+    if ([t respondsToSelector: @selector(setNeedsLayout:)]) [t setNeedsLayout: YES];
+    [t setNeedsDisplay: YES];
+    [[t headerView] setNeedsDisplay: YES];
+}
 - (NSString *) title { return [[self headerCell] stringValue]; }
 - (void) setTitle: (NSString *) t {
     [[self headerCell] setStringValue: t ?: @""];
@@ -204,6 +221,11 @@ static NSMapTable *images(NSTableView *t, BOOL make) {
     [[self headerView] setNeedsDisplay: YES];
     [[NSNotificationCenter defaultCenter] postNotificationName: NSTableViewColumnDidMoveNotification object: self
         userInfo: [NSDictionary dictionaryWithObjectsAndKeys: [NSNumber numberWithInteger: from], @"NSOldColumn", [NSNumber numberWithInteger: to], @"NSNewColumn", nil]];
+}
+- (void) _clkColumn: (NSTableColumn *) c resizedFrom: (CGFloat) old {
+    ClkTableNeedsLayout(self);
+    [[NSNotificationCenter defaultCenter] postNotificationName: [self isKindOfClass: [NSOutlineView class]] ? NSOutlineViewColumnDidResizeNotification : NSTableViewColumnDidResizeNotification
+        object: self userInfo: [NSDictionary dictionaryWithObjectsAndKeys: c, @"NSTableColumn", [NSNumber numberWithDouble: old], @"NSOldWidth", nil]];
 }
 - (void) _clkHeaderClick: (NSInteger) col event: (NSEvent *) e {
     NSTableColumn *c = [_tableColumns objectAtIndex: col];
@@ -284,7 +306,7 @@ static NSMapTable *images(NSTableView *t, BOOL make) {
         if (sorted) [cell drawSortIndicatorWithFrame: r inView: self ascending: [first ascending] priority: 0];
     }
     NSRect b = [self bounds];
-    NSInteger x0 = n ? NSMinX([self headerRectOfColumn: 0]) : 0;
+    NSInteger x0 = n ? NSMinX([self headerRectOfColumn: [_tableView _clkFirstColumn]]) : 0;
     if (x0 > b.origin.x) [self _drawHeaderFillerInRect: NSMakeRect(b.origin.x, b.origin.y, x0 - b.origin.x, b.size.height)];
     if (end < NSMaxX(b)) [self _drawHeaderFillerInRect: NSMakeRect(end, b.origin.y, NSMaxX(b) - end, b.size.height)];
 }
@@ -306,7 +328,6 @@ static NSMapTable *images(NSTableView *t, BOOL make) {
     } while ([e type] != NSLeftMouseUp);
     _resizedColumn = -1;
     [[self window] invalidateCursorRectsForView: self];
-    if ([c width] != old) [_tableView noteColumnDidResizeWithOldWidth: old];
 }
 - (void) mouseDown: (NSEvent *) e {
     NSPoint p = [self convertPoint: [e locationInWindow] fromView: nil];
