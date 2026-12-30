@@ -15,14 +15,20 @@
 
 id ClkAppearancePush(NSView *v);
 void ClkAppearancePop(id old);
+CGFloat ClkViewAlpha(NSView *v);   /* viewalpha.m */
 
 static void draw_tree(NSView *v, NSView *root, NSRect rect, NSGraphicsContext *ctx, CGAffineTransform base) {
-    if (v != root && [v isHidden]) return;
+    CGFloat alpha = v == root ? 1 : ClkViewAlpha(v);
+    if (v != root && ([v isHidden] || alpha <= 0)) return;
     /* der sichtbare Teil: Rechteck des Aufrufers geschnitten mit den eigenen Grenzen */
     rect = NSIntersectionRect(rect, [v bounds]);
     if (NSIsEmptyRect(rect)) return;
     CGContextRef c = [ctx graphicsPort];
     CGContextSaveGState(c);
+    if (alpha < 1) {   /* mit Unteransichten als Gruppe */
+        CGContextSetAlpha(c, alpha);
+        CGContextBeginTransparencyLayer(c, NULL);
+    }
     /* Beschneidung im Elternkontext bleibt für die Unteransichten bestehen, die Koordinaten der Ansicht gelten nur für sie selbst */
     CGAffineTransform t = CGAffineTransformConcat(CGAffineTransformConcat([v transformToWindow], [root transformFromWindow]), base);
     CGContextSaveGState(c);
@@ -39,6 +45,7 @@ static void draw_tree(NSView *v, NSView *root, NSRect rect, NSGraphicsContext *c
     [[ctx focusStack] removeLastObject];
     CGContextRestoreGState(c);
     for (NSView *s in [[[v subviews] copy] autorelease]) draw_tree(s, root, [v convertRect: rect toView: s], ctx, base);
+    if (alpha < 1) CGContextEndTransparencyLayer(c);
     CGContextRestoreGState(c);
 }
 

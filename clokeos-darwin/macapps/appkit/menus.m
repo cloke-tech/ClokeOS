@@ -54,6 +54,7 @@ static NSString *shortcut(NSMenuItem *item) {
     static const struct { unichar c; NSString *s; } keys[] = {
         {'\r', @"\u21a9"}, {'\t', @"\u21e5"}, {0x1b, @"\u238b"}, {0x7f, @"\u232b"}, {'\b', @"\u232b"}, {' ', @"Space"},
         {NSUpArrowFunctionKey, @"\u2191"}, {NSDownArrowFunctionKey, @"\u2193"}, {NSLeftArrowFunctionKey, @"\u2190"}, {NSRightArrowFunctionKey, @"\u2192"},
+        {NSDeleteFunctionKey, @"\u2326"}, {NSHomeFunctionKey, @"\u2196"}, {NSEndFunctionKey, @"\u2198"}, {NSPageUpFunctionKey, @"\u21de"}, {NSPageDownFunctionKey, @"\u21df"}, {3, @"\u2305"},
     };
     NSString *key = [item keyEquivalent], *name = [key uppercaseString];
     if ([key length] == 0) return nil;
@@ -61,6 +62,7 @@ static NSString *shortcut(NSMenuItem *item) {
     if (![[key lowercaseString] isEqualToString: key]) m |= NSShiftKeyMask;
     for (size_t i = 0; i < sizeof keys / sizeof *keys; i++)
         if ([key characterAtIndex: 0] == keys[i].c) name = keys[i].s;
+    if ([key characterAtIndex: 0] >= NSF1FunctionKey && [key characterAtIndex: 0] <= NSF35FunctionKey) name = [NSString stringWithFormat: @"F%d", [key characterAtIndex: 0] - NSF1FunctionKey + 1];
     return [NSString stringWithFormat: @"%@%@%@%@%@", m & NSControlKeyMask ? @"\u2303" : @"", m & NSAlternateKeyMask ? @"\u2325" : @"", m & NSShiftKeyMask ? @"\u21e7" : @"",
                                        m & NSCommandKeyMask ? @"\u2318" : @"", name];
 }

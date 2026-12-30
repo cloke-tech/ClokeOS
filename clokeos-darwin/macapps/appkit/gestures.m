@@ -236,7 +236,7 @@ static char listKey;
     [(id) g clkSetView: self];
 }
 - (void) removeGestureRecognizer: (NSGestureRecognizer *) g {
-    if (g->_clkView != self) return;
+    if (g == nil || g->_clkView != self) return;
     [(id) g clkSetView: nil];
     [objc_getAssociatedObject(self, &listKey) removeObjectIdenticalTo: g];
 }

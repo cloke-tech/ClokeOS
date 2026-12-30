@@ -29,3 +29,7 @@ s/^                    untilMouseUp: YES\]\) \{$/                    untilMouseU
 /^        result = YES;$/d
 s/^    return result;$/    return [event clickCount] == 2 \&\& [self doubleAction] != NULL;/
 }
+# ClokeOS: Pfeiltasten (appkit/tracking.m), alles andere geht an den nächsten Responder statt zu verschwinden (Test brk)
+/^- \(void\) keyDown: \(NSEvent \*\) event \{$/,/^\}$/s/^    \[self interpretKeyEvents: .*$/    extern BOOL ClkMatrixKey(NSMatrix *, NSEvent *);\
+    if (!ClkMatrixKey(self, event))\
+        [super keyDown: event];/
