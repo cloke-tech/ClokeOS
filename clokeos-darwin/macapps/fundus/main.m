@@ -2,6 +2,7 @@
 //   Fundus [ordner|datei …]    öffnet die Ordner (Dateien: ihren Ordner, mit Auswahl)
 #import "FundusKit.h"
 #include "fcore.h"
+#import "../../pd26/include/clokepath.h"
 
 #define L(k) FKLocalized(@k)
 #define TR(...) do { if (getenv("FUNDUS_TRACE")) { fprintf(stderr, "fundus: " __VA_ARGS__); fputc(10, stderr); } } while (0)
@@ -48,6 +49,7 @@ static FundusApp *gApp;
 	return self;
 }
 - (void)browserDidChangeDirectory:(FKBrowserView *)b { [_window setTitle:[b title]]; }
+- (void)browserVolumeDidVanish:(FKBrowserView *)b { [_window close]; }      // wie der Finder
 - (void)windowWillClose:(NSNotification *)n { [gApp windowClosed:self]; }
 - (void)windowDidResize:(NSNotification *)n { [_browser setFrame:[[_window contentView] bounds]]; }
 @end
@@ -101,6 +103,7 @@ static NSMenu *submenu(NSMenu *bar, NSString *title) {
 	[file addItem:[NSMenuItem separatorItem]];
 	item(file, L("menu.rename"), @selector(renameSel:), nil, 0);
 	item(file, L("menu.duplicate"), @selector(duplicateSel:), @"d", C);
+	item(file, L("menu.compress"), @selector(compressSel:), nil, 0);
 	item(file, L("menu.trash"), @selector(trashSel:), @"\b", C);
 	[file addItem:[NSMenuItem separatorItem]];
 	item(file, L("menu.terminal"), @selector(terminal:), nil, 0);
@@ -145,6 +148,7 @@ static NSMenu *submenu(NSMenu *bar, NSString *title) {
 - (void)openSel:(id)s { [[self cb] openSelection]; }
 - (void)renameSel:(id)s { [[self cb] renameSelection]; }
 - (void)duplicateSel:(id)s { [[self cb] duplicateSelection]; }
+- (void)compressSel:(id)s { [[self cb] compressSelection]; }
 - (void)trashSel:(id)s { [[self cb] trashSelection]; }
 - (void)terminal:(id)s { [[self cb] openInTerminal]; }
 - (void)find:(id)s { [[self cb] focusSearch]; }
@@ -225,7 +229,7 @@ int main(int argc, const char **argv) {
 			else if (argv[i][0] == '-') { if (i + 1 < argc && argv[i + 1][0] != '-') i++; continue; }   // -psn_… und andere Schalter
 			NSString *p = [[NSString stringWithUTF8String:argv[i]] stringByExpandingTildeInPath];
 			if ([p hasPrefix:@"file://"]) p = [[NSURL URLWithString:p] path];
-			if (p) [paths addObject:[p stringByStandardizingPath]];
+			if (p) [paths addObject:ClokeExistingPath([p stringByStandardizingPath])];
 		}
 		gApp.startPaths = paths;
 		[app setDelegate:gApp];

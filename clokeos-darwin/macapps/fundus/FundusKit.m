@@ -6,6 +6,7 @@
 #import "CLIcons.h"
 #import "CLSymbols.h"
 #import "../../pd26/include/clokemacapp.h"
+#import "../../pd26/include/clokepath.h"
 #include "fcore.h"
 #include <objc/message.h>
 #include <dlfcn.h>
@@ -507,7 +508,9 @@ static void fkTitlebarMouseDown(NSView *v, NSEvent *e) {
 @property (copy) NSString *status;
 @end
 
+@class FKWatch;
 @interface FKBrowserView () <NSTextFieldDelegate>
+@property (strong) FKWatch *folderWatch, *volumesWatch;
 @property (strong) FKSidebarView *sidebar;
 @property (strong) NSScrollView *scroll;
 @property (strong) FKItemsView *itemsView;
@@ -559,16 +562,13 @@ static BOOL fkClipboardHasFiles(void) {
 	return [pb availableTypeFromArray:@[ @"public.file-url", NSFilenamesPboardType ]] != nil;
 }
 
-// Ein Name kann auf der Platte zusammengesetzt oder zerlegt stehen (ä), NSURL ändert die Form; ext4 unterscheidet beide.
 // Linux-Programme nennen Pfade aus ihrem eigenen Baum ohne /TUX.
 static NSString *fkClipboardPath(NSString *path) {
-	NSArray *forms = @[ path, [path precomposedStringWithCanonicalMapping], [path decomposedStringWithCanonicalMapping] ];
 	struct stat st;
-	for (NSString *prefix in @[ @"", @"/TUX" ])
-		for (NSString *f in forms) {
-			NSString *full = [prefix stringByAppendingString:f];
-			if (lstat([full UTF8String], &st) == 0) return full;
-		}
+	for (NSString *prefix in @[ @"", @"/TUX" ]) {
+		NSString *full = ClokeExistingPath([prefix stringByAppendingString:path]);
+		if (lstat([full UTF8String], &st) == 0) return full;
+	}
 	return nil;
 }
 
@@ -593,6 +593,56 @@ static NSArray *fkClipboardGet(BOOL *cut) {
 	return out;
 }
 
+// open zeigt für Archive, Images und Pakete eigene Fenster und läuft so lange: nicht darauf warten
+static void fkOpenArgs(NSArray *args) {
+	dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+		const char **argv = calloc([args count], sizeof *argv);
+		int n = 0;
+		for (NSString *a in args) argv[n++] = [a UTF8String];
+		int failed = fc_open_args(argv, n);
+		free(argv);
+		if (failed) dispatch_async(dispatch_get_main_queue(), ^{ NSBeep(); });
+	});
+}
+static void fkOpen(NSString *path, NSString *with) { fkOpenArgs(with ? @[ @"-b", with, path ] : @[ path ]); }
+
+// Meldet, dass in einem Ordner etwas dazukam oder verschwand. Gesammelt: beim Kopieren kommen die Ereignisse zu Hunderten
+@interface FKWatch : NSObject
+- (instancetype)initWithPath:(NSString *)path changed:(void (^)(void))changed;
+- (void)stop;
+@end
+@implementation FKWatch {
+	dispatch_source_t _source;
+	BOOL _waiting;
+}
+- (instancetype)initWithPath:(NSString *)path changed:(void (^)(void))changed {
+	if (!(self = [super init])) return nil;
+	int fd = open([path UTF8String], O_EVTONLY | O_CLOEXEC);
+	if (fd < 0) return nil;
+	_source = dispatch_source_create(DISPATCH_SOURCE_TYPE_VNODE, (uintptr_t)fd, DISPATCH_VNODE_WRITE | DISPATCH_VNODE_DELETE | DISPATCH_VNODE_RENAME | DISPATCH_VNODE_REVOKE,
+	                                 dispatch_get_main_queue());
+	if (!_source) { close(fd); return nil; }
+	__weak FKWatch *weak = self;
+	dispatch_source_set_event_handler(_source, ^{
+		FKWatch *w = weak;
+		if (!w || w->_waiting) return;
+		w->_waiting = YES;
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC * 3 / 10), dispatch_get_main_queue(), ^{
+			FKWatch *later = weak;
+			if (!later) return;
+			later->_waiting = NO;
+			if (later->_source) changed();
+		});
+	});
+	dispatch_source_set_cancel_handler(_source, ^{ close(fd); });
+	dispatch_resume(_source);
+	return self;
+}
+- (void)stop { if (_source) dispatch_source_cancel(_source); _source = nil; }
+- (void)dealloc { [self stop]; }
+@end
+
+#define EJECT_W 30      // Knopf am Ende der Zeile
 @implementation FKSidebarView
 - (BOOL)isFlipped { return YES; }
 - (void)rebuild {
@@ -623,8 +673,8 @@ static NSArray *fkClipboardGet(BOOL *cut) {
 		if (!v || !vl.v[k].is_dir) continue;
 		NSString *p = [@"/Volumes" stringByAppendingPathComponent:v];
 		// /Volumes/<Name des Startvolumes> verweist auf /, und das steht schon oben
-		if (!stat([p fileSystemRepresentation], &vs) && vs.st_dev == root.st_dev && vs.st_ino == root.st_ino) continue;
-		[r addObject:@{ @"title": v, @"path": p, @"icon": @"external-drive" }];
+		if (!stat([p UTF8String], &vs) && vs.st_dev == root.st_dev && vs.st_ino == root.st_ino) continue;
+		[r addObject:@{ @"title": v, @"path": p, @"icon": @"external-drive", @"eject": @YES }];
 	}
 	fc_list_free(&vl);
 	TR("s volumes done");
@@ -661,7 +711,8 @@ static NSArray *fkClipboardGet(BOOL *cut) {
 			[[NSBezierPath bezierPathWithRoundedRect:r xRadius:8 yRadius:8] fill];
 		}
 		CLDrawSymbol(row[@"icon"], NSMakeRect(19, y + 5, 18, 18), CLAccent(), CLSymbolDuo, 0);
-		drawText(row[@"title"], NSMakeRect(45, y + 6, NSWidth(r) - 40, 18), 13, NO, drop ? [NSColor whiteColor] : fkText(), NSLeftTextAlignment);
+		drawText(row[@"title"], NSMakeRect(45, y + 6, NSWidth(r) - 40 - (row[@"eject"] ? EJECT_W - 4 : 0), 18), 13, NO, drop ? [NSColor whiteColor] : fkText(), NSLeftTextAlignment);
+		if (row[@"eject"]) CLDrawSymbol(@"eject", NSMakeRect(NSMaxX(r) - 23, y + 7, 14, 14), fkSecondary(), CLSymbolDuo, 0);
 	}
 }
 - (NSInteger)rowAtPoint:(NSPoint)p {
@@ -673,8 +724,12 @@ static NSArray *fkClipboardGet(BOOL *cut) {
 }
 - (void)mouseDown:(NSEvent *)e {
 	if ([self rowAtPoint:[self convertPoint:[e locationInWindow] fromView:nil]] < 0) { fkTitlebarMouseDown(self, e); return; }
-	NSInteger i = [self rowAtPoint:[self convertPoint:[e locationInWindow] fromView:nil]];
-	if (i >= 0) [self.browser goTo:self.rows[i][@"path"]];
+	NSPoint p = [self convertPoint:[e locationInWindow] fromView:nil];
+	NSInteger i = [self rowAtPoint:p];
+	if (i < 0) return;
+	NSString *path = self.rows[i][@"path"];
+	if (!self.rows[i][@"eject"] || p.x < NSWidth([self bounds]) - 10 - EJECT_W) { [self.browser goTo:path]; return; }
+	fkOpenArgs(@[ @"--eject", path ]);       // Fenster auf dem Volume schließen sich, sobald es weg ist (directoryChanged)
 }
 @end
 
@@ -1381,6 +1436,7 @@ static NSArray *fkClipboardGet(BOOL *cut) {
 	self.directory = [path stringByStandardizingPath];
 	[_search setStringValue:@""];
 	[self reload];
+	[self watchFolder];
 	[_itemsView scrollPoint:NSZeroPoint];
 	[_titleLabel setStringValue:[self title]];
 	_sidebar.current = self.directory;
@@ -1388,6 +1444,33 @@ static NSArray *fkClipboardGet(BOOL *cut) {
 	_pathBar.path = self.directory;
 	[self updateButtons];
 	if ([_delegate respondsToSelector:@selector(browserDidChangeDirectory:)]) [_delegate browserDidChangeDirectory:self];
+}
+
+- (void)watchFolder {
+	__weak FKBrowserView *weak = self;
+	[_folderWatch stop];
+	_folderWatch = [[FKWatch alloc] initWithPath:_directory changed:^{ [weak directoryChanged]; }];
+	if (_volumesWatch) return;
+	_volumesWatch = [[FKWatch alloc] initWithPath:@"/Volumes" changed:^{
+		FKBrowserView *b = weak;
+		if (!b) return;
+		[b->_sidebar rebuild];
+		[b directoryChanged];       // liegt der Ordner auf einem ausgeworfenen Volume, gibt es ihn nicht mehr
+	}];
+}
+- (void)directoryChanged {
+	BOOL dir = NO;
+	if (_itemsView.editing >= 0) {   // erst den Namen zu Ende tippen lassen
+		__weak FKBrowserView *weak = self;
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [weak directoryChanged]; });
+		return;
+	}
+	if (fkExists(_directory, &dir) && dir) { [self reload]; return; }
+	NSArray *parts = [_directory pathComponents];
+	BOOL volume = [parts count] > 2 && [parts[1] isEqualToString:@"Volumes"] &&
+		!fkExists([NSString pathWithComponents:[parts subarrayWithRange:NSMakeRange(0, 3)]], &dir);
+	if (volume && [self.delegate respondsToSelector:@selector(browserVolumeDidVanish:)]) [self.delegate browserVolumeDidVanish:self];
+	else [self goTo:[NSString stringWithUTF8String:fc_special_path(FC_HOME)]];
 }
 
 - (void)goTo:(NSString *)path {
@@ -1542,13 +1625,13 @@ static FKQuickLookView *gQLView;
 	if ([_delegate respondsToSelector:@selector(browser:openFile:)] && [_delegate browser:self openFile:it.path]) return;
 	// PureDarwin 26.5: Mac-Programme mit ClokeOS' Mac-Frameworks starten (pd26/include/clokemacapp.h; ohne das Werkzeug wie bisher)
 	if ([[it.path pathExtension] isEqualToString:@"app"] && ClokeOpenMacApp(it.path, nil)) return;
-	if (fc_open([it.path UTF8String], NULL)) NSBeep();
+	fkOpen(it.path, nil);
 }
 - (void)itemsDoubleClicked:(NSInteger)i { if (i >= 0 && i < (NSInteger)[_itemsView.items count]) [self openPath:_itemsView.items[i]]; }
 - (void)openSelection {
 	NSArray *sel = [[_itemsView.items objectsAtIndexes:_itemsView.selection] copy];
 	if ([sel count] == 1) { [self openPath:sel[0]]; return; }
-	for (FKItem *it in sel) if (!it.isDir || it.kind != FC_FOLDER) fc_open([it.path UTF8String], NULL);
+	for (FKItem *it in sel) if (!it.isDir || it.kind != FC_FOLDER) fkOpen(it.path, nil);
 }
 
 - (void)newFolder {
@@ -1577,6 +1660,10 @@ static FKQuickLookView *gQLView;
 		if (fc_copy([p UTF8String], [[p stringByDeletingLastPathComponent] UTF8String], out, sizeof out)) NSBeep();
 	}
 	[self reload];
+}
+- (void)compressSelection {
+	NSArray *paths = [self selectedPaths];
+	if ([paths count]) fkOpenArgs([@[ @"--compress" ] arrayByAddingObjectsFromArray:paths]);
 }
 - (void)copySelection { fkClipboardSet([self selectedPaths], NO); }
 - (void)cutSelection { fkClipboardSet([self selectedPaths], YES); }
@@ -1625,6 +1712,7 @@ static FKQuickLookView *gQLView;
 		[m addItem:[NSMenuItem separatorItem]];
 		[[m addItemWithTitle:L("menu.rename") action:@selector(renameSelection) keyEquivalent:@""] setTarget:self];
 		[[m addItemWithTitle:L("menu.duplicate") action:@selector(duplicateSelection) keyEquivalent:@""] setTarget:self];
+		[[m addItemWithTitle:L("menu.compress") action:@selector(compressSelection) keyEquivalent:@""] setTarget:self];
 		[[m addItemWithTitle:L("menu.copy") action:@selector(copySelection) keyEquivalent:@""] setTarget:self];
 		[m addItem:[NSMenuItem separatorItem]];
 		[[m addItemWithTitle:L("menu.terminal") action:@selector(openInTerminal) keyEquivalent:@""] setTarget:self];
@@ -1703,7 +1791,7 @@ static FKQuickLookView *gQLView;
 + (NSImage *)fk_iconForPath:(NSString *)path {
 	BOOL dir = NO;
 	[[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&dir];
-	return iconFor(path, fc_kind_of([path fileSystemRepresentation], dir));
+	return iconFor(path, fc_kind_of([path UTF8String], dir));
 }
 + (NSArray *)fk_runPanelWithOptions:(NSDictionary *)o {
 	FKPanelController *c = [[FKPanelController alloc] init];
@@ -2182,7 +2270,7 @@ static BOOL fkPerformDrop(fk_drop cur, NSArray *paths, BOOL copying) {
 	NSMutableArray *results = [NSMutableArray array];
 	if (cur.app) {
 		NSString *bid = fkBundleID(cur.dir);
-		for (NSString *p in paths) fc_open([p UTF8String], [bid UTF8String]);
+		for (NSString *p in paths) fkOpen(p, bid);
 		return [paths count] > 0;
 	}
 	NSMutableSet *dirs = [NSMutableSet setWithObject:cur.dir];

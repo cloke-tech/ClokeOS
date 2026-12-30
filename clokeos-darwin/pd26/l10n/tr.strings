@@ -54,6 +54,7 @@
 "A full name cannot hold ':' or line breaks." = "Tam ad “:” veya satır sonu içeremez.";
 "A new partition is made in the %1$@ of free space on %2$@" = "%2$@ üzerindeki %1$@ boş alanda yeni bir bölüntü oluşturulur";
 "A password protects your account on the login and lock screens." = "Parola, hesabınızı giriş penceresinde ve kilit ekranında korur.";
+"A script in the package stopped the installation. Details are in /var/log/install.log." = "Paketteki bir betik yüklemeyi durdurdu. Ayrıntılar /var/log/install.log dosyasında.";
 "A start did not come through with these drivers, so they were left out." = "Bu sürücülerle yapılan bir başlatma başarısız oldu, bu nedenle devre dışı bırakıldılar.";
 "A taskbar with a Start button replaces the Dock, and windows get their buttons on the right." = "Dock’un yerini Başlat düğmeli bir görev çubuğu alır, pencerelerin düğmeleri sağda olur.";
 "About" = "Hakkında";
@@ -237,7 +238,10 @@
 "Close Window" = "Pencereyi Kapat";
 "Communication controller" = "İletişim denetleyicisi";
 "Compositor" = "Birleştirici";
+"Compress" = "Sıkıştır";
 "Compressed" = "Sıkıştırılmış";
+"Compressing %d items…" = "%d öğe sıkıştırılıyor…";
+"Compressing “%@”…" = "“%@” sıkıştırılıyor…";
 "Computer" = "Bilgisayar";
 "Computer and display" = "Bilgisayar ve ekran";
 "Computer Name" = "Bilgisayar Adı";
@@ -358,6 +362,7 @@
 "Enter Password" = "Parola Girin";
 "Enter the date as 2026-12-31 and the time as 14:05." = "Tarihi 2026-12-31, saati 14:05 biçiminde girin.";
 "Enter the name and security type of the network you want to join." = "Bağlanmak istediğiniz ağın adını ve güvenlik türünü girin.";
+"Enter the password to expand it." = "Açmak için parolayı girin.";
 "Enter the password to join this network." = "Bu ağa bağlanmak için parolayı girin.";
 "Enter your password. It is stored encrypted, so that the finger can unlock your account." = "Parolanızı girin. Parmağınızın hesabınızın kilidini açabilmesi için şifrelenmiş olarak saklanır.";
 "Entire Screen" = "Tüm Ekran";
@@ -375,6 +380,8 @@
 "Everything on %@ is deleted." = "%@ üzerindeki her şey kaldırılır.";
 "Everything on the disk is deleted" = "Diskteki her şey kaldırılır";
 "Examples" = "Örnekler";
+"Expand" = "Aç";
+"Expanding “%@”…" = "“%@” açılıyor…";
 "ext4, journaled" = "ext4, günlüklü";
 "ext4, journaled, readable from Linux" = "ext4, günlüklü, Linux’ta okunabilir";
 "Extensions" = "Genişletmeler";
@@ -508,6 +515,7 @@
 "Installing the loader…" = "Önyükleyici yükleniyor…";
 "Installing the Update" = "Güncelleme Yükleniyor";
 "Installing the update. The computer restarts when it is done." = "Güncelleme yükleniyor. Bitince bilgisayar yeniden başlatılır.";
+"Installing “%@”…" = "“%@” yükleniyor…";
 "Installing…" = "Yükleniyor…";
 "Intel, AMD and nouveau graphics, Wi-Fi and network cards" = "Intel, AMD ve nouveau grafikleri, Wi-Fi ve ağ kartları";
 "Interface" = "Arayüz";
@@ -523,6 +531,7 @@
 "It is part of the system. Restart instead from the ClokeOS menu." = "Sistemin bir parçasıdır. Bunun yerine ClokeOS menüsünden yeniden başlatın.";
 "It may be waiting for an answer, for example whether to save a document. Unsaved changes are lost if you continue." = "Bir yanıt bekliyor olabilir; örneğin bir belgenin kaydedilip kaydedilmeyeceği. Devam ederseniz kaydedilmemiş değişiklikler kaybolur.";
 "It shows on the login screen. Pictures in your Pictures and Desktop folders are listed after the system's own." = "Giriş penceresinde gösterilir. Resimler ve Masaüstü klasörlerinizdeki resimler, sistem resimlerinden sonra listelenir.";
+"Its format is not supported." = "Biçimi desteklenmiyor.";
 "Join" = "Bağlan";
 "Join a Wi-Fi Network" = "Bir Wi-Fi Ağına Bağlanın";
 "Joining %@…" = "%@ ağına bağlanıyor…";
@@ -733,7 +742,9 @@
 "Old password:" = "Eski parola:";
 "On" = "Açık";
 "On battery power" = "Pil gücüyle";
+"One of its scripts reported an error, some functions may be missing. Details are in /var/log/install.log." = "Betiklerinden biri hata bildirdi, bazı işlevler eksik olabilir. Ayrıntılar /var/log/install.log dosyasında.";
 "Only an administrator can change drivers." = "Sürücüleri yalnızca bir yönetici değiştirebilir.";
+"Only an administrator can install packages." = "Paketleri yalnızca bir yönetici yükleyebilir.";
 "Only an administrator can install updates." = "Güncellemeleri yalnızca bir yönetici yükleyebilir.";
 "Only letters, digits, dots and hyphens are possible, and a letter or digit comes first." = "Yalnızca harf, rakam, nokta ve tire kullanılabilir; bir harf veya rakamla başlamalıdır.";
 "Only on battery" = "Yalnızca pil gücüyle";
@@ -746,6 +757,7 @@
 "Open Location…" = "Konumu Aç…";
 "Open Page in Firefox" = "Sayfayı Firefox’ta Aç";
 "Open Trash" = "Çöp Sepeti’ni Aç";
+"Opening “%@”…" = "“%@” açılıyor…";
 "Open…" = "Aç…";
 "Options" = "Seçenekler";
 "Other" = "Diğer";
@@ -1067,8 +1079,10 @@
 "The download failed or did not match its checksum." = "İndirme başarısız oldu veya sağlama toplamı uyuşmadı.";
 "The driver comes from NVIDIA and is not part of ClokeOS. It is installed once you accept NVIDIA’s terms." = "Sürücü NVIDIA’ya aittir ve ClokeOS’un parçası değildir. NVIDIA’nın koşullarını kabul ettiğinizde yüklenir.";
 "The file could not be read." = "Dosya okunamadı.";
+"The file is damaged or incomplete." = "Dosya hasarlı veya eksik.";
 "the file is not the one ClokeOS knows (SHA-256 differs), nothing was installed" = "dosya ClokeOS’un tanıdığı dosya değil (SHA-256 farklı), hiçbir şey yüklenmedi";
 "The files are replaced while the computer starts. Your documents stay." = "Dosyalar bilgisayar başlatılırken değiştirilir. Belgeleriniz yerinde kalır.";
+"The files could not be written." = "Dosyalar yazılamadı.";
 "The finger could not be read. Try again." = "Parmak okunamadı. Yeniden deneyin.";
 "The finger was read but the record could not be saved." = "Parmak okundu ama kayıt saklanamadı.";
 "The fingerprint could not be added." = "Parmak izi eklenemedi.";
@@ -1098,10 +1112,12 @@
 "the NVIDIA card does not answer" = "NVIDIA kartı yanıt vermiyor";
 "the NVIDIA driver is not installed yet" = "NVIDIA sürücüsü henüz yüklenmedi";
 "The old password is incorrect." = "Eski parola yanlış.";
-"The package is installed on the system volume. Its scripts are not run." = "Paket sistem disk bölümüne yüklenir. Betikleri çalıştırılmaz.";
+"The package is installed on the system volume and runs its own scripts as administrator. Only install software you trust." = "Paket sistem disk bölümüne yüklenir ve kendi betiklerini yönetici olarak çalıştırır. Yalnızca güvendiğiniz yazılımları yükleyin.";
+"The package is installed on the system volume." = "Paket sistem disk bölümüne yüklenir.";
 "The password could not be saved." = "Parola kaydedilemedi.";
 "The password couldn't be saved." = "Parola kaydedilemedi.";
 "The password is incorrect." = "Parola yanlış.";
+"The password is not correct. Try again." = "Parola doğru değil. Yeniden deneyin.";
 "The password is too short." = "Parola çok kısa.";
 "The passwords don't match." = "Parolalar eşleşmiyor.";
 "The picture could not be saved." = "Resim kaydedilemedi.";
@@ -1121,6 +1137,7 @@
 "The Wi-Fi network “%1$@” requires a %2$@ password." = "“%1$@” Wi-Fi ağı bir %2$@ parolası gerektiriyor.";
 "There is no NVIDIA card in this computer. With one, NVIDIA’s own driver can be installed here." = "Bu bilgisayarda NVIDIA kartı yok. Olsaydı NVIDIA sürücüsü buradan yüklenebilirdi.";
 "There is no such user." = "Bu kullanıcı yok.";
+"There is not enough space on the disk." = "Diskte yeterli alan yok.";
 "These applications open by themselves when you log in. None is chosen yet." = "Bu uygulamalar giriş yaptığınızda kendiliğinden açılır. Henüz hiçbiri seçilmedi.";
 "This account already has a finger enrolled. Remove it first." = "Bu hesap için zaten kayıtlı bir parmak var. Önce onu kaldırın.";
 "This account name is already taken." = "Bu hesap adı zaten kullanılıyor.";
@@ -1131,6 +1148,7 @@
 "This could not be changed. Settings for all users can only be changed by an administrator." = "Bu değiştirilemedi. Tüm kullanıcıların ayarlarını yalnızca bir yönetici değiştirebilir.";
 "This device is not paired with the computer any more." = "Bu aygıt artık bilgisayarla eşlenmiş değil.";
 "This folder is empty" = "Bu klasör boş";
+"This kind of encryption is not supported." = "Bu şifreleme türü desteklenmiyor.";
 "This puts ClokeOS on a disk in this computer. You'll pick the disk, then it takes a few minutes. Nothing changes until you choose Install." = "Bu, ClokeOS’u bu bilgisayardaki bir diske yerleştirir. Diski siz seçersiniz ve birkaç dakika sürer. Yükle’yi seçene kadar hiçbir şey değişmez.";
 "This start" = "Bu Başlatma";
 "Threads" = "İş parçacıkları";
@@ -1264,11 +1282,14 @@
 "Zoom to Fit" = "Pencereye Sığdır";
 "© cloke-tech · built on PureDarwin" = "© cloke-tech · PureDarwin tabanlı";
 "“%@” cannot be installed" = "“%@” yüklenemiyor";
+"“%@” could not be compressed." = "“%@” sıkıştırılamadı.";
+"“%@” could not be ejected." = "“%@” çıkarılamadı.";
 "“%@” could not be installed." = "“%@” yüklenemedi.";
 "“%@” could not be opened." = "“%@” açılamadı.";
 "“%@” couldn’t be mounted." = "“%@” bağlanamadı.";
 "“%@” couldn’t be unmounted." = "“%@” ayrılamadı.";
 "“%@” has not quit." = "“%@” kapanmadı.";
+"“%@” is protected with a password." = "“%@” bir parolayla korunuyor.";
 "“%@” was installed." = "“%@” yüklendi.";
 "“%s” would like to read the clipboard." = "“%s” panoyu okumak istiyor.";
 "“%s” would like to send you notifications." = "“%s” size bildirim göndermek istiyor.";

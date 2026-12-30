@@ -54,6 +54,7 @@
 "A full name cannot hold ':' or line breaks." = "Un nome completo non può contenere “:” o interruzioni di riga.";
 "A new partition is made in the %1$@ of free space on %2$@" = "Viene creata una nuova partizione nei %1$@ di spazio libero su %2$@";
 "A password protects your account on the login and lock screens." = "Una password protegge il tuo account nella finestra di login e nella schermata di blocco.";
+"A script in the package stopped the installation. Details are in /var/log/install.log." = "Uno script del pacchetto ha interrotto l’installazione. I dettagli sono in /var/log/install.log.";
 "A start did not come through with these drivers, so they were left out." = "Un avvio non è riuscito con questi driver, quindi sono stati esclusi.";
 "A taskbar with a Start button replaces the Dock, and windows get their buttons on the right." = "Una barra delle applicazioni con un pulsante Start sostituisce il Dock e le finestre hanno i pulsanti a destra.";
 "About" = "Info";
@@ -237,7 +238,10 @@
 "Close Window" = "Chiudi finestra";
 "Communication controller" = "Controller di comunicazione";
 "Compositor" = "Compositor";
+"Compress" = "Comprimi";
 "Compressed" = "Compressa";
+"Compressing %d items…" = "Compressione di %d elementi…";
+"Compressing “%@”…" = "Compressione di “%@”…";
 "Computer" = "Computer";
 "Computer and display" = "Computer e monitor";
 "Computer Name" = "Nome del computer";
@@ -358,6 +362,7 @@
 "Enter Password" = "Inserisci password";
 "Enter the date as 2026-12-31 and the time as 14:05." = "Inserisci la data come 2026-12-31 e l’ora come 14:05.";
 "Enter the name and security type of the network you want to join." = "Inserisci il nome e il tipo di sicurezza della rete a cui vuoi connetterti.";
+"Enter the password to expand it." = "Inserisci la password per espanderlo.";
 "Enter the password to join this network." = "Inserisci la password per connetterti a questa rete.";
 "Enter your password. It is stored encrypted, so that the finger can unlock your account." = "Inserisci la tua password. Viene conservata codificata, così il dito può sbloccare il tuo account.";
 "Entire Screen" = "Schermo intero";
@@ -375,6 +380,8 @@
 "Everything on %@ is deleted." = "Tutto il contenuto di %@ viene eliminato.";
 "Everything on the disk is deleted" = "Tutto il contenuto del disco viene eliminato";
 "Examples" = "Esempi";
+"Expand" = "Espandi";
+"Expanding “%@”…" = "Espansione di “%@”…";
 "ext4, journaled" = "ext4, con journaling";
 "ext4, journaled, readable from Linux" = "ext4, con journaling, leggibile da Linux";
 "Extensions" = "Estensioni";
@@ -508,6 +515,7 @@
 "Installing the loader…" = "Installazione del bootloader…";
 "Installing the Update" = "Installazione dell’aggiornamento";
 "Installing the update. The computer restarts when it is done." = "Installazione dell’aggiornamento. Al termine il computer si riavvia.";
+"Installing “%@”…" = "Installazione di “%@”…";
 "Installing…" = "Installazione in corso…";
 "Intel, AMD and nouveau graphics, Wi-Fi and network cards" = "Grafica Intel, AMD e nouveau, schede Wi-Fi e di rete";
 "Interface" = "Interfaccia";
@@ -523,6 +531,7 @@
 "It is part of the system. Restart instead from the ClokeOS menu." = "Fa parte del sistema. Riavvia invece dal menu ClokeOS.";
 "It may be waiting for an answer, for example whether to save a document. Unsaved changes are lost if you continue." = "Forse è in attesa di una risposta, ad esempio se salvare un documento. Se continui, le modifiche non salvate andranno perse.";
 "It shows on the login screen. Pictures in your Pictures and Desktop folders are listed after the system's own." = "Viene mostrata nella finestra di login. Le immagini nelle cartelle Immagini e Scrivania sono elencate dopo quelle del sistema.";
+"Its format is not supported." = "Il formato non è supportato.";
 "Join" = "Connetti";
 "Join a Wi-Fi Network" = "Connettiti a una rete Wi-Fi";
 "Joining %@…" = "Connessione a %@…";
@@ -733,7 +742,9 @@
 "Old password:" = "Vecchia password:";
 "On" = "Attivo";
 "On battery power" = "Alimentazione a batteria";
+"One of its scripts reported an error, some functions may be missing. Details are in /var/log/install.log." = "Uno dei suoi script ha segnalato un errore, alcune funzioni potrebbero mancare. I dettagli sono in /var/log/install.log.";
 "Only an administrator can change drivers." = "Solo un amministratore può modificare i driver.";
+"Only an administrator can install packages." = "Solo un amministratore può installare pacchetti.";
 "Only an administrator can install updates." = "Solo un amministratore può installare gli aggiornamenti.";
 "Only letters, digits, dots and hyphens are possible, and a letter or digit comes first." = "Sono ammessi solo lettere, cifre, punti e trattini, e all’inizio va una lettera o una cifra.";
 "Only on battery" = "Solo con batteria";
@@ -746,6 +757,7 @@
 "Open Location…" = "Apri posizione…";
 "Open Page in Firefox" = "Apri pagina in Firefox";
 "Open Trash" = "Apri Cestino";
+"Opening “%@”…" = "Apertura di “%@”…";
 "Open…" = "Apri…";
 "Options" = "Opzioni";
 "Other" = "Altro";
@@ -1067,8 +1079,10 @@
 "The download failed or did not match its checksum." = "Il download non è riuscito o non corrisponde al suo codice di controllo.";
 "The driver comes from NVIDIA and is not part of ClokeOS. It is installed once you accept NVIDIA’s terms." = "Il driver è di NVIDIA e non fa parte di ClokeOS. Viene installato quando accetti le condizioni di NVIDIA.";
 "The file could not be read." = "Impossibile leggere il file.";
+"The file is damaged or incomplete." = "Il file è danneggiato o incompleto.";
 "the file is not the one ClokeOS knows (SHA-256 differs), nothing was installed" = "il file non è quello conosciuto da ClokeOS (SHA-256 diverso), non è stato installato nulla";
 "The files are replaced while the computer starts. Your documents stay." = "I file vengono sostituiti durante l’avvio del computer. I tuoi documenti restano.";
+"The files could not be written." = "Impossibile scrivere i file.";
 "The finger could not be read. Try again." = "Impossibile leggere il dito. Riprova.";
 "The finger was read but the record could not be saved." = "Il dito è stato letto, ma non è stato possibile salvare la registrazione.";
 "The fingerprint could not be added." = "Impossibile aggiungere l’impronta.";
@@ -1098,10 +1112,12 @@
 "the NVIDIA card does not answer" = "la scheda NVIDIA non risponde";
 "the NVIDIA driver is not installed yet" = "il driver NVIDIA non è ancora installato";
 "The old password is incorrect." = "La vecchia password non è corretta.";
-"The package is installed on the system volume. Its scripts are not run." = "Il pacchetto viene installato sul volume di sistema. I suoi script non vengono eseguiti.";
+"The package is installed on the system volume and runs its own scripts as administrator. Only install software you trust." = "Il pacchetto viene installato sul volume di sistema ed esegue i propri script come amministratore. Installa solo software di cui ti fidi.";
+"The package is installed on the system volume." = "Il pacchetto viene installato sul volume di sistema.";
 "The password could not be saved." = "Impossibile salvare la password.";
 "The password couldn't be saved." = "Impossibile salvare la password.";
 "The password is incorrect." = "La password non è corretta.";
+"The password is not correct. Try again." = "La password non è corretta. Riprova.";
 "The password is too short." = "La password è troppo corta.";
 "The passwords don't match." = "Le password non corrispondono.";
 "The picture could not be saved." = "Impossibile salvare l’immagine.";
@@ -1121,6 +1137,7 @@
 "The Wi-Fi network “%1$@” requires a %2$@ password." = "La rete Wi-Fi “%1$@” richiede una password %2$@.";
 "There is no NVIDIA card in this computer. With one, NVIDIA’s own driver can be installed here." = "Questo computer non ha una scheda NVIDIA. Se l’avesse, qui si potrebbe installare il driver di NVIDIA.";
 "There is no such user." = "Questo utente non esiste.";
+"There is not enough space on the disk." = "Lo spazio sul disco non è sufficiente.";
 "These applications open by themselves when you log in. None is chosen yet." = "Queste applicazioni si aprono da sole al login. Non ne è stata ancora scelta nessuna.";
 "This account already has a finger enrolled. Remove it first." = "Per questo account è già registrato un dito. Prima rimuovilo.";
 "This account name is already taken." = "Questo nome account è già in uso.";
@@ -1131,6 +1148,7 @@
 "This could not be changed. Settings for all users can only be changed by an administrator." = "Modifica non riuscita. Solo un amministratore può modificare le impostazioni di tutti gli utenti.";
 "This device is not paired with the computer any more." = "Questo dispositivo non è più abbinato al computer.";
 "This folder is empty" = "Questa cartella è vuota";
+"This kind of encryption is not supported." = "Questo tipo di crittografia non è supportato.";
 "This puts ClokeOS on a disk in this computer. You'll pick the disk, then it takes a few minutes. Nothing changes until you choose Install." = "ClokeOS viene messo su un disco di questo computer. Scegli il disco, poi ci vogliono alcuni minuti. Nulla cambia finché non scegli Installa.";
 "This start" = "Questo avvio";
 "Threads" = "Thread";
@@ -1264,11 +1282,14 @@
 "Zoom to Fit" = "Adatta alla finestra";
 "© cloke-tech · built on PureDarwin" = "© cloke-tech · basato su PureDarwin";
 "“%@” cannot be installed" = "Impossibile installare “%@”";
+"“%@” could not be compressed." = "Impossibile comprimere “%@”.";
+"“%@” could not be ejected." = "Impossibile espellere “%@”.";
 "“%@” could not be installed." = "Impossibile installare “%@”.";
 "“%@” could not be opened." = "Impossibile aprire “%@”.";
 "“%@” couldn’t be mounted." = "Impossibile attivare “%@”.";
 "“%@” couldn’t be unmounted." = "Impossibile disattivare “%@”.";
 "“%@” has not quit." = "“%@” non è stata chiusa.";
+"“%@” is protected with a password." = "“%@” è protetto da una password.";
 "“%@” was installed." = "“%@” è stato installato.";
 "“%s” would like to read the clipboard." = "“%s” vorrebbe leggere gli appunti.";
 "“%s” would like to send you notifications." = "“%s” vorrebbe inviarti notifiche.";

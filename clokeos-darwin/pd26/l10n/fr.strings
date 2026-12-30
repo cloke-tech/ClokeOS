@@ -54,6 +54,7 @@
 "A full name cannot hold ':' or line breaks." = "Un nom complet ne peut pas contenir « : » ni de saut de ligne.";
 "A new partition is made in the %1$@ of free space on %2$@" = "Une nouvelle partition est créée dans les %1$@ d’espace libre sur %2$@";
 "A password protects your account on the login and lock screens." = "Un mot de passe protège votre compte sur les écrans de connexion et de verrouillage.";
+"A script in the package stopped the installation. Details are in /var/log/install.log." = "Un script du paquet a interrompu l’installation. Les détails se trouvent dans /var/log/install.log.";
 "A start did not come through with these drivers, so they were left out." = "Un démarrage n’a pas abouti avec ces gestionnaires, ils ont donc été ignorés.";
 "A taskbar with a Start button replaces the Dock, and windows get their buttons on the right." = "Une barre des tâches avec un bouton Démarrer remplace le Dock, et les fenêtres ont leurs boutons à droite.";
 "About" = "À propos";
@@ -237,7 +238,10 @@
 "Close Window" = "Fermer la fenêtre";
 "Communication controller" = "Contrôleur de communication";
 "Compositor" = "Compositeur";
+"Compress" = "Compresser";
 "Compressed" = "Compressée";
+"Compressing %d items…" = "Compression de %d éléments…";
+"Compressing “%@”…" = "Compression de « %@ »…";
 "Computer" = "Ordinateur";
 "Computer and display" = "Ordinateur et écran";
 "Computer Name" = "Nom de l’ordinateur";
@@ -358,6 +362,7 @@
 "Enter Password" = "Saisissez le mot de passe";
 "Enter the date as 2026-12-31 and the time as 14:05." = "Saisissez la date au format 2026-12-31 et l’heure au format 14:05.";
 "Enter the name and security type of the network you want to join." = "Saisissez le nom et le type de sécurité du réseau à rejoindre.";
+"Enter the password to expand it." = "Saisissez le mot de passe pour la décompresser.";
 "Enter the password to join this network." = "Saisissez le mot de passe pour rejoindre ce réseau.";
 "Enter your password. It is stored encrypted, so that the finger can unlock your account." = "Saisissez votre mot de passe. Il est enregistré de façon chiffrée pour que le doigt puisse déverrouiller votre compte.";
 "Entire Screen" = "Écran entier";
@@ -375,6 +380,8 @@
 "Everything on %@ is deleted." = "Tout ce qui se trouve sur %@ est supprimé.";
 "Everything on the disk is deleted" = "Tout le contenu du disque est supprimé";
 "Examples" = "Exemples";
+"Expand" = "Décompresser";
+"Expanding “%@”…" = "Décompression de « %@ »…";
 "ext4, journaled" = "ext4, journalisé";
 "ext4, journaled, readable from Linux" = "ext4, journalisé, lisible depuis Linux";
 "Extensions" = "Extensions";
@@ -508,6 +515,7 @@
 "Installing the loader…" = "Installation du chargeur de démarrage…";
 "Installing the Update" = "Installation de la mise à jour";
 "Installing the update. The computer restarts when it is done." = "Installation de la mise à jour. L’ordinateur redémarre une fois terminée.";
+"Installing “%@”…" = "Installation de « %@ »…";
 "Installing…" = "Installation…";
 "Intel, AMD and nouveau graphics, Wi-Fi and network cards" = "Cartes graphiques Intel, AMD et nouveau, cartes Wi-Fi et réseau";
 "Interface" = "Interface";
@@ -523,6 +531,7 @@
 "It is part of the system. Restart instead from the ClokeOS menu." = "Cet élément fait partie du système. Redémarrez plutôt depuis le menu ClokeOS.";
 "It may be waiting for an answer, for example whether to save a document. Unsaved changes are lost if you continue." = "L’app attend peut-être une réponse, par exemple pour enregistrer un document. Les modifications non enregistrées seront perdues si vous continuez.";
 "It shows on the login screen. Pictures in your Pictures and Desktop folders are listed after the system's own." = "Elle s’affiche sur l’écran de connexion. Les images de vos dossiers Images et Bureau apparaissent après celles du système.";
+"Its format is not supported." = "Son format n’est pas pris en charge.";
 "Join" = "Rejoindre";
 "Join a Wi-Fi Network" = "Rejoindre un réseau Wi-Fi";
 "Joining %@…" = "Connexion à %@…";
@@ -733,7 +742,9 @@
 "Old password:" = "Ancien mot de passe :";
 "On" = "Activé";
 "On battery power" = "Sur batterie";
+"One of its scripts reported an error, some functions may be missing. Details are in /var/log/install.log." = "L’un de ses scripts a signalé une erreur, certaines fonctions peuvent manquer. Les détails se trouvent dans /var/log/install.log.";
 "Only an administrator can change drivers." = "Seul un administrateur peut modifier les gestionnaires.";
+"Only an administrator can install packages." = "Seul un administrateur peut installer des paquets.";
 "Only an administrator can install updates." = "Seul un administrateur peut installer des mises à jour.";
 "Only letters, digits, dots and hyphens are possible, and a letter or digit comes first." = "Seuls les lettres, chiffres, points et traits d’union sont possibles, et une lettre ou un chiffre vient en premier.";
 "Only on battery" = "Uniquement sur batterie";
@@ -746,6 +757,7 @@
 "Open Location…" = "Ouvrir une adresse…";
 "Open Page in Firefox" = "Ouvrir la page dans Firefox";
 "Open Trash" = "Ouvrir la corbeille";
+"Opening “%@”…" = "Ouverture de « %@ »…";
 "Open…" = "Ouvrir…";
 "Options" = "Options";
 "Other" = "Autre";
@@ -1067,8 +1079,10 @@
 "The download failed or did not match its checksum." = "Le téléchargement a échoué ou ne correspond pas à sa somme de contrôle.";
 "The driver comes from NVIDIA and is not part of ClokeOS. It is installed once you accept NVIDIA’s terms." = "Le gestionnaire vient de NVIDIA et ne fait pas partie de ClokeOS. Il est installé une fois que vous acceptez les conditions de NVIDIA.";
 "The file could not be read." = "Impossible de lire le fichier.";
+"The file is damaged or incomplete." = "Le fichier est endommagé ou incomplet.";
 "the file is not the one ClokeOS knows (SHA-256 differs), nothing was installed" = "le fichier n’est pas celui que ClokeOS connaît (SHA-256 différent), rien n’a été installé";
 "The files are replaced while the computer starts. Your documents stay." = "Les fichiers sont remplacés au démarrage de l’ordinateur. Vos documents restent en place.";
+"The files could not be written." = "Impossible d’écrire les fichiers.";
 "The finger could not be read. Try again." = "Impossible de lire le doigt. Réessayez.";
 "The finger was read but the record could not be saved." = "Le doigt a été lu, mais l’enregistrement n’a pas pu être sauvegardé.";
 "The fingerprint could not be added." = "Impossible d’ajouter l’empreinte.";
@@ -1098,10 +1112,12 @@
 "the NVIDIA card does not answer" = "la carte NVIDIA ne répond pas";
 "the NVIDIA driver is not installed yet" = "le gestionnaire NVIDIA n’est pas encore installé";
 "The old password is incorrect." = "L’ancien mot de passe est incorrect.";
-"The package is installed on the system volume. Its scripts are not run." = "Le paquet est installé sur le volume système. Ses scripts ne sont pas exécutés.";
+"The package is installed on the system volume and runs its own scripts as administrator. Only install software you trust." = "Le paquet est installé sur le volume système et exécute ses propres scripts en tant qu’administrateur. N’installez que des logiciels de confiance.";
+"The package is installed on the system volume." = "Le paquet est installé sur le volume système.";
 "The password could not be saved." = "Impossible d’enregistrer le mot de passe.";
 "The password couldn't be saved." = "Impossible d’enregistrer le mot de passe.";
 "The password is incorrect." = "Le mot de passe est incorrect.";
+"The password is not correct. Try again." = "Le mot de passe est incorrect. Réessayez.";
 "The password is too short." = "Le mot de passe est trop court.";
 "The passwords don't match." = "Les mots de passe ne correspondent pas.";
 "The picture could not be saved." = "Impossible d’enregistrer l’image.";
@@ -1121,6 +1137,7 @@
 "The Wi-Fi network “%1$@” requires a %2$@ password." = "Le réseau Wi-Fi « %1$@ » nécessite un mot de passe %2$@.";
 "There is no NVIDIA card in this computer. With one, NVIDIA’s own driver can be installed here." = "Cet ordinateur n’a pas de carte NVIDIA. S’il en avait une, le gestionnaire de NVIDIA pourrait être installé ici.";
 "There is no such user." = "Cet utilisateur n’existe pas.";
+"There is not enough space on the disk." = "L’espace disponible sur le disque est insuffisant.";
 "These applications open by themselves when you log in. None is chosen yet." = "Ces applications s’ouvrent toutes seules à l’ouverture de la session. Aucune n’est encore choisie.";
 "This account already has a finger enrolled. Remove it first." = "Une empreinte est déjà enregistrée pour ce compte. Supprimez-la d’abord.";
 "This account name is already taken." = "Ce nom de compte est déjà utilisé.";
@@ -1131,6 +1148,7 @@
 "This could not be changed. Settings for all users can only be changed by an administrator." = "Modification impossible. Seul un administrateur peut modifier les réglages de tous les utilisateurs.";
 "This device is not paired with the computer any more." = "Cet appareil n’est plus jumelé à l’ordinateur.";
 "This folder is empty" = "Ce dossier est vide";
+"This kind of encryption is not supported." = "Ce type de chiffrement n’est pas pris en charge.";
 "This puts ClokeOS on a disk in this computer. You'll pick the disk, then it takes a few minutes. Nothing changes until you choose Install." = "ClokeOS va être installé sur un disque de cet ordinateur. Vous choisissez le disque, puis cela prend quelques minutes. Rien ne change tant que vous n’avez pas choisi Installer.";
 "This start" = "Ce démarrage";
 "Threads" = "Threads";
@@ -1264,11 +1282,14 @@
 "Zoom to Fit" = "Adapter à la fenêtre";
 "© cloke-tech · built on PureDarwin" = "© cloke-tech · basé sur PureDarwin";
 "“%@” cannot be installed" = "Impossible d’installer « %@ »";
+"“%@” could not be compressed." = "Impossible de compresser « %@ ».";
+"“%@” could not be ejected." = "Impossible d’éjecter « %@ ».";
 "“%@” could not be installed." = "Impossible d’installer « %@ ».";
 "“%@” could not be opened." = "Impossible d’ouvrir « %@ ».";
 "“%@” couldn’t be mounted." = "Impossible de monter « %@ ».";
 "“%@” couldn’t be unmounted." = "Impossible de démonter « %@ ».";
 "“%@” has not quit." = "« %@ » n’a pas quitté.";
+"“%@” is protected with a password." = "« %@ » est protégée par un mot de passe.";
 "“%@” was installed." = "« %@ » a été installé.";
 "“%s” would like to read the clipboard." = "« %s » souhaite lire le presse-papiers.";
 "“%s” would like to send you notifications." = "« %s » souhaite vous envoyer des notifications.";

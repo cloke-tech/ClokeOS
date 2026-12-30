@@ -54,6 +54,7 @@
 "A full name cannot hold ':' or line breaks." = "Een volledige naam mag geen “:” of regeleinden bevatten.";
 "A new partition is made in the %1$@ of free space on %2$@" = "Er wordt een nieuwe partitie gemaakt in de %1$@ vrije ruimte op %2$@";
 "A password protects your account on the login and lock screens." = "Een wachtwoord beveiligt je account in het inlogvenster en in het toegangsscherm.";
+"A script in the package stopped the installation. Details are in /var/log/install.log." = "Een script in het pakket heeft de installatie gestopt. Details staan in /var/log/install.log.";
 "A start did not come through with these drivers, so they were left out." = "Een opstartpoging met deze drivers is mislukt, daarom zijn ze weggelaten.";
 "A taskbar with a Start button replaces the Dock, and windows get their buttons on the right." = "Een taakbalk met een Start-knop vervangt het Dock, en vensters krijgen hun knoppen rechts.";
 "About" = "Over";
@@ -237,7 +238,10 @@
 "Close Window" = "Sluit venster";
 "Communication controller" = "Communicatiecontroller";
 "Compositor" = "Compositor";
+"Compress" = "Comprimeer";
 "Compressed" = "Gecomprimeerd";
+"Compressing %d items…" = "%d onderdelen worden gecomprimeerd…";
+"Compressing “%@”…" = "‘%@’ wordt gecomprimeerd…";
 "Computer" = "Computer";
 "Computer and display" = "Computer en beeldscherm";
 "Computer Name" = "Computernaam";
@@ -358,6 +362,7 @@
 "Enter Password" = "Voer wachtwoord in";
 "Enter the date as 2026-12-31 and the time as 14:05." = "Voer de datum in als 2026-12-31 en de tijd als 14:05.";
 "Enter the name and security type of the network you want to join." = "Voer de naam en het beveiligingstype in van het netwerk waarmee je verbinding wilt maken.";
+"Enter the password to expand it." = "Voer het wachtwoord in om het uit te pakken.";
 "Enter the password to join this network." = "Voer het wachtwoord voor dit netwerk in.";
 "Enter your password. It is stored encrypted, so that the finger can unlock your account." = "Voer je wachtwoord in. Het wordt versleuteld bewaard, zodat je vinger je account kan ontgrendelen.";
 "Entire Screen" = "Hele scherm";
@@ -375,6 +380,8 @@
 "Everything on %@ is deleted." = "Alles op %@ wordt verwijderd.";
 "Everything on the disk is deleted" = "Alles op de schijf wordt verwijderd";
 "Examples" = "Voorbeelden";
+"Expand" = "Pak uit";
+"Expanding “%@”…" = "‘%@’ wordt uitgepakt…";
 "ext4, journaled" = "ext4, met journaling";
 "ext4, journaled, readable from Linux" = "ext4, met journaling, leesbaar onder Linux";
 "Extensions" = "Extensies";
@@ -508,6 +515,7 @@
 "Installing the loader…" = "De bootloader installeren…";
 "Installing the Update" = "De update installeren";
 "Installing the update. The computer restarts when it is done." = "De update wordt geïnstalleerd. De computer start daarna opnieuw op.";
+"Installing “%@”…" = "‘%@’ wordt geïnstalleerd…";
 "Installing…" = "Installeren…";
 "Intel, AMD and nouveau graphics, Wi-Fi and network cards" = "Intel-, AMD- en nouveau-graphics, wifi- en netwerkkaarten";
 "Interface" = "Interface";
@@ -523,6 +531,7 @@
 "It is part of the system. Restart instead from the ClokeOS menu." = "Het hoort bij het systeem. Herstart in plaats daarvan via het ClokeOS-menu.";
 "It may be waiting for an answer, for example whether to save a document. Unsaved changes are lost if you continue." = "Misschien wacht het op een antwoord, bijvoorbeeld of een document moet worden bewaard. Niet-bewaarde wijzigingen gaan verloren als je doorgaat.";
 "It shows on the login screen. Pictures in your Pictures and Desktop folders are listed after the system's own." = "Is te zien in het inlogvenster. Afbeeldingen in je mappen Afbeeldingen en Bureaublad staan onder die van het systeem.";
+"Its format is not supported." = "De structuur wordt niet ondersteund.";
 "Join" = "Maak verbinding";
 "Join a Wi-Fi Network" = "Maak verbinding met een wifi-netwerk";
 "Joining %@…" = "Verbinden met %@…";
@@ -733,7 +742,9 @@
 "Old password:" = "Oud wachtwoord:";
 "On" = "Aan";
 "On battery power" = "Op batterij";
+"One of its scripts reported an error, some functions may be missing. Details are in /var/log/install.log." = "Een van de scripts heeft een fout gemeld, sommige functies ontbreken misschien. Details staan in /var/log/install.log.";
 "Only an administrator can change drivers." = "Alleen een beheerder kan de drivers wijzigen.";
+"Only an administrator can install packages." = "Alleen een beheerder kan pakketten installeren.";
 "Only an administrator can install updates." = "Alleen een beheerder kan updates installeren.";
 "Only letters, digits, dots and hyphens are possible, and a letter or digit comes first." = "Alleen letters, cijfers, punten en streepjes zijn toegestaan, beginnend met een letter of cijfer.";
 "Only on battery" = "Alleen op batterij";
@@ -746,6 +757,7 @@
 "Open Location…" = "Open locatie…";
 "Open Page in Firefox" = "Open pagina in Firefox";
 "Open Trash" = "Open prullenmand";
+"Opening “%@”…" = "‘%@’ wordt geopend…";
 "Open…" = "Open…";
 "Options" = "Opties";
 "Other" = "Anders";
@@ -1067,8 +1079,10 @@
 "The download failed or did not match its checksum." = "De download is mislukt of komt niet overeen met de controlesom.";
 "The driver comes from NVIDIA and is not part of ClokeOS. It is installed once you accept NVIDIA’s terms." = "De driver is van NVIDIA en hoort niet bij ClokeOS. Hij wordt geïnstalleerd als je akkoord gaat met de voorwaarden van NVIDIA.";
 "The file could not be read." = "Het bestand kon niet worden gelezen.";
+"The file is damaged or incomplete." = "Het bestand is beschadigd of onvolledig.";
 "the file is not the one ClokeOS knows (SHA-256 differs), nothing was installed" = "het bestand is niet het bestand dat ClokeOS kent (SHA-256 wijkt af), er is niets geïnstalleerd";
 "The files are replaced while the computer starts. Your documents stay." = "De bestanden worden vervangen terwijl de computer opstart. Je documenten blijven bewaard.";
+"The files could not be written." = "De bestanden konden niet worden geschreven.";
 "The finger could not be read. Try again." = "De vinger kon niet worden gelezen. Probeer het opnieuw.";
 "The finger was read but the record could not be saved." = "De vinger is gelezen, maar de registratie kon niet worden bewaard.";
 "The fingerprint could not be added." = "De vingerafdruk kon niet worden toegevoegd.";
@@ -1098,10 +1112,12 @@
 "the NVIDIA card does not answer" = "de NVIDIA-kaart antwoordt niet";
 "the NVIDIA driver is not installed yet" = "de NVIDIA-driver is nog niet geïnstalleerd";
 "The old password is incorrect." = "Het oude wachtwoord is onjuist.";
-"The package is installed on the system volume. Its scripts are not run." = "Het pakket wordt op het systeemvolume geïnstalleerd. De scripts ervan worden niet uitgevoerd.";
+"The package is installed on the system volume and runs its own scripts as administrator. Only install software you trust." = "Het pakket wordt op het systeemvolume geïnstalleerd en voert eigen scripts uit als beheerder. Installeer alleen software die je vertrouwt.";
+"The package is installed on the system volume." = "Het pakket wordt op het systeemvolume geïnstalleerd.";
 "The password could not be saved." = "Het wachtwoord kon niet worden bewaard.";
 "The password couldn't be saved." = "Het wachtwoord kon niet worden bewaard.";
 "The password is incorrect." = "Het wachtwoord is onjuist.";
+"The password is not correct. Try again." = "Het wachtwoord is onjuist. Probeer het opnieuw.";
 "The password is too short." = "Het wachtwoord is te kort.";
 "The passwords don't match." = "De wachtwoorden komen niet overeen.";
 "The picture could not be saved." = "De afbeelding kon niet worden bewaard.";
@@ -1121,6 +1137,7 @@
 "The Wi-Fi network “%1$@” requires a %2$@ password." = "Het wifi-netwerk “%1$@” vereist een %2$@-wachtwoord.";
 "There is no NVIDIA card in this computer. With one, NVIDIA’s own driver can be installed here." = "Er zit geen NVIDIA-kaart in deze computer. Als dat wel zo was, kon hier de driver van NVIDIA worden geïnstalleerd.";
 "There is no such user." = "Deze gebruiker bestaat niet.";
+"There is not enough space on the disk." = "Er is niet genoeg ruimte op de schijf.";
 "These applications open by themselves when you log in. None is chosen yet." = "Deze programma’s gaan vanzelf open als je inlogt. Er is er nog geen gekozen.";
 "This account already has a finger enrolled. Remove it first." = "Voor deze account is al een vinger geregistreerd. Verwijder die eerst.";
 "This account name is already taken." = "Deze accountnaam is al in gebruik.";
@@ -1131,6 +1148,7 @@
 "This could not be changed. Settings for all users can only be changed by an administrator." = "Dit kon niet worden gewijzigd. Alleen een beheerder kan instellingen voor alle gebruikers wijzigen.";
 "This device is not paired with the computer any more." = "Dit apparaat is niet meer met de computer gekoppeld.";
 "This folder is empty" = "Deze map is leeg";
+"This kind of encryption is not supported." = "Dit type versleuteling wordt niet ondersteund.";
 "This puts ClokeOS on a disk in this computer. You'll pick the disk, then it takes a few minutes. Nothing changes until you choose Install." = "Hiermee komt ClokeOS op een schijf in deze computer. Je kiest de schijf en het duurt een paar minuten. Er verandert niets totdat je ‘Installeer’ selecteert.";
 "This start" = "Deze start";
 "Threads" = "Threads";
@@ -1264,11 +1282,14 @@
 "Zoom to Fit" = "Pas zoom aan venster aan";
 "© cloke-tech · built on PureDarwin" = "© cloke-tech · gebaseerd op PureDarwin";
 "“%@” cannot be installed" = "“%@” kan niet worden geïnstalleerd";
+"“%@” could not be compressed." = "‘%@’ kon niet worden gecomprimeerd.";
+"“%@” could not be ejected." = "‘%@’ kon niet worden verwijderd.";
 "“%@” could not be installed." = "“%@” kon niet worden geïnstalleerd.";
 "“%@” could not be opened." = "“%@” kon niet worden geopend.";
 "“%@” couldn’t be mounted." = "“%@” kon niet worden geactiveerd.";
 "“%@” couldn’t be unmounted." = "“%@” kon niet worden gedeactiveerd.";
 "“%@” has not quit." = "“%@” is niet gestopt.";
+"“%@” is protected with a password." = "‘%@’ is beveiligd met een wachtwoord.";
 "“%@” was installed." = "“%@” is geïnstalleerd.";
 "“%s” would like to read the clipboard." = "“%s” wil het klembord lezen.";
 "“%s” would like to send you notifications." = "“%s” wil je meldingen sturen.";

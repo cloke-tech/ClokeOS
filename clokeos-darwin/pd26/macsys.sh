@@ -40,13 +40,19 @@ cc() { xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 "$@"; }
 cc -dynamiclib -install_name /usr/lib/clokeos/libscproxy.dylib -framework CoreFoundation \
   -o "$st/libscproxy.dylib" "$here/macsys/scproxy.c"
 cc -o "$st/flock" "$here/macsys/flock.c"
-# open (PD hat keins; Fundus öffnet Dateien darüber), .dmg auspacken (dmg/dmg.c), .pkg installieren (macapps/pkginstall.c)
-cc -fobjc-arc -Wno-deprecated-declarations -Wno-unguarded-availability-new -I"$here/include" -include "$here/include/pdprivate.h" \
-  -o "$st/open" "$here/macsys/open.m" -framework AppKit -framework Foundation
+# open (PD hat keins; Fundus öffnet Dateien darüber), .dmg auspacken (dmg/dmg.c), .pkg installieren (macapps/pkginstall.c), Archive
+# (archive/archive.c mit libarchive aus nixpkgs)
+cc -fobjc-arc -Wno-deprecated-declarations -Wno-unguarded-availability-new -I"$here/include" -I"$here/glass" -include "$here/include/pdprivate.h" \
+  -o "$st/open" "$here"/macsys/{open,OpenPanel}.m -Wl,-force_load,"$(dirname "$st")/CLGlass.a" "$(dirname "$st")/chkstk.o" -framework AppKit -framework Foundation
 cc -std=gnu11 -o "$st/clokeos-dmg" "$top/dmg/dmg.c"
 # Menüs der Mac-Programme in PDs Menüleiste (Gegenstück: macapps/appkit/ws/WSMenu.m)
 cc -fobjc-arc -o "$st/clokemenubridge" "$here/macsys/clokemenubridge.m" -framework Foundation
-cc -Wno-parentheses -o "$st/clokeos-pkginstall" "$top/macapps/pkginstall.c" -lz
+# CDs und .iso: der Treiber ist da, diskarbitrationd braucht dazu ein Programm, das sie erkennt
+mkdir -p "$st/cd9660.fs/Contents/Resources"; cp "$here/macsys/cd9660.fs/Contents/Info.plist" "$st/cd9660.fs/Contents/"
+cc -o "$st/cd9660.fs/Contents/Resources/cd9660.util" "$here/macsys/cd9660.util.c"
+ar="$("$here/archive/libs.sh" "$A")"
+cc -Wno-parentheses -I"$ar/include" -o "$st/clokeos-pkginstall" "$top/macapps/pkginstall.c" "$ar"/lib/lib{lzma,bz2}.a "$(dirname "$st")/chkstk.o" -lz
+cc -std=gnu11 -I"$ar/include" -o "$st/clokeos-archive" "$here/archive/archive.c" "$ar"/lib/lib{archive,z,bz2,lzma,zstd}.a "$(dirname "$st")/chkstk.o" -framework CoreFoundation
 # CoreFoundation.framework neu: PDs Datei leitet nur an libFoundation und libCoreFoundation weiter; dazu kommt
 # ___NSDictionary0__struct, damit Programme mit Mindestsystem 11 und neuer laden (pd26/macsys/cfdict0.c)
 cf=/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
@@ -95,6 +101,7 @@ r="$st/root/usr/lib"
   "$st/flock=/usr/bin/flock" "$here/macsys/codesign=/usr/bin/codesign" \
   "$here/macsys/clokeos-macapp=/usr/libexec/clokeos-macapp" "$st/CoreFoundation=$cf" \
   "$st/open=/usr/bin/open" "$st/clokeos-dmg=/usr/libexec/clokeos-dmg" "$st/clokeos-pkginstall=/usr/sbin/clokeos-pkginstall" \
+  "$st/cd9660.fs=/System/Library/Filesystems/cd9660.fs" "$st/clokeos-archive=/usr/libexec/clokeos-archive" "$ar/licenses=/usr/share/doc/clokeos-archive" \
   "$st/clokemenubridge=/usr/libexec/clokemenubridge" | tail -1
 
 echo "macOS-Pfade"
@@ -106,7 +113,7 @@ for n in sysctl chown; do grep -qx "$n" "$st/usrsbin.txt" || echo "symlink /usr/
 for d in /Library/Developer /Library/Developer/CommandLineTools /Library/Developer/CommandLineTools/usr \
          /Library/Developer/CommandLineTools/usr/bin; do echo "mkdir $d"; done >> "$cmds"
 echo "symlink /Library/Developer/CommandLineTools/usr/bin/clang /usr/bin/clang" >> "$cmds"
-echo "mkdir /Applications" >> "$cmds"
+echo "mkdir /Applications" >> "$cmds"; echo "mkdir /Volumes" >> "$cmds"     # Fundus beobachtet /Volumes von Anfang an
 echo "sif /Applications gid 20" >> "$cmds"
 echo "sif /Applications mode 040775" >> "$cmds"
 "$DEBUGFS" -w -f "$cmds" "$ifs" 2>&1 | grep -i -E "error|not found" | grep -v -E "^mkdir|File exists|^debugfs: (symlink|mkdir|sif) " || true

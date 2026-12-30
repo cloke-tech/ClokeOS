@@ -59,6 +59,7 @@ T = {
     'menu.close': 'Close Window',
     'menu.rename': 'Rename',
     'menu.duplicate': 'Duplicate',
+    'menu.compress': 'Compress',
     'menu.trash': 'Move to Trash',
     'menu.terminal': 'Open in Terminal',
     'menu.find': 'Find',

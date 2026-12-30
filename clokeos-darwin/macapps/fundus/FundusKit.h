@@ -13,6 +13,8 @@ typedef NS_ENUM(NSInteger, FKPurpose) { FKPurposeWindow = 0, FKPurposeOpen = 1, 
 - (void)browserSelectionDidChange:(FKBrowserView *)browser;
 // Doppelklick auf eine Datei (nicht Ordner): YES, wenn der Delegat sie übernimmt (Panel: auswählen und schließen)
 - (BOOL)browser:(FKBrowserView *)browser openFile:(NSString *)path;
+// das Volume des gezeigten Ordners wurde ausgeworfen; ohne diese Methode geht die Ansicht in den Benutzerordner
+- (void)browserVolumeDidVanish:(FKBrowserView *)browser;
 @end
 
 @interface FKBrowserView : NSView
@@ -38,6 +40,7 @@ typedef NS_ENUM(NSInteger, FKPurpose) { FKPurposeWindow = 0, FKPurposeOpen = 1, 
 - (void)renameSelection;
 - (void)trashSelection;
 - (void)duplicateSelection;
+- (void)compressSelection;   // Zip-Archiv neben die Auswahl legen
 - (void)copySelection;
 - (void)cutSelection;
 - (void)paste;

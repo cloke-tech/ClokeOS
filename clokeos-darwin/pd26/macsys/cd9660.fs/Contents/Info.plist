@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>English</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.clokeos.filesystems.cd9660</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>cd9660</string>
+	<key>CFBundlePackageType</key>
+	<string>fsbd</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.0</string>
+	<key>CFBundleSignature</key>
+	<string>????</string>
+	<!-- jeder Datenträger ohne weitere Aufteilung, nach HFS+, FAT und ext4 (höhere Zahl: später) -->
+	<key>FSMediaTypes</key>
+	<dict>
+		<key></key>
+		<dict>
+			<key>FSMediaProperties</key>
+			<dict>
+				<key>Leaf</key>
+				<true/>
+			</dict>
+			<key>FSProbeArguments</key>
+			<string>-p</string>
+			<key>FSProbeExecutable</key>
+			<string>cd9660.util</string>
+			<key>FSProbeOrder</key>
+			<integer>3000</integer>
+		</dict>
+	</dict>
+	<!-- FSName ist, was /sbin/mount -t bekommt -->
+	<key>FSPersonalities</key>
+	<dict>
+		<key>ISO 9660</key>
+		<dict>
+			<key>FSName</key>
+			<string>cd9660</string>
+			<key>FSProbeExecutable</key>
+			<string>cd9660.util</string>
+			<key>FSSubType</key>
+			<integer>0</integer>
+		</dict>
+	</dict>
+</dict>
+</plist>

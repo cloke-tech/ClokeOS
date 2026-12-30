@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <signal.h>
 #include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -357,14 +358,36 @@ void fc_format_size(int64_t b, int comma, char *out, int outlen) {
 	if (comma) for (char *p = out; *p; p++) if (*p == '.') *p = ',';
 }
 
-int fc_open(const char *path, const char *with) {
-	const char *argv[6]; int k = 0;
-	argv[k++] = "/usr/bin/open";
-	if (with) { argv[k++] = "-b"; argv[k++] = with; }
-	argv[k++] = path; argv[k] = NULL;
+int fc_open_args(const char *const *args, int n) {
+	int vars = 0;
+	while (environ[vars]) vars++;
+	const char **argv = calloc((size_t)n + 2, sizeof *argv);
+	char **env = calloc((size_t)vars + 2, sizeof *env);
 	pid_t pid;
-	int r = posix_spawn(&pid, argv[0], NULL, NULL, (char *const *)argv, environ);
+	posix_spawnattr_t at;
+	sigset_t none;
+	int st, r = ENOMEM;
+	if (argv && env) {
+		argv[0] = "/usr/bin/open";
+		memcpy(argv + 1, args, (size_t)n * sizeof *argv);
+		memcpy(env, environ, (size_t)vars * sizeof *env);
+		env[vars] = "CLOKE_FUNDUS=1";      // Ausgepacktes erscheint im offenen Ordner, open braucht kein neues Fenster (pd26/macsys/open.m)
+		// Threads aus libdispatch haben die Signale gesperrt; geerbt ließe sich open nicht beenden
+		sigemptyset(&none);
+		posix_spawnattr_init(&at);
+		posix_spawnattr_setsigmask(&at, &none);
+		posix_spawnattr_setflags(&at, POSIX_SPAWN_SETSIGMASK);
+		r = posix_spawn(&pid, argv[0], NULL, &at, (char *const *)argv, env);
+		posix_spawnattr_destroy(&at);
+	}
+	free(argv);
+	free(env);
 	if (r) return r;
-	int st; waitpid(pid, &st, 0);
+	while (waitpid(pid, &st, 0) < 0) if (errno != EINTR) return errno;
 	return WIFEXITED(st) && WEXITSTATUS(st) == 0 ? 0 : EIO;
+}
+
+int fc_open(const char *path, const char *with) {
+	const char *plain[] = { path }, *app[] = { "-b", with, path };
+	return with ? fc_open_args(app, 3) : fc_open_args(plain, 1);
 }

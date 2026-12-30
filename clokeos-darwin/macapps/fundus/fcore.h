@@ -67,6 +67,7 @@ void fc_format_size(int64_t bytes, int decimal_comma, char *out, int outlen);
 
 // Öffnen wie ein Doppelklick: /usr/bin/open (CloakServer entscheidet: App, Ordner, Dokument). with = Bundle-ID oder NULL
 int fc_open(const char *path, const char *with);
+int fc_open_args(const char *const *args, int n);   // /usr/bin/open mit diesen Argumenten; wartet, bis es fertig ist
 
 #ifdef __cplusplus
 }

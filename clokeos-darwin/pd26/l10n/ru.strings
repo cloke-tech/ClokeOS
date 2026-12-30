@@ -54,6 +54,7 @@
 "A full name cannot hold ':' or line breaks." = "Полное имя не может содержать «:» и переносы строк.";
 "A new partition is made in the %1$@ of free space on %2$@" = "Новый раздел создаётся в свободном месте (%1$@) на %2$@";
 "A password protects your account on the login and lock screens." = "Пароль защищает учётную запись в окне входа и на экране блокировки.";
+"A script in the package stopped the installation. Details are in /var/log/install.log." = "Сценарий в пакете прервал установку. Подробности — в файле /var/log/install.log.";
 "A start did not come through with these drivers, so they were left out." = "Запуск с этими драйверами не удался, поэтому они были пропущены.";
 "A taskbar with a Start button replaces the Dock, and windows get their buttons on the right." = "Вместо Dock показывается панель задач с кнопкой «Пуск», а кнопки окон находятся справа.";
 "About" = "Об устройстве";
@@ -237,7 +238,10 @@
 "Close Window" = "Закрыть окно";
 "Communication controller" = "Контроллер связи";
 "Compositor" = "Композитор";
+"Compress" = "Сжать";
 "Compressed" = "Сжатая";
+"Compressing %d items…" = "Сжатие объектов: %d…";
+"Compressing “%@”…" = "Сжатие «%@»…";
 "Computer" = "Компьютер";
 "Computer and display" = "Компьютер и экран";
 "Computer Name" = "Имя компьютера";
@@ -358,6 +362,7 @@
 "Enter Password" = "Введите пароль";
 "Enter the date as 2026-12-31 and the time as 14:05." = "Введите дату в виде 2026-12-31 и время в виде 14:05.";
 "Enter the name and security type of the network you want to join." = "Введите имя и тип безопасности сети, к которой хотите подключиться.";
+"Enter the password to expand it." = "Введите пароль, чтобы распаковать его.";
 "Enter the password to join this network." = "Введите пароль, чтобы подключиться к этой сети.";
 "Enter your password. It is stored encrypted, so that the finger can unlock your account." = "Введите свой пароль. Он хранится в зашифрованном виде, чтобы палец мог разблокировать учётную запись.";
 "Entire Screen" = "Весь экран";
@@ -375,6 +380,8 @@
 "Everything on %@ is deleted." = "Всё на %@ будет удалено.";
 "Everything on the disk is deleted" = "Всё на диске будет удалено";
 "Examples" = "Примеры";
+"Expand" = "Распаковать";
+"Expanding “%@”…" = "Распаковка «%@»…";
 "ext4, journaled" = "ext4, с журналом";
 "ext4, journaled, readable from Linux" = "ext4, с журналом, читается в Linux";
 "Extensions" = "Расширения";
@@ -508,6 +515,7 @@
 "Installing the loader…" = "Установка загрузчика…";
 "Installing the Update" = "Установка обновления";
 "Installing the update. The computer restarts when it is done." = "Установка обновления. По окончании компьютер перезагрузится.";
+"Installing “%@”…" = "Установка «%@»…";
 "Installing…" = "Установка…";
 "Intel, AMD and nouveau graphics, Wi-Fi and network cards" = "Графика Intel, AMD и nouveau, карты Wi-Fi и сетевые карты";
 "Interface" = "Интерфейс";
@@ -523,6 +531,7 @@
 "It is part of the system. Restart instead from the ClokeOS menu." = "Это часть системы. Вместо этого перезагрузите компьютер из меню ClokeOS.";
 "It may be waiting for an answer, for example whether to save a document. Unsaved changes are lost if you continue." = "Возможно, программа ждёт ответа, например нужно ли сохранить документ. Если продолжить, несохранённые изменения будут потеряны.";
 "It shows on the login screen. Pictures in your Pictures and Desktop folders are listed after the system's own." = "Показывается в окне входа. Изображения из ваших папок «Изображения» и «Рабочий стол» идут после системных.";
+"Its format is not supported." = "Его формат не поддерживается.";
 "Join" = "Подключиться";
 "Join a Wi-Fi Network" = "Подключиться к сети Wi-Fi";
 "Joining %@…" = "Подключение к %@…";
@@ -733,7 +742,9 @@
 "Old password:" = "Старый пароль:";
 "On" = "Вкл.";
 "On battery power" = "От аккумулятора";
+"One of its scripts reported an error, some functions may be missing. Details are in /var/log/install.log." = "Один из сценариев сообщил об ошибке, некоторые функции могут отсутствовать. Подробности — в файле /var/log/install.log.";
 "Only an administrator can change drivers." = "Драйверы может менять только администратор.";
+"Only an administrator can install packages." = "Устанавливать пакеты может только администратор.";
 "Only an administrator can install updates." = "Обновления может устанавливать только администратор.";
 "Only letters, digits, dots and hyphens are possible, and a letter or digit comes first." = "Разрешены только буквы, цифры, точки и дефисы; первой должна быть буква или цифра.";
 "Only on battery" = "Только от аккумулятора";
@@ -746,6 +757,7 @@
 "Open Location…" = "Открыть адрес…";
 "Open Page in Firefox" = "Открыть страницу в Firefox";
 "Open Trash" = "Открыть Корзину";
+"Opening “%@”…" = "Открытие «%@»…";
 "Open…" = "Открыть…";
 "Options" = "Параметры";
 "Other" = "Другое";
@@ -1067,8 +1079,10 @@
 "The download failed or did not match its checksum." = "Загрузка не удалась, или файл не совпал с контрольной суммой.";
 "The driver comes from NVIDIA and is not part of ClokeOS. It is installed once you accept NVIDIA’s terms." = "Драйвер выпускает NVIDIA, он не входит в ClokeOS. Он устанавливается, когда вы принимаете условия NVIDIA.";
 "The file could not be read." = "Не удалось прочитать файл.";
+"The file is damaged or incomplete." = "Файл поврежден или неполон.";
 "the file is not the one ClokeOS knows (SHA-256 differs), nothing was installed" = "это не тот файл, который известен ClokeOS (другой SHA-256), ничего не установлено";
 "The files are replaced while the computer starts. Your documents stay." = "Файлы заменяются во время запуска компьютера. Ваши документы останутся.";
+"The files could not be written." = "Не удалось записать файлы.";
 "The finger could not be read. Try again." = "Не удалось прочитать палец. Повторите попытку.";
 "The finger was read but the record could not be saved." = "Палец прочитан, но сохранить его не удалось.";
 "The fingerprint could not be added." = "Не удалось добавить отпечаток.";
@@ -1098,10 +1112,12 @@
 "the NVIDIA card does not answer" = "карта NVIDIA не отвечает";
 "the NVIDIA driver is not installed yet" = "драйвер NVIDIA ещё не установлен";
 "The old password is incorrect." = "Старый пароль неверен.";
-"The package is installed on the system volume. Its scripts are not run." = "Пакет устанавливается на системный том. Его скрипты не выполняются.";
+"The package is installed on the system volume and runs its own scripts as administrator. Only install software you trust." = "Пакет устанавливается на системный том и запускает свои сценарии от имени администратора. Устанавливайте только ПО, которому доверяете.";
+"The package is installed on the system volume." = "Пакет устанавливается на системный том.";
 "The password could not be saved." = "Не удалось сохранить пароль.";
 "The password couldn't be saved." = "Не удалось сохранить пароль.";
 "The password is incorrect." = "Неверный пароль.";
+"The password is not correct. Try again." = "Неверный пароль. Повторите попытку.";
 "The password is too short." = "Пароль слишком короткий.";
 "The passwords don't match." = "Пароли не совпадают.";
 "The picture could not be saved." = "Не удалось сохранить изображение.";
@@ -1121,6 +1137,7 @@
 "The Wi-Fi network “%1$@” requires a %2$@ password." = "Для сети Wi-Fi «%1$@» нужен пароль %2$@.";
 "There is no NVIDIA card in this computer. With one, NVIDIA’s own driver can be installed here." = "В этом компьютере нет карты NVIDIA. Если бы она была, здесь можно было бы установить драйвер NVIDIA.";
 "There is no such user." = "Такого пользователя нет.";
+"There is not enough space on the disk." = "На диске недостаточно места.";
 "These applications open by themselves when you log in. None is chosen yet." = "Эти программы открываются сами, когда вы входите в систему. Пока ничего не выбрано.";
 "This account already has a finger enrolled. Remove it first." = "Для этой учётной записи уже зарегистрирован палец. Сначала удалите его.";
 "This account name is already taken." = "Это имя учётной записи уже занято.";
@@ -1131,6 +1148,7 @@
 "This could not be changed. Settings for all users can only be changed by an administrator." = "Не удалось изменить. Настройки всех пользователей может менять только администратор.";
 "This device is not paired with the computer any more." = "Это устройство больше не связано с компьютером.";
 "This folder is empty" = "Эта папка пуста";
+"This kind of encryption is not supported." = "Этот вид шифрования не поддерживается.";
 "This puts ClokeOS on a disk in this computer. You'll pick the disk, then it takes a few minutes. Nothing changes until you choose Install." = "ClokeOS будет установлена на диск этого компьютера. Вы выбираете диск, затем это займёт несколько минут. Ничего не изменится, пока вы не выберете «Установить».";
 "This start" = "Этот запуск";
 "Threads" = "Потоки";
@@ -1264,11 +1282,14 @@
 "Zoom to Fit" = "По размеру окна";
 "© cloke-tech · built on PureDarwin" = "© cloke-tech · на основе PureDarwin";
 "“%@” cannot be installed" = "Невозможно установить «%@»";
+"“%@” could not be compressed." = "Не удалось сжать «%@».";
+"“%@” could not be ejected." = "Не удалось извлечь «%@».";
 "“%@” could not be installed." = "Не удалось установить «%@».";
 "“%@” could not be opened." = "Не удалось открыть «%@».";
 "“%@” couldn’t be mounted." = "Не удалось подключить «%@».";
 "“%@” couldn’t be unmounted." = "Не удалось отключить «%@».";
 "“%@” has not quit." = "Программа «%@» не завершилась.";
+"“%@” is protected with a password." = "Архив «%@» защищен паролем.";
 "“%@” was installed." = "Установлено: «%@».";
 "“%s” would like to read the clipboard." = "«%s» хочет прочитать буфер обмена.";
 "“%s” would like to send you notifications." = "«%s» хочет отправлять уведомления.";
