@@ -6800,7 +6800,7 @@ new file mode 100644
 index 00000000..b8acf37d
 --- /dev/null
 +++ b/native/platform/mach_guest.cpp
-@@ -0,0 +1,1067 @@
+@@ -0,0 +1,1074 @@
 +// ClokeOS: guest-process control on XNU, see mach_guest.h
 +#ifdef __APPLE__
 +#include "platform/mach_guest.h"
@@ -7157,7 +7157,14 @@ index 00000000..b8acf37d
 +			std::lock_guard lock(children_lock);
 +			children.erase(task_pid);
 +		}
++		// Wartet der Gast noch auf die Antwort zu einer Ausnahme, macht der Kernel aus dem Abbruch ein SIGTRAP: Der Prozess endet als
++		// Absturz mit Bericht. Deshalb erst anhalten und antworten, dann beenden.
++		const bool answered = pending && thread != MACH_PORT_NULL && thread_suspend(thread) == KERN_SUCCESS;
++		if (answered)
++			reply(KERN_SUCCESS);
 +		kill(task_pid, SIGKILL);
++		if (answered)
++			thread_resume(thread);
 +	}
 +	if (listener.joinable())
 +		listener.join();
