@@ -13,7 +13,7 @@ AUSGABE/root/Library/ClokeOS/MacFrameworks. Je Symbol:
   - ObjC-Klasse     echte Unterklasse von NSObject mit Wurzelklasse, die jede unbekannte Nachricht
                     mit nil/0 beantwortet (+resolveInstanceMethod:/+resolveClassMethod:)
   - Swift (_$s…)    nicht erzeugt, steht in AUSGABE/swift-symbols.txt (braucht das echte Swift-Overlay)
-Von Hand geschriebenes liegt in overrides/<Name>.c (erste Zeile: "// provides: sym sym …").
+Von Hand geschriebenes liegt in overrides/<Name>.c (erste Zeile: "// provides: sym sym …"; "// reexport: AppKit" reicht ein selbst gebautes Framework durch).
 """
 import argparse, json, os, re, subprocess, sys
 
@@ -345,6 +345,10 @@ def build(a, fw, info, src, root, pd, cfobj, reexports):
         cmd[cmd.index("-O2"):cmd.index("-O2")] = ["-fno-stack-check"]
         cmd.insert(cmd.index("-dynamiclib"), "-Wl,-no_fixup_chains")
     # Re-Exporte: andere Stubs aus derselben Ausgabe (Reihenfolge der Abhängigkeiten siehe main)
+    for r in info.get("reexport", []):   # selbst gebaute Frameworks, neben CoreFoundation im Objektordner (AppKit und Freunde in AppKit/)
+        p = next((x for x in (os.path.join(os.path.dirname(cfobj), "AppKit", r), os.path.join(os.path.dirname(cfobj), r)) if os.path.isfile(x)), None)
+        if p: cmd.append("-Wl,-reexport_library," + p)
+        else: print(f"{fw}: {r} noch nicht gebaut, Klassen daraus fehlen")
     for r in reexports:
         cmd += [f"-Wl,-reexport_library,{r}"]
     cmd += [cfobj, os.path.join(pd, "usr/lib/libobjc.A.dylib"), os.path.join(pd, "usr/lib/libSystem.B.dylib")]
@@ -423,6 +427,7 @@ def main():
         syms = list((imp.get(fw) or {}).get("symbols", [])) + ["_" + x for x in EXTRAS.get(fw, [])]
         ov = os.path.join(HERE, "overrides", fw + ".c")
         override = open(ov).read() if os.path.isfile(ov) else None
+        infos[fw]["reexport"] = re.findall(r"^// reexport: (\S+)", override or "", re.M)
         code, cnt, swift, skipped = emit(fw, set(syms), hdr, override)
         src = os.path.join(a.out, "src", fw + ".c")
         open(src, "w").write(code)
