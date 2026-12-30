@@ -96,3 +96,9 @@ s/^        \[self interpretKeyEvents: .*$/&\
     [super keyDown: event];/
 }
 }
+# ClokeOS: collectionBehavior merken (eine Arbeitsfläche, kein Vollbild je Fenster)
+/^- \(NSWindowCollectionBehavior\) collectionBehavior \{$/,/^\}$/{
+/NSUnimplementedMethod/d
+s/return 0;/return [objc_getAssociatedObject(self, @selector(collectionBehavior)) unsignedIntegerValue];/
+}
+/^- \(void\) setCollectionBehavior: /,/^\}$/s/NSUnimplementedMethod\(\);/objc_setAssociatedObject(self, @selector(collectionBehavior), @(behavior), OBJC_ASSOCIATION_RETAIN);/

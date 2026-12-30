@@ -438,7 +438,7 @@ static void setx(id b, NSString *k, NSInteger v) { [extra(b) setObject: [NSNumbe
         [extra(self) setObject: w forKey: @"typed"]; [extra(self) setObject: [NSNumber numberWithDouble: [e timestamp]] forKey: @"typetime"];
         for (i = 0; i < [m numberOfRows]; i++)
             if ([[[m cellAtRow: i column: 0] stringValue] rangeOfString: w options: NSCaseInsensitiveSearch | NSAnchoredSearch].location == 0) { [m selectCellAtRow: i column: 0]; [self doClick: m]; [self scrollRowToVisible: i inColumn: c]; return; }
-        return;
+        // kein Eintrag beginnt so: weiter an den nächsten Responder (am Mac gemessen, Test brk; Logics Kurzbefehle bei offener Library)
     }
     [super keyDown: e];
 }

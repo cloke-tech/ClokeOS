@@ -83,6 +83,16 @@ static void wsWakeCallback(CFSocketRef s, CFSocketCallBackType type, CFDataRef a
 }
 @end
 
+/* Am Mac gemessen: Funktionstasten (Zeichen ab U+F700) tragen NSFunctionKeyMask, Pfeile und Ziffernblock NSNumericPadKeyMask. Logic Pro
+ * unterscheidet daran Ziffernblock und Ziffernreihe. */
+static NSUInteger key_flags(unsigned int code, NSString *chars) {
+    unichar c = [chars length] ? [chars characterAtIndex: 0] : 0;
+    NSUInteger f = c >= 0xF700 && c <= 0xF8FF ? NSFunctionKeyMask : 0;
+    if ((c >= NSUpArrowFunctionKey && c <= NSRightArrowFunctionKey) || (code >= 65 && code <= 92 && code != 72 && code != 73 && code != 74 && code != 79 && code != 80 && code != 90))
+        f |= NSNumericPadKeyMask;
+    return f;
+}
+
 @implementation WSDisplay
 
 - init {
@@ -346,7 +356,7 @@ static void wsHideToolTip(void) {
     case NSKeyUp:
         e = [NSEvent keyEventWithType: me->code
                              location: loc
-                        modifierFlags: me->mods
+                        modifierFlags: me->mods | key_flags(me->keycode, [NSString stringWithUTF8String: me->charsIg])
                             timestamp: [NSDate timeIntervalSinceReferenceDate]
                          windowNumber: [window windowNumber]
                               context: nil

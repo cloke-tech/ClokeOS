@@ -56,6 +56,10 @@ s/NSRect frame = \[self frame\];/NSRect frame = _frame;/
 # ClokeOS: beim Zeichnen gilt das Erscheinungsbild (hell/dunkel) der Ansicht; macapps/appkit/appearance.m
 s/^@implementation NSView$/id ClkAppearancePush(NSView *v);\
 void ClkAppearancePop(id old);\
+CGFloat ClkViewAlpha(NSView *v);\
+void ClkViewSetAlpha(NSView *v, CGFloat a);\
+NSView *ClkViewBehindAlpha(NSView *v);\
+BOOL ClkViewDrawAlpha(NSView *v, NSRect rect);\
 &/
 /^- \(void\) displayRectIgnoringOpacity: \(NSRect\) rect \{$/,/^\}$/{
 s/^        \[self lockFocus\];$/&\
@@ -68,5 +72,22 @@ s/^(            CGAffineTransformMakeScale\()NSWidth\(frame\) \/ NSWidth\(bounds
 s/^( +)NSHeight\(frame\) \/ NSHeight\(bounds\)\);$/\1NSHeight(bounds) != 0 ? NSHeight(frame) \/ NSHeight(bounds) : 1);/
 # ClokeOS: für NSClipView.m.sed
 s/^static CGAffineTransform concatViewTransform\(CGAffineTransform result,$/void ClkInvalidateTransform(NSView *v) { invalidateTransform(v); }\
+\
+&/
+# ClokeOS: alphaValue (macapps/appkit/viewalpha.m); animator setzt ohne Übergang
+/^- \(CGFloat\) alphaValue \{$/,/^\}$/{
+/NSUnimplementedMethod/d
+s/return 0\.;/return ClkViewAlpha(self);/
+}
+/^- \(void\) setAlphaValue: \(CGFloat\) alpha \{$/,/^\}$/s/NSUnimplementedMethod\(\);/ClkViewSetAlpha(self, alpha);/
+/^- animator \{$/,/^\}$/{
+/NSUnimplementedMethod/d
+}
+/^- \(NSView \*\) opaqueAncestor \{$/,/^\}$/s/^    if \(\[self isOpaque\]\)$/    NSView *clkBehind = ClkViewBehindAlpha(self);\
+    if (clkBehind != nil)\
+        return [clkBehind opaqueAncestor];\
+&/
+/^- \(void\) displayRectIgnoringOpacity: \(NSRect\) rect \{$/,/^\}$/s/^    BOOL shouldFlush = NO;$/    if (ClkViewDrawAlpha(self, rect))\
+        return;\
 \
 &/

@@ -33,7 +33,7 @@ int32_t UCConvertCFAbsoluteTimeToSeconds(double abs, uint32_t *secs) {
 int16_t PBGetVolumeInfoSync(void *pb) { (void)pb; return -35; }
 
 /* Text Input Services (HIToolbox): eine Eingabequelle, die US-Belegung, mit den Eigenschaften, die ein Mac dafür meldet (Test tis). Logic Pro liest den
- * lokalisierten Namen (seine Kurzbefehl-Dateien heißen "U.S..logikcs" usw.); dass Buchstabenbefehle dort nicht wirken, behebt das allein nicht.
+ * lokalisierten Namen als Dateinamen seiner Tastaturkurzbefehle ("U.S..logikcs"); ohne ihn wirkte kein Buchstabenbefehl (r = Aufnahme …).
  * Die Konstanten sind echte CFStrings mit Apples Werten. CoreFoundation wird erst zur Laufzeit gesucht, die Bibliothek bindet sie nicht
  * (die Klasse der konstanten Strings löst dyld über -U auf). */
 #include <dlfcn.h>

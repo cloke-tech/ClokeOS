@@ -229,3 +229,35 @@ typedef struct { NSInteger first, now; BOOL send; } SegTrack;
     return [super trackMouse: e inRect: r ofView: v untilMouseUp: until];
 }
 @end
+
+#pragma mark Pfeiltasten in einer NSMatrix
+
+/* Am Mac gemessen (Test brk): Pfeile und Bild auf/ab bewegen die Tastaturzelle, in Radio- und Listenmatrizen auch die Auswahl, und schicken dann
+ * die Aktion. Links und rechts gehen bei nur einer Spalte weiter, ebenso alle anderen Tasten. NO: nicht unsere Taste. */
+BOOL ClkMatrixKey(NSMatrix *m, NSEvent *e) {
+    NSString *s = [e charactersIgnoringModifiers];
+    unichar u = [s length] ? [s characterAtIndex: 0] : 0;
+    NSInteger rows = [m numberOfRows], cols = [m numberOfColumns], r = 0, c = 0, dr = 0, dc = 0;
+    if (rows < 1 || cols < 1) return NO;
+    [m getRow: &r column: &c ofCell: [m keyCell]];
+    if (r < 0 || r >= rows || c < 0 || c >= cols) r = c = 0;
+    switch (u) {
+    case NSUpArrowFunctionKey: dr = -1; break;
+    case NSDownArrowFunctionKey: dr = 1; break;
+    case NSLeftArrowFunctionKey: if (cols < 2) return NO; dc = -1; break;
+    case NSRightArrowFunctionKey: if (cols < 2) return NO; dc = 1; break;
+    case NSPageUpFunctionKey: r = -1; dr = 1; break;
+    case NSPageDownFunctionKey: r = rows; dr = -1; break;
+    default: return NO;
+    }
+    do { r += dr; c += dc; } while (r >= 0 && r < rows && c >= 0 && c < cols && ![[m cellAtRow: r column: c] isEnabled]);
+    if (r < 0 || r >= rows || c < 0 || c >= cols) return YES;
+    if ([m mode] == NSRadioModeMatrix || [m mode] == NSListModeMatrix) {
+        [m selectCellAtRow: r column: c];
+        [m setKeyCell: [m cellAtRow: r column: c]];
+        [m scrollCellToVisibleAtRow: r column: c];
+        [m sendAction];
+    } else [m setKeyCell: [m cellAtRow: r column: c]];
+    [m setNeedsDisplay: YES];
+    return YES;
+}
