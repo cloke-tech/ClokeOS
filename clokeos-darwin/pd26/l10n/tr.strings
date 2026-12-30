@@ -51,6 +51,7 @@
 "1 item" = "1 öğe";
 "1 match" = "1 sonuç";
 "24-hour clock" = "24 saatlik saat";
+"3D Model" = "3B model";
 "A full name cannot hold ':' or line breaks." = "Tam ad “:” veya satır sonu içeremez.";
 "A new partition is made in the %1$@ of free space on %2$@" = "%2$@ üzerindeki %1$@ boş alanda yeni bir bölüntü oluşturulur";
 "A password protects your account on the login and lock screens." = "Parola, hesabınızı giriş penceresinde ve kilit ekranında korur.";
@@ -418,6 +419,7 @@
 "Folder" = "Klasör";
 "Folders" = "Klasörler";
 "Following new messages" = "Yeni iletiler izleniyor";
+"Font" = "Yazı tipi";
 "For %d hours" = "%d saat süreyle";
 "For %d minutes" = "%d dakika süreyle";
 "For 1 hour" = "1 saat süreyle";

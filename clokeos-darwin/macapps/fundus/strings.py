@@ -36,6 +36,8 @@ T = {
     'kind.package': 'Package',
     'kind.alias': 'Alias',
     'kind.executable': 'Unix Executable',
+    'kind.font': 'Font',
+    'kind.model': '3D Model',
     'kind.file': 'Document',
     'column.name': 'Name',
     'column.date': 'Date Modified',

@@ -1,22 +1,34 @@
 #!/bin/bash
-# media/ffmpeg.sh [arch]: die Decoder für Player, Vorschau und Musik: FFmpeg (LGPL-2.1-or-later), unverändert, ohne GPL-Teile, Encoder,
-# Netzwerk und Programme. Eigene Bibliotheken unter /Library/ClokeOS/Media, damit sie sich austauschen lassen.
-#   CLOKEOS_FFMPEG   Quellen (sonst wird der Stand unten geholt)    CLOKEOS_MEDIA   Arbeitsordner, Ergebnis in <arch>/
+# media/ffmpeg.sh [arch]: die Decoder für Player, Vorschau und Musik: FFmpeg (LGPL-2.1-or-later), ohne GPL-Teile, Encoder, Netzwerk und
+# Programme, dazu dav1d (AV1) und dav2d (AV2, ffmpeg-av2.patch). Eigene Bibliotheken unter /Library/ClokeOS/Media, damit sie sich
+# austauschen lassen. Hardware: Vulkan Video (AMD, Intel) und VideoToolbox (NVIDIA über PDs pdvideod); beides wird erst zur Laufzeit
+# gesucht, ohne passende Karte rechnet die CPU.
+#   CLOKEOS_FFMPEG   Quellen (sonst wird die Fassung unten geholt)    CLOKEOS_MEDIA   Arbeitsordner, Ergebnis in <arch>/
+#   CLOKEOS_VULKAN   Vulkan-Header (Homebrew vulkan-headers)
 set -euo pipefail
-url=https://git.ffmpeg.org/ffmpeg.git commit=b37bf81a7a9782438e4fe06a249329e279694494     # release/6.0 (6.0.2)
-A="${1:-x86_64}"; work="${CLOKEOS_MEDIA:-$HOME/ClokeOS-work/pd26/media}"; src="${CLOKEOS_FFMPEG:-$work/ffmpeg}"; b="$work/build-$A"
+v=9.0.2 sum=8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e
+here="$(cd "$(dirname "$0")" && pwd)"
+A="${1:-x86_64}"; work="${CLOKEOS_MEDIA:-$HOME/ClokeOS-work/pd26/media}"; dl="${CLOKEOS_DOWNLOAD:-$HOME/ClokeOS-work/download}"
+src="${CLOKEOS_FFMPEG:-$work/ffmpeg-$v}"; b="$work/build-ffmpeg-$A"; vk="${CLOKEOS_VULKAN:-/opt/homebrew/opt/vulkan-headers/include}"
 export DEVELOPER_DIR=/Library/Developer/CommandLineTools
+[ -f "$vk/vulkan/vulkan.h" ] || { echo "Vulkan-Header fehlen: brew install vulkan-headers" >&2; exit 1; }
 if [ ! -f "$src/configure" ]; then
-  git init -q "$src"; git -C "$src" fetch -q --depth 1 "$url" $commit; git -C "$src" checkout -q FETCH_HEAD
+  t="$dl/ffmpeg-9/ffmpeg-$v.tar.xz"; mkdir -p "$dl/ffmpeg-9" "$work"
+  [ -f "$t" ] || curl -fsSL -o "$t" "https://ffmpeg.org/releases/ffmpeg-$v.tar.xz"
+  echo "$sum  $t" | shasum -a 256 -c - >/dev/null; tar -xf "$t" -C "$work"
+  [ ! -f "$here/ffmpeg-av2.patch" ] || patch -s -p1 -d "$src" < "$here/ffmpeg-av2.patch"
 fi
+for n in dav1d dav2d; do [ -f "$work/dav-$A/lib/lib$n.a" ] || "$here/dav.sh" $n "$A"; done
 case $A in arm64) min=11.0 ff=aarch64;; *) min=10.15 ff=x86_64;; esac
 mkdir -p "$b" "$work/weg"; cd "$b"
 # configure probiert xmllint (nur für die Dokumentation); auf manchen Macs bleibt der Aufruf stehen
-ln -sf /usr/bin/false "$work/weg/xmllint"; export PATH="$work/weg:$PATH"
+ln -sf /usr/bin/false "$work/weg/xmllint"; export PATH="$work/weg:$PATH" PKG_CONFIG_PATH="$work/dav-$A/lib/pkgconfig" PKG_CONFIG_LIBDIR="$work/dav-$A/lib/pkgconfig"
+av2=(); ! grep -q libdav2d "$src/configure" || av2=(--enable-libdav2d)
+hw=; for c in h264 hevc av1 vp9; do hw="$hw,${c}_vulkan,${c}_videotoolbox"; done; for c in mpeg1 mpeg2 mpeg4; do hw="$hw,${c}_videotoolbox"; done
 # -fno-stack-check: PDs libSystem kennt ___chkstk_darwin auf arm64 nicht
-[ -f config.h ] || "$src/configure" --prefix="$work/$A" --install-name-dir=/Library/ClokeOS/Media --arch=$ff --target-os=darwin --enable-cross-compile \
-  --cc="$(xcrun --find clang) -arch $A -isysroot $(xcrun --show-sdk-path)" --extra-cflags="-mmacosx-version-min=$min -fno-stack-check" --extra-ldflags="-mmacosx-version-min=$min" \
-  --enable-shared --disable-static --disable-programs --disable-doc --disable-debug --disable-autodetect --enable-zlib \
-  --disable-avdevice --disable-avfilter --disable-postproc --disable-network --disable-encoders --disable-muxers --disable-hwaccels --disable-protocols --enable-protocol=file > configure.log
+[ -f config.h ] || "$src/configure" --prefix="$work/ffmpeg-$A" --install-name-dir=/Library/ClokeOS/Media --arch=$ff --target-os=darwin --enable-cross-compile --pkg-config=pkg-config \
+  --cc="$(xcrun --find clang) -arch $A -isysroot $(xcrun --show-sdk-path)" --extra-cflags="-mmacosx-version-min=$min -fno-stack-check -I$vk" --extra-ldflags="-mmacosx-version-min=$min" \
+  --enable-shared --disable-static --disable-programs --disable-doc --disable-debug --disable-autodetect --enable-zlib --enable-libdav1d ${av2[@]+"${av2[@]}"} --enable-vulkan --enable-videotoolbox \
+  --disable-avdevice --disable-avfilter --disable-network --disable-encoders --disable-muxers --disable-hwaccels --enable-hwaccel="${hw#,}" --disable-protocols --enable-protocol=file > configure.log
 make -j"${JOBS:-6}" > make.log 2>&1; make install > /dev/null
-echo "FFmpeg $A: $(ls "$work/$A/lib"/*.dylib | wc -l | tr -d ' ') Dateien, $(du -shL "$work/$A/lib" | cut -f1)"
+echo "FFmpeg $v $A: $(ls "$work/ffmpeg-$A/lib"/*.dylib | wc -l | tr -d ' ') Dateien, $(du -shL "$work/ffmpeg-$A/lib" | cut -f1)"

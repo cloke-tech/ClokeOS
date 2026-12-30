@@ -16,6 +16,8 @@ struct cl_info {
 	double fps;
 	int rate, channels, track, year;
 	char title[256], artist[256], album[256], container[64], vcodec[32], acodec[32];
+	bool hdr;                           // PQ oder HLG; gezeigt wird es umgerechnet
+	char hardware[16];                  // womit die Grafikkarte decodiert, leer = die CPU
 };
 struct cl_track { int id; char name[96]; bool on; };
 enum { CL_AUDIO, CL_SUBTITLE };

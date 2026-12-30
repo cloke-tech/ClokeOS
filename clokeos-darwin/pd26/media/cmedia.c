@@ -1,6 +1,10 @@
 // cmedia.c - ClokeOS: Vorschaubilder und Angaben zu Mediendateien, in einem eigenen Prozess: eine kaputte Datei trifft nur ihn
 //   cmedia thumb DATEI PUNKTE BILD.png     cmedia info DATEI     cmedia hash DATEI [BILDER]     cmedia play DATEI [SEKUNDEN]
+//   cmedia thumbs      Vorschaubilder für viele: je Zeile "PUNKTE<Tab>DATEI", Antwort "image B H" mit den Bildpunkten (RGBA, dicht, Farben
+//                      mit der Deckkraft malgenommen) oder "none"
+//   cmedia hardware    prüfen, welche Codecs die Grafikkarte decodiert (hardware.c)
 #include "clmedia.h"
+#include "hardware.h"
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/imgutils.h>
@@ -157,8 +161,50 @@ static int play(const char *path, double seconds)
 	return 0;
 }
 
+static int thumbs(void)
+{
+	char *line = NULL, *path;
+	size_t room = 0;
+	ssize_t n;
+
+	while ((n = getline(&line, &room, stdin)) > 0) {
+		int w, h, max = atoi(line);
+		uint8_t *px;
+
+		if (line[n - 1] == '\n')
+			line[n - 1] = 0;
+		if (!(path = strchr(line, '\t')) || max < 16 || max > 16384)
+			return 64;
+		alarm(20);              // hängt eine Datei, endet der Prozess; der Aufrufer startet einen neuen
+		px = cl_still(path + 1, max, &w, &h);
+		alarm(0);
+		if (px) {
+			for (uint8_t *p = px, *end = px + (size_t)w * h * 4; p < end; p += 4) {
+				unsigned a = p[3], r = p[2], g = p[1], b = p[0];
+
+				p[0] = a == 255 ? r : (r * a + 127) / 255;
+				p[1] = a == 255 ? g : (g * a + 127) / 255;
+				p[2] = a == 255 ? b : (b * a + 127) / 255;
+			}
+			printf("image %d %d\n", w, h);
+			fwrite(px, 4, (size_t)w * h, stdout);
+			free(px);
+		} else
+			printf("none\n");
+		if (fflush(stdout))
+			break;
+	}
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
+	if (argc == 2 && !strcmp(argv[1], "thumbs")) {
+		nice(10);
+		return thumbs();
+	}
+	if (argc == 2 && !strcmp(argv[1], "hardware"))
+		return cl_hardware_test(true);
 	if (argc == 5 && !strcmp(argv[1], "thumb")) {
 		int w, h;
 		uint8_t *px;
@@ -174,6 +220,6 @@ int main(int argc, char **argv)
 		return hash(argv[2], argc > 3 ? atoi(argv[3]) : 1 << 30);
 	if (argc >= 3 && !strcmp(argv[1], "play"))
 		return play(argv[2], argc > 3 ? atof(argv[3]) : 1e9);
-	fprintf(stderr, "cmedia thumb DATEI PUNKTE BILD.png | info DATEI | hash DATEI [BILDER] | play DATEI [SEKUNDEN]\n");
+	fprintf(stderr, "cmedia thumb DATEI PUNKTE BILD.png | info DATEI | hash DATEI [BILDER] | play DATEI [SEKUNDEN] | thumbs | hardware\n");
 	return 64;
 }

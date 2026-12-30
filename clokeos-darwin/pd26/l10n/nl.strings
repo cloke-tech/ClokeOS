@@ -51,6 +51,7 @@
 "1 item" = "1 onderdeel";
 "1 match" = "1 resultaat";
 "24-hour clock" = "24-uursklok";
+"3D Model" = "3D-model";
 "A full name cannot hold ':' or line breaks." = "Een volledige naam mag geen “:” of regeleinden bevatten.";
 "A new partition is made in the %1$@ of free space on %2$@" = "Er wordt een nieuwe partitie gemaakt in de %1$@ vrije ruimte op %2$@";
 "A password protects your account on the login and lock screens." = "Een wachtwoord beveiligt je account in het inlogvenster en in het toegangsscherm.";
@@ -418,6 +419,7 @@
 "Folder" = "Map";
 "Folders" = "Mappen";
 "Following new messages" = "Volgt nieuwe berichten";
+"Font" = "Lettertype";
 "For %d hours" = "%d uur lang";
 "For %d minutes" = "%d minuten lang";
 "For 1 hour" = "1 uur lang";

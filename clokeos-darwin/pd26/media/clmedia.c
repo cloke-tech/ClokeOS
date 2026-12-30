@@ -3,18 +3,26 @@
 // Vier Fäden: einer liest die Datei, einer decodiert das Bild und bringt es gleich auf die Größe, in der es gezeichnet wird, einer
 // decodiert den Ton in einen Ring, und das Tonsystem holt ihn dort ab. Die Uhr ist der Ton, der gerade zu hören ist (mit der Verzögerung
 // des Ausgangs, bei Bluetooth über 100 ms), ohne Ton die Uhr des Rechners. Jeder Sprung erhöht "serial"; was älter ist, wird verworfen.
+//
+// Die Grafikkarte decodiert nur, was "cmedia hardware" auf diesem Rechner geprüft hat (hardware.c); sonst rechnet die CPU.
 #include "clmedia.h"
 #include <AudioToolbox/AudioToolbox.h>
 #include <CoreAudio/CoreAudio.h>
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/display.h>
+#include <libavutil/hdr_dynamic_metadata.h>
+#include <libavutil/hwcontext.h>
 #include <libavutil/imgutils.h>
+#include <libavutil/intreadwrite.h>
+#include <libavutil/mastering_display_metadata.h>
+#include <libavutil/pixdesc.h>
 #include <libswresample/swresample.h>
 #include <libswscale/swscale.h>
 #include <math.h>
 #include <pthread.h>
 #include <time.h>
+#include "hardware.h"
 
 #define RATE 48000
 #define RING RATE           // eine Sekunde
@@ -25,6 +33,7 @@ typedef struct node { AVPacket *p; int serial; struct node *next; } node;
 typedef struct { node *head, *tail; int count; int64_t bytes; } queue;
 typedef struct { uint8_t *data; int w, h, stride; double at; int serial; } picture;
 typedef struct { double from, to; char *text; } caption;
+typedef struct { int a, b, c, d; } turn;    // wie das Bild gedreht wird: Quelle x = a X + b Y, y = c X + d Y
 
 struct cl_media {
 	AVFormatContext *f;
@@ -47,6 +56,8 @@ struct cl_media {
 	float volume;
 	picture shown[SHOWN], now;
 	int head, count, wantW, wantH;
+	turn turn;
+	int way;                // 0 = die CPU decodiert, sonst cl_way
 	caption *captions;
 	int captionCount;
 	bool external;          // Untertitel aus einer eigenen Datei, sie bleiben beim Springen
@@ -237,30 +248,268 @@ static void *readFile(void *arg)
 
 // ---- Bild ----
 
-static struct SwsContext *scaler(struct SwsContext *old, const AVFrame *f, int w, int h)
-{
-	struct SwsContext *s = sws_getCachedContext(old, f->width, f->height, f->format, w, h, AV_PIX_FMT_BGRA,
-	                                            w * 2 < f->width ? SWS_AREA : SWS_BILINEAR, NULL, NULL, NULL);
-	int space = f->colorspace == AVCOL_SPC_UNSPECIFIED ? (f->height > 576 ? SWS_CS_ITU709 : SWS_CS_ITU601)
-	          : f->colorspace == AVCOL_SPC_BT2020_NCL ? SWS_CS_BT2020 : f->colorspace == AVCOL_SPC_BT709 ? SWS_CS_ITU709 : SWS_CS_ITU601;
+// Größe und Farben eines Bildes. HDR (PQ, HLG) und die großen Farbräume bringt swscale auf das, was ein normaler Bildschirm zeigt; das
+// kostet je Bildpunkt viel, deshalb wird vorher verkleinert.
+typedef struct { struct SwsContext *size, *tone; AVFrame *soft, *small, *out; uint8_t *flat; size_t room; float top, mean; } mill;
 
-	if (s)
-		sws_setColorspaceDetails(s, sws_getCoefficients(space), f->color_range == AVCOL_RANGE_JPEG, sws_getCoefficients(space), 1, 0, 1 << 16, 1 << 16);
-	return s;
+static void millFree(mill *k)
+{
+	sws_free_context(&k->size);
+	sws_free_context(&k->tone);
+	av_frame_free(&k->soft);
+	av_frame_free(&k->small);
+	av_frame_free(&k->out);
+	free(k->flat);
+	k->flat = NULL;
+	k->room = 0;
 }
 
-static void convert(struct SwsContext **sws, const AVFrame *f, picture *p, int w, int h)
+static bool scale(struct SwsContext **s, AVFrame *to, const AVFrame *from, int intent)
 {
+	if (!*s && !(*s = sws_alloc_context()))
+		return false;
+	(*s)->threads = 0;
+	(*s)->flags = to->width * 2 < from->width ? SWS_AREA : SWS_BILINEAR;
+	(*s)->intent = intent;
+	return sws_scale_frame(*s, to, from) >= 0;
+}
+
+static bool rich(const AVFrame *f)
+{
+	return f->color_trc == AVCOL_TRC_SMPTE2084 || f->color_trc == AVCOL_TRC_ARIB_STD_B67 || f->color_primaries == AVCOL_PRI_BT2020
+	    || f->color_primaries == AVCOL_PRI_SMPTE431 || f->color_primaries == AVCOL_PRI_SMPTE432;
+}
+
+// Fotos nennen ihren Farbraum oft nur im ICC-Profil. Display P3 (alle neueren iPhones) erkennt man an dessen Rot; alles andere bleibt, wie es ist.
+static void name(AVFrame *f)
+{
+	const AVFrameSideData *d = f->color_primaries == AVCOL_PRI_UNSPECIFIED ? av_frame_get_side_data(f, AV_FRAME_DATA_ICC_PROFILE) : NULL;
+	uint32_t count = d && d->size > 132 ? AV_RB32(d->data + 128) : 0;
+
+	for (uint32_t i = 0; i < count && i < 100 && 132 + (i + 1) * 12 <= d->size; i++) {
+		const uint8_t *tag = d->data + 132 + i * 12;
+		uint32_t at = AV_RB32(tag + 4);
+
+		if (AV_RB32(tag) != MKBETAG('r', 'X', 'Y', 'Z') || at > d->size - 20)
+			continue;
+		if (abs((int32_t)AV_RB32(d->data + at + 8) - (int)(0.5151 * 65536)) < 500) {
+			f->color_primaries = AVCOL_PRI_SMPTE432;
+			if (f->color_trc == AVCOL_TRC_UNSPECIFIED)
+				f->color_trc = AVCOL_TRC_IEC61966_2_1;
+		}
+	}
+}
+
+static float nits(float code)
+{
+	float x = powf(code, 1 / 78.84375f);
+
+	return 10000 * powf(fmaxf(x - 0.8359375f, 0) / (18.8515625f - 18.6875f * x), 1 / 0.1593017578125f);
+}
+
+// Wie hell dieses Bild wirklich ist (PQ): so bleiben dunkle Szenen hell genug, und nur wo Lichter sind, wird zusammengeschoben. Geglättet,
+// damit nichts pumpt; ein Szenenwechsel gilt sofort.
+static void measure(mill *k, AVFrame *f, float limit)
+{
+	unsigned bins[1024] = { 0 }, count = 0, seen = 0;
+	int top = 1023;
+	double sum = 0;
+	AVDynamicHDRPlus *d;
+
+	if (av_frame_get_side_data(f, AV_FRAME_DATA_DYNAMIC_HDR_PLUS))
+		return;
+	for (int y = 0; y < f->height; y += 4) {
+		const uint16_t *p = (const uint16_t *)(f->data[0] + (ptrdiff_t)y * f->linesize[0]);
+
+		for (int x = 0; x < f->width; x += 4, p += 16) {
+			int v = FFMAX3(p[0], p[1], p[2]) >> 6;
+
+			bins[v]++;
+			sum += v;
+			count++;
+		}
+	}
+	while (top > 0 && (seen += bins[top]) <= count / 1000)
+		top--;
+	float high = top / 1023.f, mean = (float)(sum / count / 1023);
+
+	if (k->mean <= 0 || fabsf(mean - k->mean) > 0.08f || high > k->top + 0.15f) {
+		k->top = high;
+		k->mean = mean;
+	} else {
+		k->top += (high - k->top) * 0.08f;
+		k->mean += (mean - k->mean) * 0.08f;
+	}
+	if (!(d = av_dynamic_hdr_plus_create_side_data(f)))
+		return;
+	d->num_windows = 1;
+	for (int i = 0; i < 3; i++)
+		d->params[0].maxscl[i] = av_make_q((int)(fminf(fmaxf(nits(k->top), 203), limit) * 100), 1000000);
+	d->params[0].average_maxrgb = av_make_q((int)(fmaxf(nits(k->mean), 1) * 100), 1000000);
+}
+
+// bis zu welcher Helligkeit der Film geht: danach richtet sich, wie stark Lichter zusammengeschoben werden
+static float peak(AVFrame *f)
+{
+	AVFrameSideData *d = av_frame_get_side_data(f, AV_FRAME_DATA_MASTERING_DISPLAY_METADATA);
+	const AVFrameSideData *e = av_frame_get_side_data(f, AV_FRAME_DATA_CONTENT_LIGHT_LEVEL);
+	const AVContentLightMetadata *light = e ? (const AVContentLightMetadata *)e->data : NULL;
+	AVMasteringDisplayMetadata *m = d ? (AVMasteringDisplayMetadata *)d->data : NULL;
+	double top = m && m->has_luminance && m->max_luminance.den ? av_q2d(m->max_luminance) : 0;
+
+	if (light && light->MaxCLL >= 100 && (top <= 0 || light->MaxCLL < top))
+		top = light->MaxCLL;
+	if (top < 100 || top > 10000)
+		top = 1000;             // nicht angegeben: so wird das meiste abgemischt
+	if (!m && !(m = av_mastering_display_metadata_create_side_data(f)))
+		return top;
+	m->min_luminance = av_make_q(0, 1);
+	m->max_luminance = av_make_q((int)top, 1);
+	m->has_luminance = 1;
+	return top;
+}
+
+static const turn upright = { 1, 0, 0, 1 };
+
+// wie das Bild gemeint ist: Handys filmen quer und schreiben die Drehung dazu
+static turn turnFrom(const int32_t *m)
+{
+	turn t = upright;
+
+	if (m) {
+		int v[4] = { m[0], m[1], m[3], m[4] }, big = 0;
+
+		for (int i = 0; i < 4; i++)
+			big = FFMAX(big, abs(v[i]));
+		for (int i = 0; i < 4; i++)
+			v[i] = abs(v[i]) * 2LL > big ? (v[i] > 0 ? 1 : -1) : 0;
+		if (abs(v[0]) + abs(v[1]) == 1 && abs(v[2]) + abs(v[3]) == 1 && abs(v[0]) + abs(v[2]) == 1)
+			t = (turn){ v[0], v[1], v[2], v[3] };
+	}
+	return t;
+}
+static turn turnOf(const AVPacketSideData *list, int count, const AVFrame *f)
+{
+	const AVPacketSideData *d = list ? av_packet_side_data_get(list, count, AV_PKT_DATA_DISPLAYMATRIX) : NULL;
+	const AVFrameSideData *e = !d && f ? av_frame_get_side_data(f, AV_FRAME_DATA_DISPLAYMATRIX) : NULL;
+
+	return turnFrom(d && d->size >= 36 ? (const int32_t *)d->data : e && e->size >= 36 ? (const int32_t *)e->data : NULL);
+}
+
+static void rotate(const uint8_t *from, int fw, int fh, ptrdiff_t stride, picture *p, turn t)
+{
+	ptrdiff_t step = t.a * 4 + t.c * stride;
+
+	for (int top = 0; top < p->h; top += 32)        // in Kacheln, sonst springt jede Zeile durch den ganzen Speicher
+		for (int left = 0; left < p->w; left += 32)
+			for (int y = top; y < p->h && y < top + 32; y++) {
+				int sx = t.a * left + t.b * y + (t.a + t.b < 0 ? fw - 1 : 0), sy = t.c * left + t.d * y + (t.c + t.d < 0 ? fh - 1 : 0);
+				const uint8_t *s = from + sy * stride + sx * 4;
+				uint32_t *d = (uint32_t *)(p->data + (size_t)y * p->stride) + left;
+
+				for (int x = left; x < p->w && x < left + 32; x++, s += step)
+					*d++ = *(const uint32_t *)s;
+			}
+}
+
+static bool convert(mill *k, AVFrame *f, picture *p, int w, int h, turn t)
+{
+	bool straight = t.a == 1 && t.d == 1;
+	int tw = t.a ? w : h, th = t.a ? h : w, stride = (tw * 4 + 63) & ~63;
+	const AVPixFmtDescriptor *d;
+	AVFrame *o;
+
 	if (p->w != w || p->h != h || !p->data) {
 		free(p->data);
+		p->data = NULL;
 		p->w = w;
 		p->h = h;
 		p->stride = (w * 4 + 63) & ~63;
-		posix_memalign((void **)&p->data, 64, (size_t)p->stride * h + 64);
+		if (posix_memalign((void **)&p->data, 64, (size_t)p->stride * h + 64))
+			return false;
 	}
-	*sws = scaler(*sws, f, w, h);
-	if (*sws)
-		sws_scale(*sws, (const uint8_t *const *)f->data, f->linesize, 0, f->height, (uint8_t *[]){ p->data }, (int[]){ p->stride });
+	if (!straight && k->room < (size_t)stride * th + 64) {
+		free(k->flat);
+		k->flat = NULL;
+		if (posix_memalign((void **)&k->flat, 64, k->room = (size_t)stride * th + 64)) {
+			k->room = 0;
+			return false;
+		}
+	}
+	if ((!k->soft && !(k->soft = av_frame_alloc())) || (!k->small && !(k->small = av_frame_alloc())) || (!k->out && !(k->out = av_frame_alloc())))
+		return false;
+	if (f->hw_frames_ctx) {         // von der Grafikkarte holen
+		av_frame_unref(k->soft);
+		if (av_hwframe_transfer_data(k->soft, f, 0) < 0 || av_frame_copy_props(k->soft, f) < 0)
+			return false;
+		f = k->soft;
+	}
+	d = av_pix_fmt_desc_get(f->format);
+	if (d && !(d->flags & AV_PIX_FMT_FLAG_RGB) && (f->colorspace == AVCOL_SPC_UNSPECIFIED || f->colorspace == AVCOL_SPC_RGB))
+		f->colorspace = f->height > 576 ? AVCOL_SPC_BT709 : AVCOL_SPC_SMPTE170M;
+	name(f);
+	o = k->out;
+	av_frame_unref(o);
+	o->format = AV_PIX_FMT_BGRA;
+	o->width = tw;
+	o->height = th;
+	o->data[0] = straight ? p->data : k->flat;
+	o->linesize[0] = straight ? p->stride : stride;
+	o->colorspace = AVCOL_SPC_RGB;
+	o->color_range = AVCOL_RANGE_JPEG;
+	if (rich(f)) {
+		AVFrame *s = k->small;
+
+		av_frame_unref(s);
+		if (av_frame_copy_props(s, f) < 0)      // darin steht auch, wie hell der Film gemeint ist
+			return false;
+		s->format = AV_PIX_FMT_RGBA64;
+		s->width = tw;
+		s->height = th;
+		s->colorspace = AVCOL_SPC_RGB;
+		s->color_range = AVCOL_RANGE_JPEG;
+		o->color_primaries = AVCOL_PRI_BT709;
+		o->color_trc = AVCOL_TRC_IEC61966_2_1;
+		if (!scale(&k->size, s, f, SWS_INTENT_RELATIVE_COLORIMETRIC))
+			return false;
+		if (f->color_trc == AVCOL_TRC_SMPTE2084) {
+			float limit = peak(s);
+
+			measure(k, s, limit);
+		}
+		if (!scale(&k->tone, o, s, f->color_trc == AVCOL_TRC_SMPTE2084 || f->color_trc == AVCOL_TRC_ARIB_STD_B67 ? SWS_INTENT_PERCEPTUAL : SWS_INTENT_RELATIVE_COLORIMETRIC))
+			return false;
+	} else {
+		o->color_primaries = f->color_primaries;
+		o->color_trc = f->color_trc;
+		if (!scale(&k->size, o, f, SWS_INTENT_RELATIVE_COLORIMETRIC))
+			return false;
+	}
+	if (!straight)
+		rotate(k->flat, tw, th, stride, p, t);
+	return true;
+}
+
+static AVCodecContext *decoder(AVFormatContext *f, int i, int threads, int way, int small);
+
+// Die Grafikkarte kann diesen Film nicht oder nicht mehr: an derselben Stelle auf der CPU weiter
+static void withoutCard(cl_media *m)
+{
+	AVCodecContext *c = decoder(m->f, m->vi, 0, CL_CPU, 0);
+
+	pthread_mutex_lock(&m->lock);
+	m->way = CL_CPU;
+	m->info.hardware[0] = 0;
+	if (c) {
+		avcodec_free_context(&m->v);
+		m->v = c;
+		if (!m->seeking) {
+			m->seekTo = timeNow(m);
+			m->seeking = true;
+		}
+		pthread_cond_broadcast(&m->wake);
+	}
+	pthread_mutex_unlock(&m->lock);
 }
 
 static void *decodeVideo(void *arg)
@@ -268,7 +517,7 @@ static void *decodeVideo(void *arg)
 	cl_media *m = arg;
 	AVStream *st = m->f->streams[m->vi];
 	AVFrame *f = av_frame_alloc();
-	struct SwsContext *sws = NULL;
+	mill mill = { 0 };
 	double start = m->f->start_time == AV_NOPTS_VALUE ? 0 : m->f->start_time / (double)AV_TIME_BASE;
 	int serial = 0, skipped = 0;
 
@@ -288,11 +537,15 @@ static void *decodeVideo(void *arg)
 			serial = s;
 		}
 		int r = avcodec_send_packet(m->v, p);
-		bool last = !p;
+		bool last = !p, failed = r < 0 && r != AVERROR(EAGAIN) && r != AVERROR_EOF;
 
 		av_packet_free(&p);
 		while (r >= 0 || r == AVERROR(EAGAIN) || last) {
-			if ((r = avcodec_receive_frame(m->v, f)) < 0)
+			if ((r = avcodec_receive_frame(m->v, f)) < 0) {
+				failed |= r != AVERROR(EAGAIN) && r != AVERROR_EOF;
+				break;
+			}
+			if (m->way && (failed |= f->format != cl_way_format(m->way)))
 				break;
 			double at = (f->best_effort_timestamp == AV_NOPTS_VALUE ? 0 : f->best_effort_timestamp * av_q2d(st->time_base)) - start;
 
@@ -305,8 +558,11 @@ static void *decodeVideo(void *arg)
 			int slot = (m->head + m->count) % SHOWN, w = m->wantW ? m->wantW : m->info.width, h = m->wantH ? m->wantH : m->info.height;
 
 			pthread_mutex_unlock(&m->lock);
-			if (!drop) {
-				convert(&sws, f, &m->shown[slot], w, h);
+			if (drop)
+				;
+			else if (!convert(&mill, f, &m->shown[slot], w, h, m->turn))
+				failed = true;
+			else {
 				pthread_mutex_lock(&m->lock);
 				if (serial == m->serial && !m->seeking) {
 					m->shown[slot].at = at;
@@ -317,12 +573,15 @@ static void *decodeVideo(void *arg)
 			}
 			av_frame_unref(f);
 		}
+		av_frame_unref(f);
+		if (failed && m->way)
+			withoutCard(m);
 		pthread_mutex_lock(&m->lock);
-		if (last && serial == m->serial)
+		if (last && serial == m->serial && !m->seeking)
 			m->vdone = true;
 	}
 	pthread_mutex_unlock(&m->lock);
-	sws_freeContext(sws);
+	millFree(&mill);
 	av_frame_free(&f);
 	return NULL;
 }
@@ -488,18 +747,43 @@ static void *decodeAudio(void *arg)
 
 // ---- öffnen ----
 
-static AVCodecContext *decoder(AVFormatContext *f, int i, int threads)
+static enum AVPixelFormat pick(AVCodecContext *c, const enum AVPixelFormat *list)
 {
-	const AVCodec *c = i < 0 ? NULL : avcodec_find_decoder(f->streams[i]->codecpar->codec_id);
+	int way = (int)(intptr_t)c->opaque;
+
+	for (const enum AVPixelFormat *p = list; way && *p != AV_PIX_FMT_NONE; p++)
+		if (*p == cl_way_format(way))
+			return *p;
+	return avcodec_default_get_format(c, list);     // kann es die Karte doch nicht, fragt FFmpeg noch einmal ohne sie
+}
+
+// way: 0 oder die Grafikkarte; small: ein Bild darf schon beim Decodieren bis auf diese Breite schrumpfen (JPEG)
+static AVCodecContext *decoder(AVFormatContext *f, int i, int threads, int way, int small)
+{
+	const AVCodecParameters *par = i < 0 ? NULL : f->streams[i]->codecpar;
+	const AVCodec *c = par ? cl_way_decoder(way, par->codec_id) : NULL;
 	AVCodecContext *x = c ? avcodec_alloc_context3(c) : NULL;
 
 	if (!x)
 		return NULL;
-	x->thread_count = threads;
 	x->pkt_timebase = f->streams[i]->time_base;
-	if (avcodec_parameters_to_context(x, f->streams[i]->codecpar) < 0 || avcodec_open2(x, c, NULL) < 0)
-		avcodec_free_context(&x);
-	return x;
+	if (avcodec_parameters_to_context(x, par) < 0)
+		goto bad;
+	x->thread_count = way ? 1 : threads;
+	if (way) {
+		x->opaque = (void *)(intptr_t)way;
+		x->get_format = pick;
+		x->hw_device_ctx = cl_way_device(way);
+		if (!x->hw_device_ctx)
+			x->opaque = NULL;
+	}
+	while (small && x->lowres < c->max_lowres && FFMIN(par->width, par->height) >> (x->lowres + 1) >= small)
+		x->lowres++;
+	if (avcodec_open2(x, c, NULL) >= 0)
+		return x;
+bad:
+	avcodec_free_context(&x);
+	return NULL;
 }
 
 static void text(AVFormatContext *f, int i, const char *key, char *to, int size)
@@ -519,12 +803,14 @@ static bool textual(enum AVCodecID id)
 	return d && (d->props & AV_CODEC_PROP_TEXT_SUB);
 }
 
-static void shape(const AVStream *st, int w, int h, int *outW, int *outH)
+static void shape(const AVStream *st, int w, int h, turn t, int *outW, int *outH)
 {
 	AVRational r = st->sample_aspect_ratio.num ? st->sample_aspect_ratio : st->codecpar->sample_aspect_ratio;
 
-	*outW = r.num > 0 && r.den > 0 ? (int)lrint(w * av_q2d(r)) : w;
-	*outH = h;
+	if (r.num > 0 && r.den > 0)
+		w = (int)lrint(w * av_q2d(r));
+	*outW = t.a ? w : h;
+	*outH = t.a ? h : w;
 }
 
 cl_media *cl_open(const char *path, char *error, int size)
@@ -550,8 +836,9 @@ cl_media *cl_open(const char *path, char *error, int size)
 		m->info.cover = true;
 		m->vi = -1;
 	}
-	m->v = decoder(m->f, m->vi, 0);
-	m->a = decoder(m->f, m->ai, 1);
+	m->way = m->vi < 0 ? 0 : cl_way_for(m->f->streams[m->vi]->codecpar);
+	m->v = decoder(m->f, m->vi, 0, m->way, 0);
+	m->a = decoder(m->f, m->ai, 1, 0, 0);
 	if (!m->v)
 		m->vi = -1;
 	if (!m->a)
@@ -569,7 +856,10 @@ cl_media *cl_open(const char *path, char *error, int size)
 	if (m->v) {
 		AVStream *st = m->f->streams[m->vi];
 
-		shape(st, m->v->width, m->v->height, &m->info.width, &m->info.height);
+		m->turn = turnOf(st->codecpar->coded_side_data, st->codecpar->nb_coded_side_data, NULL);
+		shape(st, m->v->width, m->v->height, m->turn, &m->info.width, &m->info.height);
+		m->info.hdr = st->codecpar->color_trc == AVCOL_TRC_SMPTE2084 || st->codecpar->color_trc == AVCOL_TRC_ARIB_STD_B67;
+		snprintf(m->info.hardware, sizeof(m->info.hardware), "%s", cl_way_name(m->way));
 		m->info.fps = av_q2d(st->avg_frame_rate.num && st->avg_frame_rate.den ? st->avg_frame_rate : (AVRational){ 25, 1 });
 		snprintf(m->info.vcodec, sizeof(m->info.vcodec), "%s", avcodec_get_name(m->v->codec_id));
 	}
@@ -786,7 +1076,7 @@ void cl_select(cl_media *m, int kind, int id)
 {
 	double t = cl_time(m);
 	bool played = m->playing;
-	AVCodecContext *c = id < 0 ? NULL : decoder(m->f, id, 1);
+	AVCodecContext *c = id < 0 ? NULL : decoder(m->f, id, 1, 0, 0);
 
 	if (kind == CL_AUDIO && !c)
 		return;
@@ -841,7 +1131,7 @@ bool cl_attach(cl_media *m, const char *path)
 		return false;
 	avformat_find_stream_info(f, NULL);
 	i = av_find_best_stream(f, AVMEDIA_TYPE_SUBTITLE, -1, -1, NULL, 0);
-	c = i >= 0 && textual(f->streams[i]->codecpar->codec_id) ? decoder(f, i, 1) : NULL;
+	c = i >= 0 && textual(f->streams[i]->codecpar->codec_id) ? decoder(f, i, 1, 0, 0) : NULL;
 	if (c) {
 		p = av_packet_alloc();
 		m->external = true;
@@ -872,13 +1162,77 @@ const char *cl_caption(cl_media *m)
 
 // ---- Standbild ----
 
+// Fotos vom iPhone (HEIC) und viele AVIF bestehen aus Kacheln, jede ein eigener Strom
+static AVFrame *tiled(AVFormatContext *f, const AVStreamGroup *group)
+{
+	const AVStreamGroupTileGrid *g = group->params.tile_grid;
+	AVFrame *whole = av_frame_alloc(), *tile = av_frame_alloc();
+	AVPacket *p = av_packet_alloc();
+	AVCodecContext *c = NULL;
+	unsigned done = 0;
+
+	while (whole && tile && p && done < g->nb_tiles && av_read_frame(f, p) >= 0) {
+		int n = -1;
+
+		for (unsigned i = 0; i < g->nb_tiles && n < 0; i++)
+			if (g->offsets[i].idx < group->nb_streams && group->streams[g->offsets[i].idx]->index == p->stream_index)
+				n = (int)i;
+		if (n >= 0 && (c || (c = decoder(f, p->stream_index, 0, 0, 0))) && avcodec_send_packet(c, p) >= 0 && avcodec_send_packet(c, NULL) >= 0
+		    && avcodec_receive_frame(c, tile) >= 0) {
+			const AVPixFmtDescriptor *d = av_pix_fmt_desc_get(tile->format);
+
+			if (!whole->buf[0]) {
+				whole->format = tile->format;
+				whole->width = g->coded_width;
+				whole->height = g->coded_height;
+				if (g->coded_width > 32768 || g->coded_height > 32768 || av_frame_get_buffer(whole, 0) < 0 || av_frame_copy_props(whole, tile) < 0)
+					break;
+			}
+			for (unsigned i = n; i < g->nb_tiles; i++) {        // eine Kachel darf mehrmals vorkommen
+				int x = g->offsets[i].horizontal, y = g->offsets[i].vertical;
+
+				if (group->streams[g->offsets[i].idx]->index != p->stream_index || tile->format != whole->format)
+					continue;
+				done++;
+				if (x < 0 || y < 0 || x >= whole->width || y >= whole->height)
+					continue;
+				for (int plane = 0; plane < 4 && tile->data[plane] && whole->data[plane]; plane++) {
+					bool chroma = plane == 1 || plane == 2;
+					int sx = chroma ? d->log2_chroma_w : 0, sy = chroma ? d->log2_chroma_h : 0, bytes = d->comp[plane < d->nb_components ? plane : 0].step;
+					int w = FFMIN(tile->width, whole->width - x), h = FFMIN(tile->height, whole->height - y);
+
+					av_image_copy_plane(whole->data[plane] + (ptrdiff_t)(y >> sy) * whole->linesize[plane] + (x >> sx) * bytes, whole->linesize[plane],
+					                    tile->data[plane], tile->linesize[plane], AV_CEIL_RSHIFT(w, sx) * bytes, AV_CEIL_RSHIFT(h, sy));
+				}
+			}
+			av_frame_unref(tile);
+		}
+		if (c)
+			avcodec_flush_buffers(c);
+		av_packet_unref(p);
+	}
+	avcodec_free_context(&c);
+	av_packet_free(&p);
+	av_frame_free(&tile);
+	if (whole && whole->buf[0] && done) {
+		whole->crop_left = g->horizontal_offset;
+		whole->crop_top = g->vertical_offset;
+		whole->crop_right = FFMAX(0, g->coded_width - g->horizontal_offset - g->width);
+		whole->crop_bottom = FFMAX(0, g->coded_height - g->vertical_offset - g->height);
+		av_frame_apply_cropping(whole, AV_FRAME_CROP_UNALIGNED);
+	} else
+		av_frame_free(&whole);
+	return whole;
+}
+
 uint8_t *cl_still(const char *path, int max, int *outW, int *outH)
 {
 	AVFormatContext *f = NULL;
 	AVCodecContext *c = NULL;
 	AVPacket *p = av_packet_alloc();
 	AVFrame *frame = av_frame_alloc();
-	struct SwsContext *sws = NULL;
+	const AVStreamGroup *grid = NULL;
+	mill mill = { 0 };
 	picture pic = { 0 };
 	int i = -1, w, h;
 	bool got = false;
@@ -889,10 +1243,28 @@ uint8_t *cl_still(const char *path, int max, int *outW, int *outH)
 	for (unsigned n = 0; n < f->nb_streams && i < 0; n++)
 		if (f->streams[n]->disposition & AV_DISPOSITION_ATTACHED_PIC)
 			i = n;
+	for (unsigned n = 0; n < f->nb_stream_groups && !grid; n++)
+		if (f->stream_groups[n]->type == AV_STREAM_GROUP_PARAMS_TILE_GRID && f->stream_groups[n]->params.tile_grid->nb_tiles)
+			grid = f->stream_groups[n];
+	if (grid) {
+		AVFrame *whole = tiled(f, grid);
+
+		if (whole) {
+			turn t = turnOf(grid->params.tile_grid->coded_side_data, grid->params.tile_grid->nb_coded_side_data, whole);
+
+			w = t.a ? whole->width : whole->height;
+			h = t.a ? whole->height : whole->width;
+			double k = fmin(1, max / (double)(w > h ? w : h));
+
+			got = convert(&mill, whole, &pic, *outW = fmax(1, lrint(w * k)), *outH = fmax(1, lrint(h * k)), t);
+			av_frame_free(&whole);
+		}
+		goto out;
+	}
 	if (i >= 0) {
-		if ((c = decoder(f, i, 1)) && avcodec_send_packet(c, &f->streams[i]->attached_pic) >= 0 && avcodec_send_packet(c, NULL) >= 0)
+		if ((c = decoder(f, i, 1, 0, max)) && avcodec_send_packet(c, &f->streams[i]->attached_pic) >= 0 && avcodec_send_packet(c, NULL) >= 0)
 			got = avcodec_receive_frame(c, frame) >= 0;
-	} else if ((i = av_find_best_stream(f, AVMEDIA_TYPE_VIDEO, -1, -1, NULL, 0)) >= 0 && (c = decoder(f, i, 0))) {
+	} else if ((i = av_find_best_stream(f, AVMEDIA_TYPE_VIDEO, -1, -1, NULL, 0)) >= 0 && (c = decoder(f, i, 0, 0, max))) {
 		// nicht der schwarze Anfang: ein Zehntel hinein, höchstens eine Minute
 		if (f->duration > 2 * AV_TIME_BASE)
 			av_seek_frame(f, -1, (f->start_time == AV_NOPTS_VALUE ? 0 : f->start_time) + FFMIN(f->duration / 10, 60LL * AV_TIME_BASE), AVSEEK_FLAG_BACKWARD);
@@ -905,16 +1277,23 @@ uint8_t *cl_still(const char *path, int max, int *outW, int *outH)
 			got = avcodec_receive_frame(c, frame) >= 0;
 	}
 	if (got) {
-		shape(f->streams[i], frame->width, frame->height, &w, &h);
+		const AVCodecParameters *par = f->streams[i]->codecpar;
+		turn t = turnOf(par->coded_side_data, par->nb_coded_side_data, frame);
+
+		shape(f->streams[i], frame->width, frame->height, t, &w, &h);
 		double k = fmin(1, max / (double)(w > h ? w : h));
 
-		convert(&sws, frame, &pic, *outW = fmax(1, lrint(w * k)), *outH = fmax(1, lrint(h * k)));
-		if (pic.data)            // dicht gepackt zurückgeben
-			for (int y = 1; y < *outH; y++)
-				memmove(pic.data + (size_t)y * *outW * 4, pic.data + (size_t)y * pic.stride, *outW * 4);
+		got = convert(&mill, frame, &pic, *outW = fmax(1, lrint(w * k)), *outH = fmax(1, lrint(h * k)), t);
 	}
 out:
-	sws_freeContext(sws);
+	if (!got) {
+		free(pic.data);
+		pic.data = NULL;
+	}
+	if (pic.data)                    // dicht gepackt zurückgeben
+		for (int y = 1; y < *outH; y++)
+			memmove(pic.data + (size_t)y * *outW * 4, pic.data + (size_t)y * pic.stride, *outW * 4);
+	millFree(&mill);
 	av_packet_free(&p);
 	av_frame_free(&frame);
 	avcodec_free_context(&c);

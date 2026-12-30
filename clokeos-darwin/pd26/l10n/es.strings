@@ -51,6 +51,7 @@
 "1 item" = "1 ítem";
 "1 match" = "1 resultado";
 "24-hour clock" = "Reloj de 24 horas";
+"3D Model" = "Modelo 3D";
 "A full name cannot hold ':' or line breaks." = "Un nombre completo no puede contener “:” ni saltos de línea.";
 "A new partition is made in the %1$@ of free space on %2$@" = "Se crea una nueva partición en los %1$@ de espacio libre de %2$@";
 "A password protects your account on the login and lock screens." = "Una contraseña protege tu cuenta en las pantallas de inicio de sesión y de bloqueo.";
@@ -418,6 +419,7 @@
 "Folder" = "Carpeta";
 "Folders" = "Carpetas";
 "Following new messages" = "Siguiendo los mensajes nuevos";
+"Font" = "Tipo de letra";
 "For %d hours" = "Durante %d horas";
 "For %d minutes" = "Durante %d minutos";
 "For 1 hour" = "Durante 1 hora";

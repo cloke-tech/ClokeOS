@@ -1,0 +1,13 @@
+// clpdf.h - ClokeOS: gemeinsam für clpdf.c und clsession.c (Programm clokeos-pdf, AGPL wegen MuPDF)
+#ifndef CLPDF_H
+#define CLPDF_H
+#include <mupdf/fitz.h>
+#include <mupdf/pdf.h>
+#include <stdbool.h>
+
+extern fz_context *ctx;
+fz_document *open_file(const char *path, const char *password);     // wirft; "password", wenn es eines braucht
+bool is_font(const char *path);
+fz_pixmap *draw_font(const char *path, int w, int h, bool sheet, fz_colorspace *cs);
+int session(const char *path);
+#endif

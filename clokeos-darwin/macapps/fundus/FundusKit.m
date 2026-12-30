@@ -8,6 +8,7 @@
 #import "CLSymbols.h"
 #import "../../pd26/include/clokemacapp.h"
 #import "../../pd26/include/clokepath.h"
+#include "../../pd26/preview/clthumb.h"
 #include "fcore.h"
 #include <objc/message.h>
 #include <dlfcn.h>
@@ -291,51 +292,116 @@ static BOOL fkNativeOverlay(void)
 @end
 
 // ------------------------------------------------------------------------------------------------ Vorschauen
-// Wie im Finder zeigen Bilder ihr eigenes Bild als Icon, Text und Quellcode
-// eine kleine Seite mit dem Anfang der Datei. Einmal pro Datei und Änderungszeit erzeugt und im Speicher gehalten.
-#define FK_MAX_PREVIEW_BYTES (40 * 1024 * 1024)
+// Symbole zeigen wie im Finder, was in der Datei steckt: das Bild, die erste Seite, eine Szene, die Plattenhülle, eine Schriftprobe. Das
+// rechnen eigene Prozesse (pd26/preview/clthumb.c), bis dahin steht das normale Symbol da. Text und Quellcode zeichnet Fundus selbst.
+#define FK_THUMBS 500                   // so viele Bilder bleiben im Speicher, jedes höchstens 64 KB
+#define FK_THUMB_SIDE 128               // Bildpunkte: doppelt so groß wie das Symbol
+static NSString *const FKThumbReady = @"com.clokeos.fundus.thumb";      // object: Pfad
+
+@interface FKThumb : NSObject
+@property (strong) NSImage *image;
+@property BOOL done;
+@property CFAbsoluteTime asked;
+@property NSUInteger used;
+@end
+@implementation FKThumb
+@end
+
 static NSMutableDictionary *gThumbs, *gSnippets;
+static NSUInteger gThumbClock;
 
 static NSString *previewKey(FKItem *it) { return [NSString stringWithFormat:@"%@|%ld", it.path, (long)it.mtime]; }
 
-static BOOL hasImagePreview(FKItem *it) {
-	// PDF noch nicht: Darlings NSImage stürzt im PDF-Leser von Onyx2D ab (SIGTRAP), siehe docs/fundus.md
-	if (it.kind != FC_IMAGE) return NO;
-	NSString *e = [[it.path pathExtension] lowercaseString];
-	return [@[ @"png", @"jpg", @"jpeg", @"gif", @"tif", @"tiff", @"bmp" ] containsObject:e] &&
-	       it.size > 0 && it.size < FK_MAX_PREVIEW_BYTES;
+// auf FK_THUMB_SIDE verkleinern, Ecken runden, feiner Rand; was durchsichtig ist (Symbole, Zeichnungen), bleibt, wie es ist
+static uint8_t *finishThumb(uint8_t *px, int *w, int *h, cl_show kind) {
+	int W = *w, H = *h, clear = 0;
+	if (MAX(W, H) > FK_THUMB_SIDE) {
+		int w2 = MAX(1, W / 2), h2 = MAX(1, H / 2);
+		for (int y = 0; y < h2; y++)
+			for (int x = 0; x < w2; x++)
+				for (int c = 0; c < 4; c++) {
+					int x1 = MIN(W - 1, x * 2 + 1), y1 = MIN(H - 1, y * 2 + 1);
+					px[(y * w2 + x) * 4 + c] = (uint8_t)((px[(y * 2 * W + x * 2) * 4 + c] + px[(y * 2 * W + x1) * 4 + c] +
+					                                      px[(y1 * W + x * 2) * 4 + c] + px[(y1 * W + x1) * 4 + c] + 2) / 4);
+				}
+		W = *w = w2; H = *h = h2;
+	}
+	for (int i = 0; i < W * H; i++) clear += px[i * 4 + 3] < 250;
+	if (clear > W * H / 200 || MAX(W, H) < 48 || kind == CL_SHOW_VECTOR || kind == CL_SHOW_MODEL) return px;
+	float r = kind == CL_SHOW_AUDIO ? 12 : kind == CL_SHOW_PICTURE || kind == CL_SHOW_MOVIE ? 9 : 4;
+	float dark = kind == CL_SHOW_PICTURE || kind == CL_SHOW_MOVIE || kind == CL_SHOW_AUDIO ? 0.14f : 0.24f;
+	for (int y = 0; y < H; y++)
+		for (int x = 0; x < W; x++) {
+			float dx = fabsf(x + 0.5f - W / 2.f) - (W / 2.f - r), dy = fabsf(y + 0.5f - H / 2.f) - (H / 2.f - r);
+			float d = hypotf(MAX(dx, 0), MAX(dy, 0)) + MIN(MAX(dx, dy), 0) - r;     // Abstand zum Rand, innen negativ
+			if (d < -3) continue;
+			float in = MIN(1, MAX(0, 0.5f - d)), line = dark * MIN(1, MAX(0, d + 2.5f));
+			uint8_t *p = px + (y * W + x) * 4;
+			for (int c = 0; c < 3; c++) p[c] = (uint8_t)(p[c] * (1 - line) * in + 0.5f);
+			p[3] = (uint8_t)(p[3] * in + 0.5f);
+		}
+	return px;
 }
 
-static NSImage *loadPreviewImage(NSString *path) {
-	NSImage *src = nil;
-	@try { src = [[NSImage alloc] initWithContentsOfFile:path]; } @catch (NSException *e) { src = nil; }
-	if (!src) return nil;
-	NSSize sz = [src size];
-	if (sz.width < 1 || sz.height < 1) return nil;
-	return src;
+static NSImage *imageFromPixels(const uint8_t *px, int w, int h) {
+	NSBitmapImageRep *r = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:w pixelsHigh:h bitsPerSample:8
+		samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:w * 4 bitsPerPixel:32];
+	uint8_t *to = [r bitmapData];
+	if (!to) return nil;
+	for (int y = 0; y < h; y++) memcpy(to + y * [r bytesPerRow], px + y * w * 4, (size_t)w * 4);
+	NSImage *i = [[NSImage alloc] initWithSize:NSMakeSize(w, h)];
+	[i addRepresentation:r];
+	return i;
+}
+
+static void thumbDone(const char *path, int64_t mtime, uint8_t *px, int w, int h) {     // im Hintergrundfaden
+	@autoreleasepool {
+		NSString *p = [[NSFileManager defaultManager] stringWithFileSystemRepresentation:path length:strlen(path)];
+		if (px) px = finishThumb(px, &w, &h, cl_show_kind(path));
+		dispatch_async(dispatch_get_main_queue(), ^{
+			FKThumb *t = p ? gThumbs[[NSString stringWithFormat:@"%@|%ld", p, (long)mtime]] : nil;
+			t.done = YES;
+			if (px) {
+				if (t) t.image = imageFromPixels(px, w, h);
+				free(px);
+				if (t) [[NSNotificationCenter defaultCenter] postNotificationName:FKThumbReady object:p];
+			}
+		});
+	}
 }
 
 static NSImage *thumbnail(FKItem *it) {
-	if (!hasImagePreview(it)) return nil;
-	if (!gThumbs) gThumbs = [NSMutableDictionary dictionary];
+	if (it.size == 0 || cl_show_kind([it.path fileSystemRepresentation]) == CL_SHOW_NONE) return nil;
+	if (!gThumbs) { gThumbs = [NSMutableDictionary dictionary]; cl_thumb_setup(thumbDone); }
 	NSString *k = previewKey(it);
-	id t = gThumbs[k];
-	if (t) return t == [NSNull null] ? nil : t;
-	NSImage *src = loadPreviewImage(it.path);
-	NSImage *small = nil;
-	if (src) {   // auf höchstens 256 Pixel verkleinern, damit große Fotos nicht bei jedem Zeichnen skaliert werden
-		NSSize sz = [src size];
-		CGFloat f = MIN(1.0, 256.0 / MAX(sz.width, sz.height));
-		NSSize ts = NSMakeSize(MAX(1, round(sz.width * f)), MAX(1, round(sz.height * f)));
-		@try {
-			small = [[NSImage alloc] initWithSize:ts];
-			[small lockFocus];
-			[src drawInRect:NSMakeRect(0, 0, ts.width, ts.height) fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1];
-			[small unlockFocus];
-		} @catch (NSException *e) { small = src; }
+	FKThumb *t = gThumbs[k];
+	CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+	if (!t) {
+		if ([gThumbs count] >= FK_THUMBS) {     // das am längsten nicht Gezeigte vergessen
+			NSArray *old = [gThumbs keysSortedByValueUsingComparator:^NSComparisonResult(FKThumb *a, FKThumb *b) {
+				return a.used < b.used ? NSOrderedAscending : a.used > b.used ? NSOrderedDescending : NSOrderedSame; }];
+			[gThumbs removeObjectsForKeys:[old subarrayWithRange:NSMakeRange(0, FK_THUMBS / 4)]];
+		}
+		gThumbs[k] = t = [[FKThumb alloc] init];
 	}
-	gThumbs[k] = small ? small : [NSNull null];
-	return small;
+	t.used = ++gThumbClock;
+	if (!t.done && now - t.asked > 2) {     // noch einmal fragen heißt vorrücken: was gerade zu sehen ist, kommt zuerst
+		t.asked = now;
+		cl_thumb_want([it.path fileSystemRepresentation], it.mtime, it.size);
+	}
+	return t.image;
+}
+
+// für die eingebaute Übersicht, wenn das Vorschauprogramm fehlt
+static BOOL hasImagePreview(FKItem *it) {
+	return it.kind == FC_IMAGE && it.size > 0 && it.size < 40 << 20 &&
+	       [@[ @"png", @"jpg", @"jpeg", @"gif", @"tif", @"tiff", @"bmp" ] containsObject:[[it.path pathExtension] lowercaseString]];
+}
+static NSImage *loadPreviewImage(NSString *path) {
+	NSImage *src = nil;
+	@try { src = [[NSImage alloc] initWithContentsOfFile:path]; } @catch (NSException *e) { src = nil; }
+	NSSize sz = src ? [src size] : NSZeroSize;
+	return sz.width < 1 || sz.height < 1 ? nil : src;
 }
 
 static BOOL hasTextPreview(FKItem *it) { return (it.kind == FC_TEXT || it.kind == FC_CODE) && it.size > 0; }
@@ -374,7 +440,10 @@ static BOOL drawPreview(FKItem *it, NSRect box, CGFloat alpha, BOOL small) {
 	TR("preview %s", [it.name UTF8String]);
 	NSImage *t = (mode & 1) ? thumbnail(it) : nil;
 	if (t) {
-		NSRect r = fitRect([t size], NSInsetRect(box, small ? 1 : 3, small ? 1 : 3));
+		NSSize sz = [t size];
+		NSRect in = NSInsetRect(box, small ? 1 : 2, small ? 1 : 2);
+		if (!small && MAX(sz.width, sz.height) < 48) in = NSMakeRect(NSMidX(box) - sz.width / 2, NSMidY(box) - sz.height / 2, sz.width, sz.height);
+		NSRect r = fitRect(sz, in);
 		[t drawInRect:r fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:alpha respectFlipped:YES hints:nil];
 		return YES;
 	}
@@ -808,8 +877,19 @@ static void fkOpen(NSString *path, NSString *with) { fkOpenArgs(with ? @[ @"-b",
 - (BOOL)isFlipped { return YES; }
 - (BOOL)acceptsFirstResponder { return YES; }
 - (instancetype)initWithFrame:(NSRect)f {
-	if ((self = [super initWithFrame:f])) { _selection = [NSMutableIndexSet indexSet]; _editing = -1; _anchor = -1; _dropIndex = -1; }
+	if ((self = [super initWithFrame:f])) {
+		_selection = [NSMutableIndexSet indexSet]; _editing = -1; _anchor = -1; _dropIndex = -1;
+		[[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(thumbReady:) name:FKThumbReady object:nil];
+	}
 	return self;
+}
+- (void)dealloc { [[NSNotificationCenter defaultCenter] removeObserver:self]; }
+- (void)thumbReady:(NSNotification *)n {
+	for (NSUInteger i = 0; i < [self.items count]; i++)
+		if ([((FKItem *)self.items[i]).path isEqualToString:[n object]]) {
+			[self setNeedsDisplayInRect:[self rectOfItem:(NSInteger)i]];
+			return;
+		}
 }
 // macOS: Klick in ein Hintergrundfenster geht gleich an die Ansicht, das Fenster kommt erst beim Loslassen nach vorn
 // (und gar nicht, wenn gezogen wurde: preventWindowOrdering). Unter ClokeOS macht das CloakServer (pending_focus).

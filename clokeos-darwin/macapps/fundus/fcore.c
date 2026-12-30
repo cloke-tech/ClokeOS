@@ -55,7 +55,7 @@ const char *fc_special_key(fc_special s) {
 const char *fc_kind_key(fc_kind k) {
 	static const char *n[FC_KIND_COUNT] = { "kind.folder", "kind.app", "kind.image", "kind.audio", "kind.video", "kind.text",
 		"kind.code", "kind.pdf", "kind.archive", "kind.diskimage", "kind.exe", "kind.document", "kind.package", "kind.alias",
-		"kind.executable", "kind.file" };
+		"kind.executable", "kind.font", "kind.model", "kind.file" };
 	return k < FC_KIND_COUNT ? n[k] : "kind.file";
 }
 
@@ -88,16 +88,18 @@ fc_kind fc_kind_of(const char *path, int is_dir) {
 		if (fc_is_package(path)) return FC_PACKAGE;
 		return FC_FOLDER;
 	}
-	if (ext_in(e, "png jpg jpeg gif tif tiff bmp heic webp svg icns ico psd")) return FC_IMAGE;
-	if (ext_in(e, "mp3 wav aif aiff aifc caf m4a flac ogg opus mid midi")) return FC_AUDIO;
-	if (ext_in(e, "mp4 mov m4v mkv avi webm mpg mpeg")) return FC_VIDEO;
+	if (ext_in(e, "png jpg jpeg jpe jfif gif tif tiff bmp heic heif webp avif svg svgz icns ico psd jp2 j2k jpx jxl tga exr hdr pcx ppm pgm pbm pnm qoi dds dng cr2 cr3 nef arw orf rw2")) return FC_IMAGE;
+	if (ext_in(e, "mp3 wav aif aiff aifc caf m4a m4b aac flac ogg oga opus wma alac ape wv ac3 dts mka mid midi")) return FC_AUDIO;
+	if (ext_in(e, "mp4 mov m4v mkv avi webm mpg mpeg mpe m2v ts m2ts mts vob wmv asf flv f4v 3gp 3g2 ogv rm rmvb divx dv mxf ivf obu h264 h265 hevc")) return FC_VIDEO;
 	if (ext_in(e, "pdf")) return FC_PDF;
 	if (ext_in(e, "zip tar gz tgz bz2 xz 7z rar sit sitx z lz zst")) return FC_ARCHIVE;
 	if (ext_in(e, "dmg iso img")) return FC_DISKIMAGE;
 	if (ext_in(e, "exe msi bat com")) return FC_EXE;
 	if (ext_in(e, "txt md rtf log csv strings plist")) return FC_TEXT;
 	if (ext_in(e, "c h m mm cpp hpp cc swift py sh zsh js ts json xml html css rs go java kt rb pl lua sql yaml yml toml")) return FC_CODE;
-	if (ext_in(e, "doc docx odt pages key numbers xls xlsx ods ppt pptx odp epub")) return FC_DOCUMENT;
+	if (ext_in(e, "doc docx odt pages key numbers xls xlsx ods ppt pptx odp epub mobi fb2 cbz xps")) return FC_DOCUMENT;
+	if (ext_in(e, "ttf otf ttc otc woff woff2 dfont pfb")) return FC_FONT;
+	if (ext_in(e, "stl 3mf obj ply amf off dae step stp gltf glb usdz scad gcode")) return FC_MODEL;
 	struct stat st;
 	if (!*e && stat(path, &st) == 0 && (st.st_mode & 0111)) return FC_EXECUTABLE;
 	return FC_FILE;

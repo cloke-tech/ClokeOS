@@ -51,6 +51,7 @@
 "1 item" = "1 объект";
 "1 match" = "1 результат";
 "24-hour clock" = "24-часовой формат";
+"3D Model" = "3D-модель";
 "A full name cannot hold ':' or line breaks." = "Полное имя не может содержать «:» и переносы строк.";
 "A new partition is made in the %1$@ of free space on %2$@" = "Новый раздел создаётся в свободном месте (%1$@) на %2$@";
 "A password protects your account on the login and lock screens." = "Пароль защищает учётную запись в окне входа и на экране блокировки.";
@@ -418,6 +419,7 @@
 "Folder" = "Папка";
 "Folders" = "Папки";
 "Following new messages" = "Слежение за новыми сообщениями";
+"Font" = "Шрифт";
 "For %d hours" = "На %d ч";
 "For %d minutes" = "На %d мин";
 "For 1 hour" = "На 1 час";

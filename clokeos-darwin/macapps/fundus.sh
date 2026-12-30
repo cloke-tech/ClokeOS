@@ -26,7 +26,7 @@ done
 "${CC[@]}" -fobjc-arc -dynamiclib -framework Cocoa -I"$HERE/pd26/glass" -DCLBackdrop=FKBackdrop -DCLLookObserver=FKLookObserver \
   -install_name /Library/ClokeOS/MacFrameworks/FundusKit.framework/Versions/A/FundusKit \
   -compatibility_version 1 -current_version 2 -I"$F" \
-  -o "$fk/Versions/A/FundusKit" "$F/FundusKit.m" "$F/fcore.c" "$tmp"/CL{Glass,Symbols,Icons}.o
+  -o "$fk/Versions/A/FundusKit" "$F/FundusKit.m" "$F/fcore.c" "$HERE/pd26/preview/clthumb.c" -lz "$tmp"/CL{Glass,Symbols,Icons}.o
 "$HERE/pd26/icons/build.sh" "$stage/System/Library/ClokeOS/Icons" >/dev/null
 python3 -I "$F/strings.py" "$fk/Versions/A/Resources" >/dev/null
 cat > "$fk/Versions/A/Resources/Info.plist" <<'PL'
