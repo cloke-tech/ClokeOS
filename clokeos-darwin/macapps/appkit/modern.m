@@ -147,6 +147,7 @@ static id symbol_file(NSString *name) {
     return img;
 }
 NSImage *ClkSymbolImage(NSString *name, CGFloat side);   /* symbols.m */
+NSImage *ClkSystemImage(NSString *name);                 /* sysimages.m */
 static id symbol_missing(NSString *name) {
     if (getenv("CLOKE_TRACE")) {
         static NSMutableSet *seen;
@@ -505,7 +506,7 @@ static NSImage *asset_png(NSBundle *b, NSString *name) {
 }
 static id image_named(Class c, SEL s, NSString *name) {
     id r = o_image_named ? ((id (*)(id, SEL, id)) o_image_named)(c, s, name) : nil;
-    if (r == nil && ((r = asset_png([NSBundle mainBundle], name)) != nil || (r = CLKAssetImage(name, [NSBundle mainBundle])) != nil))
+    if (r == nil && ((r = asset_png([NSBundle mainBundle], name)) != nil || (r = CLKAssetImage(name, [NSBundle mainBundle])) != nil || (r = ClkSystemImage(name)) != nil))
         [r setName: name];   /* wie bei Apple im Namensverzeichnis, das nächste imageNamed: findet es direkt */
     return r;
 }

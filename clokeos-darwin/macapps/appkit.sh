@@ -255,7 +255,7 @@ fwlib() { echo "$obj/$1"; }   # frisch gelinktes Framework zum Linken der nächs
 # Ohne GIF (giflib fehlt in PureDarwin), TIFF mit Cocotrons eigenem Decoder statt libtiff.
 echo "Baue Onyx2D"
 sources Onyx2D Onyx2D_sources O2ImageSource_GIF.m > "$obj/o2.list"
-printf '%s\n' "$M/appkit/shadows.m" "$M/appkit/blending.m" >> "$obj/o2.list"
+printf '%s\n' "$M/appkit/shadows.m" "$M/appkit/blending.m" "$M/appkit/tiffpixels.m" >> "$obj/o2.list"
 compile_all "$obj/o2" "$src/Onyx2D" "$obj/o2.list" -I"$src/Onyx2D" -I"$src/CoreText"
 framework Onyx2D A 1 1 "$obj/o2" "$cf" "$fnd" "${sys[@]}" "$pd/usr/lib/libz.1.dylib" "$pd/lib/libpng16.a" "$pd/lib/libjpeg.a" \
   "$pd/lib/libfreetype.6.20.6.dylib" "$pd/lib/libfontconfig.1.dylib"
@@ -328,7 +328,7 @@ sources AppKit AppKit_sources NSGridView.m NSLayoutGuide.m NSTableCellView.m NST
   NSStackView.m NSStoryboard.m NSSplitViewController.m NSSplitViewItem.m NSCollectionView/NSCollectionView.m NSCollectionView/NSCollectionViewItem.m \
   NSPopover.m NSGestureRecognizer.m NSClickGestureRecognizer.m NSPanGestureRecognizer.m NSPressGestureRecognizer.m NSSwitch.m NSPasteboardItem.m NSDraggingItem.m \
   NSAnimation/NSAnimation.m NSAnimation/NSViewAnimation.m NSAnimation/NSAnimationContext.m NSCollectionViewLayout.m NSCollectionViewFlowLayout.m NSCollectionViewLayoutAttributes.m NSCollectionViewLayoutInvalidationContext.m > "$obj/ak.list"
-printf '%s\n' "$M/appkit/sysstubs.c" "$M/appkit/nibarchive.m" "$M/appkit/modern.m" "$M/appkit/autolayout.m" "$M/appkit/alsolver.c" "$M/appkit/animation.m" "$M/appkit/tracking.m" "$M/appkit/viewalpha.m" \
+printf '%s\n' "$M/appkit/sysstubs.c" "$M/appkit/nibarchive.m" "$M/appkit/modern.m" "$M/appkit/autolayout.m" "$M/appkit/alsolver.c" "$M/appkit/animation.m" "$M/appkit/tracking.m" "$M/appkit/viewalpha.m" "$M/appkit/tablehead.m" "$M/appkit/sysimages.m" \
   "$M/appkit/symbols.m" "$M/appkit/softlayers.m" "$M/appkit/swmetal.m" "$M/appkit/fontnames.m" "$M/appkit/alert.m" "$M/appkit/documents.m" "$M/appkit/toolbar.m" "$M/appkit/gaps.m" "$M/appkit/gridview.m" "$M/appkit/viewcache.m" "$M/appkit/docicon.m" "$M/appkit/appearance.m" "$M/appkit/tableviews.m" "$M/appkit/storyboard.m" "$M/appkit/stackview.m" "$M/appkit/filetypes.m" "$M/appkit/collectionview.m" "$M/appkit/sheets.m" "$M/appkit/gestures.m" "$M/appkit/browser.m" "$M/appkit/searchfield.m" "$M/appkit/weakrefs.m" "$M/appkit/glass.m" "$M/appkit/popup.m" "$M/appkit/menus.m" "$M/appkit/pasteitems.m" "$M/appkit/modernviews.m" \
   "$M/appkit/akcompat.m" "$M/appkit/runningapp.m" "$M/appkit/customview.m" "$M/appkit/carreader.c" "$M/appkit/lzfsedec.c" >> "$obj/ak.list"
 compile_all "$obj/ak" "$src/AppKit" "$obj/ak.list" "${ak[@]}"

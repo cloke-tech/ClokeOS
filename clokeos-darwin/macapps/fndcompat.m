@@ -247,3 +247,14 @@ __attribute__((constructor)) static void clk_sandbox_init(void) {
     class_addMethod(pi, sel_registerName("automaticTerminationSupportEnabled"), (IMP) clk_no, "c@:");
     class_addMethod(pi, sel_registerName("setAutomaticTerminationSupportEnabled:"), (IMP) clk_set_bool, "v@:c");
 }
+
+/* Gleichheit nach Inhalt wie bei Apple; Tabellen vergleichen damit alte und neue Sortierung */
+@implementation NSSortDescriptor (ClkEqual)
+- (BOOL) isEqual: (id) o {
+    if (o == self) return YES;
+    if (![o isKindOfClass: [NSSortDescriptor class]] || [self ascending] != [o ascending] || [self selector] != [o selector]) return NO;
+    NSString *a = [self key], *b = [o key];
+    return (a == b || [a isEqualToString: b]) && [self comparator] == [(NSSortDescriptor *) o comparator];
+}
+- (NSUInteger) hash { return [[self key] hash] * 2 + [self ascending]; }
+@end

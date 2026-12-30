@@ -378,3 +378,13 @@ s/^    \[self tile\];$/    _rowHeightsCount = 0;\
 s/^    \[_editingCell endEditing: _currentEditor\];$/    if (_currentEditor)\
         [_editingCell setStringValue: [_currentEditor string]];\
 &/
+# ClokeOS: Maße neuer Tabellen (appkit/tablehead.m)
+/^- \(?i?d?\)? ?initWithFrame: \(NSRect\) frame \{$/,/^\}$/{
+s/^    _selectedRowIndexes = \[\[NSIndexSet alloc\] init\];$/    extern void ClkTableDefaults(CGFloat *, NSSize *);\
+    extern CGFloat ClkTableHeadHeight(CGFloat);\
+    ClkTableDefaults(\&_standardRowHeight, \&_intercellSpacing);\
+    _clickedRow = _clickedColumn = -1;\
+&/
+s/^                                      _standardRowHeight \+$/                                      ClkTableHeadHeight(_standardRowHeight +/
+s/^                                              _intercellSpacing\.height\)\];$/                                              _intercellSpacing.height))];/
+}
