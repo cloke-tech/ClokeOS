@@ -71,3 +71,28 @@ static NSButtonCell *clk_returnButton(NSView *v) {\
 n
 s/^    return _defaultButtonCell;$/    return _defaultButtonCell ? _defaultButtonCell : clk_returnButton([self contentView]);/
 }
+# ClokeOS: Tasten, die niemand nimmt, gehen wie am Mac an den nächsten in der Antwortkette (Fenstersteuerung), nicht als Textbefehl an das Fenster.
+# Behalten: Tab wechselt das Feld, Return drückt den Vorgabeknopf, Escape schließt Blätter und Paletten.
+/^#if 0$/,/^#endif$/!{
+/^- \(void\) keyDown: \(NSEvent \*\) event \{$/,/^\}$/{
+s/^    if \(\[self performKeyEquivalent: event\] == NO\)$/    if ([self performKeyEquivalent: event])\
+        return;\
+    NSString *zeichen = [event charactersIgnoringModifiers];\
+    unichar c = [zeichen length] == 1 ? [zeichen characterAtIndex: 0] : 0;\
+    if (c == 9 || c == 25) {\
+        id vorher = _firstResponder;\
+        if (c == 25 || ([event modifierFlags] \& NSShiftKeyMask))\
+            [self selectPreviousKeyView: nil];\
+        else\
+            [self selectNextKeyView: nil];\
+        if (_firstResponder != vorher)\
+            return;\
+    }\
+    if (((c == 13 || c == 3) \&\& _defaultButtonCell != nil) ||\
+        (c == 27 \&\& ([self isSheet] || [self isKindOfClass: [NSPanel class]] || [NSApp modalWindow] == self))) {/
+s/^        \[self interpretKeyEvents: .*$/&\
+        return;\
+    }\
+    [super keyDown: event];/
+}
+}

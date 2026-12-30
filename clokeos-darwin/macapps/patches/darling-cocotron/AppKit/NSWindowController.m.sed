@@ -23,3 +23,14 @@ s/^    \[self setWindow: nil\];$/    static char closing;\
 s/^\}$/    objc_setAssociatedObject(self, \&closing, nil, OBJC_ASSOCIATION_ASSIGN);\
 }/
 }
+# ClokeOS: die Steuerung hängt hinter ihrem Fenster in der Antwortkette (am Mac nachgemessen, Tests rch/rck). Ohne sie gingen Tasten verloren, die
+# erst die Steuerung bearbeitet.
+/^- initWithWindow: \(NSWindow \*\) window \{$/,/^\}$/s/^    \[_window setWindowController: self\];$/&\
+    [_window setNextResponder: self];/
+/^- \(void\) (dealloc|setWindow: \(NSWindow \*\) window) \{$/,/^\}$/{
+s/^    \[_window setWindowController: nil\];$/&\
+    if ([_window nextResponder] == self)\
+        [_window setNextResponder: nil];/
+s/^    \[_window setWindowController: self\];$/&\
+    [_window setNextResponder: self];/
+}

@@ -32,34 +32,114 @@ int32_t UCConvertCFAbsoluteTimeToSeconds(double abs, uint32_t *secs) {
 
 int16_t PBGetVolumeInfoSync(void *pb) { (void)pb; return -35; }
 
-/* Text Input Services (HIToolbox): Logic Pro fragt beim Start die aktuelle Tastaturbelegung ab und gibt das Ergebnis ohne Prüfung mit CFRelease frei
- * (bei Apple nie NULL). Hier: ein leeres CFDictionary als Eingabequelle (CoreFoundation wird erst zur Laufzeit gesucht, die Bibliothek bindet sie nicht),
- * Eigenschaften gibt es außer kTISPropertyUnicodeKeyLayoutData (unten) keine (NULL). */
+/* Text Input Services (HIToolbox): eine Eingabequelle, die US-Belegung, mit den Eigenschaften, die ein Mac dafür meldet (Test tis). Logic Pro liest den
+ * lokalisierten Namen (seine Kurzbefehl-Dateien heißen "U.S..logikcs" usw.); dass Buchstabenbefehle dort nicht wirken, behebt das allein nicht.
+ * Die Konstanten sind echte CFStrings mit Apples Werten. CoreFoundation wird erst zur Laufzeit gesucht, die Bibliothek bindet sie nicht
+ * (die Klasse der konstanten Strings löst dyld über -U auf). */
 #include <dlfcn.h>
-static void *ck_empty_dict(void) {
-  typedef void *(*Create)(void *alloc, const void **keys, const void **vals, long n, const void *kcb, const void *vcb);
-  Create f = (Create)dlsym(RTLD_DEFAULT, "CFDictionaryCreate");
-  return f ? f(0, 0, 0, 0, 0, 0) : 0;
-}
-void *TISCopyCurrentKeyboardInputSource(void) { return ck_empty_dict(); }
-void *TISCopyCurrentKeyboardLayoutInputSource(void) { return ck_empty_dict(); }
-void *TISCopyCurrentASCIICapableKeyboardInputSource(void) { return ck_empty_dict(); }
-/* kTISPropertyUnicodeKeyLayoutData: ein eigener, von 0 verschiedener Schlüssel (nur die Adresse zählt). Die Eigenschaft ist ein CFData mit
- * einem Platzhalter statt Apples 'uchr'-Tabelle; UCKeyTranslate unten wertet ihn nicht aus, sondern nimmt immer die US-Belegung (ANSI).
- * Logic Pro baut damit beim Start seine Tabelle Tastencode -> Zeichen (ECKeyCodeConverter); mit NULL warf das eine Ausnahme. */
+#include <pthread.h>
+extern int __CFConstantStringClassReference[] __attribute__((weak_import));
+typedef struct { const void *isa; unsigned long flags; const char *s; long n; } ck_cfstr;
+#define CK_STR(id, text) static const ck_cfstr id __attribute__((section("__DATA,__cfstring"), used)) = { __CFConstantStringClassReference, 0x7c8, text, sizeof text - 1 }
+#define CK_CONST(name, text) CK_STR(ck_s_##name, text); const void *const name = &ck_s_##name
+CK_CONST(kTISPropertyBundleID, "TSMInputSourcePropertyBundleID");
+CK_CONST(kTISPropertyIconImageURL, "TISPropertyIconImageURL");
+CK_CONST(kTISPropertyIconRef, "TISPropertyIconRef");
+CK_CONST(kTISPropertyInputModeID, "TSMInputSourcePropertyInputMode");
+CK_CONST(kTISPropertyInputSourceCategory, "TISPropertyInputSourceCategory");
+CK_CONST(kTISPropertyInputSourceID, "TISPropertyInputSourceID");
+CK_CONST(kTISPropertyInputSourceIsASCIICapable, "TISPropertyInputSourceIsASCIICapable");
+CK_CONST(kTISPropertyInputSourceIsEnableCapable, "TISPropertyInputSourceIsEnableCapable");
+CK_CONST(kTISPropertyInputSourceIsEnabled, "TSMInputSourcePropertyIsEnabled");
+CK_CONST(kTISPropertyInputSourceIsSelectCapable, "TISPropertyInputSourceIsSelectCapable");
+CK_CONST(kTISPropertyInputSourceIsSelected, "TSMInputSourcePropertyIsSelected");
+CK_CONST(kTISPropertyInputSourceLanguages, "TISPropertyInputSourceLanguages");
+CK_CONST(kTISPropertyInputSourceType, "TISPropertyInputSourceType");
+CK_CONST(kTISPropertyLocalizedName, "TSMInputSourcePropertyLocalizedName");
+CK_CONST(kTISPropertyUnicodeKeyLayoutData, "TISPropertyUnicodeKeyLayoutData");
+CK_CONST(kTISCategoryInkInputSource, "TISCategoryInkInputSource");
+CK_CONST(kTISCategoryKeyboardInputSource, "TISCategoryKeyboardInputSource");
+CK_CONST(kTISCategoryPaletteInputSource, "TISCategoryPaletteInputSource");
+CK_CONST(kTISTypeCharacterPalette, "TISTypeCharacterPalette");
+CK_CONST(kTISTypeInk, "TISTypeInk");
+CK_CONST(kTISTypeKeyboardInputMethodModeEnabled, "TISTypeKeyboardInputMethodModeEnabled");
+CK_CONST(kTISTypeKeyboardInputMethodWithoutModes, "TISTypeKeyboardInputMethodWithoutModes");
+CK_CONST(kTISTypeKeyboardInputMode, "TISTypeKeyboardInputMode");
+CK_CONST(kTISTypeKeyboardLayout, "TISTypeKeyboardLayout");
+CK_CONST(kTISTypeKeyboardViewer, "TISTypeKeyboardViewer");
+CK_CONST(kTISNotifyEnabledKeyboardInputSourcesChanged, "com.apple.Carbon.TISNotifyEnabledKeyboardInputSourcesChanged");
+CK_CONST(kTISNotifySelectedKeyboardInputSourceChanged, "com.apple.Carbon.TISNotifySelectedKeyboardInputSourceChanged");
+CK_STR(ck_id, "com.apple.keylayout.US");
+CK_STR(ck_name, "U.S.");
+CK_STR(ck_bundle, "com.apple.keyboardlayout.all");
+CK_STR(ck_lang, "en");
+
+/* kTISPropertyUnicodeKeyLayoutData ist ein CFData mit einem Platzhalter statt Apples 'uchr'-Tabelle; UCKeyTranslate unten wertet ihn nicht aus,
+ * sondern nimmt immer die US-Belegung (ANSI). Logic Pro baut damit seine Tabelle Tastencode -> Zeichen; mit NULL warf das eine Ausnahme. */
 static const char ck_uchr_tag[] = "clokeos-uchr-us";
-const void *const kTISPropertyUnicodeKeyLayoutData = ck_uchr_tag;
-void *TISGetInputSourceProperty(void *source, void *key) {
-  (void)source;
-  static void *layout;
-  if (key != (void *)kTISPropertyUnicodeKeyLayoutData) return 0;
-  if (!layout) {
-    typedef void *(*Create)(void *alloc, const void *bytes, long n);
-    Create f = (Create)dlsym(RTLD_DEFAULT, "CFDataCreate");
-    if (f) layout = f(0, ck_uchr_tag, sizeof ck_uchr_tag);
-  }
-  return layout;
+static const void *ck_source;
+static void ck_source_init(void) {
+  const void *(*dict)(const void *, const void **, const void **, long, const void *, const void *) = dlsym(RTLD_DEFAULT, "CFDictionaryCreate");
+  const void *(*data)(const void *, const void *, long) = dlsym(RTLD_DEFAULT, "CFDataCreate");
+  const void *(*array)(const void *, const void **, long, const void *) = dlsym(RTLD_DEFAULT, "CFArrayCreate");
+  const void **yes = dlsym(RTLD_DEFAULT, "kCFBooleanTrue");
+  if (!dict || !data || !array || !yes) return;
+  const void *lang = &ck_lang;
+  const void *kv[][2] = {
+    { kTISPropertyInputSourceID, &ck_id }, { kTISPropertyLocalizedName, &ck_name }, { kTISPropertyBundleID, &ck_bundle },
+    { kTISPropertyInputSourceCategory, kTISCategoryKeyboardInputSource }, { kTISPropertyInputSourceType, kTISTypeKeyboardLayout },
+    { kTISPropertyInputSourceIsASCIICapable, *yes }, { kTISPropertyInputSourceIsSelected, *yes }, { kTISPropertyInputSourceIsEnabled, *yes },
+    { kTISPropertyInputSourceIsSelectCapable, *yes }, { kTISPropertyInputSourceIsEnableCapable, *yes },
+    { kTISPropertyInputSourceLanguages, array(0, &lang, 1, dlsym(RTLD_DEFAULT, "kCFTypeArrayCallBacks")) },
+    { kTISPropertyUnicodeKeyLayoutData, data(0, ck_uchr_tag, sizeof ck_uchr_tag) },
+  };
+  enum { N = sizeof kv / sizeof *kv };
+  const void *k[N], *v[N];
+  for (int i = 0; i < N; i++) k[i] = kv[i][0], v[i] = kv[i][1];
+  ck_source = dict(0, k, v, N, dlsym(RTLD_DEFAULT, "kCFTypeDictionaryKeyCallBacks"), dlsym(RTLD_DEFAULT, "kCFTypeDictionaryValueCallBacks"));
 }
+static const void *ck_source_copy(void) {
+  static pthread_once_t once = PTHREAD_ONCE_INIT;
+  pthread_once(&once, ck_source_init);
+  const void *(*retain)(const void *) = dlsym(RTLD_DEFAULT, "CFRetain");
+  return ck_source && retain ? retain(ck_source) : 0;
+}
+const void *TISCopyCurrentKeyboardInputSource(void) { return ck_source_copy(); }
+const void *TISCopyCurrentKeyboardLayoutInputSource(void) { return ck_source_copy(); }
+const void *TISCopyCurrentASCIICapableKeyboardInputSource(void) { return ck_source_copy(); }
+const void *TISCopyCurrentASCIICapableKeyboardLayoutInputSource(void) { return ck_source_copy(); }
+const void *TISCopyInputSourceForLanguage(const void *lang) { (void)lang; return ck_source_copy(); }
+const void *TISCopyInputMethodKeyboardLayoutOverride(void) { return 0; }
+const void *TISGetInputSourceProperty(const void *source, const void *key) {
+  const void *(*get)(const void *, const void *) = dlsym(RTLD_DEFAULT, "CFDictionaryGetValue");
+  return source && key && get ? get(source, key) : 0;
+}
+/* Liste: unsere eine Quelle, wenn alle verlangten Eigenschaften passen */
+const void *TISCreateInputSourceList(const void *want, unsigned char all) {
+  (void)all;
+  const void *(*array)(const void *, const void **, long, const void *) = dlsym(RTLD_DEFAULT, "CFArrayCreate");
+  long (*count)(const void *) = dlsym(RTLD_DEFAULT, "CFDictionaryGetCount");
+  void (*pairs)(const void *, const void **, const void **) = dlsym(RTLD_DEFAULT, "CFDictionaryGetKeysAndValues");
+  unsigned char (*equal)(const void *, const void *) = dlsym(RTLD_DEFAULT, "CFEqual");
+  void (*release)(const void *) = dlsym(RTLD_DEFAULT, "CFRelease");
+  const void *src = ck_source_copy(), *list;
+  if (!src || !array || !count || !pairs || !equal || !release) return 0;
+  long n = want ? count(want) : 0, fits = 1;
+  const void *k[n + 1], *v[n + 1];
+  if (n) pairs(want, k, v);
+  for (long i = 0; i < n; i++) {
+    const void *have = TISGetInputSourceProperty(src, k[i]);
+    if (!have || !equal(have, v[i])) fits = 0;
+  }
+  list = array(0, &src, fits, dlsym(RTLD_DEFAULT, "kCFTypeArrayCallBacks"));
+  release(src);
+  return list;
+}
+const void *TISCreateASCIICapableInputSourceList(void) { return TISCreateInputSourceList(0, 0); }
+int32_t TISSelectInputSource(const void *s) { (void)s; return 0; }
+int32_t TISEnableInputSource(const void *s) { (void)s; return 0; }
+int32_t TISDisableInputSource(const void *s) { (void)s; return -50; }     /* paramErr: die einzige Quelle bleibt an */
+int32_t TISDeselectInputSource(const void *s) { (void)s; return -50; }
 unsigned char LMGetKbdType(void) { return 40; }   /* ANSI */
 
 /* US-Belegung: je Tastencode (0…127) das Zeichen ohne und mit Umschalt; Funktionstasten mit Apples Steuerzeichen (F-Tasten 0x10) */
