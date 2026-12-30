@@ -234,8 +234,17 @@ static BOOL ClkMenuWindow(NSWindow *w) {   /* AppKit und dieses Bündel werden g
 - (void) sendEvent: (CGEvent *) event {}
 - (CGSubWindow *) createSubWindowWithFrame: (CGRect) frame { return nil; }
 
+/* Rahmenloses Fenster, dessen ganzer Inhalt eine SwiftUI-Ansicht ist: SwiftUI gibt es hier nur als leere Hülle (swift/overlay/SwiftUIFuncs.swift).
+ * Zu sehen wäre nur der Schatten, das Fenster finge aber Klicks ab (Logic Pros "Recommended Download" über dem Projektdialog). */
+- (BOOL) showsNothing {
+    if (_styleMask & NSTitledWindowMask) return NO;
+    NSView *v = [_delegate contentView];
+    return v && strstr(object_getClassName(v), "SwiftUI13NSHostingView") && ![[v subviews] count];
+}
+
 - (void) showWindowWithoutActivation {
     if (_visible && !_miniaturized) return;
+    if ([self showsNothing]) return;
     _visible = YES;
     _miniaturized = NO;
     ClokeTitlebarPublish(_delegate);
@@ -338,6 +347,7 @@ static BOOL wsDark(NSWindow *w) {
     sig[n++] = (uint32_t) [title hash] ^ (uint32_t) ([[_delegate representedFilename] hash] * 31) ^ (key ? 0x9e3779b9u : 0) ^ (dark ? 0x5bd1e995u : 0) ^ (uint32_t) _styleMask;
     sig[n++] = (uint32_t) _frame.size.width ^ ((uint32_t) _frame.size.height << 16);
     sig[n++] = _hasTitlebarValues ? (uint32_t) (_titlebar[2] ^ (_titlebar[4] << 8) ^ (_titlebar[1] << 16)) : 0xffffffffu;
+    sig[n++] = (uint32_t) [self sidebarWidth];   /* die Leiste beginnt rechts der Seitenleiste, deren Breite das Layout später noch ändert */
     if (_pixels && _pixelsW > 8 && _pixelsH > 8) {
         const uint32_t *px = (const uint32_t *) _pixels;
         CGFloat sc = _frame.size.width > 0 ? (CGFloat) _pixelsW / _frame.size.width : 1;
