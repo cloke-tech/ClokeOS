@@ -15,10 +15,9 @@
 #import <AppKit/AppKit.h>
 #include <crt_externs.h>
 #include <errno.h>
-#include <signal.h>
-#include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include "clokespawn.h"
 
 // Die Knöpfe beenden die Sitzung selbst mit ihrer Nummer (NSAlertFirstButtonReturn + i) und wecken die Schleife
 @interface ClokeAlertStopper : NSObject
@@ -77,7 +76,7 @@ static inline BOOL ClokeIsNativeApp(NSString *app)
     if (info[@"ClokeOSiOS"]) return NO;
     if ([app hasPrefix:@"/System/"] || info[@"ClokeOSNative"]) return YES;
     NSString *name = info[@"CFBundleExecutable"] ?: [[app lastPathComponent] stringByDeletingPathExtension];
-    int fd = open([[contents stringByAppendingPathComponent:[@"MacOS" stringByAppendingPathComponent:name]] fileSystemRepresentation], O_RDONLY | O_CLOEXEC);
+    int fd = open([[contents stringByAppendingPathComponent:[@"MacOS" stringByAppendingPathComponent:name]] UTF8String], O_RDONLY | O_CLOEXEC);
     if (fd < 0) return NO;
     static const char mark[] = "__clokeos";
     char head[32768];   // Kopf mit den Abschnittsnamen
@@ -102,7 +101,7 @@ static inline int ClokeRunMacTool(NSString *app, NSArray<NSString *> *files, NSS
     NSArray<NSString *> *args = [@[ tool, app ] arrayByAddingObjectsFromArray:files ?: @[]];
     char **argv = calloc([args count] + 1, sizeof(char *));
     for (NSUInteger i = 0; i < [args count]; i++)
-        argv[i] = (char *)[args[i] fileSystemRepresentation];
+        argv[i] = (char *)[args[i] UTF8String];
     posix_spawn_file_actions_t fa;
     posix_spawn_file_actions_init(&fa);
     posix_spawn_file_actions_adddup2(&fa, fds[1], 1);
@@ -112,8 +111,11 @@ static inline int ClokeRunMacTool(NSString *app, NSArray<NSString *> *files, NSS
     // ignoriert das Programm SIGCHLD, wartet waitpid auf alle Kinder statt auf dieses eine, und das gestartete Programm erbte es
     struct sigaction old, normal = { .sa_handler = SIG_DFL };
     sigaction(SIGCHLD, &normal, &old);
-    int err = posix_spawn(&pid, argv[0], &fa, NULL, argv, *_NSGetEnviron());
+    posix_spawnattr_t at;
+    ClokeSpawnAttr(&at, 0);
+    int err = posix_spawn(&pid, argv[0], &fa, &at, argv, *_NSGetEnviron());
     posix_spawn_file_actions_destroy(&fa);
+    posix_spawnattr_destroy(&at);
     free(argv);
     close(fds[1]);
     if (err != 0) {

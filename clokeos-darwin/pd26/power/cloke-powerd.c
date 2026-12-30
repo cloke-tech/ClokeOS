@@ -16,6 +16,7 @@
 // Deckel zur Probe vor, "idle <Sekunden>" misst, wie tief der Prozessor schläft
 
 #include "clokeawake.h"
+#include "clokepanel.h"
 
 #include <dirent.h>
 #include <CoreFoundation/CoreFoundation.h>
@@ -356,6 +357,9 @@ static void panel(bool on)
         IOObjectRelease(s);
     }
     IOObjectRelease(it);
+    // Bildschirme, die nur die Firmware schaltet, bietet der neue Kernel als PDDisplayPanel an
+    if (done == 0 && (!on || panelOff) && ClokePanelPower(on))
+        done++;
     panelOff = !on && done > 0;
 }
 

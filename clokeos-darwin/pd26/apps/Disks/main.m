@@ -9,7 +9,7 @@
 #include <IOKit/IOKitLib.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
-#include <spawn.h>
+#include "clokespawn.h"
 #include <sys/wait.h>
 
 extern char **environ;
@@ -160,13 +160,16 @@ static NSString *busOf(io_registry_entry_t e, BOOL *image)
 static int run(NSArray *args)
 {
     char **argv = calloc([args count] + 1, sizeof(char *));
+    posix_spawnattr_t attr;
     pid_t pid;
     int status = -1;
 
     for (NSUInteger i = 0; i < [args count]; i++)
         argv[i] = (char *)[args[i] fileSystemRepresentation];
-    if (posix_spawn(&pid, argv[0], NULL, NULL, argv, environ) == 0)
+    ClokeSpawnAttr(&attr, 0);
+    if (posix_spawn(&pid, argv[0], NULL, &attr, argv, environ) == 0)
         waitpid(pid, &status, 0);
+    posix_spawnattr_destroy(&attr);
     free(argv);
     return status;
 }

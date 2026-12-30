@@ -38,7 +38,9 @@ uint32_t notify_cancel(int token);
 #include <arpa/inet.h>
 #include <ifaddrs.h>
 #include <pwd.h>
-#include <spawn.h>
+#include "clokepanel.h"
+#import "clokerun.h"
+#include "clokespawn.h"
 #include <errno.h>
 #include <unistd.h>
 #include <IOKit/IOKitLib.h>
@@ -583,7 +585,8 @@ NSDictionary *PDBattery(void)
     return battery;
 }
 
-// Der Bildschirmtreiber veröffentlicht { Value, Maximum }, gesetzt wird über seinen Verbindungstyp „pddm“ (Auswahl 3)
+// Kernel vor dem 30.12.2026: Der Bildschirmtreiber veröffentlicht { Value, Maximum }, gesetzt wird über seinen Verbindungstyp „pddm“
+// (Auswahl 3). Danach gilt PDDisplayPanel (include/clokepanel.h)
 static void eachBrightness(void (^visit)(io_service_t s, double value, double max))
 {
     eachService("PDDRMFramebuffer", ^(io_service_t s) {
@@ -597,16 +600,20 @@ static void eachBrightness(void (^visit)(io_service_t s, double value, double ma
 
 double PDDisplayBrightness(void)
 {
-    __block double v = -1;
+    __block double v = ClokePanelLevel();
 
+    if (v >= 0)
+        return v;
     eachBrightness(^(io_service_t s, double value, double max) { v = value / max; });
     return v;
 }
 
 BOOL PDSetDisplayBrightness(double value)
 {
-    __block BOOL ok = NO;
+    __block BOOL ok = ClokePanelSetLevel(value);
 
+    if (ok)
+        return YES;
     eachBrightness(^(io_service_t s, double old, double max) {
         // ganz dunkel ist kein Bild mehr, darum bleibt ein Rest
         uint64_t level = (uint64_t)(MAX(.02, MIN(value, 1)) * max + .5);
@@ -640,15 +647,18 @@ NSDictionary *PDAccount(void)
 static int run(NSArray *argv)
 {
     char **args = calloc([argv count] + 1, sizeof(char *));
+    posix_spawnattr_t attr;
     pid_t pid;
     int status = -1;
     NSUInteger i;
 
     for (i = 0; i < [argv count]; i++)
         args[i] = (char *)[argv[i] UTF8String];
-    if (posix_spawn(&pid, args[0], NULL, NULL, args, environ) == 0)
+    ClokeSpawnAttr(&attr, 0);
+    if (posix_spawn(&pid, args[0], NULL, &attr, args, environ) == 0)
         while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
             ;
+    posix_spawnattr_destroy(&attr);
     free(args);
     return status;
 }
@@ -838,8 +848,7 @@ BOOL PDRestartSession(void)
     argv = asRoot(@[ @"/bin/sh", @"-c", script ]);
     for (NSUInteger i = 0; i < [argv count]; i++)
         args[i] = (char *)[argv[i] UTF8String];
-    posix_spawnattr_init(&attr);
-    posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSID);
+    ClokeSpawnAttr(&attr, POSIX_SPAWN_SETSID);
     err = posix_spawn(&pid, args[0], NULL, &attr, args, environ);
     posix_spawnattr_destroy(&attr);
     return err == 0;
@@ -855,22 +864,12 @@ static NSArray *bootArgsTool(NSArray *arguments)
 NSString *PDNextBootArgs(void)
 {
     NSArray *argv = bootArgsTool(@[ @"show" ]);
-    NSTask *t = [[[NSTask alloc] init] autorelease];
-    NSPipe *out = [NSPipe pipe];
-    NSString *line = nil;
+    NSData *out = nil;
+    NSString *line;
 
-    [t setLaunchPath:argv[0]];
-    [t setArguments:[argv subarrayWithRange:NSMakeRange(1, [argv count] - 1)]];
-    [t setStandardOutput:out];
-    @try {
-        [t launch];
-        line = [[[NSString alloc] initWithData:[[out fileHandleForReading] readDataToEndOfFile] encoding:NSUTF8StringEncoding] autorelease];
-        [t waitUntilExit];
-        if ([t terminationStatus] != 0)
-            line = nil;
-    } @catch (NSException *e) {
-        line = nil;
-    }
+    if (ClokeRunTool(argv[0], [argv subarrayWithRange:NSMakeRange(1, [argv count] - 1)], NO, &out) != 0)
+        return nil;
+    line = [[[NSString alloc] initWithData:out encoding:NSUTF8StringEncoding] autorelease];
     return [line stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
 }
 
