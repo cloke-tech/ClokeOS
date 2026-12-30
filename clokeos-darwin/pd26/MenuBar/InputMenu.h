@@ -5,4 +5,5 @@
 + (InputMenu *)shared;
 - (void)toggleAtX:(CGFloat)x;       // öffnet unter dem Zeichen, dessen linke Kante bei x liegt, oder schließt
 - (BOOL)isOpen;
+- (void)close;
 @end

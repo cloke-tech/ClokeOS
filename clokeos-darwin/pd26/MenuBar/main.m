@@ -15,6 +15,10 @@
 #import "PDMenuServer.h"
 #import "MenuBarView.h"
 #import "ControlCenter.h"
+#import "InputMenu.h"
+#import "SoundMenu.h"
+#import "WiFiMenu.h"
+#import "LevelHUD.h"
 #import "EndSession.h"
 #include <dlfcn.h>
 #include <errno.h>
@@ -170,6 +174,9 @@ static void photographScreen(void)
         }
     });
 
+    [LevelHUD start];
+    [[NSDistributedNotificationCenter defaultCenter] addObserver:self selector:@selector(desktopClicked:)
+                                                            name:@"com.clokeos.desktop.clicked" object:nil];
     // ClokeOS: andere Programme (Tastenkürzel, Dock) öffnen das Kontrollzentrum über eine verteilte Mitteilung;
     // CLOKEOS_CC_OPEN=1 öffnet es gleich nach dem Start (Test in der VM ohne genaue Maus)
     [[NSDistributedNotificationCenter defaultCenter] addObserver:self selector:@selector(toggleControlCenter:)
@@ -244,6 +251,16 @@ static void photographScreen(void)
     for (NSString *path in items)
         if ([path isKindOfClass:[NSString class]] && access([path fileSystemRepresentation], F_OK) == 0)
             [[NSWorkspace sharedWorkspace] launchApplication:path];
+}
+
+// ein Klick auf den Schreibtisch schließt, was aus der Leiste offen ist (Dock/main.m)
+- (void)desktopClicked:(id)unused
+{
+    [[ControlCenter shared] close];
+    [[SoundMenu shared] close];
+    [[WiFiMenu shared] close];
+    [[InputMenu shared] close];
+    [_view closeLookout];
 }
 
 - (void)toggleControlCenter:(id)unused

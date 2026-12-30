@@ -2,7 +2,8 @@
 // Copyright (c) 2026 cloke-tech, MIT
 //
 // Aufbau wie unter macOS 26: oben links ein Block mit WLAN und Bluetooth, rechts Dunkelmodus und Bildschirmfoto,
-// darunter die Lautstärke als Schieber, ganz unten der Weg in die Einstellungen. Das Panel ist Glas (Unschärfe vom
+// darunter Helligkeit (nur mit einem Bildschirm, der sich regeln lässt) und Lautstärke als Schieber, ganz unten der Weg in die
+// Einstellungen. Das Panel ist Glas (Unschärfe vom
 // Compositor über _setBackgroundBlurInset), die Kacheln darauf sind Füllungen, kein Glas auf Glas.
 // WLAN über PDWiFi (wie das WLAN-Menü), Lautstärke über die CoreAudio-HAL (wie das Ton-Menü),
 // Dunkelmodus über AppleInterfaceStyle und AppleInterfaceThemeChangedNotification (wie PDs Einstellungen).
@@ -11,23 +12,25 @@
 #import "CLGlass.h"
 #import "CLBluetooth.h"
 #import "CLSymbols.h"
+#import "LevelHUD.h"
 #import "MenuBarView.h"
 #import "PDWiFiUI.h"
 #import <CoreAudio/CoreAudio.h>
+#include "clokepanel.h"
 
 @interface NSWindow (PDBlur)
 - (void)_setBackgroundBlurInset:(CGFloat)inset radius:(CGFloat)radius;
 @end
 
 #define W 316
-#define H 331   // mit der Kachel für den NT-Modus
+#define H 331   // mit der Kachel für den NT-Modus, ohne die für die Helligkeit
 #define PAD 12
 #define GAP 10
 #define R 18 // Ecke des Panels; Kacheln konzentrisch: R - PAD + 4
 
 extern NSString *const SoundChangedNotification;
 
-static BOOL isDark(void)
+BOOL CCDarkMode(void)
 {
     CFPreferencesAppSynchronize(kCFPreferencesAnyApplication);
     CFPropertyListRef style = CFPreferencesCopyAppValue(CFSTR("AppleInterfaceStyle"), kCFPreferencesAnyApplication);
@@ -84,7 +87,7 @@ static void setVolume(Float32 v)
 }
 
 // ClokeOS NT-Modus (Windows-11-Oberfläche): globale Einstellung ClokeInterfaceMode = "NT"; Menüleiste und Dock folgen
-static BOOL ntOn(void)
+BOOL CCWindowsLayout(void)
 {
     CFPreferencesAppSynchronize(kCFPreferencesAnyApplication);
     CFPropertyListRef v = CFPreferencesCopyAppValue(CFSTR("ClokeInterfaceMode"), kCFPreferencesAnyApplication);
@@ -115,7 +118,7 @@ static NSColor *accent(void)
     return rgba(0x7c, 0x5c, 0xff, 1);
 }
 
-typedef enum { HitNone, HitWiFi, HitBluetooth, HitDark, HitShot, HitVolume, HitSettings, HitNT, HitMute } Hit;
+typedef enum { HitNone, HitWiFi, HitBluetooth, HitDark, HitShot, HitVolume, HitSettings, HitNT, HitMute, HitLight } Hit;
 
 // NT-Modus: Schnelleinstellungen wie Windows 11 (3 x 2 Schalter, Lautstärke, Zahnrad)
 #define NW 360
@@ -127,8 +130,10 @@ typedef enum { HitNone, HitWiFi, HitBluetooth, HitDark, HitShot, HitVolume, HitS
     Hit _pressed;
     BOOL _bluetooth;        // statt der Kacheln die Seite mit den Bluetooth-Geräten
     NSString *_down;        // dort: gedrücktes Element
+    CGFloat _light;         // Helligkeit des eingebauten Bildschirms, -1 ohne
 }
 - (CGFloat)height;
+- (CGFloat)extra;
 @end
 
 // ein Element der Bluetooth-Seite
@@ -147,7 +152,6 @@ typedef enum { HitNone, HitWiFi, HitBluetooth, HitDark, HitShot, HitVolume, HitS
     NSPanel *_panel;
     CCView *_view;
 }
-- (void)close;
 - (void)fit;
 @end
 
@@ -162,17 +166,26 @@ typedef enum { HitNone, HitWiFi, HitBluetooth, HitDark, HitShot, HitVolume, HitS
 - (NSRect)btRow { NSRect c = [self connectRect]; return NSMakeRect(NSMinX(c), NSMinY(c) + 64, NSWidth(c), 64); }
 - (NSRect)darkRect { NSRect c = [self connectRect]; return NSMakeRect(NSMaxX(c) + GAP, PAD, NSWidth(c), 59); }
 - (NSRect)shotRect { NSRect c = [self connectRect]; return NSMakeRect(NSMaxX(c) + GAP, PAD + 69, NSWidth(c), 59); }
-- (NSRect)soundRect { return NSMakeRect(PAD, PAD + 128 + GAP, W - 2 * PAD, 62); }
+// so viel höher wird das Fenster mit dem Regler für die Helligkeit
+- (CGFloat)extra { return _light < 0 ? 0 : CCWindowsLayout() ? 40 : 62 + GAP; }
+- (NSRect)lightRect { return NSMakeRect(PAD, PAD + 128 + GAP, W - 2 * PAD, 62); }
+- (NSRect)lightTrack
+{
+    if (CCWindowsLayout()) return NSMakeRect(52, 204, NW - 52 - 24, 22);
+    NSRect s = [self lightRect];
+    return NSMakeRect(NSMinX(s) + 14, NSMinY(s) + 30, NSWidth(s) - 28, 22);
+}
+- (NSRect)soundRect { return NSMakeRect(PAD, PAD + 128 + GAP + [self extra], W - 2 * PAD, 62); }
 - (NSRect)trackRect
 {
-    if (ntOn()) return NSMakeRect(52, 204, NW - 52 - 24, 22);
+    if (CCWindowsLayout()) return NSMakeRect(52, 204 + [self extra], NW - 52 - 24, 22);
     NSRect s = [self soundRect];
     return NSMakeRect(NSMinX(s) + 14, NSMinY(s) + 30, NSWidth(s) - 28, 22);
 }
 - (NSRect)ntButton:(int)i { CGFloat bw = (NW - 32 - 24) / 3.0; return NSMakeRect(16 + (i % 3) * (bw + 12), 16 + (i / 3) * 84, bw, 48); }
-- (NSRect)ntGear { return NSMakeRect(NW - 16 - 32, NH - 8 - 36, 32, 32); }
-- (NSRect)ntRect { return NSMakeRect(PAD, PAD + 128 + GAP + 62 + GAP, W - 2 * PAD, 59); }
-- (NSRect)settingsRect { return NSMakeRect(PAD, H - PAD - 34, W - 2 * PAD, 34); }
+- (NSRect)ntGear { return NSMakeRect(NW - 16 - 32, NH + [self extra] - 8 - 36, 32, 32); }
+- (NSRect)ntRect { return NSMakeRect(PAD, PAD + 128 + GAP + 62 + GAP + [self extra], W - 2 * PAD, 59); }
+- (NSRect)settingsRect { return NSMakeRect(PAD, H + [self extra] - PAD - 34, W - 2 * PAD, 34); }
 
 static NSDictionary *font(CGFloat size, BOOL bold, NSColor *c)
 {
@@ -316,7 +329,7 @@ static void speakerGlyph(NSPoint c, NSColor *ink)
 
 - (CGFloat)height
 {
-    return _bluetooth ? NSMaxY(((CCItem *)[[self items] lastObject])->rect) + PAD : H;
+    return _bluetooth ? NSMaxY(((CCItem *)[[self items] lastObject])->rect) + PAD : H + [self extra];
 }
 
 - (CCItem *)itemAt:(NSPoint)p
@@ -328,7 +341,7 @@ static void speakerGlyph(NSPoint c, NSColor *ink)
 
 - (void)drawBluetooth
 {
-    BOOL dark = isDark();
+    BOOL dark = CCDarkMode();
     NSColor *ink = dark ? rgba(0xf6, 0xf3, 0xfa, 1) : rgba(0x16, 0x13, 0x1e, 1);
     NSColor *sub = dark ? [NSColor colorWithCalibratedWhite:1 alpha:.6] : [NSColor colorWithCalibratedWhite:0 alpha:.5];
     NSArray *items = [self items];
@@ -390,9 +403,24 @@ static void speakerGlyph(NSPoint c, NSColor *ink)
     }
 }
 
+// Schieber im NT-Modus: dünne Linie mit rundem Knopf wie Windows 11
+static void ntSlider(NSRect tr, CGFloat v, BOOL dark)
+{
+    CGFloat ty = NSMidY(tr), kx = NSMinX(tr) + 9 + (NSWidth(tr) - 18) * v;
+    [(dark ? [NSColor colorWithCalibratedWhite:1 alpha:.4] : [NSColor colorWithCalibratedWhite:0 alpha:.45]) setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(NSMinX(tr) + 9, ty - 2, NSWidth(tr) - 18, 4) xRadius:2 yRadius:2] fill];
+    if (v < 0) return;
+    [accent() setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(NSMinX(tr) + 9, ty - 2, kx - NSMinX(tr) - 9, 4) xRadius:2 yRadius:2] fill];
+    [(dark ? rgba(0x45, 0x45, 0x45, 1) : [NSColor whiteColor]) setFill];
+    [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(kx - 10, ty - 10, 20, 20)] fill];
+    [accent() setFill];
+    [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(kx - 6, ty - 6, 12, 12)] fill];
+}
+
 - (void)drawNT
 {
-    BOOL dark = isDark();
+    BOOL dark = CCDarkMode();
     NSColor *ink = dark ? rgba(0xf6, 0xf3, 0xfa, 1) : rgba(0x16, 0x13, 0x1e, 1);
     PDWiFi *wifi = [PDWiFi shared];
     NSRect b = [self bounds];
@@ -446,29 +474,22 @@ static void speakerGlyph(NSPoint c, NSColor *ink)
                                  NSForegroundColorAttributeName: ink, NSParagraphStyleAttributeName: ps }];
     }
 
-    // Trennlinien und Lautstärke
+    // Trennlinien, Helligkeit und Lautstärke
     NSColor *line = dark ? [NSColor colorWithCalibratedWhite:1 alpha:.08] : [NSColor colorWithCalibratedWhite:0 alpha:.08];
     [line setFill];
     NSRectFillUsingOperation(NSMakeRect(0, 186, NW, 1), NSCompositeSourceOver);
-    NSRectFillUsingOperation(NSMakeRect(0, NH - 52, NW, 1), NSCompositeSourceOver);
-    speakerGlyph(NSMakePoint(28, 215), ink);
+    NSRectFillUsingOperation(NSMakeRect(0, NH + [self extra] - 52, NW, 1), NSCompositeSourceOver);
     NSRect tr = [self trackRect];
-    BOOL hasOut = output() != kAudioObjectUnknown;
-    CGFloat v = hasOut ? volume() : 0, ty = NSMidY(tr);
-    [(dark ? [NSColor colorWithCalibratedWhite:1 alpha:.4] : [NSColor colorWithCalibratedWhite:0 alpha:.45]) setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(NSMinX(tr) + 9, ty - 2, NSWidth(tr) - 18, 4) xRadius:2 yRadius:2] fill];
-    if (hasOut) {
-        CGFloat kx = NSMinX(tr) + 9 + (NSWidth(tr) - 18) * v;
-        [accent() setFill];
-        [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(NSMinX(tr) + 9, ty - 2, kx - NSMinX(tr) - 9, 4) xRadius:2 yRadius:2] fill];
-        [(dark ? rgba(0x45, 0x45, 0x45, 1) : [NSColor whiteColor]) setFill];
-        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(kx - 10, ty - 10, 20, 20)] fill];
-        [accent() setFill];
-        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(kx - 6, ty - 6, 12, 12)] fill];
-    } else {
-        [NSLocalizedString(@"No Output Device", @"") drawAtPoint:NSMakePoint(NSMinX(tr) + 10, ty + 6)
-                                               withAttributes:font(10.5, NO, dark ? [NSColor colorWithCalibratedWhite:1 alpha:.6] : [NSColor colorWithCalibratedWhite:0 alpha:.5])];
+    if (_light >= 0) {
+        CCSunGlyph(NSMakePoint(28, NSMidY([self lightTrack])), ink);
+        ntSlider([self lightTrack], _light, dark);
     }
+    speakerGlyph(NSMakePoint(28, NSMidY(tr)), ink);
+    BOOL hasOut = output() != kAudioObjectUnknown;
+    ntSlider(tr, hasOut ? volume() : -1, dark);
+    if (!hasOut)
+        [NSLocalizedString(@"No Output Device", @"") drawAtPoint:NSMakePoint(NSMinX(tr) + 10, NSMidY(tr) + 6)
+                                               withAttributes:font(10.5, NO, dark ? [NSColor colorWithCalibratedWhite:1 alpha:.6] : [NSColor colorWithCalibratedWhite:0 alpha:.5])];
 
     // Fußzeile: Zahnrad öffnet die Einstellungen
     NSRect gr = [self ntGear];
@@ -492,8 +513,8 @@ static void speakerGlyph(NSPoint c, NSColor *ink)
 
 - (void)drawRect:(NSRect)dirty
 {
-    if (ntOn()) { [self drawNT]; return; }
-    BOOL dark = isDark();
+    if (CCWindowsLayout()) { [self drawNT]; return; }
+    BOOL dark = CCDarkMode();
     NSColor *ink = dark ? rgba(0xf6, 0xf3, 0xfa, 1) : rgba(0x16, 0x13, 0x1e, 1);
     NSColor *sub = dark ? [NSColor colorWithCalibratedWhite:1 alpha:.6] : [NSColor colorWithCalibratedWhite:0 alpha:.5];
     PDWiFi *wifi = [PDWiFi shared];
@@ -542,27 +563,23 @@ static void speakerGlyph(NSPoint c, NSColor *ink)
     cameraGlyph(NSMakePoint(NSMinX(sr) + 26, NSMidY(sr)), ink);
     [NSLocalizedString(@"Screenshot", @"") drawInRect:NSMakeRect(NSMinX(sr) + 48, NSMidY(sr) - 8, NSWidth(sr) - 52, 16) withAttributes:font(12.5, YES, ink)];
 
+    // Bildschirm
+    if (_light >= 0) {
+        NSRect li = [self lightRect], lt = [self lightTrack];
+        tile(li, dark);
+        [NSLocalizedString(@"Display", @"") drawAtPoint:NSMakePoint(NSMinX(li) + 14, NSMinY(li) + 8) withAttributes:font(12.5, YES, ink)];
+        CCDrawTrack(lt, _light, dark);
+        CCSunGlyph(NSMakePoint(NSMinX(lt) + 11, NSMidY(lt)), rgba(0x16, 0x13, 0x1e, .7));
+    }
+
     // Ton
     NSRect so = [self soundRect];
     tile(so, dark);
     [NSLocalizedString(@"Sound", @"") drawAtPoint:NSMakePoint(NSMinX(so) + 14, NSMinY(so) + 8) withAttributes:font(12.5, YES, ink)];
     NSRect tr = [self trackRect];
     BOOL hasOut = output() != kAudioObjectUnknown;
-    NSBezierPath *track = [NSBezierPath bezierPathWithRoundedRect:tr xRadius:11 yRadius:11];
-    [(dark ? [NSColor colorWithCalibratedWhite:1 alpha:.14] : [NSColor colorWithCalibratedWhite:0 alpha:.08]) setFill];
-    [track fill];
+    CCDrawTrack(tr, hasOut ? volume() : -1, dark);
     if (hasOut) {
-        CGFloat v = volume(), fw = 22 + (NSWidth(tr) - 22) * v;
-        NSBezierPath *fill = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(NSMinX(tr), NSMinY(tr), fw, 22) xRadius:11 yRadius:11];
-        [[NSColor whiteColor] setFill];
-        [fill fill];
-        NSShadow *s = [[NSShadow alloc] init];
-        [s setShadowColor:[NSColor colorWithCalibratedWhite:0 alpha:.25]];
-        [s setShadowBlurRadius:3];
-        [NSGraphicsContext saveGraphicsState];
-        [s set];
-        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(NSMinX(tr) + fw - 22, NSMinY(tr), 22, 22)] fill];
-        [NSGraphicsContext restoreGraphicsState];
         speakerGlyph(NSMakePoint(NSMinX(tr) + 13, NSMidY(tr)), rgba(0x16, 0x13, 0x1e, .7));
     } else {
         [NSLocalizedString(@"No Output Device", @"") drawAtPoint:NSMakePoint(NSMinX(tr) + 10, NSMinY(tr) + 3) withAttributes:font(11, NO, sub)];
@@ -570,7 +587,7 @@ static void speakerGlyph(NSPoint c, NSColor *ink)
 
     // Windows-Oberfläche (NT-Modus): Taskleiste, Startmenü, Menüs im Fenster
     NSRect nr = [self ntRect];
-    BOOL nt = ntOn();
+    BOOL nt = CCWindowsLayout();
     tile(nr, dark);
     circle(NSMakePoint(NSMinX(nr) + 26, NSMidY(nr)), nt, dark);
     for (int i = 0; i < 4; i++) {
@@ -593,10 +610,11 @@ static void speakerGlyph(NSPoint c, NSColor *ink)
 
 - (Hit)hitAt:(NSPoint)p
 {
-    if (ntOn()) {
+    if (CCWindowsLayout()) {
         Hit order[6] = { HitWiFi, HitBluetooth, HitDark, HitShot, HitNT, HitMute };
         for (int i = 0; i < 6; i++)
             if (NSPointInRect(p, [self ntButton:i])) return order[i];
+        if (_light >= 0 && NSPointInRect(p, NSInsetRect([self lightTrack], 0, -6))) return HitLight;
         if (NSPointInRect(p, NSInsetRect([self trackRect], 0, -6))) return HitVolume;
         if (NSPointInRect(p, [self ntGear])) return HitSettings;
         return HitNone;
@@ -605,6 +623,7 @@ static void speakerGlyph(NSPoint c, NSColor *ink)
     if (NSPointInRect(p, [self btRow])) return HitBluetooth;
     if (NSPointInRect(p, [self darkRect])) return HitDark;
     if (NSPointInRect(p, [self shotRect])) return HitShot;
+    if (_light >= 0 && NSPointInRect(p, NSInsetRect([self lightTrack], 0, -6))) return HitLight;
     if (NSPointInRect(p, NSInsetRect([self trackRect], 0, -6))) return HitVolume;
     if (NSPointInRect(p, [self ntRect])) return HitNT;
     if (NSPointInRect(p, [self settingsRect])) return HitSettings;
@@ -615,6 +634,14 @@ static void speakerGlyph(NSPoint c, NSColor *ink)
 {
     NSRect tr = [self trackRect];
     setVolume((p.x - NSMinX(tr) - 11) / (NSWidth(tr) - 22));
+    [self setNeedsDisplay:YES];
+}
+
+- (void)lightAt:(NSPoint)p
+{
+    NSRect tr = [self lightTrack];
+    _light = MAX(0, MIN(1, (p.x - NSMinX(tr) - 11) / (NSWidth(tr) - 22)));
+    ClokePanelSetLevel(_light);
     [self setNeedsDisplay:YES];
 }
 
@@ -629,12 +656,14 @@ static void speakerGlyph(NSPoint c, NSColor *ink)
     }
     _pressed = [self hitAt:p];
     if (_pressed == HitVolume) [self volumeAt:p];
+    if (_pressed == HitLight) [self lightAt:p];
     [self setNeedsDisplay:YES];
 }
 
 - (void)mouseDragged:(NSEvent *)e
 {
     if (_pressed == HitVolume) [self volumeAt:[self convertPoint:[e locationInWindow] fromView:nil]];
+    if (_pressed == HitLight) [self lightAt:[self convertPoint:[e locationInWindow] fromView:nil]];
 }
 
 - (void)open:(NSString *)app
@@ -664,14 +693,14 @@ static void speakerGlyph(NSPoint c, NSColor *ink)
     case HitBluetooth: {
         // der runde Knopf schaltet, daneben geht es zu den Geräten; im NT-Modus schaltet die ganze Fläche
         CGFloat x = [self convertPoint:[e locationInWindow] fromView:nil].x;
-        if (CLBluetoothUsable() && (ntOn() || x < NSMinX([self btRow]) + 46)) CLBluetoothSend(CLBluetoothPower() ? @"power off" : @"power on");
-        else if (!ntOn()) { _bluetooth = YES; [_owner fit]; }
+        if (CLBluetoothUsable() && (CCWindowsLayout() || x < NSMinX([self btRow]) + 46)) CLBluetoothSend(CLBluetoothPower() ? @"power off" : @"power on");
+        else if (!CCWindowsLayout()) { _bluetooth = YES; [_owner fit]; }
         break;
     }
-    case HitDark: setDark(!isDark()); break;
+    case HitDark: setDark(!CCDarkMode()); break;
     case HitShot: [self open:@"/Applications/Utilities/Screenshot.app"]; return;
     case HitSettings: [self open:@"/Applications/Settings.app"]; return;
-    case HitNT: [_owner close]; setNT(!ntOn()); return;
+    case HitNT: [_owner close]; setNT(!CCWindowsLayout()); return;
     case HitMute: {
         // stumm und zurück auf die Lautstärke davor
         static Float32 before = 0.5;
@@ -707,6 +736,8 @@ static void speakerGlyph(NSPoint c, NSColor *ink)
 
 - (void)redraw:(id)unused
 {
+    // die Tasten ändern die Helligkeit auch; beim Ziehen gilt der Regler
+    if ([self isOpen] && _view->_pressed != HitLight) _view->_light = ClokePanelLevel();
     if ([self isOpen] && _view->_bluetooth) [self fit];
     [_view setNeedsDisplay:YES];
 }
@@ -717,7 +748,7 @@ static void speakerGlyph(NSPoint c, NSColor *ink)
     NSRect screen = [[NSScreen mainScreen] frame], f = [_panel frame];
     CGFloat h = [_view height];
 
-    if (ntOn() || NSHeight(f) == h) return;
+    if (CCWindowsLayout() || NSHeight(f) == h) return;
     [_panel setFrame:NSMakeRect(NSMaxX(screen) - W - 8, NSMaxY(screen) - MenuBarHeight - 6 - h, W, h) display:NO];
     [_view setFrame:NSMakeRect(0, 0, W, h)];
     if ([_panel respondsToSelector:@selector(_setBackgroundBlurInset:radius:)]) [_panel _setBackgroundBlurInset:0 radius:R];
@@ -746,21 +777,24 @@ static void speakerGlyph(NSPoint c, NSColor *ink)
         [nc addObserver:self selector:@selector(resigned:) name:NSWindowDidResignKeyNotification object:_panel];
         [nc addObserver:self selector:@selector(redraw:) name:PDWiFiChangedNotification object:nil];
         [nc addObserver:self selector:@selector(redraw:) name:SoundChangedNotification object:nil];
+        [nc addObserver:self selector:@selector(redraw:) name:PanelLevelChangedNotification object:nil];
         [nc addObserver:self selector:@selector(redraw:) name:CLBluetoothChanged object:nil];
         [[NSDistributedNotificationCenter defaultCenter] addObserver:self selector:@selector(redraw:)
                                                                 name:@"AppleInterfaceThemeChangedNotification" object:nil];
     }
     NSRect screen = [[NSScreen mainScreen] frame];
     _view->_bluetooth = NO;
+    _view->_light = ClokePanelLevel();
+    CGFloat extra = [_view extra];
     // im NT-Modus wie die Schnelleinstellungen von Windows 11: unten rechts über der Taskleiste (52 hoch)
-    if (ntOn()) {
-        [_panel setFrame:NSMakeRect(NSMaxX(screen) - NW - 12, NSMinY(screen) + 52 + 12, NW, NH) display:NO];
-        [_view setFrame:NSMakeRect(0, 0, NW, NH)];
+    if (CCWindowsLayout()) {
+        [_panel setFrame:NSMakeRect(NSMaxX(screen) - NW - 12, NSMinY(screen) + 52 + 12, NW, NH + extra) display:NO];
+        [_view setFrame:NSMakeRect(0, 0, NW, NH + extra)];
         if ([_panel respondsToSelector:@selector(_setBackgroundBlurInset:radius:)]) [_panel _setBackgroundBlurInset:0 radius:8];
     }
     else {
-        [_panel setFrame:NSMakeRect(NSMaxX(screen) - W - 8, NSMaxY(screen) - MenuBarHeight - 6 - H, W, H) display:NO];
-        [_view setFrame:NSMakeRect(0, 0, W, H)];
+        [_panel setFrame:NSMakeRect(NSMaxX(screen) - W - 8, NSMaxY(screen) - MenuBarHeight - 6 - H - extra, W, H + extra) display:NO];
+        [_view setFrame:NSMakeRect(0, 0, W, H + extra)];
         if ([_panel respondsToSelector:@selector(_setBackgroundBlurInset:radius:)]) [_panel _setBackgroundBlurInset:0 radius:R];
     }
     [[PDWiFi shared] refresh];

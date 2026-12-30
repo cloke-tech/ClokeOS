@@ -613,6 +613,7 @@
 "Menu bar" = "Menüleiste";
 "Menu Bar Controls" = "Symbole in der Menüleiste";
 "MenuBar, %@" = "MenuBar, %@";
+"MenuBar|Display" = "Bildschirm";
 "Microphone" = "Mikrofon";
 "Minimize" = "Im Dock ablegen";
 "Minimize the window" = "Fenster im Dock ablegen";

@@ -73,7 +73,9 @@ The last two lines are PureDarwin's own build cache. With it a kernel build comp
 Two patches of 4.0 Beta 2 are gone, PureDarwin does both itself now: waiting for keyboard and mouse with `select` and `kqueue`, and
 switching displays off and dimming them. The latter is a new interface, the IOService class `PDDisplayPanel` with one entry per
 panel (`PanelPriority`, `PanelLevel`, `PanelRange`, `PanelOn`; user client type 0, selector 0 sets the level, 1 the power).
-`pd26/include/clokepanel.h` is our side of it, for Settings and `cloke-powerd`.
+`pd26/include/clokepanel.h` is our side of it, for Settings, `cloke-powerd` and the menu bar. The brightness keys work in the kernel;
+the menu bar shows the new level (`MenuBar/LevelHUD.m`), and Control Center has a slider when there is a panel to dim. VMs have
+none, so slider and display were checked with a simulated panel only.
 
 **Known fault in 4.0 Beta 2:** a kernel panic (page fault at address 0x14e) while starting on computers with a Realtek RTL8821CE.
 `rtw_pci_probe` asked the PCI bridge above the card for its vendor, and PureDarwin finds no bridge for this card. PureDarwin has

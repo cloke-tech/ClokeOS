@@ -6,6 +6,8 @@
  *   double v = ClokePanelLevel();         0 bis 1, -1 ohne regelbaren Bildschirm
  *   ClokePanelSetLevel(.5);
  *   ClokePanelPower(false);
+ *   ClokePanelWatch(changed);             ruft changed() im Hauptlauf, bei jeder Änderung und wenn ein Bildschirm dazukommt
+ *   ClokePanelKeySeed()                   zählt jeden Druck auf eine Helligkeitstaste
  *
  * Header-only, C oder Objective-C, braucht IOKit und CoreFoundation. */
 #pragma once
@@ -102,4 +104,56 @@ static inline bool ClokePanelPower(bool on)
     if (s != IO_OBJECT_NULL)
         IOObjectRelease(s);
     return ok;
+}
+
+static inline int64_t ClokePanelKeySeed(void)
+{
+    io_service_t s = ClokePanel(CFSTR("PanelHasLevel"));
+    int64_t n;
+
+    if (s == IO_OBJECT_NULL)
+        return 0;
+    n = ClokePanelNumber(s, CFSTR("PanelKeySeed"));
+    IOObjectRelease(s);
+    return n;
+}
+
+/* ein Beobachter je Programm */
+static IONotificationPortRef ClokePanelPort __attribute__((unused));
+static void (*ClokePanelChanged)(void) __attribute__((unused));
+
+static inline void ClokePanelMessage(void *context, io_service_t s, uint32_t type, void *argument)
+{
+    (void)context, (void)s, (void)type, (void)argument;
+    ClokePanelChanged();
+}
+
+static inline void ClokePanelArrived(void *context, io_iterator_t it)
+{
+    io_service_t s;
+
+    (void)context;
+    while ((s = IOIteratorNext(it)) != IO_OBJECT_NULL) {
+        io_object_t interest;   /* bleibt, solange das Programm läuft: ein eingebauter Bildschirm geht nicht weg */
+
+        IOServiceAddInterestNotification(ClokePanelPort, s, kIOGeneralInterest, ClokePanelMessage, NULL, &interest);
+        IOObjectRelease(s);
+    }
+    ClokePanelChanged();
+}
+
+static inline bool ClokePanelWatch(void (*changed)(void))
+{
+    io_iterator_t it;
+
+    ClokePanelChanged = changed;
+    ClokePanelPort = IONotificationPortCreate(MACH_PORT_NULL);
+    if (ClokePanelPort == NULL)
+        return false;
+    CFRunLoopAddSource(CFRunLoopGetMain(), IONotificationPortGetRunLoopSource(ClokePanelPort), kCFRunLoopCommonModes);
+    if (IOServiceAddMatchingNotification(ClokePanelPort, kIOFirstMatchNotification, IOServiceMatching("PDDisplayPanel"),
+                                         ClokePanelArrived, NULL, &it) != KERN_SUCCESS)
+        return false;
+    ClokePanelArrived(NULL, it);    /* der erste Durchgang schaltet die Meldung scharf */
+    return true;
 }

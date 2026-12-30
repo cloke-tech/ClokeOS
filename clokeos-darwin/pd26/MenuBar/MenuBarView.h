@@ -38,6 +38,7 @@
 - (void)setDelegate:(id<MenuBarViewDelegate>)delegate;
 - (void)setMenuData:(NSDictionary *)menuData;
 - (void)tick:(NSTimer *)timer;
+- (void)closeLookout;     // die Suche
 - (void)setNTStrip:(BOOL)on;
 // Cmd+Leertaste: öffnet die Suche oder schließt sie wieder
 - (void)toggleLookout;

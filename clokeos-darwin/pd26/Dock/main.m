@@ -50,6 +50,15 @@ static NSString * const DesktopPictures = @"/System/Library/Desktop Pictures";
 
 @implementation DesktopView
 
+// der Schreibtisch nimmt keinem Fenster die Tastatur; was aus der Menüleiste offen ist, schließt sich deshalb auf diese Meldung hin
+- (void)clicked
+{
+    [[NSDistributedNotificationCenter defaultCenter] postNotificationName:@"com.clokeos.desktop.clicked" object:nil userInfo:nil deliverImmediately:YES];
+}
+
+- (void)mouseDown:(NSEvent *)event { [self clicked]; }
+- (void)rightMouseDown:(NSEvent *)event { [self clicked]; }
+
 - (void)setPicture:(NSImage *)picture
 {
     _picture = picture;
