@@ -44,6 +44,22 @@ release() {
 	mount | awk -v d="$1" '$1 == d' | sed 's/^[^ ]* on \(.*\) (.*$/\1/' | while read -r m; do umount "$m"; done
 }
 
+# ClokeOS: every BSD name below a disk: its partitions, the APFS containers in them and their volumes. A container is a
+# disk of its own to the kernel (disk2 on disk1s2), so /dev/disk1s* misses the volumes that keep disk1 in use
+names_on() {
+	ioreg -r -c IOMedia -l | awk -v d="$1" '
+		/^\+-o / { first = mine = 0 }
+		/"BSD Name" = / { n = $NF; gsub(/"/, "", n); if (!first) { first = 1; mine = n == d } if (mine) print n }
+	'
+}
+
+release_disk() {
+	for n in $(names_on "$1"); do [ -b "/dev/$n" ] && release "/dev/$n"; done
+	for n in $(names_on "$1"); do
+		! mount | grep -q "^/dev/$n on " || fail "$1 is in use, $(mount | sed -n "s|^/dev/$n on \(.*\) (.*|\1|p" | head -1) cannot be unmounted"
+	done
+}
+
 # the disk holding the running root filesystem, e.g. disk1
 boot_disk() {
 	root=$(stat -c %D /)
@@ -73,11 +89,13 @@ boot_disk() {
 }
 
 # whole disks from the registry: name, size in bytes, removable
+# ClokeOS: without APFS containers, a partition table written into one destroys its volumes and no firmware finds it
 whole_disks() {
 	# properties come in any order, so an entry is printed when the next one starts
 	ioreg -r -c IOMedia -l | awk '
-		function flush() { if (whole == "Yes" && name != "") print name, size, rem, wr; whole = name = size = rem = wr = "" }
-		/\+-o / { flush() }
+		function flush() { if (whole == "Yes" && name != "" && !apfs) print name, size, rem, wr; whole = name = size = rem = wr = ""; apfs = 0 }
+		/\+-o / { flush(); apfs = index($0, "<class AppleAPFSMedia") > 0 }
+		/"Content( Hint)?" = "EF57347C-0000-11AA-AA11-00306543ECAC"/ { apfs = 1 }
 		/"Whole" = / { whole = $NF }
 		/"Size" = / { size = $NF }
 		/"Removable" = / { rem = $NF }
@@ -122,6 +140,7 @@ check_disk() {
 	[ -n "$1" ] || usage
 	[ -c "/dev/r$1" ] || fail "no disk $1"
 	[ "$1" != "$(boot_disk)" ] || fail "$1 holds the running system"
+	whole_disks | grep -q "^$1 " || fail "$1 is not a disk of its own"
 }
 
 # ClokeOS: das Kopieren dauert Minuten; der Fortschritt (15 bis 70 %) kommt aus dem belegten Platz auf dem Ziel, abzüglich
@@ -265,7 +284,7 @@ cmd_erase() {
 	say "step Preparing the disk"
 	say "progress 2"
 	# ClokeOS: eingehängte Partitionen der Zielplatte zuerst lösen, sonst kommt gpt nicht an sie heran
-	for n in /dev/"$disk"s*; do [ -b "$n" ] && release "$n"; done
+	release_disk "$disk"
 	gpt destroy "$disk" >> "$LOG" 2>&1
 	run gpt create -f "$disk"
 	# ClokeOS: an 1 MiB ausgerichtet; sonst liegt jeder 4-KB-Block des Systems auf zwei Blöcken der SSD

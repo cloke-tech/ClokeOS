@@ -216,6 +216,8 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
         label = @"Linux";
     else if ([type rangeOfString:@"Apple"].location != NSNotFound)
         label = @"macOS";
+    else if ([type rangeOfString:@"7C3457EF" options:NSCaseInsensitiveSearch].location != NSNotFound)
+        label = @"APFS";
     return [Slice kind:@"keep" label:label start:start bytes:bytes];
 }
 
@@ -947,7 +949,7 @@ enum { CtlNone, CtlGo, CtlBack, CtlAgree, CtlDisagree, CtlHome = 100 };
                y:y + 44 x:x + 12];
     NSRect r = NSMakeRect(x, y + 60, w, 44);
     [self row:r title:NSLocalizedString(@"Format", @"") sub:NSLocalizedString(@"ext4, journaled, readable from Linux", @"") divider:YES];
-    [self segment:@[ @"ext4", @"APFS" ] on:0 enabled:@[ @YES, @NO ] in:r rects:NULL];
+    [self valueText:@"ext4" in:r];       // ClokeOS: PureDarwin zeigt hier auch ein gesperrtes „APFS“; darauf installieren kann es nicht
     y += 104 + 18;
 
     y = [self cardTitle:NSLocalizedString(@"What happens", @"") at:y];
