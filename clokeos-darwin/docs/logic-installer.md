@@ -1,13 +1,13 @@
 # Installing a macOS `.pkg` on ClokeOS, and the small C libraries Mac programs expect
 
-Status 2026-10-30. Work packages **P** (installer) and **B** (plain C libraries) of [logic-pro-gap.md](logic-pro-gap.md). Nothing of Logic Pro itself is in the repository: the package and every extracted tree were scratch files and are deleted.
+Status 2026-10-30, section 1 brought up to date 2026-12-30. Work packages **P** (installer) and **B** (plain C libraries) of [logic-pro-gap.md](logic-pro-gap.md). Nothing of Logic Pro itself is in the repository: the package and every extracted tree were scratch files and are deleted.
 
 ## 1. `clokeos-pkginstall`
 
-`macapps/pkginstall.c` (one file, about 600 lines, links only libSystem and libz) installs a flat xar package the way macOS' `installer` does. The name differs from the Recovery's `clokeos-installer` (which installs ClokeOS itself).
+`macapps/pkginstall.c` (one file; libSystem and libz from the system, liblzma and libbz2 linked in) installs a flat xar package the way macOS' `installer` does. The name differs from the Recovery's `clokeos-installer` (which installs ClokeOS itself).
 
 ```
-clokeos-pkginstall [-target /] [-n] [-v] [-appledouble] <package.pkg>
+clokeos-pkginstall [-target /] [-n] [-v] [-info] [-progress] [-noscripts] [-appledouble] <package.pkg>
 ```
 
 | Option | Meaning |
@@ -15,20 +15,24 @@ clokeos-pkginstall [-target /] [-n] [-v] [-appledouble] <package.pkg>
 | `-target <root>` | target volume (default `/`); files go to `<root><install-location>` |
 | `-n` | list only (`mode size path`), write nothing |
 | `-v` | print every path |
+| `-info` | what the package brings: identifier, version, number of scripts, size |
+| `-progress` | lines for a program to read (`PROGRESS`, `SCRIPT`, `DONE`, `ERROR`), used by `open` |
+| `-noscripts` | leave the package's scripts out |
 | `-appledouble` | keep `._name` files (default: skip them, see below) |
 
 `<package.pkg>` may be a regular file or a block device (the VM test reads the package from a raw virtio disk).
 
 What it does:
 
-1. Reads the xar header and the zlib-compressed TOC (XML), walks the `<file>` tree. Every `Payload` is installed, so product archives with several component packages work (checked with a `productbuild` archive, not with several real components).
+1. Reads the xar header and the zlib-compressed TOC (XML), walks the `<file>` tree. In a product archive, `Distribution` says which parts come in which order; parts that are deselected by default stay out, JavaScript in it is not evaluated.
 2. Takes `identifier`, `version` and `install-location` from the sibling `PackageInfo`.
-3. Streams `Payload` through: pread from the package, [xar-level zlib if the TOC says so], gzip (or raw cpio), cpio parser (`odc` and `newc`), file system. There is no temporary file; memory use is independent of package size, so a 1.7 GB package needs only the disk space of the expanded files.
+3. Streams `Payload` through: pread from the package, [xar-level zlib if the TOC says so], gzip, pbzx, xz or bzip2 (or raw cpio), cpio parser (`odc` and `newc`), file system. There is no temporary file; memory use is independent of package size, so a 1.7 GB package needs only the disk space of the expanded files.
 4. Creates files with their cpio mode (including setuid/sticky), mtime, root:wheel ownership when run as root, symlinks (with mtime), hard links (data may sit on the first or the last link, both orders handled). Existing directories keep their permissions (`overwrite-permissions="false"`); new directories get their final mode and mtime after all children exist, so a `0555` directory can still be filled.
 5. Rejects `..` path components, device nodes, sockets and FIFOs (none occur in packages).
-6. Writes `/var/db/receipts/<id>.plist` (`PackageIdentifier`, `PackageVersion`, `InstallPrefixPath`, `InstallDate`, `InstallProcessName`, `PackageFileName`) and `<id>.files` (`path<TAB>mode<TAB>size` per entry). No BOM is generated, so `pkgutil --files` style tools would not find a bill of materials.
+6. Runs `preinstall` and `postinstall` as root with macOS' arguments and variables, from a folder only root can enter; their output goes to `/var/log/install.log`. A failed `preinstall` stops the installation, a failed `postinstall` is reported.
+7. Writes `/var/db/receipts/<id>.plist` (`PackageIdentifier`, `PackageVersion`, `InstallPrefixPath`, `InstallDate`, `InstallProcessName`, `PackageFileName`) and `<id>.files` (`path<TAB>mode<TAB>size` per entry). No BOM is generated, so `pkgutil --files` style tools would not find a bill of materials.
 
-Build: `macapps/pkginstall.sh` (x86_64), `CLOKEOS_ARCH=arm64 macapps/pkginstall.sh`, or `macapps/pkginstall.sh host <file>` for the Mac. `macapps/install.sh` now builds and stages it as `/usr/sbin/clokeos-pkginstall` (71 KB on arm64).
+Test: `macapps/pkginstall-test.sh <program> <folder>` (packages made with `pkgbuild` and `productbuild`, on a Mac). Build for PureDarwin 26.5: `pd26/macsys.sh`. For ClokeOS 3.0: `macapps/pkginstall.sh` (x86_64), `CLOKEOS_ARCH=arm64 macapps/pkginstall.sh`, or `macapps/pkginstall.sh host <file>` for the Mac. `macapps/install.sh` now builds and stages it as `/usr/sbin/clokeos-pkginstall`.
 
 ### AppleDouble files
 
@@ -46,6 +50,8 @@ The Logic Pro 12.3 package (1,699,772,139 bytes of payload, `PackageInfo` says 1
 | Install in the arm64 ClokeOS VM (HVF) from a raw virtio disk holding the package, onto the ext4 root, about 6 minutes | 104,726 entries, 3062 MB |
 | The installed tree read back from the VM image with `debugfs rdump` and compared the same way | **identical** (same counts, SHA-256, modes, symlinks); owner root:wheel (checked on the inode of `Logic Pro.app` and the receipt files only) |
 
+2026-12-30: seven packages from Zoom, DisplayCAL, Apple (Command Line Tools) and Steam unpacked and compared with `pkgutil --expand-full`: up to 7,550 files each, nothing missing, extra or different. Zoom's package was also installed by double-click in the arm64 VM, one with scripts in the x86_64 VM.
+
 Also tested with small synthetic packages (`pkgbuild` flat packages and a `productbuild` archive; `cpio -H odc` and `-H newc` payloads with hard links, empty files, symlinks, a read-only directory, an XML-special character in a name, a 6 MB file with an old mtime), and once under AddressSanitizer, which found and fixed a heap overflow while writing the code.
 
 `macapps/pkgverify.py A B [--list file]` is the comparison tool (single process, SHA-256 of every file). It does not compare owner or mtime. Timestamps were set from the cpio but not compared.
@@ -59,10 +65,9 @@ Also tested with small synthetic packages (`pkgbuild` flat packages and a `produ
 
 ### Not done / not tested
 
-* **x86_64 was built but never run.** No x86_64 VM run (TCG takes minutes to boot). The code is architecture-independent and the arm64 and host runs agree.
 * The archived/extracted checksums in the TOC (SHA-1) are **not verified** while streaming; the gzip CRC protects the payload. The xar TOC checksum is verified by libxar (`libstest` reads the Logic package through it, see below), not by `pkginstall`.
-* `Scripts` is not run (Logic's is empty). `pbzx`/xz and bzip2 payloads are refused with a message. Extended attributes, resource forks, ACLs and Finder flags are not restored.
-* Package signatures are ignored. Distribution `choices`, `installation-check` and `volume-check` scripts are not evaluated.
+* Scripts that need programs ClokeOS lacks (`launchctl print`, Apple's `sha1sum`) end with an error; the files are installed all the same. Payloads as Apple Archive are refused with a message. Extended attributes, resource forks, ACLs and Finder flags are not restored.
+* Package signatures are ignored. Distribution's `installation-check` and `volume-check` scripts are not evaluated.
 * Receipts have no BOM. Nothing registers the app with LaunchServices, Spotlight or Quick Look (not needed to start it, per gap analysis section 4).
 * Hard links with nlink > 1 were not present in the Logic payload, so that code path was only checked on synthetic data (newc with data on the last link).
 * The process was not tested with a full disk or an interrupted package; it stops with an error at the first write failure and leaves what it wrote.
