@@ -17,7 +17,10 @@ upd="$out/clokeos-$version-update-x86_64.tar.xz"
 # Kernel und Zusatztreiber mit ClokeOS' Korrekturen (Touchpad, WLAN, Grafik, NVIDIA)
 echo "Kernel"
 "$here/kernel.sh" "$out/kernel" | tail -1
-CLOKEOS_KERNEL="$out/kernel" CLOKEOS_INSTALL_MEDIA=1 CLOKEOS_UPDATE_TAR="$upd" "$here/build.sh" "$base" "$img"
+CLOKEOS_KERNEL="$out/kernel" CLOKEOS_INSTALL_MEDIA=1 CLOKEOS_UPDATE_TAR="$upd" "$here/build.sh" "$base" "$img" 2>&1 | tee "$out/build.log"
+# build.sh lässt Teile aus, deren Quellen fehlen; ein Release darf nicht unvollständig werden
+if grep -q 'übersprungen' "$out/build.log"; then echo "Release unvollständig: $(grep 'übersprungen' "$out/build.log" | head -3)" >&2; exit 1; fi
+rm "$out/build.log"
 rm "$out/kernel" "$out/kernel.aux.kc"
 
 # Pfade des Bauenden raus, Abbruch bei Apple-signiertem Inhalt

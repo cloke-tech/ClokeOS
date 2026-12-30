@@ -14,6 +14,12 @@ base="$1" img="$2" st="$3"
 export CLOKEOS_ARCH=x86_64 CLOKEOS_FLAVOR=desktop
 source "$top/config.sh" >/dev/null
 # das Argon-Image hat auch die Swift-Laufzeit, das Wayland-Image nicht
+# die Abbilder dürfen gepackt daliegen
+d="$WORK/download/pd-26.5"
+if [ -z "${A64_IMG:-}" ] && ! compgen -G "$d/puredarwin-argon-26.5.*-arm64.img" >/dev/null && ! compgen -G "$d/puredarwin-wayland-26.5.*-arm64.img" >/dev/null; then
+  z="$(ls "$d"/puredarwin-argon-26.5.*-arm64.img.zst 2>/dev/null | tail -1 || true)"
+  [ -z "$z" ] || zstd -q -d "$z" -o "${z%.zst}"
+fi
 arm="${A64_IMG:-$(ls "$WORK"/download/pd-26.5/puredarwin-argon-26.5.*-arm64.img 2>/dev/null | tail -1 || true)}"
 [ -n "$arm" ] || arm="$(ls "$WORK"/download/pd-26.5/puredarwin-wayland-26.5.*-arm64.img 2>/dev/null | tail -1 || true)"
 if ! command -v rustup >/dev/null || [ ! -f "$arm" ]; then
