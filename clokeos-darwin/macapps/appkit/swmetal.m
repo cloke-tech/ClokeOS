@@ -340,3 +340,36 @@ PROP(NSUInteger, colorPixelFormat, ColorPixelFormat) PROP(NSUInteger, depthStenc
 - (void) drawRect: (NSRect) r { [self clkPaint: r]; }
 - (void) _clkDrawLayerBackedRect: (NSRect) r { [self clkPaint: r]; }
 @end
+
+#if defined(__x86_64__)
+// Umrechnung zwischen 16- und 32-Bit-Gleitkommazahlen: ohne F16C ruft clang diese beiden Funktionen, PureDarwins libSystem hat sie nicht.
+// Auf Darwin reisen die 16 Bit dabei als Ganzzahl. Gerundet wird zur nächsten geraden Zahl
+__attribute__((visibility("hidden"))) float __extendhfsf2(unsigned short h)
+{
+    union { unsigned u; float f; } v;
+    unsigned sign = (unsigned)(h & 0x8000) << 16, e = h >> 10 & 31, m = h & 0x3ff;
+
+    if (e == 31) v.u = sign | 0x7f800000 | m << 13 | (m ? 0x400000 : 0);
+    else if (e) v.u = sign | (e + 112) << 23 | m << 13;
+    else { v.f = m * 0x1p-24f; v.u |= sign; }
+    return v.f;
+}
+
+__attribute__((visibility("hidden"))) unsigned short __truncsfhf2(float f)
+{
+    union { float f; unsigned u; } v = { f };
+    unsigned sign = v.u >> 16 & 0x8000, a = v.u & 0x7fffffff, r, rest;
+
+    if (a > 0x7f800000) return sign | 0x7e00 | (a >> 13 & 0x1ff);
+    if (a >= 0x47800000) return sign | 0x7c00;
+    if (a < 0x38800000) {   // unter 2^-14: neben 0,5 hat eine float genau die Schrittweite 2^-24
+        v.u = a;
+        v.f += 0.5f;
+        return sign | (v.u - 0x3f000000);
+    }
+    a -= 0x38000000;
+    r = a >> 13; rest = a & 0x1fff;
+    if (rest > 0x1000 || (rest == 0x1000 && (r & 1))) r++;
+    return sign | r;
+}
+#endif
