@@ -89,10 +89,10 @@ static GString *start(void)
     GHashTable *hosts = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
     guint shown = 0;
 
-    g_string_append_printf(s, "<main><section><h2>%s</h2><div class=\"grid\">", tr("Favourites"));
+    g_string_append_printf(s, "<main><section><h2>%s</h2><div class=\"grid\">", tr("Favorites"));
     for (guint i = 0; i < favourites->len; i++) {
         Favourite *f = favourites->pdata[i];
-        append_tile(s, f->uri, f->title, "unstar", tr("Remove from Favourites"));
+        append_tile(s, f->uri, f->title, "unstar", tr("Remove from Favorites"));
     }
     if (favourites->len == 0)
         g_string_append_printf(s, "<p class=\"none\">%s</p>", tr("Click the star in the address field to add a page here."));

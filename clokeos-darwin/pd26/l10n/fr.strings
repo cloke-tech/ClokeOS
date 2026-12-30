@@ -66,7 +66,7 @@
 "About Terminal" = "À propos de Terminal";
 "About This Device" = "À propos de cet appareil";
 "About Web" = "À propos de Web";
-"Accent colour" = "Couleur d’accentuation";
+"Accent color" = "Couleur d’accentuation";
 "Accept" = "Accepter";
 "Accessibility" = "Accessibilité";
 "Account Name" = "Nom du compte";
@@ -83,7 +83,7 @@
 "Add a new user." = "Ajoutez un utilisateur.";
 "Add an application" = "Ajouter une application";
 "Add Fingerprint…" = "Ajouter une empreinte…";
-"Add to Favourites" = "Ajouter aux favoris";
+"Add to Favorites" = "Ajouter aux favoris";
 "Add User…" = "Ajouter un utilisateur…";
 "Address" = "Adresse";
 "Administrator" = "Administrateur";
@@ -337,7 +337,7 @@
 "Download" = "Télécharger";
 "Download an update in Settings first" = "Téléchargez d’abord une mise à jour dans Réglages";
 "Downloaded and verified" = "Téléchargé et vérifié";
-"Downloaded. NVIDIA’s licence is still to be accepted." = "Téléchargé. La licence de NVIDIA reste à accepter.";
+"Downloaded. NVIDIA’s license is still to be accepted." = "Téléchargé. La licence de NVIDIA reste à accepter.";
 "Downloading from nvidia.com…" = "Téléchargement depuis nvidia.com…";
 "Downloads" = "Téléchargements";
 "Download…" = "Télécharger…";
@@ -393,7 +393,6 @@
 "Fast" = "Rapide";
 "Fast movements carry the pointer further than slow ones." = "Les mouvements rapides déplacent le pointeur plus loin que les lents.";
 "Favorites" = "Favoris";
-"Favourites" = "Favoris";
 "File" = "Fichier";
 "Files the user locked with the old password stay locked." = "Les fichiers que l’utilisateur a verrouillés avec l’ancien mot de passe restent verrouillés.";
 "Files you open or save will show up here." = "Les fichiers que vous ouvrez ou enregistrez s’affichent ici.";
@@ -566,7 +565,7 @@
 "Left" = "Gauche";
 "Less Noise" = "Moins de bruit";
 "Library" = "Bibliothèque";
-"Licence" = "Licence";
+"License" = "Licence";
 "Light" = "Clair";
 "Lightly swipe from the first finger joint toward the fingertip, stop, and lift. Do not apply pressure." = "Balayez légèrement de la première phalange vers le bout du doigt, arrêtez-vous et levez le doigt. N’appuyez pas.";
 "Line %lu, Column %lu   Plain Text   UTF-8   LF" = "Ligne %lu, colonne %lu   Texte brut   UTF-8   LF";
@@ -735,7 +734,7 @@
 "NVIDIA %@, 397 MB from nvidia.com" = "NVIDIA %@, 397 Mo depuis nvidia.com";
 "NVIDIA driver" = "Gestionnaire NVIDIA";
 "NVIDIA's driver needs a computer with an x86-64 processor" = "Le gestionnaire de NVIDIA nécessite un ordinateur avec un processeur x86-64";
-"NVIDIA’s licence" = "Licence de NVIDIA";
+"NVIDIA’s license" = "Licence de NVIDIA";
 "NVMe controller" = "Contrôleur NVMe";
 "Off" = "Désactivé";
 "OK" = "OK";
@@ -785,7 +784,7 @@
 "Partition Type" = "Type de partition";
 "Partition…" = "Partitionner…";
 "Partly supported" = "Partiellement pris en charge";
-"Parts of the system come from other projects under their own licences, among them BSD, MIT, LGPL and GPL. Every component and its licence text is listed in /usr/share/licenses. The complete source for the GPL and LGPL components is published with each release as puredarwin-<version>-sources.tar.zst." = "Certaines parties du système proviennent d’autres projets sous leurs propres licences, dont BSD, MIT, LGPL et GPL. Chaque composant et le texte de sa licence sont répertoriés dans /usr/share/licenses. Le code source complet des composants GPL et LGPL est publié avec chaque version sous le nom puredarwin-<version>-sources.tar.zst.";
+"Parts of the system come from other projects under their own licenses, among them BSD, MIT, LGPL and GPL. Every component and its license text is listed in /usr/share/licenses. The complete source for the GPL and LGPL components is published with each release as puredarwin-<version>-sources.tar.zst." = "Certaines parties du système proviennent d’autres projets sous leurs propres licences, dont BSD, MIT, LGPL et GPL. Chaque composant et le texte de sa licence sont répertoriés dans /usr/share/licenses. Le code source complet des composants GPL et LGPL est publié avec chaque version sous le nom puredarwin-<version>-sources.tar.zst.";
 "Password" = "Mot de passe";
 "Password:" = "Mot de passe :";
 "Paste" = "Coller";
@@ -852,7 +851,7 @@
 "Quit Web" = "Quitter Web";
 "Quit “%@”?" = "Quitter « %@ » ?";
 "read and write" = "lecture et écriture";
-"Read Licence…" = "Lire la licence…";
+"Read License…" = "Lire la licence…";
 "Read the documentation and release notes on GitHub" = "Lire la documentation et les notes de version sur GitHub";
 "Recommended" = "Recommandé";
 "recommended" = "recommandé";
@@ -872,7 +871,7 @@
 "Remote Login" = "Connexion à distance";
 "Removable" = "Amovible";
 "Remove" = "Supprimer";
-"Remove from Favourites" = "Supprimer des favoris";
+"Remove from Favorites" = "Supprimer des favoris";
 "Remove from History" = "Supprimer de l’historique";
 "Remove the install drive and restart. The firmware starts the new system from its ClokeOS entry." = "Retirez le disque d’installation et redémarrez. Le programme interne démarre le nouveau système depuis son entrée ClokeOS.";
 "Remove This Device…" = "Supprimer cet appareil…";
@@ -1100,7 +1099,7 @@
 "The iPhone or iPad app is added to your applications and then opened." = "L’app pour iPhone ou iPad est ajoutée à vos applications, puis ouverte.";
 "The kernel, launchd and most of the core system are Apple's open source releases under the APSL 2.0. You may use, study, change and share them. If you share a changed version, its source has to be available too." = "Le noyau, launchd et la majeure partie du système de base sont des versions open source d’Apple sous APSL 2.0. Vous pouvez les utiliser, les étudier, les modifier et les partager. Si vous partagez une version modifiée, son code source doit aussi être disponible.";
 "The last administrator can't be deleted." = "Le dernier administrateur ne peut pas être supprimé.";
-"The licence could not be read." = "Impossible de lire la licence.";
+"The license could not be read." = "Impossible de lire la licence.";
 "The loader goes next to the other systems' in the EFI partition" = "Le chargeur est placé à côté de ceux des autres systèmes dans la partition EFI";
 "The loader is installed, so the firmware can start it" = "Le chargeur est installé pour que le programme interne puisse le démarrer";
 "The login window uses %1$@ and the keyboard %2$@." = "La fenêtre d’ouverture de session utilise %1$@ et le clavier %2$@.";
@@ -1158,7 +1157,7 @@
 "Time:" = "Heure :";
 "Timer" = "Minuteur";
 "Tinted" = "Teinté";
-"To continue, agree to the terms of the licence." = "Pour continuer, acceptez les conditions de la licence.";
+"To continue, agree to the terms of the license." = "Pour continuer, acceptez les conditions de la licence.";
 "To log in, type" = "Pour vous connecter, tapez";
 "To use the device again, it has to be connected anew." = "Pour réutiliser l’appareil, il faudra le connecter à nouveau.";
 "Today" = "Aujourd’hui";

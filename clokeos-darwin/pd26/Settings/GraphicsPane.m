@@ -95,7 +95,7 @@ static void runTool(NSArray *arguments, BOOL root, void (^line)(NSString *), voi
 
     [grey(0xf4, 0x26, 1) setFill];
     NSRectFill(b);
-    [NSLocalizedString(@"NVIDIA’s licence", @"") drawAtPoint:NSMakePoint(22, 34) withAttributes:text(@"Inter-SemiBold", 15, grey(0x1b, 0xee, 1))];
+    [NSLocalizedString(@"NVIDIA’s license", @"") drawAtPoint:NSMakePoint(22, 34) withAttributes:text(@"Inter-SemiBold", 15, grey(0x1b, 0xee, 1))];
     [NSLocalizedString(@"The driver comes from NVIDIA and is not part of ClokeOS. It is installed once you accept NVIDIA’s terms.", @"")
         drawInRect:NSMakeRect(22, 56, NSWidth(b) - 44, 32) withAttributes:text(@"Inter-Regular", 12, grey(0x6e, 0xa0, 1))];
 
@@ -331,7 +331,7 @@ static void wrap(NSString *line, NSUInteger columns, NSMutableArray *into)
         NSWindow *w;
 
         if (status != 0 || [lines count] < 10) {
-            [self setMessage:NSLocalizedString(@"The licence could not be read.", @"")];
+            [self setMessage:NSLocalizedString(@"The license could not be read.", @"")];
             [self changed];
             return;
         }
@@ -346,7 +346,7 @@ static void wrap(NSString *line, NSUInteger columns, NSMutableArray *into)
         frame = NSMakeRect(NSMidX(screen) - SHEET_W / 2, NSMidY(screen) - h / 2, SHEET_W, h);
         w = [[NSWindow alloc] initWithContentRect:frame styleMask:NSTitledWindowMask | NSFullSizeContentViewWindowMask
                                           backing:NSBackingStoreBuffered defer:NO];
-        [w setTitle:NSLocalizedString(@"NVIDIA’s licence", @"")];
+        [w setTitle:NSLocalizedString(@"NVIDIA’s license", @"")];
         [w setTitlebarAppearsTransparent:YES];
         [w setTitleVisibility:NSWindowTitleHidden];
         [w setLevel:NSFloatingWindowLevel];

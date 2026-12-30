@@ -66,7 +66,7 @@
 "About Terminal" = "Terminal Hakkında";
 "About This Device" = "Bu Aygıt Hakkında";
 "About Web" = "Web Hakkında";
-"Accent colour" = "Vurgu rengi";
+"Accent color" = "Vurgu rengi";
 "Accept" = "Kabul Et";
 "Accessibility" = "Erişilebilirlik";
 "Account Name" = "Hesap adı";
@@ -83,7 +83,7 @@
 "Add a new user." = "Bir kullanıcı ekleyin.";
 "Add an application" = "Uygulama ekle";
 "Add Fingerprint…" = "Parmak İzi Ekle…";
-"Add to Favourites" = "Favorilere Ekle";
+"Add to Favorites" = "Favorilere Ekle";
 "Add User…" = "Kullanıcı Ekle…";
 "Address" = "Adres";
 "Administrator" = "Yönetici";
@@ -337,7 +337,7 @@
 "Download" = "İndir";
 "Download an update in Settings first" = "Önce Ayarlar’da bir güncelleme indirin";
 "Downloaded and verified" = "İndirildi ve denetlendi";
-"Downloaded. NVIDIA’s licence is still to be accepted." = "İndirildi. NVIDIA lisansının kabul edilmesi gerekiyor.";
+"Downloaded. NVIDIA’s license is still to be accepted." = "İndirildi. NVIDIA lisansının kabul edilmesi gerekiyor.";
 "Downloading from nvidia.com…" = "nvidia.com sitesinden indiriliyor…";
 "Downloads" = "İndirilenler";
 "Download…" = "İndir…";
@@ -393,7 +393,6 @@
 "Fast" = "Hızlı";
 "Fast movements carry the pointer further than slow ones." = "Hızlı hareketler imleci yavaş olanlardan daha uzağa taşır.";
 "Favorites" = "Favoriler";
-"Favourites" = "Favoriler";
 "File" = "Dosya";
 "Files the user locked with the old password stay locked." = "Kullanıcının eski parolayla kilitlediği dosyalar kilitli kalır.";
 "Files you open or save will show up here." = "Açtığınız veya kaydettiğiniz dosyalar burada görünür.";
@@ -566,7 +565,7 @@
 "Left" = "Sol";
 "Less Noise" = "Daha Az Gürültü";
 "Library" = "Arşiv";
-"Licence" = "Lisans";
+"License" = "Lisans";
 "Light" = "Açık";
 "Lightly swipe from the first finger joint toward the fingertip, stop, and lift. Do not apply pressure." = "İlk eklemden parmak ucuna doğru hafifçe kaydırın, durun ve parmağınızı kaldırın. Bastırmayın.";
 "Line %lu, Column %lu   Plain Text   UTF-8   LF" = "Satır %lu, sütun %lu   Düz metin   UTF-8   LF";
@@ -735,7 +734,7 @@
 "NVIDIA %@, 397 MB from nvidia.com" = "NVIDIA %@, nvidia.com’dan 397 MB";
 "NVIDIA driver" = "NVIDIA sürücüsü";
 "NVIDIA's driver needs a computer with an x86-64 processor" = "NVIDIA sürücüsü x86-64 işlemcili bir bilgisayar gerektirir";
-"NVIDIA’s licence" = "NVIDIA lisansı";
+"NVIDIA’s license" = "NVIDIA lisansı";
 "NVMe controller" = "NVMe denetleyicisi";
 "Off" = "Kapalı";
 "OK" = "Tamam";
@@ -785,7 +784,7 @@
 "Partition Type" = "Bölüntü türü";
 "Partition…" = "Bölüntüle…";
 "Partly supported" = "Kısmen destekleniyor";
-"Parts of the system come from other projects under their own licences, among them BSD, MIT, LGPL and GPL. Every component and its licence text is listed in /usr/share/licenses. The complete source for the GPL and LGPL components is published with each release as puredarwin-<version>-sources.tar.zst." = "Sistemin bazı bölümleri BSD, MIT, LGPL ve GPL gibi kendi lisansları olan başka projelerden gelir. Her bileşen ve lisans metni /usr/share/licenses dizininde listelenir. GPL ve LGPL bileşenlerinin tüm kaynak kodu her sürümle birlikte puredarwin-<version>-sources.tar.zst olarak yayımlanır.";
+"Parts of the system come from other projects under their own licenses, among them BSD, MIT, LGPL and GPL. Every component and its license text is listed in /usr/share/licenses. The complete source for the GPL and LGPL components is published with each release as puredarwin-<version>-sources.tar.zst." = "Sistemin bazı bölümleri BSD, MIT, LGPL ve GPL gibi kendi lisansları olan başka projelerden gelir. Her bileşen ve lisans metni /usr/share/licenses dizininde listelenir. GPL ve LGPL bileşenlerinin tüm kaynak kodu her sürümle birlikte puredarwin-<version>-sources.tar.zst olarak yayımlanır.";
 "Password" = "Parola";
 "Password:" = "Parola:";
 "Paste" = "Yapıştır";
@@ -852,7 +851,7 @@
 "Quit Web" = "Web’den Çık";
 "Quit “%@”?" = "“%@” kapatılsın mı?";
 "read and write" = "okuma ve yazma";
-"Read Licence…" = "Lisansı Oku…";
+"Read License…" = "Lisansı Oku…";
 "Read the documentation and release notes on GitHub" = "Belgeleri ve sürüm notlarını GitHub’da okuyun";
 "Recommended" = "Önerilen";
 "recommended" = "önerilen";
@@ -872,7 +871,7 @@
 "Remote Login" = "Uzaktan Giriş";
 "Removable" = "Çıkarılabilir";
 "Remove" = "Kaldır";
-"Remove from Favourites" = "Favorilerden Kaldır";
+"Remove from Favorites" = "Favorilerden Kaldır";
 "Remove from History" = "Geçmişten Kaldır";
 "Remove the install drive and restart. The firmware starts the new system from its ClokeOS entry." = "Yükleme diskini çıkarın ve yeniden başlatın. Firmware yeni sistemi ClokeOS girişinden başlatır.";
 "Remove This Device…" = "Bu Aygıtı Kaldır…";
@@ -1100,7 +1099,7 @@
 "The iPhone or iPad app is added to your applications and then opened." = "iPhone veya iPad uygulaması uygulamalarınıza eklenir ve ardından açılır.";
 "The kernel, launchd and most of the core system are Apple's open source releases under the APSL 2.0. You may use, study, change and share them. If you share a changed version, its source has to be available too." = "Çekirdek, launchd ve temel sistemin büyük bölümü Apple’ın APSL 2.0 lisanslı açık kaynak sürümleridir. Bunları kullanabilir, inceleyebilir, değiştirebilir ve paylaşabilirsiniz. Değiştirilmiş bir sürümü paylaşırsanız onun kaynak kodu da erişilebilir olmalıdır.";
 "The last administrator can't be deleted." = "Son yönetici silinemez.";
-"The licence could not be read." = "Lisans okunamadı.";
+"The license could not be read." = "Lisans okunamadı.";
 "The loader goes next to the other systems' in the EFI partition" = "Yükleyici, EFI bölüntüsünde diğer sistemlerin yükleyicilerinin yanına konur";
 "The loader is installed, so the firmware can start it" = "Firmware’in başlatabilmesi için yükleyici yüklendi";
 "The login window uses %1$@ and the keyboard %2$@." = "Giriş penceresinde dil %1$@, klavye %2$@.";
@@ -1158,7 +1157,7 @@
 "Time:" = "Saat:";
 "Timer" = "Sayaç";
 "Tinted" = "Renkli";
-"To continue, agree to the terms of the licence." = "Sürdürmek için lisans koşullarını kabul edin.";
+"To continue, agree to the terms of the license." = "Sürdürmek için lisans koşullarını kabul edin.";
 "To log in, type" = "Giriş yapmak için yazın:";
 "To use the device again, it has to be connected anew." = "Aygıtı yeniden kullanmak için baştan bağlamanız gerekir.";
 "Today" = "Bugün";

@@ -66,7 +66,7 @@
 "About Terminal" = "О программе «Терминал»";
 "About This Device" = "Об этом устройстве";
 "About Web" = "О программе Web";
-"Accent colour" = "Цвет акцента";
+"Accent color" = "Цвет акцента";
 "Accept" = "Принять";
 "Accessibility" = "Универсальный доступ";
 "Account Name" = "Имя учётной записи";
@@ -83,7 +83,7 @@
 "Add a new user." = "Добавьте пользователя.";
 "Add an application" = "Добавить программу";
 "Add Fingerprint…" = "Добавить отпечаток…";
-"Add to Favourites" = "Добавить в избранное";
+"Add to Favorites" = "Добавить в избранное";
 "Add User…" = "Добавить пользователя…";
 "Address" = "Адрес";
 "Administrator" = "Администратор";
@@ -337,7 +337,7 @@
 "Download" = "Загрузить";
 "Download an update in Settings first" = "Сначала загрузите обновление в Настройках";
 "Downloaded and verified" = "Загружено и проверено";
-"Downloaded. NVIDIA’s licence is still to be accepted." = "Загружено. Осталось принять лицензию NVIDIA.";
+"Downloaded. NVIDIA’s license is still to be accepted." = "Загружено. Осталось принять лицензию NVIDIA.";
 "Downloading from nvidia.com…" = "Загрузка с nvidia.com…";
 "Downloads" = "Загрузки";
 "Download…" = "Загрузить…";
@@ -393,7 +393,6 @@
 "Fast" = "Быстро";
 "Fast movements carry the pointer further than slow ones." = "Быстрые движения перемещают указатель дальше, чем медленные.";
 "Favorites" = "Избранное";
-"Favourites" = "Избранное";
 "File" = "Файл";
 "Files the user locked with the old password stay locked." = "Файлы, которые пользователь защитил старым паролем, останутся защищёнными.";
 "Files you open or save will show up here." = "Здесь появятся файлы, которые вы открываете или сохраняете.";
@@ -566,7 +565,7 @@
 "Left" = "Влево";
 "Less Noise" = "Меньше шума";
 "Library" = "Библиотека";
-"Licence" = "Лицензия";
+"License" = "Лицензия";
 "Light" = "Светлый";
 "Lightly swipe from the first finger joint toward the fingertip, stop, and lift. Do not apply pressure." = "Слегка проведите пальцем от первого сустава к кончику, остановитесь и поднимите палец. Не нажимайте.";
 "Line %lu, Column %lu   Plain Text   UTF-8   LF" = "Строка %lu, столбец %lu   Простой текст   UTF-8   LF";
@@ -735,7 +734,7 @@
 "NVIDIA %@, 397 MB from nvidia.com" = "NVIDIA %@, 397 МБ с nvidia.com";
 "NVIDIA driver" = "Драйвер NVIDIA";
 "NVIDIA's driver needs a computer with an x86-64 processor" = "Для драйвера NVIDIA нужен компьютер с процессором x86-64";
-"NVIDIA’s licence" = "Лицензия NVIDIA";
+"NVIDIA’s license" = "Лицензия NVIDIA";
 "NVMe controller" = "Контроллер NVMe";
 "Off" = "Выкл.";
 "OK" = "ОК";
@@ -785,7 +784,7 @@
 "Partition Type" = "Тип раздела";
 "Partition…" = "Разметить…";
 "Partly supported" = "Частично поддерживается";
-"Parts of the system come from other projects under their own licences, among them BSD, MIT, LGPL and GPL. Every component and its licence text is listed in /usr/share/licenses. The complete source for the GPL and LGPL components is published with each release as puredarwin-<version>-sources.tar.zst." = "Части системы взяты из других проектов со своими лицензиями, в том числе BSD, MIT, LGPL и GPL. Каждый компонент и текст его лицензии перечислены в /usr/share/licenses. Полный исходный код компонентов под GPL и LGPL публикуется с каждым выпуском в файле puredarwin-<version>-sources.tar.zst.";
+"Parts of the system come from other projects under their own licenses, among them BSD, MIT, LGPL and GPL. Every component and its license text is listed in /usr/share/licenses. The complete source for the GPL and LGPL components is published with each release as puredarwin-<version>-sources.tar.zst." = "Части системы взяты из других проектов со своими лицензиями, в том числе BSD, MIT, LGPL и GPL. Каждый компонент и текст его лицензии перечислены в /usr/share/licenses. Полный исходный код компонентов под GPL и LGPL публикуется с каждым выпуском в файле puredarwin-<version>-sources.tar.zst.";
 "Password" = "Пароль";
 "Password:" = "Пароль:";
 "Paste" = "Вставить";
@@ -852,7 +851,7 @@
 "Quit Web" = "Завершить Web";
 "Quit “%@”?" = "Завершить «%@»?";
 "read and write" = "чтение и запись";
-"Read Licence…" = "Прочитать лицензию…";
+"Read License…" = "Прочитать лицензию…";
 "Read the documentation and release notes on GitHub" = "Документация и примечания к выпуску на GitHub";
 "Recommended" = "Рекомендуется";
 "recommended" = "рекомендуется";
@@ -872,7 +871,7 @@
 "Remote Login" = "Удалённый вход";
 "Removable" = "Съёмный";
 "Remove" = "Удалить";
-"Remove from Favourites" = "Удалить из избранного";
+"Remove from Favorites" = "Удалить из избранного";
 "Remove from History" = "Удалить из истории";
 "Remove the install drive and restart. The firmware starts the new system from its ClokeOS entry." = "Извлеките установочный диск и перезагрузите компьютер. Прошивка запустит новую систему с помощью пункта ClokeOS.";
 "Remove This Device…" = "Удалить это устройство…";
@@ -1100,7 +1099,7 @@
 "The iPhone or iPad app is added to your applications and then opened." = "Приложение для iPhone или iPad будет добавлено к вашим программам и затем открыто.";
 "The kernel, launchd and most of the core system are Apple's open source releases under the APSL 2.0. You may use, study, change and share them. If you share a changed version, its source has to be available too." = "Ядро, launchd и значительная часть основы системы — это открытые версии от Apple под лицензией APSL 2.0. Их можно использовать, изучать, изменять и распространять. Если вы распространяете изменённую версию, её исходный код тоже должен быть доступен.";
 "The last administrator can't be deleted." = "Последнего администратора удалить нельзя.";
-"The licence could not be read." = "Не удалось прочитать лицензию.";
+"The license could not be read." = "Не удалось прочитать лицензию.";
 "The loader goes next to the other systems' in the EFI partition" = "Загрузчик помещается рядом с загрузчиками других систем в разделе EFI";
 "The loader is installed, so the firmware can start it" = "Загрузчик установлен, чтобы прошивка могла его запустить";
 "The login window uses %1$@ and the keyboard %2$@." = "Окно входа использует %1$@ и клавиатуру «%2$@».";
@@ -1158,7 +1157,7 @@
 "Time:" = "Время:";
 "Timer" = "Таймер";
 "Tinted" = "Тонированный";
-"To continue, agree to the terms of the licence." = "Чтобы продолжить, примите условия лицензии.";
+"To continue, agree to the terms of the license." = "Чтобы продолжить, примите условия лицензии.";
 "To log in, type" = "Чтобы войти, введите";
 "To use the device again, it has to be connected anew." = "Чтобы снова использовать устройство, его придётся подключить заново.";
 "Today" = "Сегодня";

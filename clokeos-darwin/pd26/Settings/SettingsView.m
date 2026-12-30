@@ -48,7 +48,7 @@ static NSArray *pages(void)
            @[ T(@"Low Power Mode"), T(@"When the lid is closed"), T(@"Power button"), T(@"Sleep"), T(@"Battery health") ] ],
         @[ @"general", T(@"General"), @"settings", @"gray", @"", @[] ],
         @[ @"accessibility", T(@"Accessibility"), @"accessibility", @"blue", @"", @[ T(@"Reduce transparency"), T(@"Reduce motion"), T(@"Pointer size") ] ],
-        @[ @"appearance", T(@"Appearance"), @"contrast", @"graphite", @"", @[ T(@"Dark"), T(@"Light"), T(@"Accent colour"), T(@"Icon style"), T(@"Liquid Glass"), T(@"Window shadows"), T(@"Rounded window corners") ] ],
+        @[ @"appearance", T(@"Appearance"), @"contrast", @"graphite", @"", @[ T(@"Dark"), T(@"Light"), T(@"Accent color"), T(@"Icon style"), T(@"Liquid Glass"), T(@"Window shadows"), T(@"Rounded window corners") ] ],
         @[ @"menubar", T(@"Menu Bar"), @"panel-top", @"graphite", @"", @[ T(@"Battery percentage"), T(@"Show the date"), T(@"24-hour clock"), T(@"ISO 8601") ] ],
         @[ @"dock", T(@"Desktop & Dock"), @"dock", @"graphite", @"", @[ T(@"Magnification"), T(@"Size"), T(@"Automatically hide and show the Dock"), T(@"Show indicators for open applications"), T(@"Taskbar like on Windows") ] ],
         @[ @"displays", T(@"Displays"), @"monitor", @"blue", @"", @[ T(@"Resolution"), T(@"Refresh rate"), T(@"Brightness") ] ],
@@ -1600,7 +1600,7 @@ static NSString *upTool(void)
     } else if (busy) {
         [rows addObject:[self valueRow:NSLocalizedString(@"Status", @"") value:[job isEqualToString:@"install"] ? NSLocalizedString(@"Installing…", @"") : NSLocalizedString(@"Changing…", @"")]];
     } else if (staged) {
-        [rows addObject:[self buttonRow:NSLocalizedString(@"Read Licence…", @"") note:NSLocalizedString(@"Downloaded. NVIDIA’s licence is still to be accepted.", @"") primary:YES action:^{
+        [rows addObject:[self buttonRow:NSLocalizedString(@"Read License…", @"") note:NSLocalizedString(@"Downloaded. NVIDIA’s license is still to be accepted.", @"") primary:YES action:^{
             [g showLicenceWithAccent:accent()];
         }]];
         [rows addObject:[self buttonRow:NSLocalizedString(@"Delete Download", @"") note:nil action:^{ [g removeDriver]; }]];

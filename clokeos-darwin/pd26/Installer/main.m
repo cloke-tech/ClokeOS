@@ -126,7 +126,7 @@ static NSColor *accent(void)
 typedef enum { StepIntro, StepLicence, StepNetwork, StepDestination, StepType, StepInstall, StepDone, StepCount } Step;
 
 // translated where drawn, a static initialiser cannot call NSLocalizedString
-static NSString *const stepNames[StepCount] = { @"Introduction", @"Licence", @"Network", @"Destination", @"Installation Type",
+static NSString *const stepNames[StepCount] = { @"Introduction", @"License", @"Network", @"Destination", @"Installation Type",
                                                 @"Installation", @"Summary" };
 
 // one slice of a disk bar: kind is esp, keep, pd or free
@@ -752,8 +752,8 @@ enum { CtlNone, CtlGo, CtlBack, CtlAgree, CtlDisagree, CtlHome = 100 };
         { @"Apple Public Source License 2.0", NSLocalizedString(@"The kernel, launchd and most of the core system are Apple's open source releases "
           @"under the APSL 2.0. You may use, study, change and share them. If you share a changed version, its source has "
           @"to be available too.", @"") },
-        { NSLocalizedString(@"Other components", @""), NSLocalizedString(@"Parts of the system come from other projects under their own licences, among them BSD, "
-          @"MIT, LGPL and GPL. Every component and its licence text is listed in /usr/share/licenses. The complete source for "
+        { NSLocalizedString(@"Other components", @""), NSLocalizedString(@"Parts of the system come from other projects under their own licenses, among them BSD, "
+          @"MIT, LGPL and GPL. Every component and its license text is listed in /usr/share/licenses. The complete source for "
           @"the GPL and LGPL components is published with each release as puredarwin-<version>-sources.tar.zst.", @"") },
         { NSLocalizedString(@"Vendor firmware", @""), NSLocalizedString(@"Some devices only work with firmware supplied by their vendor. ClokeOS includes it only "
           @"where the vendor allows it to be shared, under the vendor's own terms.", @"") },
@@ -1073,7 +1073,7 @@ enum { CtlNone, CtlGo, CtlBack, CtlAgree, CtlDisagree, CtlHome = 100 };
     NSRectFillUsingOperation([self bounds], NSCompositeSourceOver);
     NSRect s = NSMakeRect(WIN_W / 2 - 220, WIN_H / 2 - 96, 440, 168);
     CLDrawGlass(s, 26, CLGlassRegular, rgba(0x33, 0x2f, 0x39, .96), CLDark, nil);
-    [NSLocalizedString(@"To continue, agree to the terms of the licence.", @"") drawAtPoint:NSMakePoint(NSMinX(s) + 26, NSMinY(s) + 24)
+    [NSLocalizedString(@"To continue, agree to the terms of the license.", @"") drawAtPoint:NSMakePoint(NSMinX(s) + 26, NSMinY(s) + 24)
                                                     withAttributes:text(@"Inter-SemiBold", 14, P.fg)];
     [self wrap:NSLocalizedString(@"Choose Agree to carry on with the install, or Disagree to stop and keep using ClokeOS from the install drive.", @"")
              x:NSMinX(s) + 26 y:NSMinY(s) + 50 width:388 attrs:text(@"Inter-Regular", 12.5, P.lead) lineHeight:19];
@@ -1474,7 +1474,7 @@ static void drawHomeIcon(int action, NSRect r, CGFloat alpha)
     [P.line setFill];
     NSRectFill(NSMakeRect(SIDE_W, HEAD_H - 1, WIN_W - SIDE_W, 1));
     NSRectFill(NSMakeRect(SIDE_W, WIN_H - BAR_H, WIN_W - SIDE_W, 1));
-    NSString *titles[StepCount] = { NSLocalizedString(@"Welcome to ClokeOS", @""), NSLocalizedString(@"Licence", @""), NSLocalizedString(@"Connect to a Network", @""), NSLocalizedString(@"Select a Destination", @""),
+    NSString *titles[StepCount] = { NSLocalizedString(@"Welcome to ClokeOS", @""), NSLocalizedString(@"License", @""), NSLocalizedString(@"Connect to a Network", @""), NSLocalizedString(@"Select a Destination", @""),
                                     NSLocalizedString(@"Installation Type", @""), NSLocalizedString(@"Installing", @""), NSLocalizedString(@"Summary", @"") };
     [titles[_step] drawAtPoint:NSMakePoint(SIDE_W + PAD, 17) withAttributes:text(@"Inter-Bold", 14, P.fg)];
     NSString *count = [NSString stringWithFormat:NSLocalizedString(@"Step %1$d of %2$d", @""), _step + 1, StepCount];

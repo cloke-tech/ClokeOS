@@ -66,7 +66,7 @@
 "About Terminal" = "Informazioni su Terminale";
 "About This Device" = "Informazioni su questo dispositivo";
 "About Web" = "Informazioni su Web";
-"Accent colour" = "Colore contrasto";
+"Accent color" = "Colore contrasto";
 "Accept" = "Accetta";
 "Accessibility" = "Accessibilità";
 "Account Name" = "Nome account";
@@ -83,7 +83,7 @@
 "Add a new user." = "Aggiungi un utente.";
 "Add an application" = "Aggiungi un’applicazione";
 "Add Fingerprint…" = "Aggiungi impronta…";
-"Add to Favourites" = "Aggiungi ai preferiti";
+"Add to Favorites" = "Aggiungi ai preferiti";
 "Add User…" = "Aggiungi utente…";
 "Address" = "Indirizzo";
 "Administrator" = "Amministratore";
@@ -337,7 +337,7 @@
 "Download" = "Scarica";
 "Download an update in Settings first" = "Scarica prima un aggiornamento in Impostazioni";
 "Downloaded and verified" = "Scaricato e verificato";
-"Downloaded. NVIDIA’s licence is still to be accepted." = "Scaricato. Resta da accettare la licenza di NVIDIA.";
+"Downloaded. NVIDIA’s license is still to be accepted." = "Scaricato. Resta da accettare la licenza di NVIDIA.";
 "Downloading from nvidia.com…" = "Download da nvidia.com…";
 "Downloads" = "Download";
 "Download…" = "Scarica…";
@@ -393,7 +393,6 @@
 "Fast" = "Veloce";
 "Fast movements carry the pointer further than slow ones." = "I movimenti rapidi spostano il puntatore più lontano di quelli lenti.";
 "Favorites" = "Preferiti";
-"Favourites" = "Preferiti";
 "File" = "File";
 "Files the user locked with the old password stay locked." = "I file che l’utente ha bloccato con la vecchia password restano bloccati.";
 "Files you open or save will show up here." = "I file che apri o salvi vengono mostrati qui.";
@@ -566,7 +565,7 @@
 "Left" = "Sinistra";
 "Less Noise" = "Meno rumore";
 "Library" = "Libreria";
-"Licence" = "Licenza";
+"License" = "Licenza";
 "Light" = "Chiaro";
 "Lightly swipe from the first finger joint toward the fingertip, stop, and lift. Do not apply pressure." = "Scorri leggermente dalla prima falange verso la punta del dito, fermati e solleva il dito. Non premere.";
 "Line %lu, Column %lu   Plain Text   UTF-8   LF" = "Riga %lu, colonna %lu   Testo semplice   UTF-8   LF";
@@ -735,7 +734,7 @@
 "NVIDIA %@, 397 MB from nvidia.com" = "NVIDIA %@, 397 MB da nvidia.com";
 "NVIDIA driver" = "Driver NVIDIA";
 "NVIDIA's driver needs a computer with an x86-64 processor" = "Il driver di NVIDIA richiede un computer con processore x86-64";
-"NVIDIA’s licence" = "Licenza di NVIDIA";
+"NVIDIA’s license" = "Licenza di NVIDIA";
 "NVMe controller" = "Controller NVMe";
 "Off" = "Non attivo";
 "OK" = "OK";
@@ -785,7 +784,7 @@
 "Partition Type" = "Tipo di partizione";
 "Partition…" = "Partiziona…";
 "Partly supported" = "Supportato in parte";
-"Parts of the system come from other projects under their own licences, among them BSD, MIT, LGPL and GPL. Every component and its licence text is listed in /usr/share/licenses. The complete source for the GPL and LGPL components is published with each release as puredarwin-<version>-sources.tar.zst." = "Alcune parti del sistema provengono da altri progetti con licenze proprie, tra cui BSD, MIT, LGPL e GPL. Ogni componente e il testo della sua licenza sono elencati in /usr/share/licenses. Il codice sorgente completo dei componenti GPL e LGPL viene pubblicato con ogni versione come puredarwin-<version>-sources.tar.zst.";
+"Parts of the system come from other projects under their own licenses, among them BSD, MIT, LGPL and GPL. Every component and its license text is listed in /usr/share/licenses. The complete source for the GPL and LGPL components is published with each release as puredarwin-<version>-sources.tar.zst." = "Alcune parti del sistema provengono da altri progetti con licenze proprie, tra cui BSD, MIT, LGPL e GPL. Ogni componente e il testo della sua licenza sono elencati in /usr/share/licenses. Il codice sorgente completo dei componenti GPL e LGPL viene pubblicato con ogni versione come puredarwin-<version>-sources.tar.zst.";
 "Password" = "Password";
 "Password:" = "Password:";
 "Paste" = "Incolla";
@@ -852,7 +851,7 @@
 "Quit Web" = "Esci da Web";
 "Quit “%@”?" = "Uscire da “%@”?";
 "read and write" = "lettura e scrittura";
-"Read Licence…" = "Leggi licenza…";
+"Read License…" = "Leggi licenza…";
 "Read the documentation and release notes on GitHub" = "Leggi la documentazione e le note di rilascio su GitHub";
 "Recommended" = "Consigliato";
 "recommended" = "consigliato";
@@ -872,7 +871,7 @@
 "Remote Login" = "Login remoto";
 "Removable" = "Rimovibile";
 "Remove" = "Rimuovi";
-"Remove from Favourites" = "Rimuovi dai preferiti";
+"Remove from Favorites" = "Rimuovi dai preferiti";
 "Remove from History" = "Rimuovi dalla cronologia";
 "Remove the install drive and restart. The firmware starts the new system from its ClokeOS entry." = "Rimuovi il disco di installazione e riavvia. Il firmware avvia il nuovo sistema dalla voce ClokeOS.";
 "Remove This Device…" = "Rimuovi questo dispositivo…";
@@ -1100,7 +1099,7 @@
 "The iPhone or iPad app is added to your applications and then opened." = "L’app per iPhone o iPad viene aggiunta alle applicazioni e poi aperta.";
 "The kernel, launchd and most of the core system are Apple's open source releases under the APSL 2.0. You may use, study, change and share them. If you share a changed version, its source has to be available too." = "Il kernel, launchd e gran parte del sistema di base sono versioni open source di Apple con licenza APSL 2.0. Puoi usarli, studiarli, modificarli e condividerli. Se condividi una versione modificata, anche il suo codice sorgente deve essere disponibile.";
 "The last administrator can't be deleted." = "L’ultimo amministratore non può essere eliminato.";
-"The licence could not be read." = "Impossibile leggere la licenza.";
+"The license could not be read." = "Impossibile leggere la licenza.";
 "The loader goes next to the other systems' in the EFI partition" = "Il loader viene messo accanto a quelli degli altri sistemi nella partizione EFI";
 "The loader is installed, so the firmware can start it" = "Il loader è installato, così il firmware può avviarlo";
 "The login window uses %1$@ and the keyboard %2$@." = "La finestra di login usa %1$@ e la tastiera %2$@.";
@@ -1158,7 +1157,7 @@
 "Time:" = "Ora:";
 "Timer" = "Timer";
 "Tinted" = "Colorato";
-"To continue, agree to the terms of the licence." = "Per continuare, accetta i termini della licenza.";
+"To continue, agree to the terms of the license." = "Per continuare, accetta i termini della licenza.";
 "To log in, type" = "Per accedere, digita";
 "To use the device again, it has to be connected anew." = "Per usare di nuovo il dispositivo, bisogna connetterlo da capo.";
 "Today" = "Oggi";

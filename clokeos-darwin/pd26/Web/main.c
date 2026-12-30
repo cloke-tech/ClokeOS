@@ -190,7 +190,7 @@ static void update_toolbar(Window *w)
     gtk_widget_set_opacity(w->star, ours ? 0 : 1);
     gtk_widget_set_sensitive(w->star, !ours);
     icon_set(w->star_icon, store_favourite(uri) >= 0 ? ICON_STARRED : ICON_STAR);
-    gtk_widget_set_tooltip_text(w->star, store_favourite(uri) >= 0 ? tr("Remove from Favourites") : tr("Add to Favourites"));
+    gtk_widget_set_tooltip_text(w->star, store_favourite(uri) >= 0 ? tr("Remove from Favorites") : tr("Add to Favorites"));
     show_address(w, t);
     update_security(w, t);
     title = w->private_window ? g_strdup_printf("%s – %s", tab_title(t), tr("Private")) : g_strdup(tab_title(t));
@@ -1264,8 +1264,8 @@ static gboolean publish(gpointer unused)
         item(s, 1, ACT_OPEN_VISIT + (int)i, off, *v->title ? v->title : v->uri, "");
     }
 
-    item(s, 0, 0, "", tr("Favourites"), "");
-    item(s, 1, ACT_FAVOURITE, t && !page_is_ours(uri) ? "" : "d", store_favourite(uri) >= 0 ? tr("Remove from Favourites") : tr("Add to Favourites"), "cmd+d");
+    item(s, 0, 0, "", tr("Favorites"), "");
+    item(s, 1, ACT_FAVOURITE, t && !page_is_ours(uri) ? "" : "d", store_favourite(uri) >= 0 ? tr("Remove from Favorites") : tr("Add to Favorites"), "cmd+d");
     for (guint i = 0; i < 40 && i < favourites->len; i++) {
         if (i == 0)
             rule(s);

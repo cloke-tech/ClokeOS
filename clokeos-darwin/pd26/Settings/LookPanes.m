@@ -87,7 +87,7 @@ static void miniature(NSRect r, BOOL dark)
     return [self row:44 draw:^(NSRect r) {
         CGFloat x = NSMaxX(r) - INSET - 8 * 18 - 7 * 9;
 
-        [self drawLabel:T(@"Accent colour") sub:nil in:NSMakeRect(NSMinX(r) + INSET, NSMinY(r), 200, NSHeight(r)) code:NO];
+        [self drawLabel:T(@"Accent color") sub:nil in:NSMakeRect(NSMinX(r) + INSET, NSMinY(r), 200, NSHeight(r)) code:NO];
         for (int i = 0; i < 8; i++) {
             NSRect dot = NSMakeRect(x, NSMidY(r) - 9, 18, 18);
             NSColor *c = fixed(accents[i].r, accents[i].g, accents[i].b);

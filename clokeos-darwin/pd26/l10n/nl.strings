@@ -66,7 +66,7 @@
 "About Terminal" = "Over Terminal";
 "About This Device" = "Over dit apparaat";
 "About Web" = "Over Web";
-"Accent colour" = "Accentkleur";
+"Accent color" = "Accentkleur";
 "Accept" = "Accepteer";
 "Accessibility" = "Toegankelijkheid";
 "Account Name" = "Accountnaam";
@@ -83,7 +83,7 @@
 "Add a new user." = "Voeg een gebruiker toe.";
 "Add an application" = "Voeg programma toe";
 "Add Fingerprint…" = "Voeg vingerafdruk toe…";
-"Add to Favourites" = "Voeg toe aan favorieten";
+"Add to Favorites" = "Voeg toe aan favorieten";
 "Add User…" = "Voeg gebruiker toe…";
 "Address" = "Adres";
 "Administrator" = "Beheerder";
@@ -337,7 +337,7 @@
 "Download" = "Download";
 "Download an update in Settings first" = "Download eerst een update in Instellingen";
 "Downloaded and verified" = "Gedownload en gecontroleerd";
-"Downloaded. NVIDIA’s licence is still to be accepted." = "Gedownload. De licentie van NVIDIA moet nog worden geaccepteerd.";
+"Downloaded. NVIDIA’s license is still to be accepted." = "Gedownload. De licentie van NVIDIA moet nog worden geaccepteerd.";
 "Downloading from nvidia.com…" = "Downloaden van nvidia.com…";
 "Downloads" = "Downloads";
 "Download…" = "Download…";
@@ -393,7 +393,6 @@
 "Fast" = "Snel";
 "Fast movements carry the pointer further than slow ones." = "Snelle bewegingen verplaatsen de aanwijzer verder dan langzame.";
 "Favorites" = "Favorieten";
-"Favourites" = "Favorieten";
 "File" = "Bestand";
 "Files the user locked with the old password stay locked." = "Bestanden die de gebruiker met het oude wachtwoord heeft vergrendeld, blijven vergrendeld.";
 "Files you open or save will show up here." = "Bestanden die je opent of bewaart, verschijnen hier.";
@@ -566,7 +565,7 @@
 "Left" = "Links";
 "Less Noise" = "Minder geluid";
 "Library" = "Bibliotheek";
-"Licence" = "Licentie";
+"License" = "Licentie";
 "Light" = "Licht";
 "Lightly swipe from the first finger joint toward the fingertip, stop, and lift. Do not apply pressure." = "Veeg licht van het eerste kootje naar je vingertop, stop en til je vinger op. Druk niet.";
 "Line %lu, Column %lu   Plain Text   UTF-8   LF" = "Regel %lu, kolom %lu   Platte tekst   UTF-8   LF";
@@ -735,7 +734,7 @@
 "NVIDIA %@, 397 MB from nvidia.com" = "NVIDIA %@, 397 MB van nvidia.com";
 "NVIDIA driver" = "NVIDIA-driver";
 "NVIDIA's driver needs a computer with an x86-64 processor" = "De driver van NVIDIA heeft een computer met x86-64-processor nodig";
-"NVIDIA’s licence" = "Licentie van NVIDIA";
+"NVIDIA’s license" = "Licentie van NVIDIA";
 "NVMe controller" = "NVMe-controller";
 "Off" = "Uit";
 "OK" = "OK";
@@ -785,7 +784,7 @@
 "Partition Type" = "Partitietype";
 "Partition…" = "Partitioneer…";
 "Partly supported" = "Gedeeltelijk ondersteund";
-"Parts of the system come from other projects under their own licences, among them BSD, MIT, LGPL and GPL. Every component and its licence text is listed in /usr/share/licenses. The complete source for the GPL and LGPL components is published with each release as puredarwin-<version>-sources.tar.zst." = "Delen van het systeem komen uit andere projecten met eigen licenties, waaronder BSD, MIT, LGPL en GPL. Elk onderdeel en de tekst van de licentie staan in /usr/share/licenses. De volledige broncode van de GPL- en LGPL-onderdelen wordt bij elke release gepubliceerd als puredarwin-<version>-sources.tar.zst.";
+"Parts of the system come from other projects under their own licenses, among them BSD, MIT, LGPL and GPL. Every component and its license text is listed in /usr/share/licenses. The complete source for the GPL and LGPL components is published with each release as puredarwin-<version>-sources.tar.zst." = "Delen van het systeem komen uit andere projecten met eigen licenties, waaronder BSD, MIT, LGPL en GPL. Elk onderdeel en de tekst van de licentie staan in /usr/share/licenses. De volledige broncode van de GPL- en LGPL-onderdelen wordt bij elke release gepubliceerd als puredarwin-<version>-sources.tar.zst.";
 "Password" = "Wachtwoord";
 "Password:" = "Wachtwoord:";
 "Paste" = "Plak";
@@ -852,7 +851,7 @@
 "Quit Web" = "Stop Web";
 "Quit “%@”?" = "“%@” stoppen?";
 "read and write" = "lezen en schrijven";
-"Read Licence…" = "Lees licentie…";
+"Read License…" = "Lees licentie…";
 "Read the documentation and release notes on GitHub" = "Lees de documentatie en de releasenotes op GitHub";
 "Recommended" = "Aanbevolen";
 "recommended" = "aanbevolen";
@@ -872,7 +871,7 @@
 "Remote Login" = "Externe login";
 "Removable" = "Verwisselbaar";
 "Remove" = "Verwijder";
-"Remove from Favourites" = "Verwijder uit favorieten";
+"Remove from Favorites" = "Verwijder uit favorieten";
 "Remove from History" = "Verwijder uit geschiedenis";
 "Remove the install drive and restart. The firmware starts the new system from its ClokeOS entry." = "Verwijder de installatieschijf en herstart. De firmware start het nieuwe systeem via het onderdeel ClokeOS.";
 "Remove This Device…" = "Verwijder dit apparaat…";
@@ -1100,7 +1099,7 @@
 "The iPhone or iPad app is added to your applications and then opened." = "De iPhone- of iPad-app wordt aan je programma’s toegevoegd en daarna geopend.";
 "The kernel, launchd and most of the core system are Apple's open source releases under the APSL 2.0. You may use, study, change and share them. If you share a changed version, its source has to be available too." = "De kernel, launchd en een groot deel van het basissysteem zijn opensourceversies van Apple onder de APSL 2.0. Je mag ze gebruiken, bestuderen, wijzigen en delen. Als je een gewijzigde versie deelt, moet ook de broncode daarvan beschikbaar zijn.";
 "The last administrator can't be deleted." = "De laatste beheerder kan niet worden verwijderd.";
-"The licence could not be read." = "De licentie kon niet worden gelezen.";
+"The license could not be read." = "De licentie kon niet worden gelezen.";
 "The loader goes next to the other systems' in the EFI partition" = "De lader komt naast de laders van andere systemen in de EFI-partitie te staan";
 "The loader is installed, so the firmware can start it" = "De lader is geïnstalleerd, zodat de firmware hem kan starten";
 "The login window uses %1$@ and the keyboard %2$@." = "Het inlogvenster gebruikt %1$@ en het toetsenbord %2$@.";
@@ -1158,7 +1157,7 @@
 "Time:" = "Tijd:";
 "Timer" = "Timer";
 "Tinted" = "Getint";
-"To continue, agree to the terms of the licence." = "Ga akkoord met de licentievoorwaarden om door te gaan.";
+"To continue, agree to the terms of the license." = "Ga akkoord met de licentievoorwaarden om door te gaan.";
 "To log in, type" = "Om in te loggen, typ";
 "To use the device again, it has to be connected anew." = "Om het apparaat weer te gebruiken, moet je het opnieuw verbinden.";
 "Today" = "Vandaag";
