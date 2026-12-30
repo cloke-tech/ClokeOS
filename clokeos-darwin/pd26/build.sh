@@ -455,6 +455,12 @@ if [ "$A" != arm64 ]; then echo "a64run"; "$here/a64run.sh" "$base" "$out" "$sta
 # Benutzer bei jedem Programmstart alle Schriften neu. Mit 0775 weicht es auf ~/.cache/fontconfig aus.
 ( source "$top/config.sh" >/dev/null; read -r s _ < <(gpt_part "$out" "$GUID_LINUX_FS")
   "$DEBUGFS" -w -R "sif /var/cache/fontconfig mode 040775" "$out?offset=$((s * 512))" 2>&1 | grep -v "^debugfs " || true )
+# Kontodateien und sudoers nur für root lesbar, das Basis-Image lässt sie für alle offen (PureDarwin ebenso seit e90f9812). Konten aus dem
+# Einrichtungsassistenten sind ohnehin 0600
+( source "$top/config.sh" >/dev/null; read -r s _ < <(gpt_part "$out" "$GUID_LINUX_FS"); fs="$out?offset=$((s * 512))"; u=/var/db/dslocal/nodes/Default/users
+  { echo "sif /etc/master.passwd mode 0100600"; echo "sif /etc/sudoers mode 0100440"
+    "$DEBUGFS" -R "ls -p $u" "$fs" 2>/dev/null | cut -d/ -f6 | { grep '\.plist$' || true; } | sed "s|.*|sif \"$u/&\" mode 0100600|"; } > "$stage/rechte.txt"
+  "$DEBUGFS" -w -f "$stage/rechte.txt" "$fs" 2>&1 | grep -v "^debugfs" || true )
 # arm64: das Abbild ist schon die fertige Platte. PDs Konto "user" muss heraus, damit der Einrichtungsassistent kommt; auf x86_64
 # macht das der Installer (Installer/pdinstall). CLOKEOS_KEEP_USER=1 lässt es für Prüfungen über die serielle Konsole drin.
 if [ "$A" = arm64 ] && [ -z "${CLOKEOS_KEEP_USER:-}" ]; then echo "Konto der Basis entfernen"; "$here/arm64/ohne-konto.sh" "$out"; fi
