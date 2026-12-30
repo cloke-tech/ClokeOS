@@ -4,14 +4,21 @@
 # hinterlässt auch ein schwarzer Bildschirm Spuren:
 #   start<n>-1.txt        die erste Minute, darin das Laden des Grafiktreibers
 #   start<n>-2.txt        danach, alle zwei Minuten und nach jedem Aufwachen neu geschrieben
+#   start<n>-dicht.txt    nur nach einem Absturz oder harten Ausschalten: das Kernelprotokoll bis eine halbe Sekunde davor
 #   geraete<n>.txt.gz     einmal je Start: der ganze Gerätebaum mit den ACPI-Tabellen
 # Hat WLAN nach vier Minuten keine Adresse, stellt es die Antenne auf den Verbund mit Bluetooth um (kern.pd_btcoex) und notiert das.
 c=/var/db/clokeos-diag.count; j=/tmp/diag-join.txt
 n=$(( $(cat $c 2>/dev/null || echo 0) + 1 )); echo $n > $c
 save() { /usr/local/bin/save-log "start$n-$1.txt" > /dev/null 2>&1; }
+
+# Solange die Zusatztreiber starten, zweimal je Sekunde mitschreiben. Eine Panic kann selbst nichts mehr speichern, aber so steht das letzte
+# Kernelprotokoll auf der Platte, und der nächste Start legt es auf den EFI-Teil
+d=/var/log/clokeos-diag-dicht.txt
+[ -s $d ] && mv $d $d.alt
+( for i in $(seq 1 120); do dmesg > $d.neu 2>/dev/null && mv $d.neu $d; sync; sleep 0.5; done; rm -f $d ) &
 netz() { ifconfig | grep 'inet ' | grep -qv '127\.0\.0\.1'; }
 
-save 1
+if [ -s $d.alt ]; then EXTRA=$d.alt EXTRANAME=start$((n - 1))-dicht.txt save 1; rm -f $d.alt; else save 1; fi
 for wait in 10 15 30; do sleep "$wait"; save 1; done
 ioreg -l -w0 | gzip > /tmp/geraete.gz
 EXTRA=/tmp/geraete.gz EXTRANAME=geraete$n.txt.gz save 2
