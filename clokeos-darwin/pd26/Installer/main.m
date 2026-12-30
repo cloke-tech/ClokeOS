@@ -1925,6 +1925,7 @@ int main(int argc, const char *argv[])
     NSApplication *app = [NSApplication sharedApplication];
     InstallerController *controller = [[InstallerController alloc] init];
 
+    [app setAppearance:[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua]];   // Menüs (Sprache) so dunkel wie das Fenster
     [app setDelegate:controller];
     [app run];
     [controller release];
