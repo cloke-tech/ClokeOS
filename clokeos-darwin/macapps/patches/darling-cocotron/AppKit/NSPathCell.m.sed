@@ -12,3 +12,7 @@ s/^        \[self setURL: \[NSURL fileURLWithPath: \(id\) value\]\];/&\
         return;\
     }/
 }
+# ClokeOS: die Zelle schickt die Aktion (appkit/tracking.m)
+/^- \(BOOL\) trackMouse: \(NSEvent \*\) event$/,/^\}$/s/^    return \(_clickPathComponentCell != nil\);$/    if (_clickPathComponentCell != nil)\
+        [self performSelector: @selector(_sendActionFrom:) withObject: controlView];\
+&/

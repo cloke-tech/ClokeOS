@@ -95,3 +95,5 @@ s/^- \(void\) drawWithFrame: \(NSRect\) frame inView: \(NSView \*\) control(View
 }\
 \
 - (void) drawInteriorWithFrame: (NSRect) frame inView: (NSView *) control\1 {/
+# ClokeOS: die Verfolgung bekommt Punkte der Ansicht (appkit/tracking.m)
+s/\[controlView convertPoint: (startPoint|currentPoint) fromView: nil\]/\1/

@@ -101,3 +101,10 @@ s/^- \(void\) _recomputeSegmentWidths;$/&\
 s/^        cellSize\.width \+= size\.width;$/        cellSize.width += [[_segments objectAtIndex: i] width] > 0 ? [[_segments objectAtIndex: i] width] : [self _clkNaturalWidthOfSegment: i];/
 s/^        cellSize\.height = MAX\(size\.height, cellSize\.height\);$/        cellSize.height = [self controlSize] == NSSmallControlSize ? 20 : [self controlSize] == NSMiniControlSize ? 16 : 24;/
 }
+# ClokeOS: Verfolgung in appkit/tracking.m (gewählt wird unter dem Loslassen, gesperrte Segmente schicken keine Aktion)
+/^- \(BOOL\) startTrackingAt: \(NSPoint\) startPoint inView: \(NSView \*\) controlView \{$/,/^\}$/d
+/^- \(BOOL\) continueTracking: \(NSPoint\) lastPoint$/,/^\}$/d
+/^- \(void\) stopTracking: \(NSPoint\) lastPoint$/,/^\}$/d
+# ClokeOS: trackMouse: ebenso dort; nichts gewählt ist wie bei Apple -1
+/^- \(BOOL\) trackMouse: \(NSEvent \*\) event$/,/^\}$/d
+/^- \(NSInteger\) selectedSegment \{$/,/^\}$/s/^    return _selectedSegment;$/    return _selectedSegment == NSNotFound ? -1 : _selectedSegment;/

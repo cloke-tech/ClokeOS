@@ -372,3 +372,9 @@ s/^    \[self tile\]; \/\/ documented$/    _rowHeightsCount = 0;\
 s/^    \[self tile\];$/    _rowHeightsCount = 0;\
 &/
 }
+# ClokeOS: die Zelle schaltet selbst um (appkit/tracking.m)
+/^            \[clickedCell setNextState\];$/d
+# ClokeOS: endEditing: übernimmt den Text nicht mehr (NSCell.m.sed)
+s/^    \[_editingCell endEditing: _currentEditor\];$/    if (_currentEditor)\
+        [_editingCell setStringValue: [_currentEditor string]];\
+&/

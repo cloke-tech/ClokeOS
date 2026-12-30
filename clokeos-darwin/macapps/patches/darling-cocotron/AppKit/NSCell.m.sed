@@ -113,3 +113,29 @@ s/^    \[editor setAlignment: \[self alignment\]\];$/&\
     }/
 # Vorgabeschrift einer Textzelle: 13 Punkt wie macOS
 /^- \(void\) setType: \(NSCellType\) type \{$/,/^\}/s/systemFontOfSize: 12\.0/systemFontOfSize: 13.0/
+# ClokeOS: Mausverfolgung nach Apples Vorbild und sendActionOn: in appkit/tracking.m
+/^- \(BOOL\) trackMouse: \(NSEvent \*\) event$/,/^\}$/d
+/^- \(BOOL\) startTrackingAt: \(NSPoint\) startPoint inView: \(NSView \*\) view \{$/,/^\}$/d
+/^- \(BOOL\) continueTracking: \(NSPoint\) lastPoint$/,/^\}$/d
+/^- \(void\) setContinuous: \(BOOL\) flag \{$/,/^\}$/d
+/^- copyWithZone: \(NSZone \*\) zone \{$/,/^\}$/s/^    return copy;$/    extern void ClkCopyCellMask(NSCell *, NSCell *);\
+    ClkCopyCellMask(self, copy);\
+    return copy;/
+# ClokeOS: am Mac nachgemessen (Test eed): endEditing: ändert den Wert nicht (den übernimmt das Steuerelement), es löst nur den Editor; Logic Pro
+# ruft es mit einem fremden Editor. setStringValue: macht aus einer Bildzelle eine Textzelle, ohne Schrift und Wert auf die Vorgabe zu setzen.
+/^- \(void\) endEditing: \(NSText \*\) editor \{$/,/^\}$/s/^    \[self setStringValue: \[editor string\]\];$/    if ([editor isKindOfClass: [NSTextView class]]) {\
+        NSView *v = [[editor superview] isKindOfClass: [NSClipView class]] ? [editor superview] : editor;\
+        if ([v superview] != nil \&\& [v superview] == [self controlView]) {\
+            [editor setDelegate: nil];\
+            [v removeFromSuperview];\
+        }\
+    }/
+/^- \(void\) setStringValue: \(NSString \*\) value \{$/,/^\}$/s/^    \[self setType: NSTextCellType\];$/    if (_cellType != NSTextCellType) {\
+        _cellType = NSTextCellType;\
+        if (_font == nil)\
+            _font = [[NSFont systemFontOfSize: 13] retain];\
+    }/
+/^- \(void\) setFont: \(NSFont \*\) font \{$/,/^\}$/s/^    _font = font;$/&\
+    if (font != nil \&\& _image == nil \&\& _cellType != NSTextCellType \&\& ![self isKindOfClass: NSClassFromString(@"NSImageCell")])\
+        _cellType = NSTextCellType;/
+/^- initTextCell: \(NSString \*\) string \{$/,/^\}$/s/userFontOfSize: 0\]/systemFontOfSize: 13]/
