@@ -11,3 +11,6 @@ s/^    if \(!\[self isEnabled\]\)$/    if (![self isEnabled] || [self isHiddenOr
 s/if \(\[key isEqualToString: characters\]\) \{/extern BOOL ClkKeyMatches(NSString *, NSUInteger, NSString *, NSUInteger);\
         if (ClkKeyMatches(key, [self keyEquivalentModifierMask], characters, modifiers) || ([key isEqualToString: @"\\r"] \&\& [characters isEqualToString: @"\\003"])) {/
 }
+# ClokeOS: Takt stetiger Knöpfe steht in der Zelle
+/^- \(void\) getPeriodicDelay: /,/^\}$/s/^    NSUnimplementedMethod\(\);$/    [(NSButtonCell *) _cell getPeriodicDelay: delay interval: interval];/
+/^- \(void\) setPeriodicDelay: /,/^\}$/s/^    NSUnimplementedMethod\(\);$/    [(NSButtonCell *) _cell setPeriodicDelay: delay interval: interval];/

@@ -1617,7 +1617,7 @@ static FKQuickLookView *gQLView;
 }
 
 - (void)openPath:(FKItem *)it {
-	if (it.isDir && (it.kind == FC_FOLDER || (_purpose != FKPurposeWindow && it.kind == FC_PACKAGE && !_canChooseDirectories))) {
+	if (it.isDir && it.kind == FC_FOLDER) {   // Pakete (.logicx, .bundle) sind auch in den Panels Dateien und werden gewählt, wie am Mac
 		[self goTo:it.path];
 		return;
 	}

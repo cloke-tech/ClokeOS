@@ -40,3 +40,5 @@ s/^    \[cellClassDictionary setObject: aClass forKey: \[\[self class\] descript
         class_replaceMethod(meta, @selector(cellClass), (IMP) clkCellClass, "#@:");\
     }\
     objc_setAssociatedObject(me, \&clk_cell_class, aClass, OBJC_ASSOCIATION_ASSIGN);/
+# ClokeOS: Mausverfolgung nach Apples Vorbild in appkit/tracking.m
+/^- \(void\) mouseDown: \(NSEvent \*\) event \{$/,/^\}$/d

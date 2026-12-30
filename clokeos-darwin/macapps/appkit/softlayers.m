@@ -52,7 +52,17 @@ static int g_painting;   /* während des Malens (updateLayer setzt Eigenschaften
 static void touched(CALayer *l) {
     if (g_painting) return;
     NSView *v = owner_view(l);
-    if (v != nil) [v setNeedsDisplay: YES];
+    /* an Überschreibungen vorbei: am Mac erfährt die Ansicht von Ebenenänderungen nichts. Logics Mixer erklärt in setNeedsDisplay: alle Elemente
+       für veraltet und zeichnete sonst ohne Ende, weil schon das Zeichnen Ebenen ändert */
+    static IMP base;
+    if (base == NULL) base = [NSView instanceMethodForSelector: @selector(setNeedsDisplay:)];
+    if (v != nil) ((void (*)(id, SEL, BOOL)) base)(v, @selector(setNeedsDisplay:), YES);
+}
+CFTypeID CGColorGetTypeID(void);
+static BOOL same_value(id a, id b) {
+    if (a == b) return YES;
+    if (a == nil || b == nil) return NO;
+    return ([a isKindOfClass: [NSValue class]] || CFGetTypeID(a) == CGColorGetTypeID()) && CFGetTypeID(a) == CFGetTypeID(b) && [a isEqual: b];
 }
 
 /* Schlüssel aus dem Selektor: setFooBar: -> fooBar, isFoo -> foo */
@@ -86,6 +96,7 @@ static id dflt(id l, NSString *k) {
 }
 static id get(id l, NSString *k) { id v = props(l)[k]; return v ? v : dflt(l, k); }
 static void put(id l, NSString *k, id v) {
+    if (same_value(get(l, k), v)) { if (v && props(l)[k] == nil) props(l)[k] = v; return; }
     if (v) props(l)[k] = v; else [props(l) removeObjectForKey: k];
     touched(l);
 }

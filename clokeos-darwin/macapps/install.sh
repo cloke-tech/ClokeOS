@@ -60,7 +60,7 @@ if [ -f "$WORK/out/stubgen/imports.json" ]; then
     --overlay "Foundation=$WORK/swiftsrc/run-$CLOKE_ARCH/fo.dylib" --overlay "Foundation=$WORK/swiftsrc/run-$CLOKE_ARCH/fo2.dylib" \
     --overlay "libswiftDispatch=$WORK/swiftsrc/run-$CLOKE_ARCH/fo2.dylib" $( [ -f "$WORK/swiftsrc/run-$CLOKE_ARCH/fo3.dylib" ] && echo --overlay "libswiftDispatch=$WORK/swiftsrc/run-$CLOKE_ARCH/fo3.dylib" ) --overlay "libswiftObjectiveC=$WORK/swiftsrc/run-$CLOKE_ARCH/fo2.dylib" \
     --overlay "libswiftDarwin=$WORK/swiftsrc/run-$CLOKE_ARCH/fo2.dylib" --overlay "CoreGraphics=$WORK/swiftsrc/run-$CLOKE_ARCH/fo2.dylib" --overlay "AppKit=$WORK/swiftsrc/run-$CLOKE_ARCH/fo2.dylib" --overlay "libswiftos=$WORK/swiftsrc/run-$CLOKE_ARCH/fo.dylib" --overlay "Combine=$WORK/swiftsrc/run-$CLOKE_ARCH/combine.dylib" --overlay "Network=$WORK/swiftsrc/run-$CLOKE_ARCH/fo.dylib" --overlay "CoreData=$WORK/swiftsrc/run-$CLOKE_ARCH/fo2.dylib" --overlay "SwiftUI=$WORK/swiftsrc/run-$CLOKE_ARCH/fo2.dylib" \
-    --pd-image "$DEBUGFS" "$PD_IMG?offset=$(( $(gpt_part "$PD_IMG" "$GUID_LINUX_FS" | cut -d' ' -f1) * 512 ))" | tail -1 || true
+    --pd-image "$DEBUGFS" "$PD_IMG?offset=$(( $(gpt_part "$PD_IMG" "$GUID_LINUX_FS" | cut -d' ' -f1) * 512 ))" | tail -1 || { echo "FEHLER: swiftov.py; ohne diesen Schritt fehlen den Bibliotheken Symbole" >&2; exit 1; }
 fi
 mkdir -p "$stage/Library/ClokeOS"
 rm -rf "$stage/Library/ClokeOS/MacFrameworks"

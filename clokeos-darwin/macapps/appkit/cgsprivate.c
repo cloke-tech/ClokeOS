@@ -18,3 +18,13 @@ int CGSIsSymbolicHotKeyEnabled(int32_t hotKey) {
     (void)hotKey;
     return 0;
 }
+
+/* Metal-Gerät eines Bildschirms: der Software-Zeichner aus AppKit (swmetal.m), wenn AppKit geladen ist. Der Aufrufer besitzt das Ergebnis. */
+#include <dlfcn.h>
+#include <objc/message.h>
+id CGDirectDisplayCopyCurrentMetalDevice(uint32_t display) {
+    (void)display;
+    id (*f)(void) = (id (*)(void)) dlsym(RTLD_DEFAULT, "ClkMTLDevice");
+    id d = f ? f() : 0;
+    return d ? ((id (*)(id, SEL)) objc_msgSend)(d, sel_registerName("retain")) : 0;
+}

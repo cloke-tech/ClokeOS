@@ -799,7 +799,7 @@ static BOOL attr_expr(engine *e, int i, NSInteger attr, aexpr *a) {
 static int add_safe(al_solver *s, int n, const int *vars, const double *cs, double k, int op, double prio) {
     BOOL ok = isfinite(k) && isfinite(prio);
     for (int i = 0; ok && i < n; i++) ok = isfinite(cs[i]);
-    if (ok && trace() == 5) {                                /* Gleichungen mitschneiden, nachrechnen mit macapps/tests/al-replay.c */
+    if (ok && trace() == 5) {                                /* Gleichungen mitschneiden, nachrechnen mit appkit/alsolver.c */
         fprintf(stderr, "AL %d %d %.17g %.17g", n, op, k, prio);
         for (int i = 0; i < n; i++) fprintf(stderr, " %d %.17g", vars[i], cs[i]);
         fprintf(stderr, "\n");
@@ -1062,6 +1062,12 @@ static NSSize solve_tree(NSView *root, int mode, BOOL *any) {
                          mode == MODE_WINDOW ? "Fenster" : "Ansicht", object_getClassName(root), (unsigned long) [cs count], e->nn,
                          e->broken, rs.width, rs.height, result.width, result.height);
 
+    /* Eine geteilte Ansicht verteilt ihre Teile selbst (Delegat, Haltekraft). Ändert sie hier ihre Größe, gelten die gelösten Rahmen darunter
+     * nicht: sie kommen von den Federn der Teile (Logic Pros Projektauswahl: Seitenleiste 189 -> 411). Dann bleibt der Teilbaum aus, und
+     * mit den neuen Teilen wird noch einmal gelöst. */
+    char *skip = calloc(e->nn, 1);
+    BOOL again = NO;
+    static int g_split;
     g_applying = YES;
     @try {
         if (mode == MODE_WINDOW && !NSEqualSizes(result, rs)) {
@@ -1082,6 +1088,7 @@ static NSSize solve_tree(NSView *root, int mode, BOOL *any) {
             alnode *n = &e->n[i];
             if (n->root || n->parent < 0) continue;
             alnode *p = &e->n[n->parent];
+            if (skip[n->parent]) { skip[i] = 1; continue; }
             if (!n->view) {
                 NSView *ov = p->obj;
                 NSRect b = [ov bounds];
@@ -1101,12 +1108,24 @@ static NSSize solve_tree(NSView *root, int mode, BOOL *any) {
                 if (trace() > 1) fprintf(stderr, "[clokeos-al]   %s %p: {%g,%g %gx%g} -> {%g,%g %gx%g}\n", object_getClassName(v), v,
                                          of.origin.x, of.origin.y, of.size.width, of.size.height, x, y, w, h);
                 [v setFrame: nf];
+                if (g_split < 3 && !NSEqualSizes(nf.size, of.size) && [v isKindOfClass: [NSSplitView class]] && [[v subviews] count])
+                    skip[i] = 1, again = YES;
             }
         }
     } @finally {
         g_applying = NO;
+        free(skip);
     }
     set_member(e, YES);
+    if (again) {
+        al_free(e->s);
+        free(e->n);
+        CFRelease(e->map);
+        g_split++;
+        solve_tree(root, mode == MODE_WINDOW ? MODE_VIEW : mode, any);
+        g_split--;
+        return result;
+    }
 done:
     al_free(e->s);
     free(e->n);

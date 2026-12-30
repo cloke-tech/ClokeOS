@@ -157,9 +157,10 @@ def main():
     if a.pd_image:
         for rel in ("usr/lib/libIOKitCF.dylib",):   # IOKit ist dort ein Symlink auf libIOKitCF (CoreServices/Carbon: macapps/carbon.sh)
             dst = os.path.join(a.root, rel)
-            if not os.path.isfile(dst):
-                os.makedirs(os.path.dirname(dst), exist_ok=True)
-                run(a.pd_image[0], "-R", f"dump /{rel} {dst}", a.pd_image[1])
+            os.makedirs(os.path.dirname(dst), exist_ok=True)   # jedes Mal frisch, sonst bliebe nach einem Basiswechsel die alte liegen
+            if os.path.isfile(dst):
+                os.remove(dst)
+            run(a.pd_image[0], "-R", f"dump /{rel} {dst}", a.pd_image[1])
     sov = os.path.join(a.out, "usr/lib/sov")
     os.makedirs(sov, exist_ok=True)
     tmp = os.path.normpath(a.out) + "-swiftov-tmp"; os.makedirs(tmp, exist_ok=True)
