@@ -192,6 +192,62 @@ write_line(const char *path, const char *line)
 	return ok;
 }
 
+static char *
+load(const char *path, off_t *size)
+{
+	struct stat info;
+	char *data = NULL;
+	off_t done = 0;
+	ssize_t n;
+	int fd = open(path, O_RDONLY);
+
+	if (fd < 0)
+		return NULL;
+	if (fstat(fd, &info) == 0 && info.st_size > 0 && (data = malloc((size_t)info.st_size)) != NULL) {
+		while (done < info.st_size && (n = read(fd, data + done, (size_t)(info.st_size - done))) > 0)
+			done += n;
+		if (done != info.st_size) {
+			free(data);
+			data = NULL;
+		}
+	}
+	close(fd);
+	*size = done;
+	return data;
+}
+
+static bool
+store(const char *path, const char *data, off_t size)
+{
+	off_t done = 0;
+	ssize_t n;
+	bool ok;
+	int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+
+	if (fd < 0)
+		return false;
+	while (done < size && (n = write(fd, data + done, (size_t)(size - done < 1 << 20 ? size - done : 1 << 20))) > 0)
+		done += n;
+	ok = done == size && fsync(fd) == 0;
+	return close(fd) == 0 && ok;
+}
+
+// Kein Platz für zwei Kernel (USB-Stick, EFI-Partition von Windows): an Ort und Stelle ersetzen. Der alte bleibt so lange im
+// Speicher und kommt zurück, falls das Schreiben scheitert
+static bool
+replace_kernel(const char *from, const char *path)
+{
+	off_t old_size = 0, new_size = 0;
+	char *old = load(path, &old_size), *new = old ? load(from, &new_size) : NULL;
+	bool ok = new != NULL && store(path, new, new_size);
+
+	if (new != NULL && !ok && !store(path, old, old_size))
+		fprintf(stderr, "cloke-bootargs: the previous kernel could not be restored\n");
+	free(old);
+	free(new);
+	return ok;
+}
+
 // den Kernel ersetzen: erst ganz daneben schreiben, dann umbenennen. Bricht der Strom vorher weg, startet der alte
 static const char *
 write_kernel(const char *from, const char *line_path)
@@ -200,8 +256,8 @@ write_kernel(const char *from, const char *line_path)
 	char path[PATH_MAX], fresh[PATH_MAX];
 	int dir = (int)(strrchr(line_path, '/') - line_path), in, out;
 	struct statfs volume;
-	struct stat info;
-	off_t done = 0;
+	struct stat info, old;
+	off_t done = 0, room;
 	ssize_t n = 0;
 
 	snprintf(path, sizeof(path), "%.*s/kernel", dir, line_path);
@@ -209,9 +265,14 @@ write_kernel(const char *from, const char *line_path)
 	if ((in = open(from, O_RDONLY)) < 0 || fstat(in, &info) != 0)
 		return "cannot read the new kernel";
 	unlink(fresh);
-	if (statfs(line_path, &volume) == 0 && (off_t)volume.f_bavail * volume.f_bsize < info.st_size) {
+	if (statfs(line_path, &volume) == 0 && (room = (off_t)volume.f_bavail * volume.f_bsize) < info.st_size) {
 		close(in);
-		snprintf(message, sizeof(message), "%s has no room for a second kernel", volume.f_mntonname);
+		if (stat(path, &old) != 0 || room + old.st_size < info.st_size)
+			snprintf(message, sizeof(message), "%s has no room for the new kernel", volume.f_mntonname);
+		else if (replace_kernel(from, path))
+			return NULL;
+		else
+			snprintf(message, sizeof(message), "cannot replace %s", path);
 		return message;
 	}
 	if ((out = open(fresh, O_WRONLY | O_CREAT | O_TRUNC, 0644)) >= 0) {
