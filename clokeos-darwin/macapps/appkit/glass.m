@@ -114,6 +114,9 @@ NSEdgeInsets ClkButtonInsets(NSButtonCell *c) {
     return NSEdgeInsetsMake(0, 0, 0, 0);
 }
 
+@interface NSView (ClkGlassLayout)
+- (BOOL) translatesAutoresizingMaskIntoConstraints;
+@end
 @interface NSButtonCell (ClkGlassPriv)
 - (NSRect) getControlSizeAdjustment: (BOOL) flipped;
 - (BOOL) isVisuallyHighlighted;
@@ -123,7 +126,6 @@ NSEdgeInsets ClkButtonInsets(NSButtonCell *c) {
 - (BOOL) isOpaque { return NO; }   /* runde Ecken und Glas: was dahinter liegt, gehört dazu */
 - (void) drawBezelWithFrame: (NSRect) f inView: (NSView *) v {
     NSRect adj = [self getControlSizeAdjustment: [v isFlipped]];
-    if ([self bezelStyle] == NSRoundedBezelStyle && [self controlSize] >= 3) adj = NSZeroRect;   /* groß: der Rahmen ist der Körper */
     f.size.width -= adj.size.width;
     f.size.height -= adj.size.height;
     f.origin.x += adj.origin.x;
@@ -144,9 +146,13 @@ NSEdgeInsets ClkButtonInsets(NSButtonCell *c) {
     unsigned st = (down ? CLPressed : 0) | ([self isEnabled] ? 0 : CLDisabled);
     CGFloat radius = -1;
 
-    if (style == 1 || style == 14) {   /* der Körper ist niedriger als das Feld, das alte Programme dafür vorsehen (32) */
-        CGFloat want = [self controlSize] == NSSmallControlSize ? 20 : [self controlSize] == NSMiniControlSize ? 16 : [self controlSize] == 3 ? 28 : 24;
-        if (NSHeight(f) > want && NSHeight(f) <= want + 8) f = NSInsetRect(f, 0, floor((NSHeight(f) - want) / 2)), f.size.height = want;
+    if (style == 1 || style == 14) {   /* der Körper hat eine feste Höhe und liegt mittig im Feld (am Mac gemessen) */
+        int z = [self controlSize] < 5 ? (int) [self controlSize] : 0;
+        CGFloat want = (CGFloat[]) {24, 20, 16, 28, 36}[z];
+        /* Feld aus einem alten Nib (32 und 28 hoch): links und rechts Platz für den Schatten, sonst stießen benachbarte Knöpfe zusammen */
+        if (style == 1 && ((z == 0 && NSHeight(f) == 32) || (z == 1 && NSHeight(f) == 28)) && NSWidth(f) > 40 &&
+            [v translatesAutoresizingMaskIntoConstraints]) f = NSInsetRect(f, z ? 6 : 7, 0);
+        if (NSHeight(f) > want) f = NSInsetRect(f, 0, floor((NSHeight(f) - want) / 2)), f.size.height = want;
     }
     start(f, v);
     st |= night();

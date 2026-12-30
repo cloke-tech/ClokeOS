@@ -20,6 +20,8 @@ s/^(- \(NSModalResponse\) runModalSession: \(NSModalSession\) session \{)$/stati
         NSImage *clk_i = clk_p ? [[[NSImage alloc] initWithContentsOfFile: clk_p] autorelease] : nil;\
         if (clk_i == nil && (clk_n = [[clk_b infoDictionary] objectForKey: @"CFBundleIconName"]) != nil)\
             clk_i = [NSImage imageNamed: clk_n];\
+        if (clk_i == nil && (clk_p = [clk_b pathForResource: @"AppIcon" ofType: @"png"]) != nil)   /* ClokeOS-Bündel */\
+            clk_i = [[[NSImage alloc] initWithContentsOfFile: clk_p] autorelease];\
         if (clk_i != nil)\
             [self setApplicationIconImage: clk_i];\
     }

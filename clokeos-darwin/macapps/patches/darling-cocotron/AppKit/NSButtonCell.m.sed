@@ -28,10 +28,10 @@ static BOOL clkButtonDark(void) {\
     SEL s = NSSelectorFromString(@"_clokeIsDark");\
     return [c respondsToSelector: s] && ((BOOL (*)(id, SEL)) objc_msgSend)(c, s);\
 }
-# ClokeOS: Druckknöpfe in Auto Layout sind so hoch wie ihr Körper (24/20/16 pt, die Ausrichtungsränder sind schon abgezogen); der Einzug für
-# die 32 pt hohen Rahmen alter Nibs machte daraus 14 pt flache, unten abgeschnittene Knöpfe.
-s/^    \} else if \(\(_bezelStyle == NSRoundedBezelStyle\) &&$/    } else if ((_bezelStyle == NSRoundedBezelStyle) \&\&\
-               !([_controlView isKindOfClass: [NSButton class]] \&\& [_controlView frame].size.height <= 25) \&\&/
+# ClokeOS: kein Einzug mehr für Druckknöpfe (Art MomentaryPushIn, die üblichste, auch aus Nibs): Der Körper ist wie auf dem Mac die Mitte des
+# Rahmens (glass.m). Die alte Rechnung machte Knöpfe in Auto Layout flach, und „0 * 2 - 3“ lief über, weil NSControlSize vorzeichenlos ist:
+# In höheren Rahmen lag der Knopf weit außerhalb seiner Ansicht, unsichtbar, aber anklickbar.
+s/^    \} else if \(\(_bezelStyle == NSRoundedBezelStyle\) &&$/    } else if (0 \&\& (_bezelStyle == NSRoundedBezelStyle) \&\&/
 # ClokeOS: Ankreuz- und Auswahlfelder: 14-pt-Kästchen (NSGraphicsStyle.m.sed) am Rand, Titel mit 6 pt Abstand wie bei macOS
 s/^        imageOrigin.x = frame.origin.x \+ kImageMargin;$/        imageOrigin.x = frame.origin.x + (clkIsToggle(image) ? 0 : kImageMargin);/
 /^    case NSImageLeft:$/,/^        break;$/{
