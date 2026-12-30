@@ -403,7 +403,11 @@ static volatile uint64_t heart_nr; static void *heart(void *p) { (void)p; uint64
 	if (getenv("A64_HEART")[0] == '2') for (int q = 0; q < NTH; q++) { Th *t = eth[q]; if (!t || !t->u) continue; uint64_t pc = 0; uc_reg_read(t->u, UC_ARM64_REG_PC, &pc); fprintf(stderr, "a64run: Thread %llu:\n", (unsigned long long)t->tid); backtrace_guest(t->u, pc); }
 		for (UlW *q = ulq_head; q; q = q->next) { uint32_t *pp = g2h32(q->addr); fprintf(stderr, "a64run: ulock-Wartender: Adresse %#llx Wert %#llx jetzt %#x\n", (unsigned long long)q->addr, (unsigned long long)q->val, pp ? *pp : 0); }
 		for (int i = 0; i < ndead && i < 256; i++) fprintf(stderr, "a64run: tot: %#x\n", dead[i]); } return 0; }
+#ifdef A64_STELA
+#define stop_flag (*stela_stop)   // liegt neben dem übersetzten Code: verkettete Blöcke fragen ihn selbst ab
+#else
 static volatile int stop_flag;
+#endif
 static void on_block(uc_engine *u, uint64_t addr, uint32_t size, void *ud) { (void)addr; (void)size; (void)ud; if (stop_flag) { stop_flag = 0; uc_emu_stop(u); } }
 static void *slice_timer(void *p) { (void)p; for (;;) { usleep(slice_us); stop_flag = 1; } return 0; }
 static uc_engine *new_engine(void) {
