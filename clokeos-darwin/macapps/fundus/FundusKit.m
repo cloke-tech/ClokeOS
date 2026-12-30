@@ -1,6 +1,7 @@
 // FundusKit: Finder-Ansicht (Seitenleiste, Icons, Liste, Pfadleiste, Statuszeile) und Öffnen/Sichern-Panel.
 // Nur AppKit-Grundbausteine, die Darlings AppKit kann: eigene NSViews mit drawRect:, NSScrollView, NSTextField,
 // NSMenu. Dateisystem nur über FundusCore (fcore.h). Siehe docs/fundus.md.
+#import <objc/runtime.h>
 #import "FundusKit.h"
 #import "CLGlass.h"
 #import "CLIcons.h"
@@ -121,9 +122,24 @@ static NSImage *iconFor(NSString *path, fc_kind kind) {
 	return CLPathIcon(path);
 }
 
+// PureDarwins AppKit zählt auf arm64 wie auf Intel (rechts 1, Mitte 2), Apples und Darlings dort umgekehrt. _isDark fehlt nur bei Apple,
+// Darlings liegt in MacFrameworks
+static NSTextAlignment fkAlign(NSTextAlignment a) {
+#ifdef __arm64__
+	static int pd = -1;
+	if (pd < 0) {
+		const char *image = class_getImageName([NSApplication class]);
+		pd = [NSAppearance instancesRespondToSelector:NSSelectorFromString(@"_isDark")] && !(image && strstr(image, "/MacFrameworks/"));
+	}
+	if (pd && a == NSTextAlignmentCenter) return (NSTextAlignment)2;
+	if (pd && a == NSTextAlignmentRight) return (NSTextAlignment)1;
+#endif
+	return a;
+}
+
 static NSDictionary *textAttrs(CGFloat size, BOOL bold, NSColor *color, NSTextAlignment align) {
 	NSMutableParagraphStyle *p = [[NSMutableParagraphStyle alloc] init];
-	[p setAlignment:align];
+	[p setAlignment:fkAlign(align)];
 	[p setLineBreakMode:NSLineBreakByTruncatingMiddle];
 	return @{ NSFontAttributeName: bold ? [NSFont boldSystemFontOfSize:size] : [NSFont systemFontOfSize:size],
 		NSForegroundColorAttributeName: color, NSParagraphStyleAttributeName: p };
@@ -1134,7 +1150,7 @@ static void fkOpen(NSString *path, NSString *with) { fkOpenArgs(with ? @[ @"-b",
 	NSString *real = [it.path lastPathComponent];   // umbenannt wird der echte Dateiname, nicht der übersetzte
 	[f setStringValue:real];
 	[f setFont:[NSFont systemFontOfSize:13]];
-	[f setAlignment:self.mode == FKViewModeIcons ? NSCenterTextAlignment : NSLeftTextAlignment];
+	[f setAlignment:fkAlign(self.mode == FKViewModeIcons ? NSCenterTextAlignment : NSLeftTextAlignment)];
 	[f setDelegate:self];
 	[f setTarget:self];
 	[f setAction:@selector(editorAction:)];
@@ -1822,7 +1838,7 @@ static FKQuickLookView *gQLView;
 	if (c.save) {   // "Sichern unter:" unten links neben den Knöpfen (oben liegt die Ampel)
 		NSTextField *lab = [[NSTextField alloc] initWithFrame:NSMakeRect(16, 17, 100, 20)];
 		[lab setStringValue:L("panel.saveas")]; [lab setEditable:NO]; [lab setBordered:NO]; [lab setDrawsBackground:NO];
-		[lab setAlignment:NSRightTextAlignment];
+		[lab setAlignment:fkAlign(NSRightTextAlignment)];
 		[content addSubview:lab];
 		c.nameField = [[NSTextField alloc] initWithFrame:NSMakeRect(122, 14, W - 122 - 250, 24)];
 		[c.nameField setStringValue:[o[@"name"] length] ? o[@"name"] : L("panel.untitled")];
