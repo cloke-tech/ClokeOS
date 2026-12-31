@@ -70,3 +70,7 @@ s/^    \[drawValue _clipAndDrawInRect: titleRect$/    if ([control isFlipped] \&
             break;
 # ClokeOS: neue Zellen haben wie bei Apple den Grund textBackgroundColor (gezeichnet wird er erst mit drawsBackground)
 s/^    \/\/ default for _isBezeled=NO;$/    if (!_backgroundColor) _backgroundColor = [[NSColor textBackgroundColor] retain];/
+# ClokeOS: Felder mit Rahmen messen wie am Mac (Tests kpm, kpn): Text + 8 bzw. 12, Höhe je Größe und Alter des Programms
+/^- \(NSSize\) cellSize \{$/,/^\}$/s/^        size\.height \+= 6;$/&\
+        NSSize ClkFieldSize(NSTextFieldCell *c, NSSize text);\
+        size = ClkFieldSize(self, size);/

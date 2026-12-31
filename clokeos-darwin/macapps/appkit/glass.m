@@ -2,6 +2,7 @@
  * Knöpfe, Kästchen, Regler, Stufenwähler, Segmente, Reiter, Felder, Fortschritt, Pegel, Farbfeld, Pfadleiste. Akzentfarbe ist die des Benutzers.
  * Maße nach einer Galerie aller Elemente am Mac (macOS 27); Cocotron zeichnete hier noch Windows-95-Kanten, Rot als „FIXME“ oder gar nichts.
  * Methoden, die in Cocotron selbst in Kategorien stehen (NSGraphicsStyle), werden zur Ladezeit ersetzt, sonst entschiede die Reihenfolge beim Linken. */
+#import "clkclassic.h"
 #import <AppKit/AppKit.h>
 #import <AppKit/NSGraphicsStyle.h>
 #import <objc/runtime.h>
@@ -76,10 +77,32 @@ NSColor *ClkAccentColor(void) { return CLAccent(); }   /* Farbtabelle in appeara
 #pragma mark Knöpfe
 
 /* Eigengröße eines Knopfs mit Rahmen je Stil und Größe, auf dem Mac gemessen (macOS 27: compat-Test bsz, 14 Stile × 3 Größen × 4 Inhalte) */
+static int toggle_kind(NSButtonCell *c) {   /* 1 Kästchen, 2 Kreis */
+    NSString *a = [[c image] name], *b = [[c alternateImage] name];
+    return [a isEqual: @"NSSwitch"] || [b isEqual: @"NSSwitch"] || [b isEqual: @"NSHighlightedSwitch"] ? 1 : [a isEqual: @"NSRadioButton"] || [b isEqual: @"NSRadioButton"] ? 2 : 0;
+}
 BOOL ClkButtonSize(NSButtonCell *c, NSSize *out) {
     static const CGFloat H[5] = {24, 20, 16, 28, 36}, pad[5] = {8, 6, 2, 12, 20}, wide[5] = {24, 20, 16, 28, 36}, pw8[5] = {8, 6, 6, 8, 8}, h8[5] = {25, 19, 16, 25, 25},
                          pw11[5] = {12, 10, 8, 12, 12}, h11[5] = {23, 19, 16, 23, 23};
+    int toggle = ![c isBordered] && ![c isKindOfClass: [NSMenuItemCell class]] ? toggle_kind(c) : 0;
+    if (toggle && !ClkClassic()) {
+        int z = (int) [c controlSize];
+        *out = NSMakeSize([[c title] length] ? ceil([[c attributedTitle] size].width * 2 - .001) / 2 + (z == 1 ? 18 : z == 2 ? 16 : z > 2 ? 24 : 22) : 16, z == 1 ? 14 : z == 2 ? 12 : z > 2 ? 18 : 16);
+        return YES;
+    }
+    if (toggle) {
+        static const float room[] = {24, 20, 18, 26}, bare[] = {14, 12, 10, 16};
+        int z = MIN(3, MAX(0, (int) [c controlSize]));
+        NSEdgeInsets in = ClkClassicInsets(toggle == 1 ? CLS_CHECK : CLS_RADIO, z, 0);
+        *out = NSMakeSize(([[c title] length] ? ceil([[c attributedTitle] size].width - .001) + room[z] : bare[z]) + in.left + in.right, ClkClassicHeight(CLS_CHECK, z, 0) + in.top + in.bottom);
+        return YES;
+    }
     if (![c isBordered] || [c isKindOfClass: [NSMenuItemCell class]] || [c isKindOfClass: [NSPopUpButtonCell class]]) return NO;
+    if (ClkClassic()) {
+        NSSize b;
+        NSEdgeInsets in;
+        if (ClkClassicButton(c, &b, &in)) { *out = NSMakeSize(b.width + in.left + in.right, b.height + in.top + in.bottom); return YES; }
+    }
     int z = (int) [c controlSize] >= 0 && (int) [c controlSize] < 5 ? (int) [c controlSize] : 0, style = (int) [c bezelStyle], pos = [c imagePosition];
     if (style == 9 || style == 14) { *out = NSMakeSize(H[z], H[z]); return YES; }
     NSAttributedString *t = pos == NSImageOnly || ![[c title] length] ? nil : style == 15
@@ -105,6 +128,11 @@ BOOL ClkButtonSize(NSButtonCell *c, NSSize *out) {
 }
 /* so weit ragt der Rahmen dieser Stile (Platz für den Schatten) über das sichtbare Rechteck hinaus */
 NSEdgeInsets ClkButtonInsets(NSButtonCell *c) {
+    NSEdgeInsets classic;
+    int toggle = ![c isBordered] && ClkClassic() ? toggle_kind(c) : 0;
+    if (toggle) return ClkClassicInsets(toggle == 1 ? CLS_CHECK : CLS_RADIO, (int) [c controlSize], 0);
+    if ([c isBordered] && ![c isKindOfClass: [NSMenuItemCell class]] && ![c isKindOfClass: [NSPopUpButtonCell class]] && ClkClassic() && ClkClassicButton(c, NULL, &classic))
+        return classic;
     if ([c isBordered] && ![c isKindOfClass: [NSMenuItemCell class]] && ![c isKindOfClass: [NSPopUpButtonCell class]])
         switch ((int) [c bezelStyle]) {
         case 8: return NSEdgeInsetsMake(2, 2, 3, 2);
@@ -116,13 +144,34 @@ NSEdgeInsets ClkButtonInsets(NSButtonCell *c) {
 
 @interface NSButtonCell (ClkGlassPriv)
 - (NSRect) getControlSizeAdjustment: (BOOL) flipped;
+- (NSRect) _clkOldAdjustment: (BOOL) flipped;   /* NSButtonCell.m.sed */
 - (BOOL) isVisuallyHighlighted;
 @end
 
 @implementation NSButtonCell (ClkGlass)
+/* Cocotrons Näherung an Aquas Ränder, für Bild und Titel; bei alten Maßen genau: der Körper, regulär sitzt der Titel 1 über seiner Mitte (Test kpt) */
+- (NSRect) getControlSizeAdjustment: (BOOL) flipped {
+    NSEdgeInsets in;
+    NSSize body;
+    if (![self isBordered] && ClkClassic() && toggle_kind(self)) {   /* links Luft bis zum Ausrichtungsrechteck */
+        in = ClkButtonInsets(self);
+        return NSMakeRect(in.left, 0, in.left, 0);
+    }
+    if ([self isKindOfClass: [NSPopUpButtonCell class]] || ![self isBordered] || [[self controlView] isKindOfClass: [NSSegmentedControl class]] || !ClkClassic() || !ClkClassicButton(self, NULL, &in)) return [self _clkOldAdjustment: flipped];
+    ClkClassicButton(self, &body, NULL);
+    NSView *v = [self controlView];
+    CGFloat full = body.height + in.top + in.bottom;
+    NSRect f = NSMakeRect(0, 0, 100, [v isKindOfClass: [NSButton class]] ? NSHeight([v bounds]) : full);
+    NSRect b = ClkClassicBody(f, flipped, in, _bezelStyle == 2 ? MAX(body.height, NSHeight(f) - in.top - in.bottom) : body.height);
+    CGFloat up = (_controlSize == 0 || _controlSize == 3) && (_bezelStyle == 1 || _bezelStyle == 12 || _bezelStyle == 13) ? (flipped ? -1 : 1) : 0;
+    return NSMakeRect(in.left, NSMinY(b) + up, in.left + in.right, NSHeight(f) - NSHeight(b));
+}
 - (BOOL) isOpaque { return NO; }   /* runde Ecken und Glas: was dahinter liegt, gehört dazu */
 - (void) drawBezelWithFrame: (NSRect) f inView: (NSView *) v {
-    NSRect adj = [self getControlSizeAdjustment: [v isFlipped]];
+    NSEdgeInsets room;
+    NSSize body;
+    BOOL classic = [self isBordered] && ClkClassic() && ![self isKindOfClass: [NSPopUpButtonCell class]] && ClkClassicButton(self, NULL, &room) && ClkClassicButton(self, &body, NULL);
+    NSRect adj = classic ? NSZeroRect : [self getControlSizeAdjustment: [v isFlipped]];
     if ([self bezelStyle] == NSRoundedBezelStyle && [self controlSize] >= 3) adj = NSZeroRect;   /* groß: der Rahmen ist der Körper */
     f.size.width -= adj.size.width;
     f.size.height -= adj.size.height;
@@ -134,7 +183,8 @@ NSEdgeInsets ClkButtonInsets(NSButtonCell *c) {
         if (style == 1 || style == 0) [[v graphicsStyle] drawUnborderedButtonInRect: f defaulted: NO];
         return;
     }
-    if (NSHeight(f) > 14) {
+    if (classic) f = ClkClassicBody(f, [v isFlipped], room, _bezelStyle == 2 ? MAX(body.height, NSHeight(f) - room.top - room.bottom) : body.height);
+    else if (NSHeight(f) > 14) {
         NSEdgeInsets in = ClkButtonInsets(self);
         f = NSMakeRect(NSMinX(f) + in.left, NSMinY(f) + ([v isFlipped] ? in.top : in.bottom), NSWidth(f) - in.left - in.right, NSHeight(f) - in.top - in.bottom);
     }
@@ -144,7 +194,7 @@ NSEdgeInsets ClkButtonInsets(NSButtonCell *c) {
     unsigned st = (down ? CLPressed : 0) | ([self isEnabled] ? 0 : CLDisabled);
     CGFloat radius = -1;
 
-    if (style == 1 || style == 14) {   /* der Körper ist niedriger als das Feld, das alte Programme dafür vorsehen (32) */
+    if (!classic && (style == 1 || style == 14)) {   /* der Körper ist niedriger als das Feld, das alte Programme dafür vorsehen (32) */
         CGFloat want = [self controlSize] == NSSmallControlSize ? 20 : [self controlSize] == NSMiniControlSize ? 16 : [self controlSize] == 3 ? 28 : 24;
         if (NSHeight(f) > want && NSHeight(f) <= want + 8) f = NSInsetRect(f, 0, floor((NSHeight(f) - want) / 2)), f.size.height = want;
     }
@@ -211,12 +261,23 @@ void ClkDrawSwitch(NSRect r, BOOL on, BOOL enabled, NSView *v) { start(r, v); CL
 void ClkDrawRoundBezel(NSRect f) { dark = dark_now(); CLDrawGlass(f, -1, CLGlassField, nil, night() | CLFlat, nil); }
 
 /* Popup- und Pulldown-Knöpfe: aus appearance.m */
+/* sizeToFit richtet sich nach dem längsten Eintrag, auch beim Pulldown (Test kpm) */
+NSSize ClkClassicPopUpSize(NSPopUpButtonCell *c) {
+    int z = (int) [c controlSize];
+    NSEdgeInsets in = ClkClassicInsets(CLS_POPUP, z, 0);
+    CGFloat w = 0;
+    for (NSMenuItem *i in [c itemArray]) w = MAX(w, [[i title] sizeWithAttributes: @{NSFontAttributeName: [c font] ?: [NSFont systemFontOfSize: 13]}].width);
+    return NSMakeSize(ceil(w - .001) + ([c pullsDown] ? 58 : 67), ClkClassicHeight(CLS_POPUP, z, 0) + in.top + in.bottom);
+}
+BOOL ClkClassicPopUp(NSPopUpButtonCell *c) { return [c isBordered] && [c bezelStyle] == NSRoundedBezelStyle && ClkClassic(); }
 void ClkDrawPopUpBezel(NSPopUpButtonCell *c, NSRect f, NSRect arrows, NSView *v) {
+    if (ClkClassicPopUp(c)) arrows.origin.x -= ClkClassicInsets(CLS_POPUP, (int) [c controlSize], 0).right;
     start(f, v);
     unsigned st = night() | ([c isHighlighted] ? CLPressed : 0) | ([c isEnabled] ? 0 : CLDisabled);
     CGFloat h = NSHeight(f), want = [c controlSize] == NSSmallControlSize ? 20 : [c controlSize] == NSMiniControlSize ? 16 : 24;
     BOOL plain = ![c isBordered];   /* rahmenlos: nur Titel und Pfeile */
-    if (!plain && h > want && h <= want + 4) f = NSInsetRect(f, 0, floor((h - want) / 2)), f.size.height = want;
+    if (!plain && ClkClassicPopUp(c)) f = ClkClassicBody(f, [v isFlipped], ClkClassicInsets(CLS_POPUP, (int) [c controlSize], 0), ClkClassicHeight(CLS_POPUP, (int) [c controlSize], 0));
+    else if (!plain && h > want && h <= want + 4) f = NSInsetRect(f, 0, floor((h - want) / 2)), f.size.height = want;
     if (!plain) glass(f, NSHeight(f) > 30 ? 12 : -1, CLGlassRegular, nil, st, v);
     if ([c arrowPosition] == NSPopUpNoArrow) return;
     box = f;
@@ -264,6 +325,7 @@ void ClkDrawPopUpBezel(NSPopUpButtonCell *c, NSRect f, NSRect arrows, NSView *v)
         CGFloat x, y;
         if (up) x = before ? NSMinX(knob) - 4 : NSMaxX(knob) + 2, y = NSMidY(t) - 1;
         else x = NSMidX(t) - 1, y = before != fl ? NSMaxY(knob) + 1 : NSMinY(knob) - 3;
+        if (!up && ClkClassic()) y = floor(NSMidY(knob)) - 1;   /* alte Maße: die Striche liegen auf der Spur */
         fill(NSMakeRect(floor(x), floor(y), 2, 2), 1, ink(.45, .55));
     }
 }
@@ -474,6 +536,7 @@ static NSRect bar_in(NSRect r) {
 }
 - (void) clkg_drawTabPaneInRect: (NSRect) r { dark = dark_now(); fill(r, 12, ink(.035, .055)); }
 - (NSRect) clkg_drawColorWellBorderInRect: (NSRect) r enabled: (BOOL) en bordered: (BOOL) b active: (BOOL) act {
+    if (b && ClkClassic() && NSHeight(r) > 12) r = NSInsetRect(r, 3, 2);
     start(r, _view);
     if (b) glass(r, MIN(9, NSHeight(r) / 2), CLGlassRegular, nil, night() | (en ? 0 : CLDisabled) | (act ? CLFocused : 0), _view);
     return b ? NSInsetRect(r, 3, 3) : r;

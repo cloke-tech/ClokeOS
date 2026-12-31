@@ -131,3 +131,9 @@ s/^    BOOL enabled = \[self isEnabled\] \? YES : !\[self imageDimsWhenDisabled\
         enabled = enabled || ClkContentTint() == nil;   \/* contentTintColor: gesperrt halb deckend *\/\
     }/
 }
+# ClokeOS: die alte Näherung heißt jetzt anders, davor fragt appkit/glass.m nach den Maßen des Programms (appkit/classic.m)
+s/^- \(NSRect\) getControlSizeAdjustment: \(BOOL\) flipped \{$/- (NSRect) _clkOldAdjustment: (BOOL) flipped {/
+s/(^|\n)@implementation NSButtonCell/\1@interface NSButtonCell (ClkAdjustment)\
+- (NSRect) getControlSizeAdjustment: (BOOL) flipped;\
+@end\
+@implementation NSButtonCell/

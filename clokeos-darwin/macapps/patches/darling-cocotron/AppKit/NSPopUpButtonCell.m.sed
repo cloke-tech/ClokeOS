@@ -39,7 +39,11 @@ s/static int clk_sync_depth;/static char clk_alters_key;\
 }\
 static int clk_sync_depth;/
 s/^#import <AppKit\/NSPopUpButtonCell.h>$/#import <AppKit\/NSPopUpButtonCell.h>\
-#import <objc\/runtime.h>/
+#import <objc\/runtime.h>\
+#import <objc\/message.h>\
+#import "clkclassic.h"\
+BOOL ClkClassicPopUp(NSPopUpButtonCell *c);\
+NSSize ClkClassicPopUpSize(NSPopUpButtonCell *c);/
 # ClokeOS: Zeichnen in Schritten wie bei Apple (drawBorderAndBackgroundWithFrame:, drawImageWithFrame:, drawTitleWithFrame:) und Maße vom Mac
 /^- \(NSRect\) titleRectForBounds: \(NSRect\) rect \{$/,/^\}$/d
 s/static int clk_sync_depth;/\/* Maße wie auf dem Mac (compat-Test popt): links 3 (mit Rahmen) oder 8, Bild + 4, rechts Platz für die Pfeile, Text senkrecht mittig *\/\
@@ -76,6 +80,12 @@ s/static int clk_sync_depth;/\/* Maße wie auf dem Mac (compat-Test popt): links
         \/* mit Rahmen: am Mac gemessen (Test ptr) *\/\
         NSControlSize cs = [self controlSize];\
         CGFloat left = cs == NSSmallControlSize ? 10 : cs == NSMiniControlSize ? 8 : 12;\
+        if (ClkClassicPopUp(self)) {\
+            rect = ClkClassicBody(rect, [[self controlView] isFlipped], ClkClassicInsets(CLS_POPUP, (int) cs, 0), ClkClassicHeight(CLS_POPUP, (int) cs, 0));\
+            left = cs == NSSmallControlSize ? 6 : cs == NSMiniControlSize ? 5 : 8;\
+            if (cs != NSSmallControlSize \&\& cs != NSMiniControlSize)\
+                rect.size.height -= 2;\
+        }\
         CGFloat right = _arrowPosition == NSPopUpNoArrow ? left : 3 * left;\
         NSSize t = [[self attributedTitle] size], i = [super imageRectForBounds: rect].size;\
         if (i.width > 0 \&\& i.height > 0)\
@@ -145,3 +155,9 @@ static int clk_sync_depth;/
 s/^    _arrowPosition = NSPopUpArrowAtCenter;$/    _arrowPosition = NSPopUpArrowAtBottom;/
 /^- initTextCell: \(NSString \*\) string pullsDown: \(BOOL\) pullDown \{$/,/^\}$/s/^    \[_menu addItemWithTitle: string action/    if ([string length])\
         [_menu addItemWithTitle: string action/
+# ClokeOS: Programme mit alten Maßen (appkit/classic.m)
+/^- \(NSSize\) cellSize \{$/,/^\}$/s/^    NSSize result = \[super cellSize\];$/    if (ClkClassicPopUp(self))\
+        return ClkClassicPopUpSize(self);\
+    if ([self isBordered] \&\& _bezelStyle == NSRoundedBezelStyle \&\& [[self controlView] isMemberOfClass: [NSPopUpButton class]])\
+        return ((NSSize (*)(id, SEL)) objc_msgSend)([self controlView], @selector(intrinsicContentSize));\
+&/

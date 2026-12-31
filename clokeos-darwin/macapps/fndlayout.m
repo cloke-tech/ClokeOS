@@ -509,3 +509,16 @@ static NSLayoutConstraint *mk(id a, NSInteger aa, NSInteger rel, id b, NSInteger
     return [self _c: o rel: LR_LE m: m k: k];
 }
 @end
+
+/* Hinter dem Makro NSDictionaryOfVariableBindings(a, b): die Namen als Text "a, b", dann die Werte */
+NSDictionary *_NSDictionaryOfVariableBindings(NSString *names, id first, ...) {
+    NSArray *n = [names componentsSeparatedByString: @","];
+    NSMutableDictionary *d = [NSMutableDictionary dictionaryWithCapacity: [n count]];
+    va_list ap;
+    va_start(ap, first);
+    id v = first;
+    for (NSUInteger i = 0; i < [n count]; i++, v = i < [n count] ? va_arg(ap, id) : nil)
+        if (v) [d setObject: v forKey: [[n objectAtIndex: i] stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]]];
+    va_end(ap);
+    return d;
+}

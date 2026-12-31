@@ -26,6 +26,7 @@
  * Spuren: CLOKE_AL_TRACE=1 (je Lösung Anzahl Bedingungen/Ansichten, gebrochene Pflichtbedingungen, Fenstergröße),
  *         CLOKE_AL_TRACE=2 zusätzlich jeder gesetzte Rahmen, =3 auch intrinsische Größen und Grundlinien,
  *         =4 auch alle Knoten und Bedingungen. */
+#import "clkclassic.h"
 #import <AppKit/AppKit.h>
 #import <AppKit/NSLayoutGuide.h>
 #import <Foundation/NSLayoutConstraint.h>
@@ -350,6 +351,20 @@ static CGFloat size_by_control(NSView *v, CGFloat regular, CGFloat small, CGFloa
     return cs == NSSmallControlSize ? small : cs == NSMiniControlSize ? mini : regular;
 }
 
+static int ctl_size(NSView *v);
+static ClkClassicKind field_kind(NSView *v);
+BOOL ClkClassicPopUp(NSPopUpButtonCell *c);   /* glass.m */
+/* Elemente mit fester Grundlinie; Druckknopf und Popup teilen sich ihre */
+static BOOL classic_kind(NSView *v, ClkClassicKind *kind) {
+    switch (ctl_kind(v)) {
+    case K_PUSH: *kind = CLS_POPUP; return YES;
+    case K_POPUP: *kind = CLS_POPUP; return ClkClassicPopUp([(NSPopUpButton *) v cell]);
+    case K_CHECK: case K_RADIO: *kind = CLS_CHECK; return YES;
+    case K_FIELD: *kind = field_kind(v); return YES;
+    }
+    if ([v isKindOfClass: [NSSegmentedControl class]]) { *kind = CLS_SEGMENT; return YES; }
+    return NO;
+}
 @implementation NSControl (CLKAutoLayout)
 /* Eigene Zellen: deren cellSize, sofern die Zelle sie wirklich berechnet (NSCell liefert 10000 × 10000) */
 - (NSSize) intrinsicContentSize {
@@ -367,8 +382,13 @@ static CGFloat size_by_control(NSView *v, CGFloat regular, CGFloat small, CGFloa
     if (!f || ![self cell]) return 0;
     NSSize ics = [self intrinsicContentSize];
     NSEdgeInsets in = [self alignmentRectInsets];
+    if (ClkClassic()) {
+        ClkClassicKind kind;
+        if (classic_kind(self, &kind)) return ClkClassicBaseline(kind, ctl_size(self));
+    }
     CGFloat h = ics.height > 0 ? ics.height : [self frame].size.height - in.top - in.bottom;
     CGFloat lh = line_height(f);
+    if (ClkClassic() && [self isKindOfClass: [NSButton class]] && [(NSButton *) self isBordered]) return floor((h - lh) / 2 + [f ascender]);
     return ceil((h - lh) / 2 + [f ascender] - .001);         /* volle Punkte wie auf dem Mac */
 }
 - (CGFloat) lastBaselineOffsetFromBottom {
@@ -386,6 +406,8 @@ NSEdgeInsets ClkButtonInsets(NSButtonCell *c);
 @implementation NSButton (CLKAutoLayout)
 - (NSEdgeInsets) alignmentRectInsets {
     id c = [self cell];
+    int k = ClkClassic() ? ctl_kind(self) : 0;
+    if (k == K_CHECK || k == K_RADIO) return ClkClassicInsets(k == K_CHECK ? CLS_CHECK : CLS_RADIO, ctl_size(self), 0);
     return [c isKindOfClass: [NSButtonCell class]] ? ClkButtonInsets(c) : NSEdgeInsetsMake(0, 0, 0, 0);
 }
 - (NSSize) intrinsicContentSize {
@@ -403,6 +425,11 @@ NSEdgeInsets ClkButtonInsets(NSButtonCell *c);
     switch (k) {
     case K_CHECK:
     case K_RADIO: {
+        if (ClkClassic()) {
+            static const float room[] = {20, 16, 14, 22}, bare[] = {14, 12, 10, 16};
+            int z = ctl_size(self);
+            return NSMakeSize(tw ? ceil([[c attributedTitle] size].width - .001) + 4 + room[z] : bare[z], ClkClassicHeight(CLS_CHECK, z, 0));
+        }
         CGFloat w = tw ? tw + 22 : 16;
         if (own.width > 0 && own.width < 10000) w = MAX(w, own.width - 4);   /* Cocotron: Bild + 4 + Titel + 4 Rand */
         return NSMakeSize(w, size_by_control(self, 16, 14, 12));
@@ -418,6 +445,9 @@ NSEdgeInsets ClkButtonInsets(NSButtonCell *c);
 @end
 
 @implementation NSPopUpButton (CLKAutoLayout)
+- (NSEdgeInsets) alignmentRectInsets {
+    return [[self cell] isKindOfClass: [NSPopUpButtonCell class]] && ClkClassicPopUp([self cell]) ? ClkClassicInsets(CLS_POPUP, ctl_size(self), 0) : [super alignmentRectInsets];
+}
 - (NSSize) intrinsicContentSize {
     NSFont *f = ctl_font(self) ?: [NSFont systemFontOfSize: 13];
     NSDictionary *a = [NSDictionary dictionaryWithObject: f forKey: NSFontAttributeName];
@@ -433,6 +463,10 @@ NSEdgeInsets ClkButtonInsets(NSButtonCell *c);
         else w += (pull ? 19.4 : cs == 1 ? 17.2 : cs == 2 ? 16.5 : 20.4) + 4;   /* + 4: unsere Schrift läuft breiter, die Pfeile stießen sonst an den Titel */
         return NSMakeSize(floor(w + .5), size_by_control(self, 16, 14, 11));
     }
+    if (ClkClassicPopUp([self cell])) {
+        static const float room[] = {32, 24, 20, 40};
+        return NSMakeSize(ceil(w - .001) + room[ctl_size(self)], ClkClassicHeight(CLS_POPUP, cs, 0));
+    }
     return NSMakeSize(half_up(w) + (cs == 3 ? 55.5 : cs == 4 ? 69.5 : cs == 1 ? (pull ? 39 : 40.3) : cs == 2 ? (pull ? 31.5 : 32.4) : 47.5), size_by_control(self, 24, 20, 16));
 }
 @end
@@ -444,6 +478,13 @@ static int ctl_size(NSView *v) {
     return s > 3 ? 3 : (int) s;
 }
 @implementation NSSlider (CLKAutoLayout)
+- (NSEdgeInsets) alignmentRectInsets {
+    NSSliderCell *c = [self cell];
+    if (!ClkClassic() || ![c isKindOfClass: [NSSliderCell class]] || [c methodForSelector: @selector(cellSize)] != [NSSliderCell instanceMethodForSelector: @selector(cellSize)])
+        return NSEdgeInsetsMake(0, 0, 0, 0);
+    if ([c sliderType] != NSCircularSlider && [self clkUpright]) return NSEdgeInsetsMake(2, 2, 2, 2);
+    return ClkClassicInsets([c sliderType] == NSCircularSlider ? CLS_DIAL : CLS_SLIDER, ctl_size(self), 0);
+}
 - (BOOL) clkUpright { NSSize s = [self frame].size; return s.width > 0 && s.height > s.width; }
 - (NSSize) intrinsicContentSize {
     static const float plain[] = {16, 14, 12, 20}, ticks[] = {16, 18, 16, 20}, dial[] = {24, 20, 16, 28};
@@ -451,6 +492,10 @@ static int ctl_size(NSView *v) {
     int z = ctl_size(self);
     if (![c isKindOfClass: [NSSliderCell class]]) return [super intrinsicContentSize];
     if ([c methodForSelector: @selector(cellSize)] != [NSSliderCell instanceMethodForSelector: @selector(cellSize)]) return [super intrinsicContentSize];
+    if (ClkClassic()) {
+        float t = ClkClassicHeight([c sliderType] == NSCircularSlider ? CLS_DIAL : CLS_SLIDER, z, 0);
+        return [c sliderType] == NSCircularSlider ? NSMakeSize(t, t) : [self clkUpright] ? NSMakeSize(t, NSViewNoIntrinsicMetric) : NSMakeSize(NSViewNoIntrinsicMetric, t);
+    }
     if ([c sliderType] == NSCircularSlider) return NSMakeSize(dial[z], dial[z]);
     float t = [c numberOfTickMarks] > 0 ? ticks[z] : plain[z];
     return [self clkUpright] ? NSMakeSize(t, NSViewNoIntrinsicMetric) : NSMakeSize(NSViewNoIntrinsicMetric, t);
@@ -459,6 +504,7 @@ static int ctl_size(NSView *v) {
     static const float plain[] = {14, 11, 10, 16}, ticks[] = {14, 13, 12, 16};
     NSSliderCell *c = [self cell];
     if (![c isKindOfClass: [NSSliderCell class]] || [self clkUpright]) return 0;
+    if (ClkClassic()) return ClkClassicBaseline([c sliderType] == NSCircularSlider ? CLS_DIAL : CLS_SLIDER, ctl_size(self));
     if ([c sliderType] == NSCircularSlider) return [self intrinsicContentSize].height;
     return [c numberOfTickMarks] > 0 ? ticks[ctl_size(self)] : plain[ctl_size(self)];
 }
@@ -469,16 +515,20 @@ static int ctl_size(NSView *v) {
 }
 @end
 @implementation NSStepper (CLKAutoLayout)
+- (NSEdgeInsets) alignmentRectInsets { return ClkClassic() ? ClkClassicInsets(CLS_STEPPER, ctl_size(self), 0) : NSEdgeInsetsMake(0, 0, 0, 0); }
 - (NSSize) intrinsicContentSize {
-    static const float w[] = {20, 17, 13, 23}, h[] = {24, 20, 16, 28};
+    static const float w[] = {20, 17, 13, 23}, h[] = {24, 20, 16, 28}, old[] = {13, 11, 9, 13};
     int z = ctl_size(self);
+    if (ClkClassic()) return NSMakeSize(old[z], ClkClassicHeight(CLS_STEPPER, z, 0));
     return NSMakeSize(w[z], h[z]);
 }
 @end
 @implementation NSColorWell (CLKAutoLayout)
+- (NSEdgeInsets) alignmentRectInsets { return ClkClassic() ? ClkClassicInsets(CLS_WELL, ctl_size(self), 0) : NSEdgeInsetsMake(0, 0, 0, 0); }
 - (NSSize) intrinsicContentSize {
     static const float h[] = {24, 20, 16, 28};
     int z = ctl_size(self);
+    if (ClkClassic()) return NSMakeSize(38, ClkClassicHeight(CLS_WELL, z, 0));
     return NSMakeSize(2 * h[z], h[z]);
 }
 - (CGFloat) firstBaselineOffsetFromTop { return 0; }
@@ -515,10 +565,22 @@ static int box_line(NSView *v) {                             /* 0 = keine, 1 = w
 }
 @end
 
+static ClkClassicKind field_kind(NSView *v) {
+    return [v isKindOfClass: [NSComboBox class]] ? CLS_COMBO : [v isKindOfClass: [NSSearchField class]] ? CLS_SEARCH : CLS_FIELD;
+}
+@implementation NSSegmentedControl (CLKAutoLayout)
+- (NSEdgeInsets) alignmentRectInsets { return ClkClassic() && [[self cell] isMemberOfClass: [NSSegmentedCell class]] ? ClkClassicInsets(CLS_SEGMENT, ctl_size(self), (int) [self segmentStyle]) : NSEdgeInsetsMake(0, 0, 0, 0); }
+- (NSSize) intrinsicContentSize {
+    NSSize s = [super intrinsicContentSize];
+    NSEdgeInsets in = [self alignmentRectInsets];
+    return s.width > 0 ? NSMakeSize(s.width - in.left - in.right, s.height - in.top - in.bottom) : s;
+}
+@end
 @implementation NSTextField (CLKAutoLayout)
 - (NSSize) intrinsicContentSize {
     NSTextFieldCell *c = [self cell];
     NSFont *f = ctl_font(self);
+    if (ctl_kind(self) == K_FIELD && ClkClassic()) return NSMakeSize(NSViewNoIntrinsicMetric, ClkClassicHeight(field_kind(self), ctl_size(self), 0));
     if (ctl_kind(self) == K_FIELD) return NSMakeSize(NSViewNoIntrinsicMetric, size_by_control(self, 24, 20, 16));
     NSAttributedString *s = [c attributedStringValue];
     NSSize ts = [s length] ? [s size] : NSZeroSize;
@@ -536,6 +598,7 @@ static int box_line(NSView *v) {                             /* 0 = keine, 1 = w
     return NSMakeSize(w, h);
 }
 - (NSEdgeInsets) alignmentRectInsets {
+    if (ClkClassic() && ctl_kind(self) == K_FIELD) return ClkClassicInsets(field_kind(self), ctl_size(self), 0);
     return ctl_kind(self) == K_LABEL ? NSEdgeInsetsMake(0, 2, 0, 2) : NSEdgeInsetsMake(0, 0, 0, 0);
 }
 - (CGFloat) preferredMaxLayoutWidth { CLKViewAL *s = vstate(self, NO); return s ? s->pmlw : 0; }
@@ -845,7 +908,7 @@ static double standard_space(engine *e, int fi, NSInteger fa, int si, BOOL nib) 
     /* senkrecht: obere und untere Ansicht */
     alnode *up = fa == LA_Top || fa == LA_FirstBaseline || fa == LA_CenterY ? s : f, *lo = up == s ? f : s;
     if (lo->kind == K_POPUP) return up->kind == K_LABEL ? 8 : up->kind == K_POPUP ? 10 : 20;
-    if (nib && lo->kind == K_PUSH) return up->kind == K_PUSH ? 12 : 20;
+    if (nib && lo->kind == K_PUSH) return up->kind == K_PUSH ? 12 : up->kind == K_POPUP ? 8 : 20;
     if (up->kind == K_CHECK && lo->kind == K_CHECK) return 6;
     if (up->kind == K_FIELD && lo->kind == K_FIELD) return 10;
     return 8;
