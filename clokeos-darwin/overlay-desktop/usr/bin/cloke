@@ -489,9 +489,17 @@ def _probe(cmd, timeout=20):
         return False, str(e)
 
 
-def probe_caps():
+def probe_caps(group=None):
+    """Alle Fähigkeiten prüfen oder nur eine Gruppe: mac-gui, mac-metal, linux, windows, android."""
+    todo = CAP_GROUPS if group is None else (group,)
     res = {}
-    fw = "/System/Library/Frameworks"
+    for g in todo:
+        res.update(globals()["_probe_" + g.replace("-", "_")]())
+    return {k: {"ok": bool(v[0]), "why": v[1]} for k, v in res.items()}
+
+
+def _probe_mac_gui():
+    res = {}
     # Mac-Programme aus Apples SDK laufen mit Darlings AppKit (WS-Backend) aus /Library/ClokeOS/MacFrameworks, gestartet über
     # /usr/libexec/clokeos-macapp. PureDarwins eigenes AppKit unter /System zählt nicht: es führt Apple-SDK-Programme nicht aus.
     macapp, macfw = "/usr/libexec/clokeos-macapp", "/Library/ClokeOS/MacFrameworks"
@@ -505,6 +513,12 @@ def probe_caps():
         res["mac-gui"] = (ok, "Darling AppKit (Wayland backend), Hallo.app resolves" if ok else why)
     else:
         res["mac-gui"] = (True, "Darling AppKit (Wayland backend) present")
+    return res
+
+
+def _probe_mac_metal():
+    res = {}
+    fw = "/System/Library/Frameworks"
     # Metal: PureDarwins Metal.framework (airjitd) hat immer ein Gerät, rechnet ohne GPU-Treiber aber auf der CPU
     # ("AIRJITD: cpu backend"); für Spiele zählt nur ein GPU-Backend (Vulkan/OpenGL auf echter Hardware)
     if not os.path.isdir(fw + "/Metal.framework"):
@@ -525,6 +539,11 @@ def probe_caps():
                 res["mac-metal"] = (True, "Metal device" + (f" ({backend})" if backend else ""))
         except (OSError, subprocess.TimeoutExpired) as e:
             res["mac-metal"] = (False, f"Metal probe failed: {e}")
+    return res
+
+
+def _probe_linux():
+    res = {}
     lc = layer_command("linux")
     if not lc:
         why = "no Linux layer: neither tux with an Alpine root (/TUX) nor CLOKE_LINUX_LAYER"
@@ -603,14 +622,47 @@ def probe_caps():
                     res["linux-userns"] = (True, "bwrap runs programs WITHOUT isolation (tux has no namespaces; shim by tux-app)")
             else:
                 res["linux-userns"] = (False, "no bubblewrap in the Linux root (apk add bubblewrap), user namespaces untested")
+    return res
+
+
+def _probe_windows():
     rc = layer_command("raven")
     # nicht nur die Datei: --selftest führt ein mitgeliefertes Windows-Konsolenprogramm aus (beim ersten Lauf richtet Raven den Prefix ein, unter TCG gut zwei Minuten)
-    res["windows"] = _probe(rc + ["--selftest"], 900) if rc else (False, "Raven is not installed")
+    return {"windows": _probe(rc + ["--selftest"], 900) if rc else (False, "Raven is not installed")}
+
+
+def _probe_android():
     try:
-        res["android"] = android().probe() if android() else (False, "the Android layer is not part of this system")
+        return {"android": android().probe() if android() else (False, "the Android layer is not part of this system")}
     except Exception as e:  # noqa: BLE001
-        res["android"] = (False, f"{e.__class__.__name__}: {e}")
-    return {k: {"ok": bool(v[0]), "why": v[1]} for k, v in res.items()}
+        return {"android": (False, f"{e.__class__.__name__}: {e}")}
+
+
+CAP_GROUPS = ("mac-gui", "mac-metal", "linux", "windows", "android")
+
+
+class Caps(dict):
+    """Ergebnisse der Proben. Was noch fehlt, wird erst beim Nachsehen geprüft: ein Linux-Paket soll nicht auf Ravens Selbsttest warten."""
+
+    def __init__(self, data, stamp):
+        super().__init__(data)
+        self.stamp = stamp
+
+    def __missing__(self, k):
+        if k not in CAPS:
+            raise KeyError(k)
+        self.update(probe_caps(next(g for g in CAP_GROUPS if k == g or k.startswith(g + "-"))))
+        self.save()
+        return dict.__getitem__(self, k)
+
+    def get(self, k, default=None):
+        try:
+            return self[k]
+        except KeyError:
+            return default
+
+    def save(self):
+        cache_write("caps", {"stamp": self.stamp, "caps": dict(self), "slow": any("timed out" in str(v["why"]) for v in self.values())})
 
 
 def _layer_stamp():
@@ -636,10 +688,11 @@ def caps(force=False):
     data, ts = cache_read("caps")
     # Fehlschläge nur kurz merken: auf einem ausgelasteten Rechner kann eine Probe auch nur zu lange gedauert haben
     if not force and data and data.get("stamp") == stamp and time.time() - ts < (300 if data.get("slow") else 86400):
-        _CAPS = data["caps"]
+        _CAPS = Caps(data["caps"], stamp)
         return _CAPS
-    _CAPS = probe_caps()
-    cache_write("caps", {"stamp": stamp, "caps": _CAPS, "slow": any("timed out" in str(v["why"]) for v in _CAPS.values())})
+    _CAPS = Caps(probe_caps() if force else {}, stamp)
+    if force:
+        _CAPS.save()
     return _CAPS
 
 

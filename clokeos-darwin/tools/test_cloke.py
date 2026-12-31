@@ -38,6 +38,22 @@ class Cloke(unittest.TestCase):
                                                       "Steam-Windows (winget)", "Steam-Windows (choco)"])
         self.assertEqual(cloke.recommended(picks), 3)
 
+    def test_caps_only_probe_what_is_needed(self):
+        """Ein Linux-Paket wartet nicht auf Ravens Selbsttest; 'doctor' (force) prüft alles."""
+        asked = []
+        def fake(group):
+            def f():
+                asked.append(group)
+                return {k: (True, "") for k in cloke.CAPS if k == group or k.startswith(group + "-")}
+            return f
+        fakes = {"_probe_" + g.replace("-", "_"): fake(g) for g in cloke.CAP_GROUPS}
+        with mock.patch.multiple(cloke, _CAPS=None, cache_read=lambda k: (None, 0), cache_write=lambda k, d: None, **fakes):
+            self.assertTrue(cloke.caps()["linux-x11"]["ok"])
+            self.assertTrue(cloke.caps().get("linux", {}).get("ok"))
+            self.assertEqual(asked, ["linux"])
+            self.assertEqual(set(cloke.caps(force=True)), set(cloke.CAPS))
+            self.assertEqual(asked, ["linux", *cloke.CAP_GROUPS])
+
     def test_steam_falls_back_when_raven_does_not_run(self):
         caps = {k: {"ok": True, "why": ""} for k in cloke.CAPS}
         caps["windows"] = {"ok": False, "why": "Raven is not installed"}
