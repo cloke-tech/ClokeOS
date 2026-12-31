@@ -63,6 +63,9 @@ int tux_gpu_usable(const char *runtime)
 {
 	char p[1100], node[128] = "";
 	struct stat st;
+	const char *off = getenv("TUX_GPU");   // TUX_GPU=0 oder die Datei /etc/tux-no-gpu im Linux-Baum: alles auf dem Prozessor
+	snprintf(p, sizeof p, "%s/etc/tux-no-gpu", tux_root);
+	if ((off && !strcmp(off, "0")) || !access(p, F_OK)) return 0;
 	snprintf(p, sizeof p, "/var/run/user/%u/tux-input/sys/class/drm", getuid());   // ohne den Dienst tux-input findet Mesa keinen Treiber zur Karte
 	if (access(p, F_OK)) return 0;
 	snprintf(p, sizeof p, "%s/argon-gpu", runtime);

@@ -590,7 +590,7 @@ def _probe_linux():
                 try:
                     r = subprocess.run(lc + ["/usr/bin/eglinfo", "-p", "surfaceless", "-B"], capture_output=True, timeout=90)
                     m = [l for l in r.stdout.decode(errors="replace").splitlines() if "renderer" in l.lower()]
-                    res["linux-opengl"] = ("llvmpipe" in " ".join(m), (m[0].strip() if m else why)[:160])
+                    res["linux-opengl"] = (bool(m), (m[0].strip() if m else why)[:160])
                 except (OSError, subprocess.TimeoutExpired):
                     res["linux-opengl"] = (False, why)
             else:
@@ -1362,16 +1362,79 @@ def linux_desktop_missing(root):
     return out
 
 
+# Vulkan-Treiber je Hersteller der Grafikkarte (PCI-Kennung); OpenGL steckt für alle in mesa-dri-gallium
+LINUX_VULKAN = {0x8086: "mesa-vulkan-intel", 0x1002: "mesa-vulkan-ati", 0x10de: "mesa-vulkan-nouveau"}
+VIRGL_TAG = "virgl"         # Alpine 3.24 baut Mesa ohne den Treiber für virtuelle Karten, 3.23 hat ihn noch
+
+
+def gpu_cards():
+    """(Hersteller, Gerät) der Karten mit DRM-Treiber, wie sie PureDarwins Kern nennt; auf anderen Systemen leer."""
+    out = []
+    for line in run(["/usr/sbin/sysctl", "-n", "kern.pd_dri.devices"]).splitlines() if HOST == "macos" else []:
+        w = line.split()
+        if len(w) >= 4 and w[1].startswith("pci:"):
+            out.append((int(w[2], 16), int(w[3], 16)))
+    return sorted(set(out))
+
+
+def linux_gpu_missing(root, cards):
+    """Mesa-Pakete, damit OpenGL- und Vulkan-Programme auf der Grafikkarte zeichnen (tux/gpu.c). Alpines Programme nennen nur die
+    Bibliotheken, nicht den Treiber."""
+    have = lambda pat: bool(glob.glob(f"{root}/usr/{pat}"))
+    gl = any(have("lib/" + f) for f in ("libEGL.so.1", "libGL.so.1", "libGLESv2.so.2", "libSDL2-2.0.so.0", "libSDL3.so.0"))
+    out = ["mesa-dri-gallium"] if gl and not have("lib/dri/*.so") else []
+    if have("lib/libvulkan.so.1"):
+        icd = lambda n: have(f"share/vulkan/icd.d/{n}*.json")
+        names = {"mesa-vulkan-intel": "intel_icd", "mesa-vulkan-ati": "radeon", "mesa-vulkan-nouveau": "nouveau"}
+        out += [LINUX_VULKAN[v] for v in dict.fromkeys(v for v, _ in cards) if v in LINUX_VULKAN and not icd(names[LINUX_VULKAN[v]])]
+        if not icd("lvp_icd"):
+            out.append("mesa-vulkan-swrast")
+    if (0x1af4, 0x1050) in cards and gl and not have("lib/libgallium-25.2.*.so"):
+        # virtuelle Maschine: alle Mesa-Pakete aus derselben Fassung, sonst passen die Teile nicht zusammen
+        want = {"mesa", "mesa-dri-gallium", "mesa-gbm", "mesa-egl", "mesa-gl", "mesa-gles", *(p for p in out if p.startswith("mesa"))}
+        if have("share/vulkan/icd.d/lvp_icd*.json"):
+            want.add("mesa-vulkan-swrast")
+        out = [f"{p}@{VIRGL_TAG}" for p in sorted(want)]
+    return out
+
+
+def linux_gpu_repo(root):
+    """Befehl, der Alpines vorige Fassung als Quelle nur für markierte Pakete einträgt; leer, wenn sie schon da ist."""
+    f = root + "/etc/apk/repositories"
+    try:
+        lines = open(f).read().splitlines()
+    except OSError:
+        return []
+    if any(l.startswith("@" + VIRGL_TAG) for l in lines):
+        return []
+    m = next((re.match(r"(https?://\S+)/v[\d.]+/main$", l) for l in lines if re.match(r"https?://\S+/v[\d.]+/main$", l)), None)
+    return ["/bin/sh", "-c", f"echo '@{VIRGL_TAG} {m.group(1)}/v3.23/main' >> /etc/apk/repositories"] if m else []
+
+
 def linux_desktop_parts():
     """Zieht eine Installation Fenster- oder Tonbibliotheken herein, kommen Xwayland (nur für X11), Sitzungsbus und PulseAudio dazu."""
     root = tux_root()
     parts = linux_desktop_missing(root) if root and os.path.exists("/usr/bin/tux-session") else []
+    linux_gpu_parts(root)
     if parts:
         try:
             if call(linux_cmd(["/sbin/apk", "add"] + parts, True)) != 0:
                 err(f"could not install {' '.join(parts)}: X11 windows, menus or sound of Linux programs may be missing (cloke doctor)")
         except NeedRoot as e:
             err(str(e))
+
+
+def linux_gpu_parts(root):
+    """Treiber für die Grafikkarte; klappt es nicht, zeichnet der Prozessor (llvmpipe), das Programm läuft trotzdem."""
+    parts = linux_gpu_missing(root, gpu_cards()) if root and os.path.exists("/usr/bin/tux-session") else []
+    if not parts:
+        return
+    try:
+        repo = linux_gpu_repo(root) if any("@" in p for p in parts) else []
+        if (repo and call(linux_cmd(repo, True)) != 0) or call(linux_cmd(["/sbin/apk", "add", "-U"] + parts, True)) != 0:
+            err(f"could not install {' '.join(parts)}: Linux programs draw without the graphics card (cloke doctor)")
+    except NeedRoot as e:
+        err(str(e))
 
 
 def linux_apps_sync():

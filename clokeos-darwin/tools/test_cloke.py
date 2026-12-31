@@ -62,6 +62,31 @@ class Cloke(unittest.TestCase):
                 put(f)
             self.assertEqual(cloke.linux_desktop_missing(root), [])
 
+    def test_linux_gpu_packages(self):
+        with tempfile.TemporaryDirectory() as root:
+            def put(f, text=""):
+                os.makedirs(os.path.dirname(root + f), exist_ok=True)
+                open(root + f, "w").write(text)
+            intel, vm = [(0x8086, 0x1916)], [(0x1af4, 0x1050)]
+            self.assertEqual(cloke.linux_gpu_missing(root, intel), [])                      # nichts mit Grafik
+            put("/usr/lib/libEGL.so.1")
+            self.assertEqual(cloke.linux_gpu_missing(root, []), ["mesa-dri-gallium"])       # auch ohne Karte: llvmpipe
+            put("/usr/lib/dri/iris_dri.so")
+            put("/usr/lib/libvulkan.so.1")
+            self.assertEqual(cloke.linux_gpu_missing(root, intel), ["mesa-vulkan-intel", "mesa-vulkan-swrast"])
+            put("/usr/share/vulkan/icd.d/intel_icd.x86_64.json")
+            put("/usr/share/vulkan/icd.d/lvp_icd.x86_64.json")
+            self.assertEqual(cloke.linux_gpu_missing(root, intel), [])
+            got = cloke.linux_gpu_missing(root, vm)                                          # virgl: alles aus Alpine 3.23
+            self.assertTrue(got and all(p.endswith("@virgl") for p in got))
+            self.assertIn("mesa-vulkan-swrast@virgl", got)
+            put("/etc/apk/repositories", "https://dl-cdn.alpinelinux.org/alpine/v3.24/main\nhttps://dl-cdn.alpinelinux.org/alpine/v3.24/community\n")
+            self.assertIn("@virgl https://dl-cdn.alpinelinux.org/alpine/v3.23/main", cloke.linux_gpu_repo(root)[2])
+            put("/etc/apk/repositories", "@virgl https://dl-cdn.alpinelinux.org/alpine/v3.23/main\n")
+            self.assertEqual(cloke.linux_gpu_repo(root), [])
+            put("/usr/lib/libgallium-25.2.7.so")
+            self.assertEqual(cloke.linux_gpu_missing(root, vm), [])
+
     def test_caps_only_probe_what_is_needed(self):
         """Ein Linux-Paket wartet nicht auf Ravens Selbsttest; 'doctor' (force) prüft alles."""
         asked = []

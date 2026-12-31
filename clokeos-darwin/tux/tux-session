@@ -92,7 +92,10 @@ wait_for() {   # höchstens 10 s auf einen Socket warten
 
 case "${1:-ensure}" in
 ensure)
-    start_bus; start_pulse; start_x11; start_input
+    start_bus; start_pulse
+    # vor X11: Aus dessen /sys erfährt Mesa, welche Grafikkarte da ist. Sonst zeichnete Xwayland die ganze Sitzung auf dem Prozessor
+    start_input; [ -x /usr/bin/tux-input ] && wait_for "/var/run/user/$uid/tux-input/udevd"
+    start_x11
     [ -x "$root/usr/bin/dbus-daemon" ] && wait_for "$rt/bus" && start_menu
     [ -x "$proot/usr/bin/pulseaudio" ] && wait_for "$rt/pulse/native"
     [ -s "$rt/x11-display" ] && d=$(cat "$rt/x11-display") && wait_for "/tmp/.X11-unix/X${d#:}"
