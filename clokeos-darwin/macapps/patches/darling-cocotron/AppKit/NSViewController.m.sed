@@ -23,3 +23,8 @@ s/^    NSString \*name = \[self nibName\];$/    if ([self _clkLoadView]) return;
     [self _clkViewChangedFrom: _view to: nil];\
     [_view release];\
     _view = nil;
+# Eine genannte Nib, die es nicht gibt, ist wie bei Apple eine Ausnahme (Test nvc)
+/^    if \(path == nil\)$/,/^              bundle\);$/c\
+    if (path == nil)\
+        [NSException raise: NSInternalInconsistencyException\
+                    format: @"-[NSNib _initWithNibNamed:bundle:options:] could not load the nib '%@' in bundle %@.", name, bundle];

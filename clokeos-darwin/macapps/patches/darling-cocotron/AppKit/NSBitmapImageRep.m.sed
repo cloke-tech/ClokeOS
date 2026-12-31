@@ -83,3 +83,12 @@ extern NSArray *_clkScaledReps(NSArray *reps, NSString *path);
 - (void) setPixel: (NSUInteger[]) pixel atX: (NSInteger) x y: (NSInteger) y {\
     [self _clkPixel: pixel atX: x y: y write: YES];\
 }
+# ClokeOS: canInitWithData: stürzte bei leeren und unbekannten Daten ab (CFRelease(NULL)); Logic Pros Sampler prüft so seine Bilder.
+/^\+ \(BOOL\) canInitWithData: \(NSData \*\) data \{$/,/^\}$/{
+s/^    BOOL result = \(imageSource != NULL\) \? YES : NO;$/    if (imageSource == NULL)\
+        return NO;\
+    BOOL result = CGImageSourceGetCount(imageSource) > 0;/
+}
+s/^        CFRelease\(properties\);$/        if (properties != NULL)\
+            CFRelease(properties);/
+s/^(                )properties, (kCGImagePropertyDPI(Width|Height)\) copy\] autorelease\];)$/\1properties ?: (CFDictionaryRef) [NSDictionary dictionary], \2/
