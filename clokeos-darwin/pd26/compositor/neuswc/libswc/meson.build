@@ -12,6 +12,7 @@ libswc_src = files(
   'kde_decoration.c',
   'keyboard.c',
   'layer_shell.c',
+  os == 'darwin' ? 'lost.c' : [],
   'linux_client.c',
   'output_management.c',
   'background_effect.c',
