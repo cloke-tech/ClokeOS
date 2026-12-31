@@ -34,3 +34,44 @@ s/^        if \(\(modifiers & \(NSCommandKeyMask \| NSAlternateKeyMask\)\) ==$/ 
 /^            itemModifiers\) \{$/d
 s/^            if \(\[key isEqualToString: characters\]\) \{$/            {/
 }
+# ClokeOS: Kurzbefehle wie am Mac gemessen (Test mhk): zuerst entscheidet der Delegierte mit menuHasKeyEquivalent:forEvent:target:action: (Logic Pro
+# liefert so eine Scheinaktion und führt den Befehl selbst aus; ohne die Abfrage lief er doppelt, Musical Typing ging auf und sofort wieder zu),
+# menuNeedsUpdate: kommt dabei nicht, und ein gesperrter Treffer verbraucht die Taste
+/^- \(BOOL\) performKeyEquivalent: \(NSEvent \*\) event \{$/,/^\}$/{
+s/^    unsigned modifiers = \[event modifierFlags\];$/&\
+\
+    if ([_delegate respondsToSelector: @selector(menuHasKeyEquivalent:forEvent:target:action:)]) {\
+        id target = nil;\
+        SEL action = @selector(performClick:);\
+        if ([(id) _delegate menuHasKeyEquivalent: self forEvent: event target: \&target action: \&action]) {\
+            if (action != NULL)\
+                [NSApp sendAction: action to: target from: self];\
+            return YES;\
+        }\
+    }/
+s/^    if \(_autoenablesItems\)$/    for (i = 0; _autoenablesItems \&\& i < count; i++) {/
+s/^        \[self update\];$/        NSMenuItem *item = [_itemArray objectAtIndex: i];\
+        if ([item submenu] != nil || [item _binderForBinding: @"enabled" create: NO])\
+            continue;\
+        [item setEnabled: itemIsEnabled(item)];\
+    }/
+s/^                if \(itemIsEnabled\(item\)\)$/                if ([item isEnabled])/
+s/^                    return \[NSApp sendAction: \[item action\]$/                    [NSApp sendAction: [item action]/
+s/^( *)from: item\];$/\1from: item];\
+                return YES;/
+}
+# ClokeOS: Mitteilungen und Delegate-Aufrufe rund um ein offenes Kontextmenü wie bei Apple
+/^\+ \(void\) popUpContextMenu: \(NSMenu \*\) menu$/,/^\}$/{
+s/^    \[menu update\];$/    id clkDel = [menu delegate];\
+    [[NSNotificationCenter defaultCenter] postNotificationName: NSMenuDidBeginTrackingNotification object: menu];\
+&\
+    if ([[menu itemArray] count] > 0 \&\& [clkDel respondsToSelector: @selector(menuWillOpen:)])\
+        [clkDel menuWillOpen: menu];/
+s/^        \[menuWindow close\];$/&\
+        if ([clkDel respondsToSelector: @selector(menuDidClose:)])\
+            [clkDel menuDidClose: menu];\
+        [[NSNotificationCenter defaultCenter] postNotificationName: NSMenuDidEndTrackingNotification object: menu];/
+s/^    if \(\[\[menu itemArray\] count\] > 0\) \{$/    if ([[menu itemArray] count] == 0)\
+        [[NSNotificationCenter defaultCenter] postNotificationName: NSMenuDidEndTrackingNotification object: menu];\
+    else {/
+}

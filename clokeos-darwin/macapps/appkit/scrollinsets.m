@@ -78,6 +78,28 @@ static NSRect sv_clip_frame(id self, SEL s) {
     return r;
 }
 
+/* NSClipView mit eigenen Einzügen: der Rollbereich wächst um sie über das Dokument hinaus (Test thi) */
+static char k_cv, k_cvauto;
+static BOOL cv_auto(id self, SEL s) { NSNumber *n = objc_getAssociatedObject(self, &k_cvauto); return n ? [n boolValue] : YES; }
+static void cv_set_auto(id self, SEL s, BOOL v) { objc_setAssociatedObject(self, &k_cvauto, @(v), OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+static NSEdgeInsets cv_insets(id self, SEL s) { return get_insets(self, &k_cv); }
+static void cv_set_insets(id self, SEL s, NSEdgeInsets e) { set_insets(self, &k_cv, e); }
+static NSRect cv_document_rect(NSClipView *self, SEL s) {
+    NSRect d = [[self documentView] frame], b = [self bounds];
+    return NSMakeRect(d.origin.x, d.origin.y, MAX(d.size.width, b.size.width), MAX(d.size.height, b.size.height));
+}
+static IMP o_constrain;
+static NSPoint cv_constrain(NSClipView *self, SEL s, NSPoint p) {
+    NSEdgeInsets e = get_insets(self, &k_cv);
+    if (e.top == 0 && e.left == 0 && e.bottom == 0 && e.right == 0) return ((NSPoint (*)(id, SEL, NSPoint)) o_constrain)(self, s, p);
+    NSRect d = [[self documentView] frame], b = [self bounds];
+    BOOL f = [self isFlipped];
+    CGFloat x0 = NSMinX(d) - e.left, x1 = NSMaxX(d) + e.right - b.size.width;
+    CGFloat y0 = NSMinY(d) - (f ? e.top : e.bottom), y1 = NSMaxY(d) + (f ? e.bottom : e.top) - b.size.height;
+    return NSMakePoint(MAX(x0, MIN(x1, p.x)), MAX(y0, MIN(y1, p.y)));
+}
+static NSRect cv_constrain_rect(NSClipView *self, SEL s, NSRect r) { r.origin = [self constrainScrollPoint: r.origin]; return r; }
+
 /* CLOKE_SCROLL_TRACE: angeforderte Rollpunkte der Clip-Ansichten (Fehlersuche, höchstens 400) */
 static IMP o_scroll_to, o_set_origin;
 static void trace_pt(id self, const char *what, NSPoint p) {
@@ -127,6 +149,14 @@ __attribute__((constructor)) static void clk_scrollinsets_init(void) {
     class_addMethod(C, sel_registerName("setScrollerInsets:"), (IMP) sv_set_scroller_insets, t2);
     class_addMethod(C, sel_registerName("automaticallyAdjustsContentInsets"), (IMP) sv_auto, "c@:");
     class_addMethod(C, sel_registerName("setAutomaticallyAdjustsContentInsets:"), (IMP) sv_set_auto, "v@:c");
+    Class K = [NSClipView class];
+    class_addMethod(K, sel_registerName("contentInsets"), (IMP) cv_insets, t1);
+    class_addMethod(K, sel_registerName("setContentInsets:"), (IMP) cv_set_insets, t2);
+    class_addMethod(K, sel_registerName("automaticallyAdjustsContentInsets"), (IMP) cv_auto, "c@:");
+    class_addMethod(K, sel_registerName("setAutomaticallyAdjustsContentInsets:"), (IMP) cv_set_auto, "v@:c");
+    class_addMethod(K, sel_registerName("constrainBoundsRect:"), (IMP) cv_constrain_rect, "{CGRect=dddd}@:{CGRect=dddd}");
+    o_constrain = method_setImplementation(class_getInstanceMethod(K, @selector(constrainScrollPoint:)), (IMP) cv_constrain);
+    method_setImplementation(class_getInstanceMethod(K, @selector(documentRect)), (IMP) cv_document_rect);
     Method m = class_getInstanceMethod(C, sel_registerName("clipViewFrame"));
     Method ic = class_getInstanceMethod([NSClipView class], @selector(initWithCoder:));
     o_clip_coder = method_getImplementation(ic);

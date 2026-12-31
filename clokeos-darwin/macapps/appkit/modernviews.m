@@ -21,14 +21,11 @@
 
 enum { LineFragmentOrigin = 1 };
 
+extern NSAttributedString *ClkTruncated(NSAttributedString *, CGFloat, BOOL);   /* modern.m */
 @implementation NSString (ClkDrawing)
 - (NSRect) boundingRectWithSize: (NSSize) size options: (NSStringDrawingOptions) o attributes: (NSDictionary *) a context: (id) c { return [self boundingRectWithSize: size options: o attributes: a]; }
 - (void) drawWithRect: (NSRect) r options: (NSStringDrawingOptions) o attributes: (NSDictionary *) a {
-    if (o & LineFragmentOrigin) { [self drawInRect: r withAttributes: a]; return; }
-    /* ohne die Option liegt der Ursprung auf der Grundlinie */
-    NSFont *f = a[NSFontAttributeName] ?: [NSFont userFontOfSize: 0];
-    BOOL flipped = [[NSGraphicsContext currentContext] isFlipped];
-    [self drawAtPoint: NSMakePoint(r.origin.x, r.origin.y + (flipped ? -[f ascender] : [f descender])) withAttributes: a];
+    [[[[NSAttributedString alloc] initWithString: self attributes: a] autorelease] drawWithRect: r options: o];
 }
 - (void) drawWithRect: (NSRect) r options: (NSStringDrawingOptions) o attributes: (NSDictionary *) a context: (id) c { [self drawWithRect: r options: o attributes: a]; }
 - (BOOL) localizedCaseInsensitiveContainsString: (NSString *) s { return [self rangeOfString: s options: NSCaseInsensitiveSearch].location != NSNotFound; }
@@ -43,10 +40,36 @@ enum { LineFragmentOrigin = 1 };
 }
 - (NSRect) boundingRectWithSize: (NSSize) size options: (NSStringDrawingOptions) o context: (id) c { return [self boundingRectWithSize: size options: o]; }
 - (void) drawWithRect: (NSRect) r options: (NSStringDrawingOptions) o {
-    if (o & LineFragmentOrigin || [self length] == 0) { [self drawInRect: r]; return; }
+    if (o & LineFragmentOrigin || [self length] == 0) {
+        /* NSStringDrawingTruncatesLastVisibleLine: hat nur eine Zeile Platz, endet sie mit einem Auslassungszeichen */
+        NSAttributedString *s = self;
+        if ((o & 32) && [self length] && r.size.width > 0 && r.size.height > 0 && r.size.height < 2 * [self size].height)
+            s = ClkTruncated(self, r.size.width, YES);
+        [s drawInRect: r];
+        return;
+    }
     NSFont *f = [self attribute: NSFontAttributeName atIndex: 0 effectiveRange: NULL] ?: [NSFont userFontOfSize: 0];
     BOOL flipped = [[NSGraphicsContext currentContext] isFlipped];
-    [self drawAtPoint: NSMakePoint(r.origin.x, r.origin.y + (flipped ? -[f ascender] : [f descender]))];
+    NSPoint at = NSMakePoint(r.origin.x, r.origin.y + (flipped ? -[f ascender] : [f descender]));
+    /* nur die erste Zeile; mit einer Breite gelten Ausrichtung, Kürzung und Zuschnitt des Absatzstils (Test drw) */
+    NSRange nl = [[self string] rangeOfCharacterFromSet: [NSCharacterSet newlineCharacterSet]];
+    NSAttributedString *s = nl.location == NSNotFound ? self : [self attributedSubstringFromRange: NSMakeRange(0, nl.location)];
+    if ([s length] == 0) return;
+    if (r.size.width <= 0 || r.size.width >= 1e6) { [s drawAtPoint: at]; return; }
+    s = ClkTruncated(s, r.size.width, NO);
+    CGFloat w = [s size].width;
+    NSTextAlignment al = [[s attribute: NSParagraphStyleAttributeName atIndex: 0 effectiveRange: NULL] alignment];
+    if (w <= r.size.width) {
+        if (al == NSRightTextAlignment) at.x += r.size.width - w;
+        else if (al == NSCenterTextAlignment) at.x += (r.size.width - w) / 2;
+        [s drawAtPoint: at];
+        return;
+    }
+    CGContextRef c = [[NSGraphicsContext currentContext] graphicsPort];
+    CGContextSaveGState(c);
+    CGContextClipToRect(c, CGRectMake(r.origin.x, r.origin.y - 1000, r.size.width, 2000));
+    [s drawAtPoint: at];
+    CGContextRestoreGState(c);
 }
 - (void) drawWithRect: (NSRect) r options: (NSStringDrawingOptions) o context: (id) c { [self drawWithRect: r options: o]; }
 - (BOOL) containsAttachmentsInRange: (NSRange) r {
@@ -373,5 +396,19 @@ static id seg_make(Class k, NSUInteger n, NSUInteger mode, id target, SEL action
     for (NSImage *x in l) [s setImage: x forSegment: i++];
     [s sizeToFit];
     return s;
+}
+@end
+
+/* Umbrechende Textzellen: Höhe für die angebotene Breite, auch wenn ein Wort allein zu breit ist (Test tbs) */
+@implementation NSTextFieldCell (ClkCellBounds)
+- (NSSize) cellSizeForBounds: (NSRect) r {
+    NSSize one = [self cellSize];
+    NSAttributedString *t = [self attributedStringValue];
+    if (![self wraps] || [self lineBreakMode] > NSLineBreakByCharWrapping || [t length] == 0 || one.width <= r.size.width)
+        return NSMakeSize(MIN(one.width, r.size.width), MIN(one.height, r.size.height));
+    NSSize text = [t size];
+    CGFloat dx = MAX(one.width - ceil(text.width), 4), dy = one.height - ceil(text.height);
+    NSRect b = [t boundingRectWithSize: NSMakeSize(MAX(r.size.width - dx, 1), 1e6) options: 1 /* NSStringDrawingUsesLineFragmentOrigin */];
+    return NSMakeSize(MIN(ceil(b.size.width) + dx, r.size.width), MIN(ceil(b.size.height) + dy, r.size.height));
 }
 @end

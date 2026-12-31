@@ -64,3 +64,5 @@ s/(^|\n)- \(void\) _windowDidBecomeDeactive: \(NSWindow \*\) window \{/\1- (void
 s/^        \[self postEvent: appKitEvent atStart: YES\];$/        (void) appKitEvent;\
         [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(_clkStillDeactive) object: nil];\
         [self performSelector: @selector(_clkStillDeactive) withObject: nil afterDelay: .25 inModes: [NSArray arrayWithObjects: NSDefaultRunLoopMode, NSEventTrackingRunLoopMode, NSModalPanelRunLoopMode, nil]];/
+# ClokeOS: vorab als Kurzbefehl gelten Tasten mit Befehls- oder Steuertaste und Funktionstasten, nicht die mit der Wahltaste (Test mhk)
+s/^        if \(modifierFlags & \(NSCommandKeyMask \| NSAlternateKeyMask\)\)$/        if (modifierFlags \& (NSCommandKeyMask | NSControlKeyMask | NSFunctionKeyMask))/

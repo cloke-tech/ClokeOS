@@ -334,6 +334,7 @@ static NSFont *ctl_font(NSView *v) {
 /* Zeilenhöhe wie bei Apple aufgerundet (Cocotrons defaultLineHeightForFont rundet: 15 statt 16 bei 13 pt) */
 static CGFloat line_height(NSFont *f) {
     if (!f) return 16;
+    if ([f respondsToSelector: @selector(clkTextLineHeight)]) return ((CGFloat (*)(id, SEL)) objc_msgSend)(f, @selector(clkTextLineHeight));
     CGFloat h = [f ascender] - [f descender] + [f leading];
     return h > 0 ? ceil(h - 0.001) : 16;
 }
@@ -1042,6 +1043,11 @@ static NSSize solve_tree(NSView *root, int mode, BOOL *any) {
         if (W < 0) W = 0;
         if (H < 0) H = 0;
         n->rl = rnd(L); n->rt = rnd(T); n->rr = rnd(L + W); n->rb = rnd(T + H);
+        /* Eine Beschriftung darf beim Runden auf ganze Pixel nicht schmaler werden als ihr Text, sonst fällt das letzte Zeichen weg
+         * (Logic Pro, Bounce: "Start" statt "Start:"). Der Platz kommt von der Seite, an der der Text nicht hängt. */
+        if (n->view && n->rr - n->rl < W - 0.01 && [n->obj isKindOfClass: [NSTextField class]] && ctl_kind(n->obj) == K_LABEL) {
+            if ([(NSTextField *) n->obj alignment] == NSRightTextAlignment) n->rl -= 1; else n->rr += 1;
+        }
     }
     static int g_wrap;
     if (mode != MODE_FIT && g_wrap < 2 && wrap_pass(e)) {

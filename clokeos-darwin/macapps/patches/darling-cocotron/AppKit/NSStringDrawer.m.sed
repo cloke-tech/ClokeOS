@@ -50,3 +50,49 @@ s/atPoint: rect\.origin\]/atPoint: clkTopOrigin(_layoutManager, _textContainer, 
 # ClokeOS: Zuschnitt nur grob auf die Zeile: Unterlängen von Inter reichen etwas unter die Zeilenhöhe von Apples Systemschrift und waren in
 # Knöpfen gekappt ("g"). Passt der Text in das Rechteck, bleiben oben und unten 2 pt Luft; die Ansicht begrenzt weiter selbst.
 /^- \(void\) _clipAndDrawInRect: \(NSRect\) rect truncatingTail: \(BOOL\) truncateTail \{$/,/^\}$/s/^    CGContextClipToRect\(graphicsPort, rect\);$/    CGContextClipToRect(graphicsPort, [self size].height <= rect.size.height + 1.5 ? NSInsetRect(rect, 0, -2) : rect);/
+# ClokeOS: drawInRect: kürzt nach der Umbruchart des Absatzstils (vorn, hinten, Mitte) mit einem Auslassungszeichen wie bei Apple (Test pal); ClkTruncated
+# steht in modern.m. Cocotron ließ zu langen Text über das Rechteck laufen und kürzte sonst nur hinten, Zeichen für Zeichen, mit drei Punkten.
+s/^- \(NSSize\) sizeOfString: \(NSString \*\) string$/static int clkClipping;\
+extern NSAttributedString *ClkTruncated(NSAttributedString *, CGFloat, BOOL);\
+&/
+/^                inRect: \(NSRect\) rect$/,/^\{$/s/^\{$/{\
+    {\
+        NSUInteger clk_mode = [[attributes objectForKey: @"NSParagraphStyle"] lineBreakMode];\
+        if (clk_mode == 2 \&\& clkClipping == 0 \&\& rect.size.width > 0 \&\& rect.size.width < 1e6 \&\&\
+            [self sizeOfString: string withAttributes: attributes inSize: NSZeroSize].width > rect.size.width + 0.01) {\
+            \/* abschneiden: die Zeile bleibt eine, sichtbar ist nur das Rechteck *\/\
+            CGContextRef clk_c = NSCurrentGraphicsPort();\
+            CGContextSaveGState(clk_c);\
+            CGContextClipToRect(clk_c, NSInsetRect(rect, 0, -1000));\
+            clkClipping = 1;\
+            [self drawString: string withAttributes: attributes inRect: rect];\
+            clkClipping = 0;\
+            CGContextRestoreGState(clk_c);\
+            return;\
+        }\
+        if (clk_mode >= 3 \&\& clk_mode <= 5 \&\& rect.size.width < 1e6) {\
+            NSAttributedString *clk_a = [[[NSAttributedString alloc] initWithString: string attributes: attributes] autorelease];\
+            NSAttributedString *clk_t = ClkTruncated(clk_a, rect.size.width, NO);\
+            if (clk_t != clk_a) {\
+                [self drawAttributedString: clk_t inRect: rect];\
+                return;\
+            }\
+        }\
+    }/
+/^                       inRect: \(NSRect\) rect$/,/^\{$/s/^\{$/{\
+    astring = ClkTruncated(astring, rect.size.width, NO);\
+    if (clkClipping == 0 \&\& [astring length] \&\& rect.size.width > 0 \&\& rect.size.width < 1e6 \&\&\
+        [[astring attribute: @"NSParagraphStyle" atIndex: 0 effectiveRange: NULL] lineBreakMode] == 2 \&\&\
+        [self sizeOfAttributedString: astring inSize: NSZeroSize].width > rect.size.width + 0.01) {\
+        CGContextRef clk_c = NSCurrentGraphicsPort();\
+        CGContextSaveGState(clk_c);\
+        CGContextClipToRect(clk_c, NSInsetRect(rect, 0, -1000));\
+        clkClipping = 1;\
+        [self drawAttributedString: astring inRect: rect];\
+        clkClipping = 0;\
+        CGContextRestoreGState(clk_c);\
+        return;\
+    }/
+s/^    if \(truncateTail && size\.width > rect\.size\.width && \[string length\]\) \{$/    if (truncateTail)\
+        string = ClkTruncated(string, rect.size.width, YES);\
+    if (0) {/

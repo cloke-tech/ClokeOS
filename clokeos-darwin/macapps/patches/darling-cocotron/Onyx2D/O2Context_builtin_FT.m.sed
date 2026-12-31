@@ -1,7 +1,9 @@
 # ClokeOS: nach dem Zeichnen rückt die Textposition wie bei CoreGraphics um die Summe der Vorschübe vor (mit advances: deren Breiten und
 # Höhen, sonst die Glyphenbreiten in Schriftgröße), entlang der Textmatrix. Onyx2D rechnete die Summe aus, setzte sie aber nicht: Logic Pros
 # Transportanzeige zeichnet "00" (gedimmt) und "1" nacheinander ab der jeweils aktuellen Textposition, beide landeten übereinander.
-s/^    total = \(total \/ O2FontGetUnitsPerEm\(font\)\) \* gState->_pointSize;$/    total = (total \/ O2FontGetUnitsPerEm(font)) * gState->_pointSize;\
+s/^    total = \(total \/ O2FontGetUnitsPerEm\(font\)\) \* gState->_pointSize;$/    total = 0;\
+    for (i = 0; i < count; i++)\
+        total += ClkFaceAdvance(face, glyphs[i], gState->_pointSize);\
     {\
         O2Float clk_dx = total, clk_dy = 0;\
         if (advances != NULL) {\
@@ -63,14 +65,32 @@ s/^        O2argb8u \*src = srcBuffer;$/        if (clipped != NULL) {\
 &/
 }
 # ClokeOS: CGContextShowGlyphsWithAdvances setzte die Glyphen trotzdem nach ihrer eigenen Breite. Mit advances gelten deren Abstände (im
-# Textsystem, also durch Textmatrix und CTM); gezeichnet wird am nächsten ganzen Bildpunkt.
+# Textsystem, also durch Textmatrix und CTM); gezeichnet wird auf Viertelbildpunkte genau.
 /^- \(void\) showGlyphs: /,/^\}$/{
 s/^    \/\/ FIXME: use advances if not NULL$//
-s/^                             point\.x \+ slot->bitmap_left,$/                             (advances ? floor(point.x + 0.5) : point.x) + slot->bitmap_left,/
+s/^                             point\.x \+ slot->bitmap_left,$/                             floor(clk_x) + slot->bitmap_left,/
 s/^                             point\.y - slot->bitmap_top, paint\);$/                             (advances ? floor(point.y + 0.5) : point.y) - slot->bitmap_top, paint);/
 s/^        point\.x \+= slot->advance\.x >> 6;$/        if (advances != NULL) {\
             point.x += advances[i].width * Trm.a + advances[i].height * Trm.c;\
             point.y += advances[i].width * Trm.b + advances[i].height * Trm.d;\
         } else\
-            point.x += slot->advance.x >> 6;/
+            point.x += ClkFaceAdvance(face, glyphs[i], O2GStatePointSize(gState)) * Trm.a;/
+# ClokeOS: Glyphen auf Viertelbildpunkte genau gesetzt (Breiten sind Bruchteile, siehe appkit\/sysfontmetrics.m); Systemschrift mittig in Apples Breite
+s/^        ftError = FT_Render_Glyph\(face->glyph, FT_RENDER_MODE_NORMAL\);$/        O2Float clk_x = floor((point.x + ClkFaceShift(face, glyphs[i], O2GStatePointSize(gState)) * Trm.a) * 4 + 0.5) \/ 4;\
+        O2Float clk_fx = clk_x - floor(clk_x);\
+        if (slot->format != FT_GLYPH_FORMAT_OUTLINE)\
+            clk_x = floor(clk_x + 0.5);\
+        else if (clk_fx > 0)\
+            FT_Outline_Translate(\&slot->outline, clk_fx * 64, 0);\
+&/
 }
+s/^@implementation O2Context_builtin_FT$/extern double ClkFaceAdvance(FT_Face face, unsigned glyph, double size);\
+extern double ClkFaceShift(FT_Face face, unsigned glyph, double size);\
+extern double ClkFaceScale(FT_Face face);\
+\
+&/
+s/^#import <Onyx2D\/O2Context_builtin_FT\.h>$/&\
+#include <ft2build.h>\
+#include FT_OUTLINE_H/
+# ClokeOS: Systemschrift in Apples Versalhöhe
+s/^                 FT_Set_Char_Size\(face, 0, fontSize\.height \* 64, 72\.0, 72\.0\)\)\) \{$/                 FT_Set_Char_Size(face, 0, fontSize.height * ClkFaceScale(face) * 64, 72.0, 72.0))) {/

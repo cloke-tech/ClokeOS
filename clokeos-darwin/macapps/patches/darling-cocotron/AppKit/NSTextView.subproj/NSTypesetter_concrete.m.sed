@@ -15,3 +15,66 @@ s/^    _alignment = \[_currentParagraphStyle alignment\];$/    if (characterInde
         }\
     }\
 &/
+# ClokeOS: Grundlinie und Zeilenhöhe wie am Mac gemessen (Test swh)
+s/^        _fontAscender = ceilf\(\[_font ascender\]\);$/        _fontAscender = roundf([_font ascender]);/
+s/^        _fontDefaultLineHeight = ceilf\(\[_font defaultLineHeightForFont\]\);$/        _fontDefaultLineHeight = [_font clkTextLineHeight];/
+s/^@implementation NSTypesetter_concrete$/@interface NSFont (ClkLineHeight)\
+- (CGFloat) clkTextLineHeight;\
+@end\
+\
+&/
+# ClokeOS: Tabstopps wie bei Apple (Test tbs): gemessen ab dem Textrand (Innenabstand des Behälters), rechts-, mittig- und dezimalbündige Stopps
+# rücken den Text bis zum nächsten Tabulator heran. Gibt es keinen Stopp mehr, kommt der Tabulator in die nächste Zeile, am Zeilenanfang
+# erst der Text dahinter. Logic Pro setzt so die Stellen der Taktpositionen.
+s/^                    CGFloat x = _scanRect\.origin\.x \+ fragmentWidth;$/                    CGFloat clkLeft = _fullLineRect.origin.x;\
+                    CGFloat x = _scanRect.origin.x + fragmentWidth - clkLeft;/
+s/^                                              maxLocation: NSMaxX\(_scanRect\)\];$/                                              maxLocation: NSMaxX(_scanRect) - clkLeft];/
+s/^                        nextx = \[tab location\];$/                        nextx = MAX(x, [tab location] - clkTabShift(_attributedString, _string, glyphIndex + 1, tab));/
+s/^                            nextx = \(\(\(NSInteger\)\(x \/ interval\)\) \+ 1\) \*$/                            nextx = MAX([[[_currentParagraphStyle tabStops] lastObject] location],\
+                                        (((NSInteger)(x \/ interval)) + 1) */
+s/^                                    interval;$/                                    interval);/
+s/^                            nextx = x;$/                            nextx = 1e9;/
+s/^                    fragmentWidth \+= nextx - x;$/                    if (nextx > NSMaxX(_scanRect) - clkLeft \&\& _scanRect.size.width < 1e6) {\
+                        if (_lineRange.length > 1) {\
+                            _lineRange.length--;\
+                            fragmentRange.length--;\
+                        }\
+                        advanceScanRect = YES;\
+                    } else if (nextx < 1e9)\
+                        fragmentWidth += nextx - x;/
+s/^static void loadGlyphAndCharacterCacheForLocation\(NSTypesetter_concrete \*self,$/extern const void *CTLineCreateWithAttributedString(const void *);\
+extern double CTLineGetTypographicBounds(const void *, double *, double *, double *);\
+\/* wie weit der Text hinter einem Tabulator links von seinem Stopp beginnt *\/\
+static CGFloat clkTabShift(NSAttributedString *text, NSString *string, NSUInteger from, NSTextTab *tab) {\
+    NSTextTabType type = [tab tabStopType];\
+    if (type == NSLeftTabStopType || from >= [string length])\
+        return 0;\
+    NSUInteger end = from, max = [string length];\
+    for (; end < max; end++) {\
+        unichar c = [string characterAtIndex: end];\
+        if (c == '\\t' || c == '\\n' || c == '\\r' || c == 0x2028 || c == 0x2029 || (c == '.' \&\& type == NSDecimalTabStopType))\
+            break;\
+    }\
+    if (end == from)\
+        return 0;\
+    const void *line = CTLineCreateWithAttributedString([text attributedSubstringFromRange: NSMakeRange(from, end - from)]);\
+    CGFloat w = CTLineGetTypographicBounds(line, NULL, NULL, NULL);\
+    if (line)\
+        CFRelease(line);\
+    return type == NSCenterTabStopType ? w \/ 2 : w;\
+}\
+\
+&/
+# ClokeOS: Leerzeichen am Ende einer umbrochenen Zeile zählen bei rechtsbündigem und mittigem Text nicht mit (Test drw)
+s/^                totalUsedWidth = NSMaxX\(usedRect\);$/&\
+                if ((_alignment == NSRightTextAlignment || _alignment == NSCenterTextAlignment) \&\& !endOfString \&\& !endOfLine) {\
+                    NSUInteger clkEnd = MIN(NSMaxRange(_lineRange), [_string length]), clkFrom = clkEnd;\
+                    while (clkFrom > _lineRange.location \&\& [_string characterAtIndex: clkFrom - 1] == ' ')\
+                        clkFrom--;\
+                    if (clkFrom < clkEnd) {\
+                        const void *line = CTLineCreateWithAttributedString([_attributedString attributedSubstringFromRange: NSMakeRange(clkFrom, clkEnd - clkFrom)]);\
+                        totalUsedWidth -= CTLineGetTypographicBounds(line, NULL, NULL, NULL);\
+                        if (line)\
+                            CFRelease(line);\
+                    }\
+                }/

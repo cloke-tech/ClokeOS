@@ -263,8 +263,16 @@ extern NSDraggingManager *WSDragging(void);
 extern void WSForeignDrag(int code, NSWindow *window, NSPoint loc);
 - (NSPasteboard *) pasteboardWithName: (NSString *) name { return WSPasteboardNamed(name); }
 - (NSDraggingManager *) draggingManager { return WSDragging(); }
-- (void) warpMouse: (NSPoint) position {}
-- (void) grabMouse: (BOOL) doGrab {}
+/* Zeiger setzen (CGWarpMouseCursorPosition, Bildschirmpunkte von links oben) und vom Zeichen lösen
+ * (CGAssociateMouseAndMouseCursorPosition): Logic Pro hält so den Zeiger beim Drehen seiner Regler fest (Test drg) */
+- (void) warpMouse: (NSPoint) position {
+    struct wsRPCSimple q = {{kCGWarpMouseCursorPosition, sizeof(struct wsRPCSimple) - sizeof(struct wsRPCBase)}, (int) lround(position.x), (int) lround(position.y), 0, 0};
+    _windowServerRPC(&q, sizeof q, NULL, NULL);
+}
+- (void) grabMouse: (BOOL) connected {
+    struct wsRPCSimple q = {{kCGAssociateMouseAndMouseCursorPosition, sizeof(struct wsRPCSimple) - sizeof(struct wsRPCBase)}, connected ? 1 : 0, 0, 0, 0};
+    _windowServerRPC(&q, sizeof q, NULL, NULL);
+}
 
 - (NSArray *) orderedWindowNumbers {
     NSMutableArray *a = [NSMutableArray array];
@@ -403,10 +411,18 @@ static void wsHideToolTip(void) {
             [window platformWindowSetCursorEvent: pw];
             return;
         }
+        /* wartende Ziehereignisse gehen in dem neuen auf, ihre Wegstrecke bleibt erhalten */
+        CGFloat dx = me->dx, dy = me->dy;
+        if (me->code == NSLeftMouseDragged) {
+            NSEvent *old;
+            while ((old = [_eventQueue lastObject]) && [old type] == NSLeftMouseDragged) {
+                dx += [old deltaX]; dy += [old deltaY];
+                [_eventQueue removeLastObject];
+            }
+        }
         e = [NSEvent mouseEventWithType: me->code location: loc modifierFlags: me->mods window: window
-                             clickCount: 1 deltaX: me->dx deltaY: me->dy];
+                             clickCount: 1 deltaX: dx deltaY: dy];
         [self postEvent: e atStart: NO];
-        if (me->code == NSLeftMouseDragged) [self discardEventsMatchingMask: NSLeftMouseDraggedMask beforeEvent: e];
         [window platformWindowSetCursorEvent: pw];
         return;
     case NSScrollWheel:

@@ -118,3 +118,16 @@ s/^    \[title _clipAndDrawInRect: titleRect\];$/    NSUInteger clkLines = [[[ti
     clkRect.origin.y = [controlView isFlipped] ? NSMinY(titleRect) + clkOff : NSMaxY(titleRect) - clkOff - clkBlock;\
     clkRect.size.height = clkBlock;\
     [title _clipAndDrawInRect: clkRect];/
+# ClokeOS: Bilder in Knöpfen wie am Mac gemessen (Test dim): gesperrt dunkelt ab (Vorgabe an); Vorlagenbilder sind ohne Rahmen halb deckend und gesperrt
+# noch einmal halbiert, mit Rahmen in der Textfarbe und gesperrt bei einem Drittel
+s/^    _imageDimsWhenDisabled = NO;$/    _imageDimsWhenDisabled = YES;/
+/^- \(void\) drawImage: \(NSImage \*\) image$/,/^\}$/{
+s/^    BOOL enabled = \[self isEnabled\] \? YES : !\[self imageDimsWhenDisabled\];$/    BOOL enabled = [self isEnabled] || (![self isBordered] \&\& ![self imageDimsWhenDisabled]);\
+    extern id ClkContentTint(void);\
+    if ([image isTemplate] \&\& [image respondsToSelector: @selector(_clkTintedWithColor:)]) {\
+        CGFloat alpha = [self isBordered] ? (enabled ? 1 : .33) : (enabled ? .59 : .295);\
+        image = [image performSelector: @selector(_clkTintedWithColor:) withObject: [[NSColor controlTextColor] colorWithAlphaComponent: alpha * [[[NSColor controlTextColor] colorUsingColorSpaceName: NSDeviceRGBColorSpace] alphaComponent]]];\
+        [image setTemplate: NO];\
+        enabled = enabled || ClkContentTint() == nil;   \/* contentTintColor: gesperrt halb deckend *\/\
+    }/
+}

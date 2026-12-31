@@ -94,6 +94,13 @@ static ClkCTRun *make_run(NSString *text, NSDictionary *a, NSRange r, CGFloat x)
         if (font && [font respondsToSelector: sel_registerName("advancementForGlyph:")]) {
             NSSize s = ((NSSize (*)(id, SEL, NSUInteger)) objc_msgSend)(font, sel_registerName("advancementForGlyph:"), (NSUInteger) run->glyphs[i]);
             if (s.width > 0 || chars[i] == ' ') adv = CGSizeMake(s.width, s.height);
+            if (i > 0 && run->glyphs[i] && [font respondsToSelector: @selector(positionOfGlyph:precededByGlyph:isNominal:)]) {   /* Unterschneidung */
+                BOOL nominal;
+                CGFloat k = ((NSPoint (*)(id, SEL, NSUInteger, NSUInteger, BOOL *)) objc_msgSend)(font, @selector(positionOfGlyph:precededByGlyph:isNominal:),
+                        run->glyphs[i], run->glyphs[i - 1], &nominal).x - s.width;
+                run->advances[i - 1].width += k;
+                run->width += k;
+            }
         }
         run->advances[i] = adv;
         run->positions[i] = CGPointMake(x + run->width, 0);

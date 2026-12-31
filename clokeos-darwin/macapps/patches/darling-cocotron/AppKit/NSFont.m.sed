@@ -96,3 +96,11 @@ i\
 
 s/fontWithName/_clkFontWithName/
 }
+# ClokeOS: Zeilenhöhe wie am Mac gemessen (Test swh): Ober- und Unterlänge einzeln gerundet statt die Summe; clkTextLineHeight siehe KTFont_FT
+/^- \(CGFloat\) defaultLineHeightForFont \{$/i\
+- (CGFloat) clkTextLineHeight {\
+    return [_ctFont clkTextLineHeight];\
+}\
+
+s/^    return roundf\(CTFontGetAscent\(_ctFont\) \+ CTFontGetDescent\(_ctFont\) \+$/    return roundf(CTFontGetAscent(_ctFont)) + roundf(CTFontGetDescent(_ctFont)) +/
+s/^                  CTFontGetLeading\(_ctFont\)\);$/           roundf(CTFontGetLeading(_ctFont));/
