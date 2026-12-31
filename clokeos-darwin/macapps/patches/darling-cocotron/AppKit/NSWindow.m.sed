@@ -72,10 +72,12 @@ n
 s/^    return _defaultButtonCell;$/    return _defaultButtonCell ? _defaultButtonCell : clk_returnButton([self contentView]);/
 }
 # ClokeOS: Tasten, die niemand nimmt, gehen wie am Mac an den nächsten in der Antwortkette (Fenstersteuerung), nicht als Textbefehl an das Fenster.
-# Behalten: Tab wechselt das Feld, Return drückt den Vorgabeknopf, Escape schließt Blätter und Paletten.
+# Vorher fragt es das Hauptmenü nach Kurzbefehlen ohne Befehlstaste (Test mhk, siehe NSApplication). Behalten: Tab wechselt das Feld, Return drückt den Vorgabeknopf, Escape schließt Blätter und Paletten.
 /^#if 0$/,/^#endif$/!{
 /^- \(void\) keyDown: \(NSEvent \*\) event \{$/,/^\}$/{
 s/^    if \(\[self performKeyEquivalent: event\] == NO\)$/    if ([self performKeyEquivalent: event])\
+        return;\
+    if ([[NSApp mainMenu] performKeyEquivalent: event])\
         return;\
     NSString *zeichen = [event charactersIgnoringModifiers];\
     unichar c = [zeichen length] == 1 ? [zeichen characterAtIndex: 0] : 0;\

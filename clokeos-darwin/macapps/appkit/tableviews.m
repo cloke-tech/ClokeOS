@@ -416,6 +416,13 @@ static NSView *ask_cell(NSTableView *t, NSInteger col, NSInteger row) {
 static void place_cell(NSTableView *t, CLKTableRow *e, NSInteger col, NSInteger row, NSRect rowRect) {
     id v = [e->cells objectAtIndex: col];
     if (v == [NSNull null]) return;
+    static char k_col;   /* von uns versteckt, weil die Spalte versteckt ist */
+    BOOL off = [[[t tableColumns] objectAtIndex: col] isHidden];
+    if (off != (objc_getAssociatedObject(v, &k_col) != nil)) {
+        objc_setAssociatedObject(v, &k_col, off ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [v setHidden: off];
+    }
+    if (off) return;
     NSRect f = cell_frame(t, col, row, rowRect);
     f.origin.y -= rowRect.origin.y;
     if (![e->rowView isFlipped]) f.origin.y = rowRect.size.height - f.origin.y - f.size.height;

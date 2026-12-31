@@ -53,9 +53,10 @@ void ClkDrawToggle(int kind, NSRect r, BOOL enabled, BOOL mixed);\
 /^- \(void\) drawTableViewHeaderInRect: \(NSRect\) rect$/,/^\}$/{
 s/^    NSDrawButton\(rect, rect\);$/    [[NSColor controlBackgroundColor] setFill];\
     NSRectFill(rect);\
-    [[NSColor gridColor] setFill];\
-    NSRectFill(NSMakeRect(rect.origin.x, [_view isFlipped] ? NSMaxY(rect) - 1 : rect.origin.y, rect.size.width, 1));\
-    NSRectFill(NSMakeRect(NSMaxX(rect) - 1, rect.origin.y + 3, 1, MAX(0, rect.size.height - 7)));/
+    [[NSColor separatorColor] setFill];\
+    NSRectFillUsingOperation(NSMakeRect(rect.origin.x, [_view isFlipped] ? NSMaxY(rect) - 1 : rect.origin.y, rect.size.width, 1), NSCompositeSourceOver);\
+    CGFloat clkSep = MAX(0, MIN(16, rect.size.height - 7));\
+    NSRectFillUsingOperation(NSMakeRect(NSMaxX(rect) - 1, rect.origin.y + floor((rect.size.height - clkSep) * 0.5), 1, clkSep), NSCompositeSourceOver);/
 s/^        \[\[NSColor darkGrayColor\] setFill\];$/        [[NSColor colorWithCalibratedWhite: 0.5 alpha: 0.35] setFill];/
 }
 /^- \(void\) drawTableViewCornerInRect: \(NSRect\) rect \{$/,/^\}$/s/^    NSDrawButton\(rect, rect\);$/    [[NSColor controlBackgroundColor] setFill];\

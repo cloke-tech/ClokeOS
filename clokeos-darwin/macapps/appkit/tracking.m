@@ -261,3 +261,14 @@ BOOL ClkMatrixKey(NSMatrix *m, NSEvent *e) {
     [m setNeedsDisplay: YES];
     return YES;
 }
+
+/* Druck wie an einer gewöhnlichen Maus: 1 bei gedrückter Taste, sonst 0 */
+@implementation NSEvent (ClkPressure)
+- (float) pressure {
+    switch ([self type]) {
+        case NSLeftMouseDown: case NSRightMouseDown: case NSOtherMouseDown:
+        case NSLeftMouseDragged: case NSRightMouseDragged: case 27: return 1;
+        default: return 0;
+    }
+}
+@end

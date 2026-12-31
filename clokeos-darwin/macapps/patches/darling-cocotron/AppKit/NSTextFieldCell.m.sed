@@ -68,3 +68,5 @@ s/^    \[drawValue _clipAndDrawInRect: titleRect$/    if ([control isFlipped] \&
         case NSTextFieldRoundedBezel:\
             ClkDrawRoundBezel(frame);\
             break;
+# ClokeOS: neue Zellen haben wie bei Apple den Grund textBackgroundColor (gezeichnet wird er erst mit drawsBackground)
+s/^    \/\/ default for _isBezeled=NO;$/    if (!_backgroundColor) _backgroundColor = [[NSColor textBackgroundColor] retain];/

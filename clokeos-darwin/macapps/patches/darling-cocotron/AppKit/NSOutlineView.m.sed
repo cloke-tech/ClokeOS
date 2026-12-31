@@ -52,7 +52,9 @@ s/^    for \(; drawThisColumn < NSMaxRange\(visibleColumns\); drawThisColumn\+\+
         visibleColumns = NSMakeRange(0, [_tableColumns count]);\
         drawThisColumn = 0;\
     }\
-&/
+&\
+        if ([[_tableColumns objectAtIndex: drawThisColumn] isHidden])\
+            continue;/
 s/^        if \(row == _editedRow \&\& drawThisColumn == _editedColumn \&\&$/        if (full != nil)\
             ;\
         else if (row == _editedRow \&\& drawThisColumn == _editedColumn \&\&/

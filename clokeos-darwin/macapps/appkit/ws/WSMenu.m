@@ -120,7 +120,13 @@ static void update(BOOL force) {
     NSMenu *main = [NSApp mainMenu];
     if (main == nil || toBridge < 0)
         return;
-    if (windowsSettled(t0)) [main update];
+    if (windowsSettled(t0)) {
+        /* Die Prüfung steht für das Öffnen der Menüs: Programme merken sich an diesen Mitteilungen, ob gerade eines offen ist, und erneuern nur
+         * dann ihre Titel (Logic Pro: "Show Library" / "Hide Library") */
+        [[NSNotificationCenter defaultCenter] postNotificationName: NSMenuDidBeginTrackingNotification object: main];
+        [main update];
+        [[NSNotificationCenter defaultCenter] postNotificationName: NSMenuDidEndTrackingNotification object: main];
+    }
     else if (lastMenu != nil && !retryPending) {
         retryPending = YES;
         CFRunLoopTimerSetNextFireDate(retryTimer, t0 + 1.05);

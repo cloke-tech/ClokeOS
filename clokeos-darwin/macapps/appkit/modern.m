@@ -77,6 +77,12 @@ static id f_sys_weight(Class c, SEL s, CGFloat size, CGFloat weight) {
     NSFont *f = [NSFont fontWithName: [NSString stringWithFormat: @"San Francisco %s", cut[best].name] size: size];
     return f ? f : best > 3 ? [NSFont boldSystemFontOfSize:size] : [NSFont systemFontOfSize:size];
 }
+/* Ziffern gleicher Breite: der Name trägt "Monodigit", Onyx2D gibt dann allen Ziffern Apples Tabellenbreite (sysfontmetrics.m) */
+static id f_digit_weight(Class c, SEL s, CGFloat size, CGFloat weight) {
+    NSFont *f = f_sys_weight(c, s, size, weight);
+    NSFont *d = [NSFont fontWithName: [[f fontName] stringByAppendingString: @" Monodigit"] size: [f pointSize]];
+    return d ? d : f;
+}
 static id f_mono_weight(Class c, SEL s, CGFloat size, CGFloat weight) {
     id f = [NSFont userFixedPitchFontOfSize:size];
     return f ? f : f_sys_weight(c, s, size, weight);
@@ -147,6 +153,8 @@ static id symbol_file(NSString *name) {
     return img;
 }
 NSImage *ClkSymbolImage(NSString *name, CGFloat side);   /* symbols.m */
+NSImage *ClkSystemImage(NSString *name);                 /* sysimages.m */
+NSImage *ClkSymbolPoint(NSString *name, CGFloat pt, CGFloat weight);   /* symshapes.m: Maße wie am Mac */
 static id symbol_missing(NSString *name) {
     if (getenv("CLOKE_TRACE")) {
         static NSMutableSet *seen;
@@ -160,7 +168,7 @@ static id img_symbol(Class c, SEL s, id name, id other) {
     /* Namen mit "/" kennt auch Apple nicht: nil, damit der Ersatzweg des Programms greift (Logic Pro fragt "/waveform", dann "waveform") */
     if ([name isKindOfClass: [NSString class]] && [name hasPrefix: @"/"]) return nil;
     id img = symbol_file(name);
-    if (img == nil && (img = ClkSymbolImage(name, 16))) { clk_name_symbol(img, name); return img; }
+    if (img == nil && ((img = ClkSymbolPoint(name, 13, 1)) || (img = ClkSymbolImage(name, 16)))) { clk_name_symbol(img, name); return img; }
     if (img == nil) return symbol_missing(name);
     img = [[img copy] autorelease];
     clk_name_symbol(img, name);
@@ -404,8 +412,10 @@ static id img_with_config(NSImage *self, SEL s, NSImageSymbolConfiguration *cfg)
     CGFloat (^factor)(NSImageSymbolConfiguration *) = ^CGFloat(NSImageSymbolConfiguration *c) {
         return c == nil ? 1 : (c->_size > 0 ? c->_size / 13 : 1) * (c->_scale == 1 ? 0.79 : c->_scale == 3 ? 1.29 : 1); };
     CGFloat f = factor(all) / factor(old);
-    NSImage *img = self;
-    if (name && fabs(f - 1) > 0.02) {
+    NSImage *img = self, *own = name && !symbol_file(name) ? ClkSymbolPoint(name, 13 * factor(all), MAX(.3, 1 + all->_weight * 1.1)) : nil;
+    if (own)
+        img = own;
+    else if (name && fabs(f - 1) > 0.02) {
         NSSize z = [self size];
         NSImage *big = [[[NSImage alloc] initWithContentsOfFile: [NSString stringWithFormat: @"/Library/ClokeOS/Symbols/%@@4x.png", name]] autorelease];
         if (!big && !symbol_file(name) && (big = ClkSymbolImage(name, round(z.width * f)))) z.height = z.width;
@@ -430,6 +440,7 @@ NSImage *ClkSymbolSized(NSImage *img, CGFloat side) {
     CGFloat f = side / MAX(z.width, z.height);
     if (fabs(f - 1) < .03) return img;
     NSImage *big = [[[NSImage alloc] initWithContentsOfFile: [NSString stringWithFormat: @"/Library/ClokeOS/Symbols/%@@4x.png", name]] autorelease];
+    if (!big && (big = ClkSymbolPoint(name, 13 * f, 1))) return big;
     if (!big) big = ClkSymbolImage(name, side), z = NSMakeSize(1, 1), f = side;
     [big setScalesWhenResized: YES];
     [big setSize: NSMakeSize(round(z.width * f), round(z.height * f))];
@@ -505,7 +516,7 @@ static NSImage *asset_png(NSBundle *b, NSString *name) {
 }
 static id image_named(Class c, SEL s, NSString *name) {
     id r = o_image_named ? ((id (*)(id, SEL, id)) o_image_named)(c, s, name) : nil;
-    if (r == nil && ((r = asset_png([NSBundle mainBundle], name)) != nil || (r = CLKAssetImage(name, [NSBundle mainBundle])) != nil))
+    if (r == nil && ((r = asset_png([NSBundle mainBundle], name)) != nil || (r = CLKAssetImage(name, [NSBundle mainBundle])) != nil || (r = ClkSystemImage(name)) != nil))
         [r setName: name];   /* wie bei Apple im Namensverzeichnis, das nächste imageNamed: findet es direkt */
     return r;
 }
@@ -812,7 +823,7 @@ static BOOL tfc_vcenter(id self, SEL s) { return [objc_getAssociatedObject(self,
 static NSInteger tfc_typesetter(id self, SEL s) { return 2; /* NSTypesetterBehavior_10_4 */ }
 
 /* Vorlagenbilder (isTemplate) zeichnen Bedienelemente bei Apple in der Schriftfarbe des Elements (hell in der dunklen Darstellung). Hilfe für
- * die Zellen (NSGraphicsStyle-, NSImageCell-Patches): Kopie des Bildes, mit der Farbe über seinen Deckungsbereich gefüllt (source-atop) */
+ * die Zellen (NSGraphicsStyle-, NSImageCell-Patches): Kopie des Bildes, mit der Farbe (samt ihrer Deckkraft) gefüllt (source-in) */
 /* contentTintColor von NSButton und NSImageView: färbt Vorlagenbilder des Elements, das gerade zeichnet */
 static char k_tint;
 static id ctl_tint(id self, SEL s) { return objc_getAssociatedObject(self, &k_tint); }
@@ -821,6 +832,7 @@ static void ctl_settint(NSView *self, SEL s, NSColor *c) {
     objc_setAssociatedObject(self, &k_tint, c, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [self setNeedsDisplay: YES];
 }
+CLK_VISIBLE id ClkContentTint(void) { return [NSView focusView] ? ctl_tint([NSView focusView], NULL) : nil; }
 static id img_tinted(NSImage *self, SEL s, NSColor *color) {
     NSColor *own = [NSView focusView] ? ctl_tint([NSView focusView], s) : nil;
     if (own) color = own;
@@ -831,7 +843,7 @@ static id img_tinted(NSImage *self, SEL s, NSColor *color) {
     [t lockFocus];
     [self drawInRect: r fromRect: NSZeroRect operation: NSCompositeSourceOver fraction: 1.0];
     [color set];
-    NSRectFillUsingOperation(r, NSCompositeSourceAtop);
+    NSRectFillUsingOperation(r, NSCompositeSourceIn);
     [t unlockFocus];
     return t;
 }
@@ -851,7 +863,7 @@ __attribute__((constructor)) static void clk_modern_appkit(void) {
     class_addMethod([NSDateFormatter class], @selector(stringForObjectValue:), (IMP)fmt_date, "@@:@");
     Class fm = object_getClass([NSFont class]), cm = object_getClass([NSColor class]);
     class_addMethod(fm, sel_registerName("systemFontOfSize:weight:"), (IMP)f_sys_weight, "@@:dd");
-    class_addMethod(fm, sel_registerName("monospacedDigitSystemFontOfSize:weight:"), (IMP)f_sys_weight, "@@:dd");
+    class_addMethod(fm, sel_registerName("monospacedDigitSystemFontOfSize:weight:"), (IMP)f_digit_weight, "@@:dd");
     class_addMethod(fm, sel_registerName("monospacedSystemFontOfSize:weight:"), (IMP)f_mono_weight, "@@:dd");
     class_addMethod(fm, sel_registerName("preferredFontForTextStyle:options:"), (IMP)f_text_style, "@@:@@");
     for (size_t i = 0; i < sizeof colors / sizeof *colors; i++)
@@ -961,4 +973,35 @@ __attribute__((constructor)) static void clk_modern_appkit(void) {
     class_addMethod(object_getClass([NSImage class]), sel_registerName("imageWithSize:flipped:drawingHandler:"), (IMP)img_with_handler, "@@:{CGSize=dd}c@?");
     class_addMethod(objc_getClass("NSFontDescriptor"), sel_registerName("fontDescriptorWithDesign:"), (IMP)fd_design, "@@:@");
     class_addMethod([NSFont class], sel_registerName("boundingRect"), (IMP)font_bounds, "{CGRect={CGPoint=dd}{CGSize=dd}}@:");
+}
+
+/* Einzeiliger Text, der für width zu breit ist, gekürzt nach seiner Umbruchart: 3 vorn, 4 hinten, 5 Mitte. always: auch ohne eine kürzende Umbruchart hinten
+ * kürzen (Zellen). Passt der Text, kommt er selbst zurück. */
+NSAttributedString *ClkTruncated(NSAttributedString *s, CGFloat width, BOOL always) {
+    NSUInteger n = [s length];
+    if (n < 2 || width <= 0 || width >= 1e6) return s;
+    NSParagraphStyle *p = [s attribute: NSParagraphStyleAttributeName atIndex: 0 effectiveRange: NULL];
+    int mode = (int) [p lineBreakMode];
+    if (mode < 3 || mode > 5) {
+        if (!always) return s;
+        mode = 4;
+    }
+    if ([s size].width <= width + 0.01) return s;
+    NSString *str = [s string];
+    if ([str rangeOfCharacterFromSet: [NSCharacterSet newlineCharacterSet]].location != NSNotFound && !always) return s;
+    NSMutableAttributedString *best = nil;
+    NSUInteger lo = 0, hi = n - 1;   /* so viele Zeichen bleiben */
+    while (lo <= hi) {
+        NSUInteger keep = (lo + hi) / 2, head = mode == 3 ? 0 : mode == 4 ? keep : (keep + 1) / 2, tail = keep - head;
+        if (head > 0 && CFStringIsSurrogateHighCharacter([str characterAtIndex: head - 1])) head--;
+        if (tail > 0 && CFStringIsSurrogateLowCharacter([str characterAtIndex: n - tail])) tail--;
+        NSMutableAttributedString *t = [[[s attributedSubstringFromRange: NSMakeRange(0, head)] mutableCopy] autorelease];
+        NSDictionary *a = [s attributesAtIndex: head > 0 ? head - 1 : n - tail - (tail == 0) effectiveRange: NULL];
+        [t appendAttributedString: [[[NSAttributedString alloc] initWithString: @"\u2026" attributes: a] autorelease]];
+        if (tail > 0) [t appendAttributedString: [s attributedSubstringFromRange: NSMakeRange(n - tail, tail)]];
+        if ([t size].width <= width + 0.01) { best = t; lo = keep + 1; }
+        else if (keep == 0) { best = t; break; }
+        else hi = keep - 1;
+    }
+    return best ?: s;
 }

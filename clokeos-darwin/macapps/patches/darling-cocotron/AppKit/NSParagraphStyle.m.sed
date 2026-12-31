@@ -7,3 +7,6 @@ s/^( *)_tabStops = \[\[coder decodeObjectForKey: @"Tabs"\] retain\];/\1_tabStops
 s/^        _alignment = \[coder decodeIntForKey: @"Alignment"\];$/        _alignment = [coder containsValueForKey: @"NSAlignment"] ? _CLKTextAlignmentFromArchive([coder decodeIntForKey: @"NSAlignment"]) : (NSTextAlignment) [coder decodeIntForKey: @"Alignment"];/
 s/^        \[coder encodeInt: _alignment forKey: @"Alignment"\];$/        [coder encodeInt: _alignment forKey: @"Alignment"];\
         [coder encodeInt: _CLKTextAlignmentToArchive(_alignment) forKey: @"NSAlignment"];/
+# ClokeOS: copy über copyWithZone:, das NSMutableParagraphStyle überschreibt. Vorher war die "Kopie" eines veränderlichen Stils derselbe Stil: alle
+# Beschriftungen hingen an der zuletzt gesetzten Ausrichtung (Logic Pros Musical Typing, Test pal).
+/^- copy \{$/,/^\}$/s/return \[self retain\];/return [self copyWithZone: NULL];/

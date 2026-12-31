@@ -22,3 +22,27 @@
     }\
     return cell != nil ? cell : [self dataCell];\
 }
+# ClokeOS: versteckte Spalten im Nib, und Spalten lassen sich archivieren (Test thi)
+# Beide Methoden stehen in macapps/appkit/tablehead.m; ohne Deklaration gälte die Antwort als Zeiger, und x86_64 übersetzt das gar nicht
+/^#import <AppKit\/NSRaise\.h>$/a\
+@interface NSTableColumn (ClkHiddenColumns)\
+- (BOOL) isHidden;\
+- (void) setHidden: (BOOL) flag;\
+@end
+s/^        _isEditable = \[keyed decodeBoolForKey: @"NSIsEditable"\];$/&\
+        if ([keyed containsValueForKey: @"NSHidden"])\
+            [self setHidden: [keyed decodeBoolForKey: @"NSHidden"]];/
+/^- \(void\) encodeWithCoder: \(NSCoder \*\) coder \{$/,/^\}$/s/^    NSUnimplementedMethod\(\);$/    [coder encodeObject: _identifier forKey: @"NSIdentifier"];\
+    [coder encodeObject: _headerCell forKey: @"NSHeaderCell"];\
+    [coder encodeObject: _dataCell forKey: @"NSDataCell"];\
+    [coder encodeFloat: _width forKey: @"NSWidth"];\
+    [coder encodeFloat: _minWidth forKey: @"NSMinWidth"];\
+    [coder encodeFloat: _maxWidth forKey: @"NSMaxWidth"];\
+    [coder encodeBool: _isResizable forKey: @"NSIsResizeable"];\
+    [coder encodeBool: _isEditable forKey: @"NSIsEditable"];\
+    [coder encodeBool: [self isHidden] forKey: @"NSHidden"];/
+# ClokeOS: jede Breitenänderung wird gemeldet, auch die durch das Anpassen der Tabelle (Test thi)
+/^- \(void\) setWidth: \(CGFloat\) width \{$/,/^\}$/s/^    _width = width;$/    CGFloat old = _width;\
+    _width = width;\
+    if (old != width)\
+        [(id) _tableView _clkColumn: self resizedFrom: old];/
