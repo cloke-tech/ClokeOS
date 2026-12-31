@@ -71,6 +71,8 @@ if [ -f "$ar_/libSystem.B.dylib" ]; then
   # Speicher (vm_allocate an fester Adresse, realloc) und Sperren unter Last; mit Apples Standard-Linkaufruf
   clang -target arm64-apple-macos11.0 -isysroot "$sdk" -O1 -o "$out/a64-vm" a64-vm.c
   clang -target arm64-apple-macos11.0 -isysroot "$sdk" -O1 -fblocks -o "$out/a64-lock" a64-lock.c
+  # dispatch_sync auf umkämpften Warteschlangen (Workloops)
+  clang -target arm64-apple-macos11.0 -isysroot "$sdk" -O1 -fblocks -o "$out/a64-wl" a64-wl.c
   for t in hello-dyn hello-spawn hello-sig hello-thr hello-cv hello-mtx hello-rw; do
     # die Tests gehören zu ucrun (x86_64); hello-spawn bekommt auch hier "x86_64" von uname -m, weil Programme des Systems nativ laufen; arm64-Kinder prüft a64-spawn
     # arm64 meldet eine Ganzzahl-Division durch 0 nicht (Ergebnis 0): die SIGFPE-Prüfung von hello-sig entfällt

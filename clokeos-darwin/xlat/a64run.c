@@ -343,7 +343,7 @@ typedef struct Saved { uint64_t x[31], sp, pc, nzcv, tpidr; uint32_t oldmask; ui
 typedef struct Th {
 	uc_engine *u; uint64_t pc, sp, x[6], tpidr; volatile int done, resume, fault_sig; uint64_t resume_pc, fault_addr;
 	Saved *ss; int sd; uint64_t tid;
-	uint64_t wq_base, wq_size, wq_port; int wq_mgr;  // Workqueue-Thread: Stapelbereich zum Freigeben
+	uint64_t wq_base, wq_size, wq_port, wl_id; int wq_mgr;  // Workqueue-Thread: Stapelbereich zum Freigeben
 } Th;
 static __thread Th *cth;
 static Th *eth[NTH];
@@ -370,26 +370,23 @@ struct WqIdle { uint64_t base, size, port; }; static struct WqIdle wq_idle[64]; 
 static int wq_kq = -1, wq_live; static int wq_poller_started, wq_mgr_busy;
 static uint64_t wq_pending[256]; static int wq_npend;   // angeforderte, noch nicht gestartete Arbeits-Threads (Priorität)
 static pthread_mutex_t wq_mx = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t wq_cv = PTHREAD_COND_INITIALIZER;
-// NOTE_WL_SYNC_WAIT / SYNC_WAKE (dispatch_sync auf Workloops): der Wartende parkt, solange *addr & mask == value gilt, bis ein Wecker mit derselben Kennung kommt
-static struct { uint64_t id; int used, sig; } swait[64];
-static int sync_wait_ev(uint64_t id, const uint32_t *addr, uint32_t mask, uint32_t val) {
-	pthread_mutex_lock(&wq_mx);
-	if ((*(volatile const uint32_t *)addr & mask) != val) { pthread_mutex_unlock(&wq_mx); return ESTALE; }
-	int k = -1; for (int i = 0; i < 64; i++) if (!swait[i].used) { k = i; break; }
-	if (k < 0) { pthread_mutex_unlock(&wq_mx); return EAGAIN; }
-	swait[k].used = 1; swait[k].sig = 0; swait[k].id = id;
-	while (!swait[k].sig) pthread_cond_wait(&wq_cv, &wq_mx);
-	swait[k].used = 0; pthread_mutex_unlock(&wq_mx);
-	return 0;
-}
-static int sync_wake_ev(uint64_t id) {
-	int found = 0; pthread_mutex_lock(&wq_mx);
-	for (int i = 0; i < 64; i++) if (swait[i].used && !swait[i].sig && swait[i].id == id) { swait[i].sig = 1; found = 1; break; }
-	if (found) pthread_cond_broadcast(&wq_cv);
-	pthread_mutex_unlock(&wq_mx); return found ? 0 : ENOENT;
-}
+// Workloops (kevent_id, EVFILT_WORKLOOP): je Warteschlange ein Eintrag wie "kqworkloop" im Kern (bsd/kern/kern_event.c, filt_wl*).
+// Ein Thread-Auftrag wird höchstens von einem Thread zugleich bedient und ruht, solange ein dispatch_sync-Aufrufer die Warteschlange besitzt.
+// Wartende (SYNC_WAIT) stehen in eigenen Einträgen; ein Wecken (SYNC_WAKE) vor dem Warten bleibt darin vorgemerkt, erst SYNC_END löscht sie.
+typedef struct WlSync { uint64_t ident; int woken, waiting, gone; struct WlSync *next; } WlSync;
+typedef struct Wl { uint64_t id; uint32_t owner, bound_port; int attached, active, bound; uint8_t ev[72]; WlSync *sync; struct Wl *next; } Wl;
+static Wl *wls;
+#define WL_REQ 0x1u
+#define WL_WAIT 0x4u
+#define WL_WAKE 0x8u
+#define WL_END_OWNER 0x20u
+#define WL_FIND_OWNER 0x80u
+#define WL_HIDE_ESTALE 0x100u
+static void wl_reap(Wl *w) { if (w->attached || w->bound || w->sync) return; for (Wl **q = &wls; *q; q = &(*q)->next) if (*q == w) { *q = w->next; free(w); return; } }
+static int wl_event(uint64_t id, uint8_t *e, uint32_t self);
+static void wl_fire(uint64_t id);
 static void *thread_main(void *p);
-static void wq_spawn(uint64_t pp, const void *kev, int nkev, int manager);  // manager: 0 Arbeits-Thread, 1 Manager (Kevents), 2 Workloop
+static void wq_spawn(uint64_t pp, const void *kev, int nkev, int manager, uint64_t wl);  // manager: 0 Arbeits-Thread, 1 Manager (Kevents), 2 Workloop
 static void wq_start_pending(void);
 
 // Anhalten: Unicorn prüft nach jedem Gast-Speicherzugriff, ob ein Halt angefordert ist, und setzt dann auf den Anfang DIESES Befehls zurück. Ein von
@@ -851,13 +848,16 @@ static void *thread_main(void *p) {
 		pthread_mutex_lock(&wq_mx);
 		// Wie im Kern wird der Worker nur geparkt: libpthread behält seine pthread-Struktur in der Thread-Liste, der nächste Start nimmt ihn mit REUSE wieder
 		if (wq_nidle < 64) wq_idle[wq_nidle++] = (struct WqIdle){t->wq_base, t->wq_size, t->wq_port}; else unmap_range(t->wq_base, t->wq_size);
-		wq_live--; if (t->wq_mgr) { wq_mgr_busy = 0; pthread_cond_broadcast(&wq_cv); } pthread_mutex_unlock(&wq_mx);
+		wq_live--; if (t->wq_mgr) { wq_mgr_busy = 0; pthread_cond_broadcast(&wq_cv); }
+		if (t->wl_id) for (Wl *w = wls; w; w = w->next) if (w->id == t->wl_id) { w->bound = 0; w->bound_port = 0; wl_reap(w); break; }
+		pthread_mutex_unlock(&wq_mx);
+		if (t->wl_id) wl_fire(t->wl_id);
 		wq_start_pending();
 	}
 	return 0;
 }
 
-static void wq_spawn(uint64_t pp, const void *kev, int nkev, int manager) {
+static void wq_spawn(uint64_t pp, const void *kev, int nkev, int manager, uint64_t wl) {
 	uint64_t total = PAGE + WQ_STACK + (wq_pthsize ? wq_pthsize : 0x2000), base = 0, reuse_port = 0;
 	pthread_mutex_lock(&wq_mx); if (wq_nidle) { struct WqIdle w = wq_idle[--wq_nidle]; base = w.base; total = w.size; reuse_port = w.port; } pthread_mutex_unlock(&wq_mx);
 	if (!base) base = gmap(0, total, 0);
@@ -871,15 +871,70 @@ static void wq_spawn(uint64_t pp, const void *kev, int nkev, int manager) {
 	if (manager == 1) flags |= WQF_KEVENT | WQF_MANAGER;
 	else { uint64_t q = (pp >> 8) & 0x7f; int idx = 4; for (int i = 0; i < 7; i++) if (q & (1u << i)) { idx = i + 1; break; } flags |= WQF_PRIO_QOS | idx; if (manager == 2) flags |= WQF_WORKLOOP; }  // Dienstgüte als Bit 8..14 -> Index 1..6
 	pthread_mutex_lock(&big);  // Ereignisse und Startwerte in den Gastspeicher schreiben (ohne Engine: über die Regionen)
-	for (int i = 0; i < nregs; i++) if (evp >= regs[i].g && evp < regs[i].g + regs[i].n) { if (nkev > 0) memcpy(regs[i].h + (evp - regs[i].g), kev, (size_t)nkev * 72); break; }
+	for (int i = 0; i < nregs; i++) if (evp >= regs[i].g && evp < regs[i].g + regs[i].n) { if (nkev > 0) memcpy(regs[i].h + (evp - regs[i].g), kev, (size_t)nkev * 72); memcpy(regs[i].h + (evp - 8 - regs[i].g), &wl, 8); break; }  // libpthread liest die Workloop-Kennung direkt vor der Ereignisliste
 	pthread_mutex_unlock(&big);
 	t->sp = (evp - 256) & ~15ULL; t->x[0] = self; t->x[1] = port; t->x[2] = low; t->x[3] = nkev > 0 ? evp : 0; t->x[4] = flags; t->x[5] = nkev > 0 ? (uint64_t)nkev : 0;
-	t->tpidr = self + tsd_offset; t->wq_base = base; t->wq_size = total; t->wq_port = port; t->wq_mgr = manager == 1;
+	t->tpidr = self + tsd_offset; t->wq_base = base; t->wq_size = total; t->wq_port = port; t->wq_mgr = manager == 1; t->wl_id = wl;
+	if (wl) { pthread_mutex_lock(&wq_mx); for (Wl *w = wls; w; w = w->next) if (w->id == wl) { w->bound_port = (uint32_t)port; break; } pthread_mutex_unlock(&wq_mx); }
 	pthread_mutex_lock(&big);
 	for (int i = 0; i < nregs; i++) if (self + tsd_offset + mts_offset >= regs[i].g && self + tsd_offset + mts_offset < regs[i].g + regs[i].n) { uint32_t p32 = (uint32_t)port; if (mts_offset) memcpy(regs[i].h + (self + tsd_offset + mts_offset - regs[i].g), &p32, 4); break; }
 	pthread_mutex_unlock(&big);
 	pthread_t pt; pthread_attr_t pa; pthread_attr_init(&pa); pthread_attr_setdetachstate(&pa, PTHREAD_CREATE_DETACHED);
 	pthread_create(&pt, &pa, thread_main, t);
+}
+// Startet den Thread für einen offenen Auftrag, wenn keiner läuft und niemand die Warteschlange besitzt
+static void wl_fire(uint64_t id) {
+	uint8_t ev[72]; uint32_t qos = 0; int go = 0;
+	pthread_mutex_lock(&wq_mx);
+	for (Wl *w = wls; w; w = w->next) if (w->id == id) {
+		if (w->attached && w->active && !w->bound && !w->owner) { w->active = 0; w->bound = 1; memcpy(ev, w->ev, 72); memcpy(&qos, ev + 12, 4); wq_live++; go = 1; }
+		break;
+	}
+	pthread_mutex_unlock(&wq_mx);
+	if (go) wq_spawn(qos, ev, 1, 2, id);
+}
+// Ein Workloop-Ereignis (kevent_qos_s, 72 Bytes: Kennung 0, Flags 10, fflags 24, Adresse/Maske/Wert 48/56/64). Rückgabe: 0 oder Fehlernummer.
+// self = Mach-Port-Name des aufrufenden Threads. SYNC_WAIT blockiert, der Aufrufer hat die Rechensperre dafür freigegeben.
+static int wl_event(uint64_t id, uint8_t *e, uint32_t self) {
+	uint64_t ident, addr, mask, val; uint16_t fl; uint32_t ff; int err = 0;
+	memcpy(&ident, e, 8); memcpy(&fl, e + 10, 2); memcpy(&ff, e + 24, 4); memcpy(&addr, e + 48, 8); memcpy(&mask, e + 56, 8); memcpy(&val, e + 64, 8);
+	int add = fl & 1, del = fl & 2;
+	pthread_mutex_lock(&wq_mx);
+	Wl *w = wls; while (w && w->id != id) w = w->next;
+	if (!w) { if (!add || del) { pthread_mutex_unlock(&wq_mx); return add ? 0 : ENOENT; } w = calloc(1, sizeof *w); w->id = id; w->next = wls; wls = w; }
+	WlSync *y = 0; if (!(ff & WL_REQ)) { y = w->sync; while (y && y->ident != ident) y = y->next; }
+	if (!((ff & WL_REQ) ? w->attached : y != 0) && (!add || del)) { err = add ? 0 : ENOENT; goto out; }
+	uint32_t owner = w->owner;
+	if (addr) {
+		uint32_t *lo = g2h32(addr); if (!lo) { err = EFAULT; goto out; }
+		uint64_t now = __atomic_load_n((uint64_t *)lo, __ATOMIC_SEQ_CST); memcpy(e + 64, &now, 8);
+		if ((now & mask) != (val & mask)) { err = (ff & WL_HIDE_ESTALE) ? 0 : ESTALE; goto out; }
+		if ((ff & WL_FIND_OWNER) && ((uint32_t)now & ~3u)) owner = (uint32_t)now | 3;
+	}
+	if ((ff & WL_END_OWNER) && owner == (self | 3)) owner = 0;
+	if (owner && w->bound && owner == (w->bound_port | 3)) owner = 0;  // der bedienende Thread zählt nicht als Besitzer
+	w->owner = owner;
+	if (ff & WL_REQ) {
+		if (del) w->attached = w->active = 0; else { memcpy(w->ev, e, 72); w->attached = w->active = 1; }
+		goto out;
+	}
+	if (del) {
+		for (WlSync **q = &w->sync; *q; q = &(*q)->next) if (*q == y) { *q = y->next; break; }
+		y->woken = 1; y->gone = 1; if (y->waiting) pthread_cond_broadcast(&wq_cv); else free(y);
+		goto out;
+	}
+	if (!y) { y = calloc(1, sizeof *y); y->ident = ident; y->next = w->sync; w->sync = y; }
+	if (ff & WL_WAKE) { y->woken = 1; if (y->waiting) pthread_cond_broadcast(&wq_cv); }
+	else if ((ff & WL_WAIT) && !y->woken) {
+		pthread_mutex_unlock(&wq_mx); wl_fire(id); pthread_mutex_lock(&wq_mx);  // der Eintrag y bleibt: nur SYNC_END löscht ihn, und dann gibt ihn der Wartende frei
+		y->waiting = 1; while (!y->woken) pthread_cond_wait(&wq_cv, &wq_mx);
+		y->waiting = 0; if (y->gone) free(y);
+		pthread_mutex_unlock(&wq_mx); return 0;
+	}
+out:
+	wl_reap(w); pthread_mutex_unlock(&wq_mx);
+	if (!err) wl_fire(id);
+	return err;
 }
 static void wq_start_pending(void) {
 	for (;;) {
@@ -887,7 +942,7 @@ static void wq_start_pending(void) {
 		if (!wq_npend || wq_live >= WQ_MAXLIVE) { pthread_mutex_unlock(&wq_mx); return; }
 		uint64_t pp = wq_pending[0]; memmove(wq_pending, wq_pending + 1, --wq_npend * sizeof *wq_pending); wq_live++;
 		pthread_mutex_unlock(&wq_mx);
-		wq_spawn(pp, 0, 0, 0);
+		wq_spawn(pp, 0, 0, 0, 0);
 	}
 }
 static void *wq_poller(void *arg) {  // wartet auf Ereignisse der Workqueue-kqueue und übergibt sie dem Manager-Thread
@@ -897,7 +952,7 @@ static void *wq_poller(void *arg) {  // wartet auf Ereignisse der Workqueue-kque
 		long n = syscall(374, wq_kq, 0, 0, ev, 16, 0, 0, 0);
 		if (n <= 0) { if (n < 0 && errno != EINTR) usleep(1000); continue; }
 		pthread_mutex_lock(&wq_mx); wq_mgr_busy = 1; wq_live++; pthread_mutex_unlock(&wq_mx);
-		wq_spawn(0, ev, (int)n, 1);
+		wq_spawn(0, ev, (int)n, 1, 0);
 	}
 	return 0;
 }
@@ -1137,6 +1192,12 @@ static void do_syscall(uc_engine *u, uint32_t intno, void *ud) {
 			wq_start_pending(); res = 0; goto done; }
 		case 0x04: case 0x40: case 0x100: {  // THREAD_RETURN / THREAD_KEVENT_RETURN / THREAD_WORKLOOP_RETURN: Rückgabe der Kevents (item, affinity = Anzahl), der Thread endet
 			if ((a[0] == 0x40) && a[1] && (int)a[2] > 0 && wq_kq >= 0) syscall(374, wq_kq, a[1], (int)a[2], 0, 0, 0, 0, 1);
+			if (a[0] == 0x100 && a[1] && cth && cth->wl_id) for (int i = 0; i < (int)a[2]; i++) {  // letzte Änderungen des bedienenden Threads: Auftrag löschen, Besitz an einen Wartenden übergeben
+				uint8_t e[72]; uc_mem_read(uc, a[1] + (uint64_t)i * 72, e, 72); int16_t fl; memcpy(&fl, e + 8, 2);
+				if (fl != -17) { if (wq_kq >= 0) syscall(374, wq_kq, a[1] + (uint64_t)i * 72, 1, 0, 0, 0, 0, 1); continue; }
+				int r = wl_event(cth->wl_id, e, (uint32_t)cth->wq_port);
+				if (r && (trace || warn)) fprintf(stderr, "a64run: Workloop-Rückgabe: Fehler %d\n", r);
+			}
 			if (cth) cth->done = 1; uc_emu_stop(uc); res = 0; goto done; }
 		default: if (trace || warn) fprintf(stderr, "a64run: workq_kernreturn Op %#llx nicht umgesetzt\n", (unsigned long long)a[0]); err = ENOTSUP; res = ENOTSUP; goto done;
 		}
@@ -1146,15 +1207,10 @@ static void do_syscall(uc_engine *u, uint32_t intno, void *ud) {
 		for (int i = 0; i < n; i++) {
 			uint8_t e[72]; uc_mem_read(uc, a[1] + (uint64_t)i * 72, e, 72); int16_t fl; uint32_t ff, qos; memcpy(&fl, e + 8, 2); memcpy(&ff, e + 24, 4); memcpy(&qos, e + 12, 4);
 			if (trace || warn) fprintf(stderr, "a64run: kevent_id id %#llx filter %d fflags %#x qos %#x\n", (unsigned long long)a[0], fl, ff, qos);
-			if (fl == -17 && (ff & 0xC)) {  // SYNC_WAIT (0x4) / SYNC_WAKE (0x8): Ergebnis als Fehlerereignis in die Ereignisliste
-				uint64_t ident; memcpy(&ident, e, 8); uint64_t ex[3]; memcpy(ex, e + 40, 24); int r;
-				if (ff & 0x4) { BLOCKING_BEGIN; r = sync_wait_ev(ident, (const uint32_t *)ex[0], (uint32_t)ex[1], (uint32_t)ex[2]); BLOCKING_END; }
-				else r = sync_wake_ev(ident);
-				if (a[4] >= 1 && a[3]) { uint16_t f2; memcpy(&f2, e + 10, 2); f2 |= 0x4000; memcpy(e + 10, &f2, 2); int64_t d = r; memcpy(e + 32, &d, 8); uc_mem_write(uc, a[3], e, 72); nrep = 1; }
-				continue;
-			}
-			if (fl == -17) {  // NOTE_WL_THREAD_REQUEST (0x1): der Kern startet einen Thread, der die Workloop-Warteschlange abarbeitet; die übrigen Hinweise (Besitzer, Dienstgüte) bleiben ohne Wirkung
-				if (ff & 0x1) { pthread_mutex_lock(&wq_mx); wq_live++; pthread_mutex_unlock(&wq_mx); wq_spawn((uint64_t)qos, e, 1, 2); }
+			if (fl == -17) {  // nur echte Fehler stehen als Fehlerereignis in der Ereignisliste, libdispatch bricht bei jedem Eintrag ab
+				uint64_t tls = 0; uint32_t self = 0; uc_reg_read(uc, UC_ARM64_REG_TPIDRRO_EL0, &tls); if (tls && mts_offset) uc_mem_read(uc, tls + mts_offset, &self, 4);
+				BLOCKING_BEGIN; int r = wl_event(a[0], e, self); BLOCKING_END;
+				if (r && a[3] && (uint64_t)nrep < a[4]) { uint16_t f2; memcpy(&f2, e + 10, 2); f2 |= 0x4000; memcpy(e + 10, &f2, 2); int64_t d = r; memcpy(e + 32, &d, 8); uc_mem_write(uc, a[3] + (uint64_t)nrep++ * 72, e, 72); }
 			} else memcpy(tmp + (size_t)(ntmp++) * 72, e, 72);
 		}
 		if (ntmp) {
