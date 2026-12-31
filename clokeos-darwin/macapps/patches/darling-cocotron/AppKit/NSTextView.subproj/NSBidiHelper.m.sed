@@ -21,6 +21,53 @@ void buildUnicharData() {\
         sUnicharData = info;\
     });\
 }
+# Regel N0 (Unicode 6.3): ein Klammerpaar bekommt eine gemeinsame Richtung, sonst zeigte "(abc) 12" in hebräischem Text die Zahl rechts der Klammer
+/^NSUInteger NSBidiHelperParagraph\(NSInteger \*baselevel, unichar \*text,$/i\
+static void resolveBrackets(int base, const unichar *text, uint8_t *cls, const uint8_t *levels, NSUInteger n) {\
+    int pairs = sizeof kBrackets / sizeof *kBrackets;\
+    for (NSUInteger from = 0, to; from < n; from = to) {\
+        for (to = from + 1; to < n \&\& levels[to] == levels[from]; to++) {}\
+        int embed = odd(levels[from]) ? R : L, before = from > 0 ? levels[from - 1] : base;\
+        int sor = odd(MAX(before, levels[from])) ? R : L;\
+        NSUInteger open[63], close[to - from];\
+        int want[63], depth = 0;\
+        memset(close, 0, sizeof close);\
+        for (NSUInteger i = from; i < to; i++) {\
+            if (cls[i] != ON) continue;\
+            for (int k = 0; k < pairs; k++) {\
+                if (kBrackets[k][0] == text[i]) {\
+                    if (depth == 63) { i = to; break; }\
+                    open[depth] = i;\
+                    want[depth++] = kBrackets[k][1];\
+                } else if (kBrackets[k][1] == text[i]) {\
+                    for (int d = depth - 1; d >= 0; d--)\
+                        if (want[d] == text[i]) { close[open[d] - from] = i; depth = d; break; }\
+                } else continue;\
+                break;\
+            }\
+        }\
+        for (NSUInteger i = from; i < to; i++) {\
+            NSUInteger c = close[i - from];\
+            if (c == 0) continue;\
+            int same = 0, other = 0, set;\
+            for (NSUInteger j = i + 1; j < c \&\& !same; j++) {\
+                int t = cls[j] == L ? L : cls[j] == R || cls[j] == AN || cls[j] == EN ? R : 0;\
+                if (t == embed) same = 1; else if (t) other = t;\
+            }\
+            if (same) set = embed;\
+            else if (other) {\
+                int t = 0;\
+                for (NSUInteger j = i; j > from \&\& !t; j--)\
+                    t = cls[j - 1] == L ? L : cls[j - 1] == R || cls[j - 1] == AN || cls[j - 1] == EN ? R : 0;\
+                set = (t ? t : sor) == other ? other : embed;\
+            } else continue;\
+            cls[i] = cls[c] = set;\
+        }\
+    }\
+}\
+
+s/^            \/\/ resolve neutrals$/            resolveBrackets(level, text, currentTypes, levels, cchPara);\
+&/
 # keine Endlosschleife, wenn eine Ebene unter der Grundebene liegt
 s/^        ich \+= reorderLevel\(baselevel, pszText \+ ich, plevel \+ ich, cch - ich,$/        if (plevel[ich] < baselevel) {\
             ich++;\
@@ -103,4 +150,7 @@ void ClkShapeArabic(NSString *s, NSRange r, unichar *buf, NSFont *font) {\
         unichar form = a[prev ? (next ? 4 : 2) : next ? 3 : 1];\
         if (form \&\& has_glyph(font, form)) buf[k] = form;\
     }\
-}
+}\
+\
+/* Zeichen, das auf dem vorigen sitzt (Akzente, Vokalzeichen) */\
+BOOL ClkIsMark(unichar c) { if (c < 0x300) return NO; buildUnicharData(); return sUnicharData[c].bidiType == NSM; }

@@ -7,6 +7,7 @@
  *    Der Unterschied zur eigenen Breite von Inter wird beim Zeichnen je zur Hälfte links und rechts verteilt (ClkFaceShift).
  */
 #import <Foundation/Foundation.h>
+#include "clkcluster.h"
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include FT_ADVANCES_H
@@ -94,6 +95,8 @@ static double natural(FT_Face face, unsigned glyph, double size) {
 SHOWN double ClkFaceAdvance(FT_Face face, unsigned glyph, double size) {
     const SysFace *f = face->generic.data;
     double track, display;
+    const ClkCluster *c = ClkClusterGet(face, glyph);
+    if (c) return face->units_per_EM ? c->advance * size / face->units_per_EM : 0;
     if (f == NULL) return natural(face, glyph, size);
     size_rule(size, &track, &display);
     int i = glyph < f->glyphs ? f->index[glyph] - 1 : -1;

@@ -1,3 +1,5 @@
+1i\
+#import "clkclusters.h"
 # ClokeOS: lineFragmentRectForGlyphAtIndex:effectiveRange:, locationForGlyphAtIndex: und lineFragmentUsedRectForGlyphAtIndex:effectiveRange:
 # setzen wie bei Apple (und wie textContainerForGlyphAtIndex: hier) zuerst Glyphen und Layout bis zu dieser Glyphe. Ohne das lieferten sie
 # direkt nach dem Aufbau eines Layouts Nullwerte: Logic Pros Zahlenfelder (+[MAKitSegmentedScrubberCell getXOffset:yOffset:…]) setzten ihre
@@ -87,3 +89,8 @@ s/^- \(NSUInteger\) getGlyphs: \(NSGlyph \*\) glyphs range: \(NSRange\) glyphRan
         memcpy(clk_levels, bidiLevels, glyphRange.length);\
         NSBidiHelperProcessLine(baseLevel, NULL, buffer, clk_levels, true, characterRange.length);\
         NSBidiHelperProcessLine(baseLevel, order, NULL, bidiLevels, false,/
+# ClokeOS: Hindi, Thai und Emoji formen (appkit/clusters.m)
+/getGlyphs: \(NSGlyph \*\) glyphs range: \(NSRange\) glyphRange \{$/,/^\}$/s/^                   length: characterRange\.length\];$/&\
+    ClkShapeGlyphs([_textStorage string], characterRange, glyphs, font);/
+/^- \(NSUInteger\) getOrderedGlyphs: \(NSGlyph \*\) glyphs$/,/^\}$/s/^        \/\/ Reorder the glyph$/        ClkShapeGlyphs([_textStorage string], characterRange, glyphs, font);\
+&/

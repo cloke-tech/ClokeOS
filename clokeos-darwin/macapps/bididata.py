@@ -3,6 +3,7 @@
 
 kBidi    Bereiche { Anfang, Klasse | 32 für gespiegelte Zeichen }, jeder gilt bis zum nächsten
 kMirror  Spiegelpaare
+kBrackets  Klammerpaare { auf, zu }
 kArabic  { Buchstabe, allein, am Ende, am Anfang, in der Mitte } (Darstellungsformen, 0 = gibt es nicht)
 kLamAlef { Alef, Ligatur allein, Ligatur am Ende }
 
@@ -17,7 +18,7 @@ info = [KIND["L"]] * 0x10000
 for a, b, k in ((0x590, 0x5FF, "R"), (0x7C0, 0x85F, "R"), (0xFB1D, 0xFB4F, "R"), (0x600, 0x7BF, "AL"), (0x860, 0x8FF, "AL"),
                 (0xFB50, 0xFDCF, "AL"), (0xFDF0, 0xFDFF, "AL"), (0xFE70, 0xFEFF, "AL")):   # Vorgaben für unbelegte Stellen
     info[a:b + 1] = [KIND[k]] * (b + 1 - a)
-forms, lam, first = {}, {}, None
+forms, lam, first, cat = {}, {}, None, {}
 for line in open(sys.argv[1] + "/UnicodeData.txt", encoding="ascii"):
     f = line.split(";")
     if len(f) != 15:   # Darlings Datei hat eine zerrissene Zeile (01CD bis 01D2); dort gilt die Vorgabe
@@ -25,6 +26,7 @@ for line in open(sys.argv[1] + "/UnicodeData.txt", encoding="ascii"):
     c = int(f[0], 16)
     if c > 0xFFFF:
         break
+    cat[c] = f[2]
     v = KIND[f[4]] | (32 if f[9] == "Y" else 0)
     if f[1].endswith("First>"):
         first = c
@@ -54,7 +56,9 @@ def table(name, width, rows):
 
 
 print("/* erzeugt von macapps/bididata.py */")
+info[0xD800:0xE000] = [KIND["ON"]] * 0x800   # Hälften von Zeichen über U+FFFF: hier nur Emoji
 table("kBidi", 2, [(c, v) for c, v in enumerate(info) if c == 0 or v != info[c - 1]])
 table("kMirror", 2, sorted(p for p in pairs if max(p) < 0x10000))
+table("kBrackets", 2, sorted(p for p in pairs if cat.get(p[0]) == "Ps" and cat.get(p[1]) == "Pe"))
 table("kArabic", 5, [(c, *f) for c, f in sorted(forms.items())])
 table("kLamAlef", 3, [(c, *f) for c, f in sorted(lam.items())])

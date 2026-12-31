@@ -92,6 +92,9 @@ static ClkCTRun *make_run(NSString *text, NSDictionary *a, NSRange r, CGFloat x,
     BOOL haveGlyphs = font && [font respondsToSelector: sel_registerName("getGlyphs:forCharacters:length:")];
     if (haveGlyphs)
         ((NSUInteger (*)(id, SEL, NSUInteger *, unichar *, NSUInteger)) objc_msgSend)(font, sel_registerName("getGlyphs:forCharacters:length:"), g32, chars, r.length);
+    static BOOL (*clusters)(NSString *, NSRange, NSUInteger *, id);
+    if (clusters == NULL) clusters = dlsym(RTLD_DEFAULT, "ClkShapeGlyphs");
+    BOOL shaped = haveGlyphs && clusters && clusters(text, r, g32, font);
     CGFloat size = fmsg(font, "pointSize");
     if (size <= 0) size = 12;
     for (NSUInteger i = 0; i < r.length; i++) {
@@ -99,7 +102,7 @@ static ClkCTRun *make_run(NSString *text, NSDictionary *a, NSRange r, CGFloat x,
         CGSize adv = CGSizeMake(size * 0.55, 0);
         if (font && [font respondsToSelector: sel_registerName("advancementForGlyph:")]) {
             NSSize s = ((NSSize (*)(id, SEL, NSUInteger)) objc_msgSend)(font, sel_registerName("advancementForGlyph:"), (NSUInteger) run->glyphs[i]);
-            if (s.width > 0 || chars[i] == ' ' || rtl) adv = CGSizeMake(s.width, s.height);
+            if (s.width > 0 || chars[i] == ' ' || rtl || shaped) adv = CGSizeMake(s.width, s.height);
             if (i > 0 && run->glyphs[i] && [font respondsToSelector: @selector(positionOfGlyph:precededByGlyph:isNominal:)]) {   /* Unterschneidung */
                 BOOL nominal;
                 CGFloat k = ((NSPoint (*)(id, SEL, NSUInteger, NSUInteger, BOOL *)) objc_msgSend)(font, @selector(positionOfGlyph:precededByGlyph:isNominal:),

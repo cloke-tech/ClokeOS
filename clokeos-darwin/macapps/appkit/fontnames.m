@@ -144,7 +144,7 @@ static NSString *listed_name(const FcChar8 *family, const FcChar8 *file, int ind
     return name;
 }
 
-static FT_Face face_of(NSFont *font) {
+FT_Face ClkFaceOfFont(NSFont *font) {
     Ivar v = class_getInstanceVariable([NSFont class], "_cgFont");
     id cg = v ? object_getIvar(font, v) : nil;
     return [cg isKindOfClass: [O2Font_freetype class]] ? [(O2Font_freetype *) cg face] : NULL;
@@ -153,9 +153,13 @@ static FT_Face face_of(NSFont *font) {
 /* Schrift für ein Zeichen, das font fehlt: fontconfig kennt den Zeichenvorrat aller Schriften, ohne sie zu öffnen, und wählt nach Strichstärke und
  * Neigung. Vorher öffnete AppKit der Reihe nach alle Schriften (und fand keine, weil fontWithName: die Namen aus availableFonts nicht kannte).
  * Gemerkt wird je Block von 256 Zeichen, bei CJK für alle zusammen. nil: keine Schrift hat das Zeichen. */
-NSFont *ClkSubstituteFont(unichar c, NSFont *font) {
+static BOOL covers(NSFont *f, UTF32Char c) {
+    FT_Face face = c > 0xffff ? ClkFaceOfFont(f) : NULL;
+    return c > 0xffff ? face && FT_Get_Char_Index(face, c) != 0 : [[f coveredCharacterSet] characterIsMember: c];
+}
+NSFont *ClkSubstituteFont(UTF32Char c, BOOL emoji, NSFont *font) {
     static NSMutableDictionary *cache;
-    FT_Face face = face_of(font);
+    FT_Face face = ClkFaceOfFont(font);
     int weight = FC_WEIGHT_REGULAR, slant = FC_SLANT_ROMAN, mono = 0;
     if (face) {
         TT_OS2 *os2 = (TT_OS2 *) FT_Get_Sfnt_Table(face, FT_SFNT_OS2);
@@ -163,13 +167,13 @@ NSFont *ClkSubstituteFont(unichar c, NSFont *font) {
         if (face->style_flags & FT_STYLE_FLAG_ITALIC) slant = FC_SLANT_ITALIC;
         mono = FT_IS_FIXED_WIDTH(face) != 0;
     }
-    const char *cjk = is_cjk(c) ? cjk_family(c) : NULL;
+    const char *cjk = emoji ? "Noto Emoji" : c <= 0xffff && is_cjk(c) ? cjk_family(c) : NULL;
     NSString *key = [NSString stringWithFormat: @"%s %d %d %d %d", cjk ?: "", cjk ? 0 : c >> 8, weight, slant, mono];
     NSString *name;
     @synchronized([NSFileManager class]) { name = [[[cache objectForKey: key] retain] autorelease]; }
     if (name) {
         NSFont *f = [NSFont fontWithName: name size: [font pointSize]];
-        if ([[f coveredCharacterSet] characterIsMember: c]) return f;
+        if (covers(f, c)) return f;
         name = nil;
     }
     FcPattern *p = FcPatternCreate();
@@ -197,7 +201,7 @@ NSFont *ClkSubstituteFont(unichar c, NSFont *font) {
     FcCharSetDestroy(set);
     FcPatternDestroy(p);
     NSFont *f = name ? [NSFont fontWithName: name size: [font pointSize]] : nil;
-    if (![[f coveredCharacterSet] characterIsMember: c]) return nil;
+    if (!covers(f, c)) return nil;
     @synchronized([NSFileManager class]) {
         if (cache == nil) cache = [NSMutableDictionary new];
         [cache setObject: name forKey: key];

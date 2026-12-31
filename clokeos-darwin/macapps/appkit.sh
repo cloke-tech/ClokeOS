@@ -22,8 +22,8 @@
 #
 # Beide Backends liegen im selben AppKit: Darlings NSDisplay lädt alle und nimmt das erste, das sich verbindet. Unter
 # CloakServer (PD 20.5) fehlt libWindowServer, das WS-Backend lädt nicht; unter PD 26.5 fehlt Xlib, das X11-Backend lädt
-# nicht. Für das WS-Backend braucht der Bau ein PD-26.5-Image (CLOKEOS_PD26_BASE, sonst das neueste unter
-# ~/ClokeOS-work/download/pd-26.5/); ohne eines bleibt es weg.
+# nicht. Für das WS-Backend und HarfBuzz (Hindi, Thai, Emoji) braucht der Bau ein PD-26.5-Image (CLOKEOS_PD26_BASE, sonst das neueste unter
+# ~/ClokeOS-work/download/pd-26.5/); ohne eines bleibt beides weg.
 #
 # PureDarwins eigenes Onyx2D und CoreGraphics bleiben im System. Programme bekommen diese
 # Fassungen nur über DYLD_FRAMEWORK_PATH=/Library/ClokeOS/MacFrameworks.
@@ -87,6 +87,16 @@ for p in /usr/lib/libSystem.B.dylib /usr/lib/system/libdyld.dylib /usr/lib/libob
   [ -s "$pd$p" ] || { pd_fs; "$DEBUGFS" -R "dump $p $pd$p" "$fs" >/dev/null 2>&1 || true; }
   [ -s "$pd$p" ] || { echo "Nicht aus dem Image geholt: $p" >&2; exit 1; }
 done
+# HarfBuzz (Hindi, Thai, Emoji: appkit/clusterglyphs.c) gibt es erst ab PD 26.5, es kommt aus demselben Image wie libWindowServer unten
+if [ ! -s "$pd/lib/libharfbuzz.a" ]; then
+  hb="${CLOKEOS_PD26_BASE:-$(ls -t "$WORK"/download/pd-26.5/puredarwin-*-"$CLOKE_ARCH".img 2>/dev/null | head -1 || true)}"
+  if [ -f "$hb" ]; then
+    read -r hb_start _ < <(gpt_part "$hb" "$GUID_LINUX_FS")
+    "$DEBUGFS" -R "dump /lib/libharfbuzz.a $pd/lib/libharfbuzz.a" "$hb?offset=$((hb_start * 512))" >/dev/null 2>&1 || true
+    [ -s "$pd/lib/libharfbuzz.a" ] || { echo "Nicht aus $hb geholt: /lib/libharfbuzz.a" >&2; exit 1; }
+  else echo "Kein PD-26.5-Image (CLOKEOS_PD26_BASE): Hindi, Thai und Emoji ohne Formung"; fi
+fi
+if [ -s "$pd/lib/libharfbuzz.a" ]; then hblib=("$pd/lib/libharfbuzz.a") hbflag=-DCLK_HARFBUZZ=1; else hblib=() hbflag=-DCLK_HARFBUZZ=0; fi
 sys=("$pd/usr/lib/libSystem.B.dylib" "$pd/usr/lib/system/libdyld.dylib" "$pd/usr/lib/libobjc.A.dylib")
 cf="$fw/CoreFoundation.framework/Versions/A/CoreFoundation"
 fnd="$fw/Foundation.framework/Versions/C/Foundation"
@@ -261,9 +271,9 @@ fwlib() { echo "$obj/$1"; }   # frisch gelinktes Framework zum Linken der nächs
 # Ohne GIF (giflib fehlt in PureDarwin), TIFF mit Cocotrons eigenem Decoder statt libtiff.
 echo "Baue Onyx2D"
 sources Onyx2D Onyx2D_sources O2ImageSource_GIF.m > "$obj/o2.list"
-printf '%s\n' "$M/appkit/shadows.m" "$M/appkit/blending.m" "$M/appkit/tiffpixels.m" "$M/appkit/sysfontmetrics.m" >> "$obj/o2.list"
-compile_all "$obj/o2" "$src/Onyx2D" "$obj/o2.list" -I"$src/Onyx2D" -I"$src/CoreText"
-framework Onyx2D A 1 1 "$obj/o2" "$cf" "$fnd" "${sys[@]}" "$pd/usr/lib/libz.1.dylib" "$pd/lib/libpng16.a" "$pd/lib/libjpeg.a" \
+printf '%s\n' "$M/appkit/shadows.m" "$M/appkit/blending.m" "$M/appkit/tiffpixels.m" "$M/appkit/sysfontmetrics.m" "$M/appkit/clusterglyphs.c" >> "$obj/o2.list"
+compile_all "$obj/o2" "$src/Onyx2D" "$obj/o2.list" -I"$src/Onyx2D" -I"$src/CoreText" $hbflag
+framework Onyx2D A 1 1 "$obj/o2" "$cf" "$fnd" "${sys[@]}" "$pd/usr/lib/libz.1.dylib" "$pd/lib/libpng16.a" "$pd/lib/libjpeg.a" ${hblib[@]+"${hblib[@]}"} \
   "$pd/lib/libfreetype.6.20.6.dylib" "$pd/lib/libfontconfig.1.dylib"
 
 # --- CoreGraphics ------------------------------------------------------------------------------
@@ -335,7 +345,7 @@ sources AppKit AppKit_sources NSGridView.m NSLayoutGuide.m NSTableCellView.m NST
   NSPopover.m NSGestureRecognizer.m NSClickGestureRecognizer.m NSPanGestureRecognizer.m NSPressGestureRecognizer.m NSSwitch.m NSPasteboardItem.m NSDraggingItem.m \
   NSAnimation/NSAnimation.m NSAnimation/NSViewAnimation.m NSAnimation/NSAnimationContext.m NSCollectionViewLayout.m NSCollectionViewFlowLayout.m NSCollectionViewLayoutAttributes.m NSCollectionViewLayoutInvalidationContext.m > "$obj/ak.list"
 printf '%s\n' "$M/appkit/sysstubs.c" "$M/appkit/nibarchive.m" "$M/appkit/modern.m" "$M/appkit/autolayout.m" "$M/appkit/alsolver.c" "$M/appkit/animation.m" "$M/appkit/tracking.m" "$M/appkit/viewalpha.m" "$M/appkit/tablehead.m" "$M/appkit/sysimages.m" \
-  "$M/appkit/symbols.m" "$M/appkit/symshapes.m" "$M/appkit/softlayers.m" "$M/appkit/swmetal.m" "$M/appkit/fontnames.m" "$M/appkit/alert.m" "$M/appkit/documents.m" "$M/appkit/toolbar.m" "$M/appkit/gaps.m" "$M/appkit/gaps2.m" "$M/appkit/caanim.m" "$M/appkit/gridview.m" "$M/appkit/viewcache.m" "$M/appkit/docicon.m" "$M/appkit/appearance.m" "$M/appkit/tableviews.m" "$M/appkit/storyboard.m" "$M/appkit/stackview.m" "$M/appkit/filetypes.m" "$M/appkit/collectionview.m" "$M/appkit/sheets.m" "$M/appkit/gestures.m" "$M/appkit/browser.m" "$M/appkit/searchfield.m" "$M/appkit/weakrefs.m" "$M/appkit/glass.m" "$M/appkit/classic.m" "$M/appkit/popup.m" "$M/appkit/menus.m" "$M/appkit/pasteitems.m" "$M/appkit/modernviews.m" \
+  "$M/appkit/symbols.m" "$M/appkit/symshapes.m" "$M/appkit/softlayers.m" "$M/appkit/swmetal.m" "$M/appkit/fontnames.m" "$M/appkit/clusters.m" "$M/appkit/alert.m" "$M/appkit/documents.m" "$M/appkit/toolbar.m" "$M/appkit/gaps.m" "$M/appkit/gaps2.m" "$M/appkit/caanim.m" "$M/appkit/gridview.m" "$M/appkit/viewcache.m" "$M/appkit/docicon.m" "$M/appkit/appearance.m" "$M/appkit/tableviews.m" "$M/appkit/storyboard.m" "$M/appkit/stackview.m" "$M/appkit/filetypes.m" "$M/appkit/collectionview.m" "$M/appkit/sheets.m" "$M/appkit/gestures.m" "$M/appkit/browser.m" "$M/appkit/searchfield.m" "$M/appkit/weakrefs.m" "$M/appkit/glass.m" "$M/appkit/classic.m" "$M/appkit/popup.m" "$M/appkit/menus.m" "$M/appkit/pasteitems.m" "$M/appkit/modernviews.m" \
   "$M/appkit/akcompat.m" "$M/appkit/runningapp.m" "$M/appkit/customview.m" "$M/appkit/carreader.c" "$M/appkit/lzfsedec.c" >> "$obj/ak.list"
 compile_all "$obj/ak" "$src/AppKit" "$obj/ak.list" "${ak[@]}"
 framework AppKit C 45 1499.11 "$obj/ak" -Wl,-reexport_library,"$fnd" -Wl,-reexport_library,"$(fwlib ApplicationServices)" \
