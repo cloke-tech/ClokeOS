@@ -2465,6 +2465,19 @@ at_bar(struct compositor_view *view)
 // while the pointer is at their edge and stay as long as one of their menus is open
 static bool filled;
 
+// die Menüleiste zeichnet sich vor einem Vollbildfenster einen festen Grund, durchscheinend wäre sie über einem Film nicht zu lesen
+static void
+tell_filled(void)
+{
+	static int token = -1, told;
+
+	if (told == filled || (token < 0 && notify_register_check("org.clokeos.fullscreen", &token) != 0))
+		return;
+	told = filled;
+	notify_set_state(token, filled);
+	notify_post("org.clokeos.fullscreen");
+}
+
 static void
 cover_bars(void)
 {
@@ -2477,8 +2490,9 @@ cover_bars(void)
 		filled = view->window->mode == WINDOW_MODE_FULLSCREEN;
 		break;
 	}
+	tell_filled();
 	wl_list_for_each(view, &compositor.views, link) {
-		bool covered = filled && view->bar_edge && !at_bar(view) && !menus_open();
+		bool covered = filled && view->bar_edge && !at_bar(view) && !menus_open(view_client(view));
 
 		if (covered == view->covered)
 			continue;

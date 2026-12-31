@@ -114,7 +114,14 @@ static Quick *quick;
 - (BOOL)isFlipped { return YES; }
 - (BOOL)isOpaque { return NO; }         // sonst zeichnet AppKit nur uns neu und die Ampel darüber fehlt
 - (BOOL)acceptsFirstMouse:(NSEvent *)e { return YES; }
-- (void)place { [show setFrame:NSMakeRect(0, BAR, NSWidth([self bounds]), NSHeight([self bounds]) - BAR)]; }
+// ein Film im Vollbild hat den Bildschirm für sich, seine Bedienung enthält den Weg zurück
+- (BOOL)bare { return [show onDark] && ([[self window] styleMask] & NSWindowStyleMaskFullScreen) != 0; }
+- (void)place
+{
+    CGFloat bar = [self bare] ? 0 : BAR;
+
+    [show setFrame:NSMakeRect(0, bar, NSWidth([self bounds]), NSHeight([self bounds]) - bar)];
+}
 - (void)setFrameSize:(NSSize)s
 {
     [super setFrameSize:s];
@@ -128,7 +135,7 @@ static Quick *quick;
     NSString *detail = [show detail];
     CGFloat right;
 
-    if (!NSIntersectsRect(dirty, bar))
+    if (!NSIntersectsRect(dirty, bar) || [self bare])
         return;
     if (dark) {
         [[NSColor blackColor] setFill];

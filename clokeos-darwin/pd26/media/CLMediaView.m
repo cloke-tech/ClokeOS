@@ -126,6 +126,7 @@ CL_COVERED
     cloke_awake_release(_awake);
     _awake[0] = 0;
     _pixels = NULL;
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(askAgain) object:nil];
     if (_color >= 0)
         close(_color);
     _color = -1;
@@ -446,6 +447,14 @@ static NSString *trackName(const char *name)
 
 // Ein HDR-Film leuchtet auf einem HDR-Bildschirm heller als das Weiß der Fenster. Der Compositor muss dafür wissen, wo im Fenster er
 // liegt, und sagt, wie viel heller es dort geht; einmal in der Sekunde, denn der Schalter in den Einstellungen gilt sofort
+// Ein stehender Film zeichnet nicht von selbst. HDR kann trotzdem an- und ausgehen, und beim ersten Zeichnen kennt der Compositor
+// das Fenster noch gar nicht
+- (void)askAgain
+{
+    if (_media != NULL && [self window] != nil)
+        [self tellPlace:_film];
+}
+
 - (void)tellPlace:(NSRect)film
 {
     NSWindow *w = [self window];
@@ -458,6 +467,7 @@ static NSString *trackName(const char *name)
 
     if (w == nil || !cl_info(_media)->hdr)
         return;
+    _film = film;
     memset(&g, 0, sizeof(g));
     g.x = lrint(NSMinX(r) * k);
     g.y = lrint((s.height - NSMaxY(r)) * k);
@@ -471,6 +481,8 @@ static NSString *trackName(const char *name)
     _told = g;
     room = ClokeColorGlow(&_color, &g);
     _again = now + (room == 0 ? .1 : 1);
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(askAgain) object:nil];
+    [self performSelector:@selector(askAgain) withObject:nil afterDelay:room == 0 ? .15 : 1.5];
     room = MAX(room, 1);
     if (room == _room)
         return;

@@ -352,12 +352,19 @@
         s = [s length] ? [NSString stringWithFormat:@"%@  ·  %@", s, NSLocalizedString(@"Edited", @"")] : NSLocalizedString(@"Edited", @"");
     return s;
 }
+// ein Film im Vollbild hat den Bildschirm für sich
+- (BOOL)bare { return [_show onDark] && ([window styleMask] & NSFullScreenWindowMask) != 0; }
 - (void)draw
 {
     NSRect b = [_frame bounds], bar = NSMakeRect(0, 0, NSWidth(b), PD_TOOLBAR_H);
     CGFloat side = _sideOn ? SIDE_W : 0, right = NSWidth(b) - PD_EDGE, left = _sideOn ? side + 17 : PD_LIGHTS_W;
     BOOL search = [_show pages] && !_ink;
 
+    if ([self bare]) {
+        [[NSColor blackColor] setFill];
+        NSRectFill(b);
+        return;
+    }
     PDDrawToolbarWithSidebar(_frame, bar, side);
     if (side > 0)
         PDDrawSidebar(NSMakeRect(0, PD_TOOLBAR_H, side, NSHeight(b) - PD_TOOLBAR_H));
@@ -396,9 +403,11 @@
 - (void)layout
 {
     NSRect b = [_frame bounds];
-    CGFloat x = _sideOn ? SIDE_W + 1 : 0, y = PD_TOOLBAR_H + 1, m = _markOn ? MARK_H : 0;
+    BOOL bare = [self bare];
+    CGFloat x = _sideOn && !bare ? SIDE_W + 1 : 0, y = bare ? 0 : PD_TOOLBAR_H + 1, m = _markOn ? MARK_H : 0;
     NSRect r = NSMakeRect(x, y + m, MAX(10, NSWidth(b) - x), MAX(10, NSHeight(b) - y - m));
 
+    [_side setHidden:!_sideOn || bare];
     [_side setFrame:NSMakeRect(0, y, SIDE_W, NSHeight(b) - y)];
     [_mark setFrame:NSMakeRect(x, y, NSWidth(r), MARK_H)];
     [_show setFrame:r];
@@ -413,6 +422,8 @@
 {
     NSPoint p = [_frame convertPoint:[e locationInWindow] fromView:nil];
 
+    if ([self bare])
+        return;
     if (PDClickButtons(@[ _bSide ], p))
         return;
     for (NSArray *g in _groups)

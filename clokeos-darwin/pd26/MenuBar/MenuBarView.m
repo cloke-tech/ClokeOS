@@ -78,6 +78,8 @@ static NSColor *lightDark(NSColor *light, NSColor *dark)
 }
 
 // ClokeOS: Schrift und Zeichen der Leiste, menubar_fg aus CloakServers Thema
+static BOOL solid;      // vor einem Vollbildfenster: fester Grund im Systemmodus (Meldung des Compositors)
+
 static NSColor *barInk(void)
 {
     return darkNow() ? lookoutRGB(0xf6, 0xf3, 0xfa, 1) : lookoutRGB(0x16, 0x13, 0x1e, 1);
@@ -358,6 +360,14 @@ static NSImage *loadImage(NSString *name)
     // eine neue Zeitzone gilt sofort, woher sie auch kommt
     static int zoneToken;
     notify_register_dispatch("com.apple.system.timezone", &zoneToken, dispatch_get_main_queue(), ^(int token) { [me optionsChanged:nil]; });
+    static int fullToken;
+    notify_register_dispatch("org.clokeos.fullscreen", &fullToken, dispatch_get_main_queue(), ^(int token) {
+        uint64_t on = 0;
+
+        notify_get_state(token, &on);
+        solid = on != 0;
+        [me setNeedsDisplay:YES];
+    });
     // ClokeOS: die Suche öffnet sich auch über eine verteilte Mitteilung (Tastenkürzel, andere Programme);
     // CLOKEOS_LOOKOUT_QUERY=<text> öffnet sie nach dem Start mit diesem Text (Test in der VM)
     [[NSDistributedNotificationCenter defaultCenter] addObserver:self selector:@selector(openLookout:)
@@ -576,7 +586,7 @@ static NSAppearance *backdropAppearance(void)
 - (void)drawRect:(NSRect)dirty
 {
     if (_ntStrip) { [self drawNTStrip]; return; }
-    NSAppearance *a = backdropAppearance();
+    NSAppearance *a = solid ? nil : backdropAppearance();
     if (a) [a performAsCurrentDrawingAppearance:^{ [self drawBar:dirty]; }];
     else [self drawBar:dirty];
 }
@@ -680,7 +690,11 @@ static NSAppearance *backdropAppearance(void)
     // ClokeOS: die Leiste ist durchsichtig, nur ein leichter Schleier hält die Schrift lesbar (CloakServers paint_menubar)
     [[NSColor clearColor] setFill];
     NSRectFill(bounds);
-    NSGradient *veil = darkNow() ? [[NSGradient alloc] initWithStartingColor:[NSColor colorWithCalibratedWhite:0 alpha:CLVeilAlpha(.10)] endingColor:[NSColor colorWithCalibratedWhite:0 alpha:CLVeilAlpha(.28)]]
+    if (solid) {
+        [(darkNow() ? lookoutRGB(0x24, 0x22, 0x29, 1) : lookoutRGB(0xf2, 0xf1, 0xf5, 1)) setFill];
+        NSRectFill(bounds);
+    }
+    NSGradient *veil = solid ? nil : darkNow() ? [[NSGradient alloc] initWithStartingColor:[NSColor colorWithCalibratedWhite:0 alpha:CLVeilAlpha(.10)] endingColor:[NSColor colorWithCalibratedWhite:0 alpha:CLVeilAlpha(.28)]]
                                  : [[NSGradient alloc] initWithStartingColor:[NSColor colorWithCalibratedWhite:1 alpha:CLVeilAlpha(.12)] endingColor:[NSColor colorWithCalibratedWhite:1 alpha:CLVeilAlpha(.32)]];
     [veil drawInRect:bounds angle:90];
 

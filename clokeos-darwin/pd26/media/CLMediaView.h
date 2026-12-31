@@ -23,6 +23,7 @@ extern NSString *const CLMediaChanged;     // Zustand oder Titel haben sich geä
     struct cloke_glow _told;
     NSTimeInterval _again;
     float _room;
+    NSRect _film;               // wo er zuletzt stand
 }
 + (BOOL)canPlay:(NSString *)path;          // nach der Endung
 - (BOOL)openPath:(NSString *)path error:(NSString **)why;

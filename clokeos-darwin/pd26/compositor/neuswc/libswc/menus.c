@@ -42,13 +42,8 @@ menu_owner(void)
 void
 menus_pressed(struct wl_client *client)
 {
-	pid_t menu = menu_owner(), pid = 0;
-	socklen_t len = sizeof(pid);
-
 	xdg_popups_dismiss(client);
-	if (menu == 0)
-		return;
-	if (client && getsockopt(wl_client_get_fd(client), SOL_LOCAL, LOCAL_PEERPID, &pid, &len) == 0 && pid == menu)
+	if (menu_owner() == 0 || menus_open(client))
 		return;
 	notify_post("org.clokeos.menu.dismiss");
 }
@@ -63,7 +58,10 @@ menus_escape(void)
 }
 
 bool
-menus_open(void)
+menus_open(struct wl_client *client)
 {
-	return menu_owner() != 0;
+	pid_t menu = menu_owner(), pid = 0;
+	socklen_t len = sizeof(pid);
+
+	return menu != 0 && client && getsockopt(wl_client_get_fd(client), SOL_LOCAL, LOCAL_PEERPID, &pid, &len) == 0 && pid == menu;
 }
