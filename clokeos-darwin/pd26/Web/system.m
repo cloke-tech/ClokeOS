@@ -4,6 +4,7 @@
  * Faden; was dort ankommt, geht mit g_idle_add zurück zu GTK. Nichts fragt regelmäßig nach. */
 #import <Foundation/Foundation.h>
 #import "../include/PDMenuServer.h"
+#include "../include/clokespawn.h"
 #include "web.h"
 #include <glib-unix.h>
 #include <notify.h>
@@ -78,13 +79,15 @@ char **system_languages(void)
 
 void system_run(const char *const *argv)
 {
+    posix_spawn_file_actions_t files;
     posix_spawnattr_t attributes;
     pid_t pid;
 
-    posix_spawnattr_init(&attributes);
-    posix_spawnattr_setflags(&attributes, POSIX_SPAWN_CLOEXEC_DEFAULT);
-    if (posix_spawn(&pid, argv[0], NULL, &attributes, (char *const *)argv, environ) == 0)
+    ClokeSpawnFiles(&files);
+    ClokeSpawnAttr(&attributes, POSIX_SPAWN_CLOEXEC_DEFAULT);
+    if (posix_spawn(&pid, argv[0], &files, &attributes, (char *const *)argv, environ) == 0)
         g_child_watch_add(pid, (GChildWatchFunc)(void (*)(void))g_spawn_close_pid, NULL);
+    posix_spawn_file_actions_destroy(&files);
     posix_spawnattr_destroy(&attributes);
 }
 
