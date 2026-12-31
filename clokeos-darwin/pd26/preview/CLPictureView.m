@@ -60,8 +60,11 @@ static uint8_t *readVector(NSString *path, int most, int *w, int *h)
 uint8_t *CLReadPicture(NSString *path, int most, int *w, int *h)
 {
     NSString *e = [[path pathExtension] lowercaseString];
+    BOOL vector = [e isEqualToString:@"svg"] || [e isEqualToString:@"svgz"];
 
-    return [e isEqualToString:@"svg"] || [e isEqualToString:@"svgz"] ? readVector(path, most, w, h) : cl_still([path fileSystemRepresentation], most, w, h);
+    if (most <= 0)                      // so groß, wie es ist
+        most = vector ? 2048 : 30000;
+    return vector ? readVector(path, most, w, h) : cl_still([path fileSystemRepresentation], most, w, h);
 }
 
 @implementation CLPictureView

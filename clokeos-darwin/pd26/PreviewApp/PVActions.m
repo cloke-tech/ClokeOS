@@ -594,6 +594,11 @@ NSString *PVClipboardPicture(void)
         [p zoomToFit:nil];
     p.top = p.bottom = p.side = n;
     [p setNeedsDisplay:YES];
+    if (n <= 0 && _spot) {              // die Seite wieder so, wie sie war
+        [[_show pages] goToSpot:_spot];
+        [_spot release];
+        _spot = nil;
+    }
 }
 - (void)placeCrop
 {
@@ -636,6 +641,8 @@ NSString *PVClipboardPicture(void)
     }
     if (v) {
         [v endEditing];
+        [_spot release];
+        _spot = [[v spot] retain];
         [v zoomToFit:nil];
         [v goToPage:page];
         start([[_show doc] sizeOfPage:page]);

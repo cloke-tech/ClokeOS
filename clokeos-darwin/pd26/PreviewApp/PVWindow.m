@@ -101,6 +101,7 @@
 }
 - (void)dealloc
 {
+    [_spot release];
     [NSObject cancelPreviousPerformRequestsWithTarget:self];
     [self endInk];
     [_side stop];

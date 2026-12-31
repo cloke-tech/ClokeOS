@@ -337,6 +337,17 @@ CL_COVERED
     [self setNeedsDisplay:YES];
     [self say];
 }
+- (NSArray *)spot { return @[ @(_fit), @(_scale), @(_off.x), @(_off.y) ]; }
+- (void)goToSpot:(NSArray *)a
+{
+    if ([a count] < 4 || !_n)
+        return;
+    _scale = [a[1] doubleValue];
+    _off = NSMakePoint([a[2] doubleValue], [a[3] doubleValue]);
+    [self clampOffset];
+    _fit = [a[0] intValue];
+    [self layout];
+}
 - (NSPoint)middle { NSRect r = [self room]; return NSMakePoint(NSMidX(r), NSMidY(r)); }
 - (IBAction)zoomIn:(id)sender { [self zoomTo:_scale * 1.25 at:[self middle]]; }
 - (IBAction)zoomOut:(id)sender { [self zoomTo:_scale * .8 at:[self middle]]; }

@@ -79,6 +79,8 @@ typedef enum { CLToolSelect, CLToolHighlight, CLToolUnderline, CLToolStrikeout, 
 - (IBAction)zoomOut:(id)sender;
 - (IBAction)zoomToFit:(id)sender;       // ganze Seite
 - (IBAction)zoomToWidth:(id)sender;
+- (NSArray *)spot;                      // Vergrößerung und Stelle, zum Zurückkehren
+- (void)goToSpot:(NSArray *)spot;
 - (IBAction)actualSize:(id)sender;
 - (IBAction)copy:(id)sender;
 - (IBAction)selectAll:(id)sender;
