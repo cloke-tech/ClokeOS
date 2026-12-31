@@ -59,6 +59,25 @@ call chain there.
 Windows open at 375x667 (iPhone) or 1024x768 (iPad only); `CLOKEOS_IOS_SIZE=1000x640` overrides that. Right click opens a context
 menu, Option-drag is a second, mirrored finger. `CLOKEOS_IOS_TRACE=1` logs touches.
 
+## Apps from sources
+
+The App Store page "iPhone & iPad" and `cloke` take apps from sources in the AltStore format, JSON lists in which developers publish their apps
+unencrypted (`ios/store/cloke_ios.py`, in the image `/usr/libexec/clokeos-ios`):
+
+```
+cloke catalog --os ios                      all apps of all sources
+cloke install com.rileytestut.Delta -y      or a name with --from altstore
+cloke source [list | add <https address> | remove <name>]
+```
+
+* Built in are only sources run by the developers of the apps: AltStore, UTM, DolphiniOS. Collections by third parties can hold copied or changed
+  apps; the user may add them, ClokeOS does not check them.
+* Addresses must be https. A checksum in the source is checked, and the `.ipa` must carry the bundle id the source announced. Apps only for paying
+  supporters and AltStore PAL's marketplace packages are left out. `cloke update` stays with the source an app came from.
+* A source lists what exists, not what runs here. After installing, the App Store names frameworks that ClokeOS lacks.
+* **No Apple ID.** Apps from Apple's App Store arrive encrypted with FairPlay, for the Mac too: Apple's store service decrypts Mac packages with keys
+  bound to the device. Signing in would only yield files that ClokeOS refuses, so there is no such sign-in and no hook for tools that remove the encryption.
+
 ## x86_64
 
 UIKit and the other frameworks are built for both processors. The installer picks the part to run and notes it as `ClokeOSiOSCPU` in the

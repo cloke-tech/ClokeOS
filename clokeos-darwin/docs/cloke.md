@@ -1,6 +1,6 @@
 # cloke: package manager
 
-`overlay-desktop/usr/bin/cloke` (Python 3, one file). Tests: `tools/test_cloke.py` (17, no network, no real package manager).
+`overlay-desktop/usr/bin/cloke` (Python 3, one file). Tests: `tools/test_cloke.py` (24, no network, no real package manager).
 
 ## Commands
 
@@ -15,11 +15,12 @@
 | `cloke backends` | what this system has, sudo, paths |
 | `cloke bootstrap brew` | runs `clokeos-install-homebrew` (as a normal user) |
 | `cloke catalog` | every program of the ClokeOS app index (the App Store's Discover page) |
+| `cloke source [list \| add <address> \| remove <name>]` | sources for iPhone and iPad apps in the AltStore format; `cloke catalog --os ios` lists their apps |
 | `cloke meta <name>` | icon (PNG, cached) and one-line summary from Flathub's AppStream data, as GNOME Software and KDE Discover do; nothing when no app has exactly that name |
 | `cloke doctor` | probes what runs on this system and says why something does not (see below) |
 | `cloke cache [clear]` | size of `~/.cache/cloke`; `clear` empties it |
 
-Flags: `-y`, `--from apps|brew|apk|dnf|apt|pacman|flatpak|appimage|winget|choco|fdroid`, `--os`, `--json`, `--system` / `--user`, `--offline`.
+Flags: `-y`, `--from apps|brew|apk|dnf|apt|pacman|flatpak|appimage|winget|choco|fdroid|altstore`, `--os`, `--json`, `--system` / `--user`, `--offline`.
 Environment: `CLOKE_APPS_INDEX` (other index, file or URL), `CLOKE_OFFLINE=1`, `CLOKE_LINUX_LAYER`, `TUX_ROOT`.
 
 ## Which version is recommended
@@ -43,6 +44,7 @@ Metal.framework change, so the recommendation moves as soon as a layer starts wo
 - **brew**: found in `/opt/homebrew/bin` or `/usr/local/bin` even when PATH lacks it. Installs with `--force-bottle`. Versions come from `brew info --json=v2`; a formula without a Big Sur bottle (`arm64_big_sur` / `big_sur` / `all`) is marked "cannot be installed" because building from source needs a compiler. Versioned formulae (`python@3.13`, ...) are offered as extra choices. As root, brew runs as the owner of its prefix (Homebrew refuses root).
 - **apk**: `tux -r /TUX /sbin/apk ...`, Alpine v3.24, aarch64 or x86_64. On a system with `/TUX`, the dnf / apt / flatpak catalog entries are not offered (they cannot be installed in an Alpine).
 - **.ipa** files: `cloke install ./x.ipa` installs an unencrypted iOS app (`docs/ios-apps.md`).
+- **altstore**: iPhone and iPad apps from sources in the AltStore format (`docs/ios-apps.md`, "Apps from sources"). Module: `ios/store/cloke_ios.py`.
 - **fdroid**, **android**: Android apps from F-Droid or from an `.apk` file, run by the Android Translation Layer under tux (`docs/android-apps.md`). Tests: `tools/test_android.py`.
 - Windows: Raven, installers from the winget-pkgs manifests. winget / choco only on a real Windows.
 
