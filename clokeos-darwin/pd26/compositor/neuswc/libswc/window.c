@@ -260,6 +260,10 @@ swc_window_raise(struct swc_window *base)
 	struct compositor_view *view = INTERNAL(base)->view;
 
 	compositor_view_set_stack_layer(view, view->stack_layer, true);
+	/* ClokeOS: wie beim Klick kommen die schwebenden Fenster des Programms mit (Ebene 3 und 8), sonst lägen sie dahinter, sobald
+	 * das Programm sein Hauptfenster selbst aktiviert (Logic Pro nach dem Schließen eines Plug-in-Fensters) */
+	if (view->stack_layer == STACK_LAYER_NORMAL)
+		raise_window(view);
 }
 
 EXPORT void
