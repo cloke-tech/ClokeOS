@@ -1,5 +1,6 @@
 // PVMark.m - ClokeOS: siehe PVMark.h
 #import "PVMark.h"
+#import "CLCover.h"
 #import "CLSymbols.h"
 
 static const unsigned colors[8] = { 0xff3b30, 0xff9500, 0xffd60a, 0x34c759, 0x0a84ff, 0x7c5cff, 0x1c1c1e, 0xffffff };
@@ -56,12 +57,13 @@ static const CGFloat widths[3] = { 1.2, 2.5, 5.5 };
         [a release];
     [super dealloc];
 }
+CL_COVERED
 - (BOOL)isFlipped { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)e { return YES; }
 - (void)prepare
 {
     pages.lineWidth = widths[1] * unit;
-    pages.fontSize = 14 * unit;
+    pages.fontSize = (picture ? 18 : 14) * unit;
 }
 static CGFloat widthOf(NSArray *a)
 {

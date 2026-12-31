@@ -26,6 +26,7 @@
 }
 - (BOOL)isFlipped { return YES; }
 - (BOOL)isOpaque { return NO; }         // sonst malt AppKit die Ampel nicht mit
+- (BOOL)isCovered { return [[self subviews] count] > 4; }    // mehr als Ansicht, Seitenleiste, Werkzeuge und Suchfeld
 - (BOOL)acceptsFirstResponder { return YES; }
 - (void)drawRect:(NSRect)dirty { [owner draw]; }
 - (void)mouseDown:(NSEvent *)e { [owner barDown:e]; }
@@ -113,7 +114,7 @@
     [window release];
     [path release];
     [_folder release];
-    [_picture release];
+    [self dropPicture];
     [_groups release];
     [_bSide release];
     dispatch_release(_queue);
@@ -122,6 +123,12 @@
 
 // ---- öffnen ----
 
+- (void)dropPicture                     // liest es noch, darf es sich danach nicht mehr melden
+{
+    _picture.changed = nil;
+    [_picture release];
+    _picture = nil;
+}
 - (void)open:(NSString *)p
 {
     cl_show kind = cl_show_kind([p fileSystemRepresentation]);
@@ -130,29 +137,15 @@
     [p retain];
     [path release];
     path = p;
-    [_picture release];
-    _picture = nil;
+    [self dropPicture];
     _edited = _canUndo = _canRedo = NO;
     _fresh = YES;
     _tries = 0;
     _wire = NO;
     [_find setText:@""];
     if (kind == CL_SHOW_PICTURE || kind == CL_SHOW_VECTOR) {
-        NSString *dir = [path stringByDeletingLastPathComponent];
-
-        if (![_folder containsObject:path]) {
-            NSMutableArray *a = [NSMutableArray array];
-
-            for (NSString *n in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:dir error:NULL]) {
-                NSString *f = [dir stringByAppendingPathComponent:n];
-                cl_show k = [n hasPrefix:@"."] ? CL_SHOW_NONE : cl_show_kind([f fileSystemRepresentation]);
-
-                if (k == CL_SHOW_PICTURE || k == CL_SHOW_VECTOR)
-                    [a addObject:f];
-            }
-            [_folder release];
-            _folder = [[a sortedArrayUsingSelector:@selector(localizedStandardCompare:)] retain];
-        }
+        if (![_folder containsObject:path])
+            [self readFolder];
         _picture = [[PVPicture alloc] initWithPath:path];
         [self followPicture];
     } else {
@@ -161,6 +154,21 @@
     }
     [window setTitle:[path lastPathComponent]];
     [_show openPath:path];
+}
+- (void)readFolder                      // die Bilder neben diesem, zum Blättern
+{
+    NSString *dir = [path stringByDeletingLastPathComponent];
+    NSMutableArray *a = [NSMutableArray array];
+
+    for (NSString *n in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:dir error:NULL]) {
+        NSString *f = [dir stringByAppendingPathComponent:n];
+        cl_show k = [n hasPrefix:@"."] ? CL_SHOW_NONE : cl_show_kind([f fileSystemRepresentation]);
+
+        if (k == CL_SHOW_PICTURE || k == CL_SHOW_VECTOR)
+            [a addObject:f];
+    }
+    [_folder release];
+    _folder = [[a sortedArrayUsingSelector:@selector(localizedStandardCompare:)] retain];
 }
 - (void)openAll:(NSArray *)pictures
 {
@@ -195,7 +203,7 @@
     path = nil;
     [_folder release];
     _folder = nil;
-    [_picture release];
+    [self dropPicture];
     _picture = [p retain];
     [self followPicture];
     [window setTitle:NSLocalizedString(@"Untitled", @"")];
@@ -238,7 +246,7 @@
             NSSize s = [_show wishIn:NSMakeSize(NSWidth(most) * .82 - side, NSHeight(most) * .88 - bar)];
 
             _sized = YES;
-            s.width = MAX(v ? 720 + side : 620, s.width + side);
+            s.width = MAX((v ? 720 : 740) + side, s.width + side);
             s.height = MAX(420, s.height + bar);
             now.origin.x = MAX(NSMinX(most) + 6, MIN(NSMidX(now) - s.width / 2, NSMaxX(most) - s.width - 6));
             now.origin.y = MAX(NSMinY(most) + 6, MIN(NSMidY(now) - s.height / 2, NSMaxY(most) - s.height - 6));
@@ -376,7 +384,7 @@
         for (PDToolButton *k in g) {
             SEL a = k->action;
 
-            k->on = (a == @selector(toggleMark:) && (_markOn || _ink)) || (a == @selector(toggleWire:) && _wire) || (a == @selector(crop:) && _crop) || (a == @selector(showInfo:) && _infoOn);
+            k->on = (a == @selector(toggleMark:) && (_markOn || _ink || _inkSoon)) || (a == @selector(toggleWire:) && _wire) || (a == @selector(crop:) && _crop) || (a == @selector(showInfo:) && _infoOn);
             k->enabled = [self can:a item:nil];
         }
         right = PDLayoutButtons(g, right, PD_TOOLBAR_H, NO) - 8;

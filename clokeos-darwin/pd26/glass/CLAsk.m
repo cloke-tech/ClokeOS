@@ -119,7 +119,7 @@ void CLDialogGone(NSWindow *dialog)
     _closed = YES;
     [_done release];
     _done = nil;
-    [w orderOut:nil];
+    [w close];          // nicht nur ausblenden: Sonst erbt das nächste Fenster an derselben Speicherstelle Größe und Bild von diesem
     CLDialogGone(w);
     [w autorelease];
     [w autorelease];    // die Referenz aus ask:

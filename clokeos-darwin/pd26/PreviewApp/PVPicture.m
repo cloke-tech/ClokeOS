@@ -235,10 +235,9 @@ NSString *PVWritePixels(pv_image p, NSString *type, int quality, int dpi, NSStri
 - (void)redo { [self step:_redo other:_undo]; }
 - (BOOL)dirty { return _now && _now->number != _saved; }
 
-+ (NSString *)typeOf:(NSString *)path
-{
-    return @{ @"png": @"png", @"jpg": @"jpeg", @"jpeg": @"jpeg", @"tif": @"tiff", @"tiff": @"tiff", @"bmp": @"bmp", @"jp2": @"jp2", @"pdf": @"pdf" }[[[path pathExtension] lowercaseString]];
-}
+static NSDictionary *writable(void) { return @{ @"png": @"png", @"jpg": @"jpeg", @"jpeg": @"jpeg", @"tif": @"tiff", @"tiff": @"tiff", @"bmp": @"bmp", @"jp2": @"jp2", @"pdf": @"pdf" }; }
++ (NSString *)typeOf:(NSString *)path { return writable()[[[path pathExtension] lowercaseString]]; }
++ (NSArray *)endings { return [writable() allKeys]; }
 - (void)saveTo:(NSString *)path type:(NSString *)type quality:(int)quality exact:(BOOL)exact own:(BOOL)own done:(void (^)(NSString *))done
 {
     PVState *now = [[_now retain] autorelease];

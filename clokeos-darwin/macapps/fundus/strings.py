@@ -94,6 +94,9 @@ T = {
     'panel.cancel': 'Cancel',
     'panel.savebutton': 'Save',
     'panel.openbutton': 'Open',
+    'panel.exists': '“%@” already exists. Do you want to replace it?',
+    'panel.existstext': 'A file with the same name is already in the folder “%@”. Replacing it overwrites its contents.',
+    'panel.replace': 'Replace',
     'panel.go': 'Go',
 }
 

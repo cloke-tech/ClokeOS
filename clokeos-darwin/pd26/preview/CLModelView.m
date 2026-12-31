@@ -1,5 +1,6 @@
 // CLModelView.m - ClokeOS: siehe CLModelView.h
 #import "CLModelView.h"
+#import "CLCover.h"
 #import "CLPictureView.h"
 #import "PDUtility.h"
 
@@ -53,6 +54,7 @@ static uint8_t *texture(const uint8_t *data, size_t n, int *w, int *h)
 }
 - (BOOL)isFlipped { return YES; }
 - (BOOL)isOpaque { return YES; }
+CL_COVERED
 - (BOOL)acceptsFirstResponder { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)e { return YES; }
 - (NSString *)error { return _error; }

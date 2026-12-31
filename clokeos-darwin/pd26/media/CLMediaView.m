@@ -1,5 +1,6 @@
 // CLMediaView.m - ClokeOS: siehe CLMediaView.h
 #import "CLMediaView.h"
+#import "CLCover.h"
 #import "CLGlass.h"
 #import "CLSymbols.h"
 #include "clokeawake.h"
@@ -93,6 +94,7 @@ static void pill(NSRect r, NSColor *c)
 }
 
 - (BOOL)isOpaque { return YES; }
+CL_COVERED
 - (BOOL)acceptsFirstResponder { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)e { return YES; }
 - (cl_media *)media { return _media; }

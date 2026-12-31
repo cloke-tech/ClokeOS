@@ -20,7 +20,7 @@
     int _pw, _ph, _ps;
 }
 @property (nonatomic, copy) void (^changed)(void);      // gelesen, gescheitert oder Vergrößerung anders
-@property (nonatomic, assign) CGFloat top, bottom;      // verdeckte Ränder, beim Einpassen frei gelassen
+@property (nonatomic, assign) CGFloat top, bottom, side;      // verdeckte Ränder, beim Einpassen frei gelassen
 @property (nonatomic, retain) NSColor *paper;
 @property (nonatomic, assign) BOOL drags;               // ein Klick daneben oder auf ein eingepasstes Bild geht an den Nächsten (Fenster ziehen)
 - (void)openPath:(NSString *)path;

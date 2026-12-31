@@ -1,5 +1,6 @@
 // CLPagesView.m - ClokeOS: siehe CLPagesView.h
 #import "CLPagesView.h"
+#import "CLCover.h"
 #import "CLGlass.h"
 #import "PDUtility.h"
 
@@ -51,6 +52,30 @@ static NSString *plain(NSString *s)     // \n, \t und \\ aus der Antwort zurück
     }
     return o;
 }
+
+// Schreibfeld ohne Grund: Was darunter liegt, bleibt zu sehen. Die Schreibmarke des Systems löscht sich sonst mit einer Farbe.
+@interface CLWriter : NSTextView {
+    BOOL _drawing;
+}
+@end
+@implementation CLWriter
+- (void)drawRect:(NSRect)r
+{
+    _drawing = YES;
+    [super drawRect:r];
+    _drawing = NO;
+}
+- (void)drawInsertionPointInRect:(NSRect)r color:(NSColor *)c turnedOn:(BOOL)on
+{
+    if ([self drawsBackground])
+        [super drawInsertionPointInRect:r color:c turnedOn:on];
+    else if (on) {
+        [c setFill];
+        NSRectFill(r);
+    } else if (!_drawing)
+        [self setNeedsDisplayInRect:NSInsetRect(r, -1, -1)];
+}
+@end
 
 @implementation CLPagesView
 @synthesize delegate, top, bottom, editable, tool, lineWidth, fontSize, paper;
@@ -109,6 +134,7 @@ static NSString *plain(NSString *s)     // \n, \t und \\ aus der Antwort zurück
 
 - (BOOL)isFlipped { return YES; }
 - (BOOL)isOpaque { return YES; }
+CL_COVERED
 - (BOOL)acceptsFirstResponder { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)e { return YES; }
 - (void)viewDidMoveToWindow { [[self window] setAcceptsMouseMovedEvents:YES]; }
@@ -914,6 +940,8 @@ static NSRect gripRect(NSRect r, int g)         // 1 bis 8, von links oben im Uh
 - (void)beginEditing:(CLDocObject *)o page:(int)page rect:(NSRect)r
 {
     BOOL field = o && [o->kind hasPrefix:@"field"], note = (o && [o->kind isEqualToString:@"note"]) || (!o && tool == CLToolNote);
+    NSColor *ink = field || note ? [NSColor blackColor] : o ? o->color : _colors[@(tool)], *plain = [ink colorUsingColorSpaceName:NSDeviceRGBColorSpace];
+    BOOL light = plain && [plain redComponent] * .3 + [plain greenComponent] * .6 + [plain blueComponent] * .1 > .72;
     CGFloat size = field ? MAX(6, MIN(12, NSHeight(r) * .62)) : note ? 12 / _scale * 1.1 : o && o->width > 0 ? o->width : fontSize;
 
     CGFloat wide = NSWidth(r);          // so breit aufgezogen
@@ -932,15 +960,18 @@ static NSRect gripRect(NSRect r, int g)         // 1 bis 8, von links oben im Uh
     _editNote = note;
     _editScroll = [[NSScrollView alloc] initWithFrame:[self editorFrame]];
     [_editScroll setBorderType:NSNoBorder];
-    [_editScroll setDrawsBackground:YES];
-    [_editScroll setBackgroundColor:note ? hexColor(@"fff3b0") : [NSColor whiteColor]];
-    _editor = [[[NSTextView alloc] initWithFrame:[[_editScroll contentView] bounds]] autorelease];
+    // neuer Text steht ohne Grund auf der Seite; sonst muss der alte Wortlaut darunter verschwinden
+    [_editScroll setDrawsBackground:o || note];
+    [[_editScroll contentView] setDrawsBackground:o || note];
+    [_editScroll setBackgroundColor:note ? hexColor(@"fff3b0") : light ? hexColor(@"3a3a3c") : [NSColor whiteColor]];
+    _editor = [[[CLWriter alloc] initWithFrame:[[_editScroll contentView] bounds]] autorelease];
     [_editor setDelegate:self];
     [_editor setRichText:NO];
     [_editor setAllowsUndo:YES];
     [_editor setFont:[NSFont fontWithName:o && o->face ? o->face : @"Helvetica" size:size * _scale] ?: [NSFont systemFontOfSize:size * _scale]];
-    [_editor setTextColor:field || note ? [NSColor blackColor] : o ? o->color : _colors[@(tool)]];
-    [_editor setInsertionPointColor:[NSColor blackColor]];
+    [_editor setTextColor:ink];
+    [_editor setInsertionPointColor:ink ?: [NSColor blackColor]];
+    [_editor setDrawsBackground:o || note];
     [_editor setBackgroundColor:[_editScroll backgroundColor]];
     [_editor setTextContainerInset:NSMakeSize(1, field ? MAX(0, (NSHeight(r) * _scale - size * _scale * 1.25) / 2) : 2)];
     [_editor setString:o ? o->text : @""];
@@ -963,15 +994,19 @@ static NSRect gripRect(NSRect r, int g)         // 1 bis 8, von links oben im Uh
         size = _edited->width;
     most = MAX(40, [_doc sizeOfPage:_editPage].width - NSMinX(_editRect) - 6);
     for (NSString *l in [[_editor string] componentsSeparatedByString:@"\n"]) {
-        CGFloat w = [l sizeWithAttributes:look].width / _scale + size;
+        CGFloat w = ([l sizeWithAttributes:look].width + 14) / _scale + size * .4;       // 14: die Ränder des Schreibfelds
 
         widest = MAX(widest, w);
         rows += MAX(1, ceil(w / most));
     }
     _editRect.size.width = MAX(NSWidth(_editRect), MIN(widest, most));
-    _editRect.size.height = MAX(NSHeight(_editRect), rows * size * 1.35 + 4);
+    _editRect.size.height = MAX(NSHeight(_editRect), rows * size * 1.35 + 6 / _scale);
+    NSRect was = [_editScroll frame];
+
     [self placeEditor];
     [_editor setFrameSize:[[_editScroll contentView] bounds].size];
+    if (!NSEqualRects(was, [_editScroll frame]))        // der Rahmen darum wächst mit
+        [self setNeedsDisplayInRect:NSInsetRect(NSUnionRect(was, [_editScroll frame]), -5, -5)];
 }
 // eine Textzeile, die schon im Dokument steht: ihr Text kommt in dasselbe Schreibfeld, danach schreibt der Prozess sie neu
 - (void)wordsAt:(NSPoint)at page:(int)page
@@ -1354,13 +1389,13 @@ static NSRect gripRect(NSRect r, int g)         // 1 bis 8, von links oben im Uh
     if (_placing) {
         NSImage *i = [[[NSImage alloc] initWithContentsOfFile:_placing] autorelease];
         NSSize z = [i size];
-        CGFloat w = MIN(s.width * .4, MAX(40, z.width)), h = z.width > 0 ? w * z.height / z.width : w;
+        CGFloat w = MIN(s.width * .4, MAX(MAX(40, s.width * .12), z.width)), h = z.width > 0 ? w * z.height / z.width : w;
 
         if (h > s.height * .6)
             w *= s.height * .6 / h, h = s.height * .6;
         [self addKind:@"image" page:page geometry:[self geometry:NSMakeRect(c.x - w / 2, c.y - h / 2, w, h)] text:_placing width:0];
     } else if (_ink) {                          // Unterschrift: 0…1 breit, Höhe im selben Maß
-        CGFloat w = MIN(180, s.width * .35), high = 0;
+        CGFloat w = s.width * .3, high = 0;
         NSMutableArray *lines = [NSMutableArray array];
 
         for (NSArray *l in _ink)
@@ -1373,7 +1408,7 @@ static NSRect gripRect(NSRect r, int g)         // 1 bis 8, von links oben im Uh
                 [g addObject:[NSString stringWithFormat:@"%.2f,%.2f", c.x + ([v pointValue].x - .5) * w, c.y + ([v pointValue].y - high / 2) * w]];
             [lines addObject:[g componentsJoinedByString:@" "]];
         }
-        [self addKind:@"ink" page:page geometry:[lines componentsJoinedByString:@";"] text:nil width:1.6];
+        [self addKind:@"ink" page:page geometry:[lines componentsJoinedByString:@";"] text:nil width:w / 110];
     }
     self.tool = CLToolSelect;
 }

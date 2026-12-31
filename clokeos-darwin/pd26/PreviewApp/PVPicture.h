@@ -33,7 +33,8 @@
 - (NSString *)path;
 // type: png jpeg tiff bmp jp2 pdf. exact: eine nur gedrehte JPEG-Datei bleibt unangetastet und bekommt nur eine neue Lage
 - (void)saveTo:(NSString *)path type:(NSString *)type quality:(int)quality exact:(BOOL)exact own:(BOOL)own done:(void (^)(NSString *error))done;
-+ (NSString *)typeOf:(NSString *)path;                          // nil: dieses Format kann nicht geschrieben werden
++ (NSString *)typeOf:(NSString *)path;
++ (NSArray *)endings;                   // alle Endungen, die sich schreiben lassen                          // nil: dieses Format kann nicht geschrieben werden
 @end
 // Bildpunkte schreiben; blockiert, also im Hintergrund aufrufen; nil: gut
 NSString *PVWritePixels(pv_image p, NSString *type, int quality, int dpi, NSString *path, const cl_exif *exif);

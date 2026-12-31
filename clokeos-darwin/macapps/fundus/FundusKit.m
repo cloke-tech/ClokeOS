@@ -1955,22 +1955,94 @@ static void quickSaid(void *round, const char *line) {
 @property (strong) FKBrowserView *browser;
 @property (strong) NSTextField *nameField;
 @property (strong) NSButton *okButton;
-@property BOOL save;
+@property BOOL save, exact;          // exact: nur die Endungen aus types gelten
 @property (strong) NSArray *types;
 @property (strong) NSArray *result;
+@end
+
+// Rückfrage, wenn es die Datei schon gibt: eigenes kleines Fenster über dem Dialog. Eingabetaste und Esc lassen die alte Datei in Ruhe.
+#define FK_ASK_W 380
+@interface FKReplaceView : NSView
+@property (strong) NSArray *question, *text;    // in Zeilen zerlegt
+@property BOOL yes;
+@end
+@implementation FKReplaceView
+static NSArray *wrapped(NSString *s, CGFloat size, BOOL bold, CGFloat width) {
+	NSDictionary *at = textAttrs(size, bold, fkText(), NSCenterTextAlignment);
+	NSMutableArray *out = [NSMutableArray array];
+	NSString *line = @"";
+	for (NSString *word in [s componentsSeparatedByString:@" "]) {
+		NSString *longer = [line length] ? [NSString stringWithFormat:@"%@ %@", line, word] : word;
+		if ([line length] && [longer sizeWithAttributes:at].width > width) { [out addObject:line]; line = word; }
+		else line = longer;
+	}
+	if ([line length]) [out addObject:line];
+	return out;
+}
+- (BOOL)isFlipped { return YES; }
+- (BOOL)isOpaque { return NO; }
+- (BOOL)acceptsFirstResponder { return YES; }
+- (void)replace:(id)sender { self.yes = YES; [NSApp stopModal]; }
+- (void)keep:(id)sender { [NSApp stopModal]; }
+- (void)keyDown:(NSEvent *)e { if ([[e characters] isEqualToString:@"\033"]) [self keep:nil]; else [super keyDown:e]; }
+- (void)drawRect:(NSRect)dirty {
+	CGFloat y = 26, w = NSWidth([self bounds]);
+	[fkContent() setFill];
+	NSRectFill([self bounds]);
+	for (NSString *l in self.question) { drawText(l, NSMakeRect(20, y, w - 40, 19), 14, YES, fkText(), NSCenterTextAlignment); y += 19; }
+	y += 8;
+	for (NSString *l in self.text) { drawText(l, NSMakeRect(20, y, w - 40, 16), 12, NO, fkSecondary(), NSCenterTextAlignment); y += 16; }
+}
++ (BOOL)replaces:(NSString *)path over:(NSWindow *)panel {
+	FKReplaceView *v = [[FKReplaceView alloc] initWithFrame:NSMakeRect(0, 0, FK_ASK_W, 100)];
+	NSString *folder = [[NSFileManager defaultManager] displayNameAtPath:[path stringByDeletingLastPathComponent]];
+	v.question = wrapped([NSString stringWithFormat:L("panel.exists"), fitted([path lastPathComponent], 260, textAttrs(14, YES, fkText(), NSCenterTextAlignment))], 14, YES, FK_ASK_W - 48);
+	v.text = wrapped([NSString stringWithFormat:L("panel.existstext"), folder ? folder : @""], 12, NO, FK_ASK_W - 56);
+	CGFloat h = 26 + 19 * [v.question count] + 8 + 16 * [v.text count] + 22 + 28 + 20;
+	NSRect over = [panel frame];
+	NSWindow *q = [[NSWindow alloc] initWithContentRect:NSMakeRect(floor(NSMidX(over) - FK_ASK_W / 2), floor(NSMidY(over) - h / 2 + 40), FK_ASK_W, h)
+	                                          styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskFullSizeContentView backing:NSBackingStoreBuffered defer:NO];
+	FKHideTitlebar(q);
+	[q setTitle:L("panel.save")];
+	[q setReleasedWhenClosed:NO];
+	[q setLevel:[panel level] + 1];
+	[v setFrame:NSMakeRect(0, 0, FK_ASK_W, h)];
+	[q setContentView:v];
+	CGFloat bw = (FK_ASK_W - 40 - 10) / 2;
+	for (int i = 0; i < 2; i++) {
+		NSButton *b = [[NSButton alloc] initWithFrame:NSMakeRect(20 + i * (bw + 10), h - 20 - 28, bw, 28)];
+		[b setTitle:i ? L("panel.cancel") : L("panel.replace")]; [b setBezelStyle:NSRoundedBezelStyle];
+		[b setTarget:v]; [b setAction:i ? @selector(keep:) : @selector(replace:)];
+		if (i) [b setKeyEquivalent:@"\r"];
+		[v addSubview:b];
+	}
+	[q makeKeyAndOrderFront:nil];
+	[q makeFirstResponder:v];
+	[NSApp runModalForWindow:q];
+	[q close];      // nicht nur ausblenden: PureDarwins AppKit hielte Größe und Bild fest, und das nächste Fenster an dieser Speicherstelle erbte sie
+	[panel makeKeyAndOrderFront:nil];
+	return v.yes;
+}
 @end
 
 @implementation FKPanelController
 - (NSString *)savePath {
 	NSString *name = [[self.nameField stringValue] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
 	if (![name length]) return nil;
-	if ([self.types count] && ![[name pathExtension] length]) name = [name stringByAppendingPathExtension:self.types[0]];
+	name = [name stringByReplacingOccurrencesOfString:@"/" withString:@":"];        // wie auf dem Mac: ein Schrägstrich gehört nicht in einen Namen
+	NSString *e = [[name pathExtension] lowercaseString];
+	if ([self.types count] && (![e length] || (self.exact && ![self.types containsObject:e]))) name = [name stringByAppendingPathExtension:self.types[0]];
 	return [self.browser.directory stringByAppendingPathComponent:name];
 }
 - (void)ok:(id)sender {
 	if (self.save) {
 		NSString *p = [self savePath];
+		BOOL d = NO;
 		if (!p) { NSBeep(); return; }
+		if (fkExists(p, &d)) {
+			if (d && fc_kind_of([p UTF8String], 1) == FC_FOLDER) { [self.browser goTo:p]; return; }
+			if (![FKReplaceView replaces:p over:self.window]) return;
+		}
 		self.result = @[ p ];
 	} else {
 		NSArray *sel = [self.browser selectedPaths];
@@ -2016,6 +2088,7 @@ static void quickSaid(void *round, const char *line) {
 	FKPanelController *c = [[FKPanelController alloc] init];
 	c.save = [o[@"purpose"] isEqualToString:@"save"];
 	c.types = o[@"types"];
+	c.exact = [o[@"exact"] boolValue];
 	NSView *acc = o[@"accessory"];
 	if (acc) {   // manche Zusatzansichten (Logic) melden einen kleineren Rahmen als ihre Unteransichten belegen
 		NSSize sz = [acc frame].size;
@@ -2086,9 +2159,18 @@ static void quickSaid(void *round, const char *line) {
 	[w center];
 	if (NSHeight(vis) > 0 && NSMinY([w frame]) < NSMinY(vis)) [w setFrameOrigin:NSMakePoint(NSMinX([w frame]), NSMinY(vis))];
 	[w makeKeyAndOrderFront:nil];
-	if (c.save) [w makeFirstResponder:c.nameField];
+	if (c.save) {
+		[w makeFirstResponder:c.nameField];
+		NSUInteger n = [[[c.nameField stringValue] stringByDeletingPathExtension] length];      // die Endung bleibt beim Tippen stehen
+		if (n && [[w firstResponder] isKindOfClass:[NSText class]]) [(NSText *)[w firstResponder] setSelectedRange:NSMakeRange(0, n)];
+	}
 	[NSApp runModalForWindow:w];
-	[w orderOut:nil];
+	// das Fenster lebt noch, bis AppKit es losgelassen hat: Es darf niemanden mehr ansprechen, den es dann nicht mehr gibt
+	[w setDelegate:nil];
+	for (NSButton *b in @[ cancel, c.okButton ]) { [b setTarget:nil]; [b setKeyEquivalent:@""]; }
+	c.browser.delegate = nil;
+	[w makeFirstResponder:nil];
+	[w close];
 	if (acc) [acc removeFromSuperview];
 	return c.result;
 }
@@ -2459,7 +2541,7 @@ static void fkRunDrag(FKItemsView *src, NSEvent *ev, NSPoint startInWindow, NSIn
 	fkSetHighlight(&cur, NO);
 
 	if (!cur.dir && xstate == 2) {   // fremdes Ziel hat angenommen: ablegen, das Ziel erledigt den Rest
-		[dw orderOut:nil];
+		[dw close];
 		BOOL ok = ((BOOL (*)(id, SEL))objc_msgSend)(NSApp, @selector(clk_xdndDrop));
 		TR("xdnd abgelegt: %d", ok);
 		// bewegt das Ziel (Dock-Papierkorb), zeigt die Quelle das neu
@@ -2475,10 +2557,10 @@ static void fkRunDrag(FKItemsView *src, NSEvent *ev, NSPoint startInWindow, NSIn
 			[dw display];
 			usleep(14000);
 		}
-		[dw orderOut:nil];
+		[dw close];
 		return;
 	}
-	[dw orderOut:nil];
+	[dw close];
 
 	fkPerformDrop(cur, paths, !cur.trash && fkCopies(paths, cur.dir, mods));
 }

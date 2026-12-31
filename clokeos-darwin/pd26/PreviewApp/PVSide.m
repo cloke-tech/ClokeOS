@@ -1,5 +1,6 @@
 // PVSide.m - ClokeOS: siehe PVSide.h
 #import "PVSide.h"
+#import "CLCover.h"
 #import "CLIcons.h"
 #include "clthumb.h"
 #include <sys/stat.h>
@@ -81,6 +82,7 @@ static NSString *plain(NSString *s)
     if (_paths)
         [self setNeedsDisplay:YES];
 }
+CL_COVERED
 - (BOOL)isFlipped { return YES; }
 - (BOOL)acceptsFirstResponder { return YES; }
 - (void)stop

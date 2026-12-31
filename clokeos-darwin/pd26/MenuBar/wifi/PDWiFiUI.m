@@ -695,7 +695,7 @@ void PDDrawWiFiSpinner(NSRect r, NSColor *colour)
 {
     [_spin invalidate];
     _spin = nil;
-    [[self window] orderOut:nil];
+    [[self window] close];      // ausblenden genügt nicht, siehe CLAsk
     [[self window] autorelease];
 }
 
@@ -776,6 +776,7 @@ void PDDrawWiFiSpinner(NSRect r, NSColor *colour)
                                               styleMask:NSTitledWindowMask | NSFullSizeContentViewWindowMask
                                                 backing:NSBackingStoreBuffered
                                                   defer:NO];
+    [w setReleasedWhenClosed:NO];
     PDWiFiJoinView *v = [[PDWiFiJoinView alloc] initWithFrame:NSMakeRect(0, 0, 440, h)];
 
     v->_network = [network retain];

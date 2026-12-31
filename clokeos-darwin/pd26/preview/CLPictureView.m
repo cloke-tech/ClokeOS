@@ -1,5 +1,6 @@
 // CLPictureView.m - ClokeOS: siehe CLPictureView.h
 #import "CLPictureView.h"
+#import "CLCover.h"
 #import "PDUtility.h"
 #include "clpipe.h"
 #include <time.h>
@@ -64,7 +65,7 @@ uint8_t *CLReadPicture(NSString *path, int most, int *w, int *h)
 }
 
 @implementation CLPictureView
-@synthesize changed, top, bottom, paper, drags;
+@synthesize changed, top, bottom, side, paper, drags;
 
 - (instancetype)initWithFrame:(NSRect)frame
 {
@@ -100,6 +101,7 @@ uint8_t *CLReadPicture(NSString *path, int most, int *w, int *h)
 }
 - (BOOL)isFlipped { return YES; }
 - (BOOL)isOpaque { return YES; }
+CL_COVERED
 - (BOOL)acceptsFirstResponder { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)e { return YES; }
 - (BOOL)failed { return _failed; }
@@ -240,7 +242,7 @@ static BOOL CLAnimatedPNG(NSString *path)
 {
     NSRect b = [self bounds];
 
-    return NSMakeRect(0, top, NSWidth(b), MAX(20, NSHeight(b) - top - bottom));
+    return NSMakeRect(side, top, MAX(20, NSWidth(b) - 2 * side), MAX(20, NSHeight(b) - top - bottom));
 }
 - (CGFloat)fitScale
 {

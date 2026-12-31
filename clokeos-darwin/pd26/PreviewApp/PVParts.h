@@ -24,6 +24,7 @@
 @property (nonatomic, copy) BOOL (^able)(void);                         // ob der letzte Knopf jetzt etwas tut
 + (PVPanel *)showIn:(NSView *)host right:(BOOL)right title:(NSString *)title message:(NSString *)message size:(NSSize)body buttons:(NSArray *)buttons done:(BOOL (^)(NSInteger button))done;
 - (void)finish:(NSInteger)button;
+- (void)fit:(CGFloat)height;                                            // Höhe des Inhalts, die Karte wächst mit
 - (void)dismiss;
 @end
 

@@ -73,7 +73,8 @@ __attribute__((used, section("__TEXT,__clokeos"))) static const char native[] = 
 }
 - (void)openDocument:(id)sender
 {
-    NSArray *a = PVRunPanel(@{ @"purpose": @"open", @"files": @YES, @"multiple": @YES, @"title": NSLocalizedString(@"Open", @""), @"directory": [[self front]->path stringByDeletingLastPathComponent] ?: @"" });
+    PVWindow *w = [self front];
+    NSArray *a = PVRunPanel(@{ @"purpose": @"open", @"files": @YES, @"multiple": @YES, @"title": NSLocalizedString(@"Open", @""), @"directory": [w ? w->path : nil stringByDeletingLastPathComponent] ?: @"" });
 
     if ([a count])
         [self openFiles:a];
@@ -133,17 +134,22 @@ static BOOL own(SEL a) { return a == @selector(openDocument:) || a == @selector(
     PVWindow *w = [self front];
     id t = [self typing];
 
-    if (own([item action]))
-        return YES;
     if (t && [t respondsToSelector:[item action]])
         return ![t respondsToSelector:@selector(validateMenuItem:)] || [t validateMenuItem:item];
+    if ([NSApp modalWindow])            // erst den offenen Dateidialog beantworten
+        return NO;
+    if (own([item action]))
+        return YES;
     return w && [w can:[item action] item:item];
 }
 - (void)act:(SEL)a with:(id)sender
 {
     id t = [self typing];
 
-    [t && [t respondsToSelector:a] ? t : [self front] performSelector:a withObject:sender];
+    if (t && [t respondsToSelector:a])
+        [t performSelector:a withObject:sender];
+    else if ([NSApp modalWindow] == nil)
+        [[self front] performSelector:a withObject:sender];
 }
 // alles Übrige tut das vordere Fenster
 #define PASS(name) - (void)name:(id)sender { [self act:@selector(name:) with:sender]; }
@@ -153,9 +159,15 @@ PASS(toggleSide) PASS(toggleMark) PASS(zoomIn) PASS(zoomOut) PASS(actualSize) PA
 PASS(previous) PASS(next) PASS(firstPage) PASS(lastPage) PASS(goToPage)
 PASS(turnLeft) PASS(turnRight) PASS(flipAcross) PASS(flipDown) PASS(crop) PASS(uncrop) PASS(adjustColor) PASS(adjustSize) PASS(pickTool)
 PASS(insertBlank) PASS(insertFile) PASS(extractPages) PASS(deletePages) PASS(setWallpaper)
-- (void)full:(id)sender { [[self front]->window toggleFullScreen:sender]; }
+- (void)full:(id)sender
+{
+    PVWindow *w = [self front];
 
-- (void)add:(NSMenu *)m title:(NSString *)title action:(SEL)a key:(NSString *)key mods:(NSUInteger)mods { [PDAddItem(m, title, a, key, mods) setTarget:self]; }
+    if (w)
+        [w->window toggleFullScreen:sender];
+}
+
+- (void)add:(NSMenu *)m title:(NSString *)title action:(SEL)a key:(NSString *)key mods:(NSUInteger)mods { [PDAddItem(m, title, a, key, mods ? mods | NSCommandKeyMask : 0) setTarget:self]; }
 - (void)buildMenus
 {
     static const struct { int tool; const char *name; } tools[] = { { CLToolHighlight, N_("Highlight") }, { CLToolUnderline, N_("Underline") }, { CLToolStrikeout, N_("Strikethrough") }, { CLToolInk, N_("Draw") },

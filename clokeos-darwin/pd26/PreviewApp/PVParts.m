@@ -12,14 +12,25 @@ CGFloat PVTextWidth(NSString *s, CGFloat size, BOOL strong) { return [s sizeWith
 NSArray *PVRunPanel(NSDictionary *options)
 {
     static BOOL tried;
+    static NSString *last;
     Class panel;
 
     if (!tried) {
         tried = YES;
         dlopen("/Library/ClokeOS/MacFrameworks/FundusKit.framework/Versions/A/FundusKit", RTLD_NOW | RTLD_GLOBAL);
     }
-    if ((panel = objc_getClass("FKPanel")) != nil)
-        return [panel performSelector:NSSelectorFromString(@"fk_runPanelWithOptions:") withObject:options];
+    if ((panel = objc_getClass("FKPanel")) != nil) {
+        NSMutableDictionary *o = [[options mutableCopy] autorelease];
+
+        if (![o[@"directory"] length] || (last != nil && [o[@"near"] boolValue]))       // dort weiter, wo zuletzt gewählt wurde
+            o[@"directory"] = last ?: @"";
+        NSArray *a = [panel performSelector:NSSelectorFromString(@"fk_runPanelWithOptions:") withObject:o];
+        if ([a count]) {
+            [last release];
+            last = [[a[0] stringByDeletingLastPathComponent] copy];
+        }
+        return a;
+    }
     if ([options[@"purpose"] isEqualToString:@"save"]) {
         NSSavePanel *p = [NSSavePanel savePanel];
 
@@ -178,7 +189,7 @@ NSArray *PVRunPanel(NSDictionary *options)
 - (void)drawRect:(NSRect)dirty
 {
     if (draw)
-        draw([self bounds]);
+        draw(NSInsetRect([self bounds], -NSMinX([self bounds]), -NSMinY([self bounds])));     // ohne den Rand der Karte
 }
 - (void)tell:(NSEvent *)e
 {
@@ -193,6 +204,7 @@ NSArray *PVRunPanel(NSDictionary *options)
 // ---- Karte ----
 
 #define EDGE 20
+#define RIM 5                           // so viel ist um den Inhalt noch zu sehen: der Fokusring eines Felds am Rand
 
 @interface PVClip : NSView
 @end
@@ -215,13 +227,14 @@ NSArray *PVRunPanel(NSDictionary *options)
 + (PVPanel *)showIn:(NSView *)host right:(BOOL)right title:(NSString *)title message:(NSString *)message size:(NSSize)size buttons:(NSArray *)buttons done:(BOOL (^)(NSInteger))done
 {
     PVPanel *p = [[[PVPanel alloc] initWithFrame:[host bounds]] autorelease];
-    PVFlipped *b = [[[PVFlipped alloc] initWithFrame:NSMakeRect(0, 0, size.width, size.height)] autorelease];
+    PVFlipped *b = [[[PVFlipped alloc] initWithFrame:NSMakeRect(0, 0, size.width + 2 * RIM, size.height + 2 * RIM)] autorelease];
 
     p->_title = [title copy];
     p->_message = [message copy];
     p->_buttons = [buttons copy];
     p->_rects = [[NSMutableArray alloc] init];
     p->_right = right;
+    [b setBoundsOrigin:NSMakePoint(-RIM, -RIM)];
     p.body = b;
     p.done = done;
     [p setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
@@ -229,7 +242,7 @@ NSArray *PVRunPanel(NSDictionary *options)
     [p->_clip addSubview:b];
     [p addSubview:p->_clip];
     [host addSubview:p];
-    [p->_clip setFrame:[p bodyRect]];
+    [p->_clip setFrame:NSInsetRect([p bodyRect], -RIM, -RIM)];
     p->_before = [[[host window] firstResponder] retain];
     [[host window] makeFirstResponder:p];
     return p;
@@ -248,19 +261,20 @@ NSArray *PVRunPanel(NSDictionary *options)
 }
 - (BOOL)isFlipped { return YES; }
 - (BOOL)acceptsFirstResponder { return YES; }
+- (NSSize)inner { return NSMakeSize(NSWidth([body frame]) - 2 * RIM, NSHeight([body frame]) - 2 * RIM); }
 - (CGFloat)headHeight
 {
     CGFloat h = [_title length] ? 20 + 14 : 0;
 
     if ([_message length])
-        h += ceil(NSHeight([_message boundingRectWithSize:NSMakeSize(NSWidth([body frame]), 1000) options:NSStringDrawingUsesLineFragmentOrigin attributes:textLook(12, PDInk(), NO)])) + 8;
+        h += ceil(NSHeight([_message boundingRectWithSize:NSMakeSize([self inner].width, 1000) options:NSStringDrawingUsesLineFragmentOrigin attributes:textLook(12, PDInk(), NO)])) + 8;
     return h;
 }
 - (CGFloat)around { return EDGE + [self headHeight] + ([_buttons count] ? 18 + 30 : 0) + EDGE - 4; }
 - (NSRect)card
 {
     NSRect b = [self bounds];
-    CGFloat w = NSWidth([body frame]) + 2 * EDGE, h = [self around] + NSHeight([body frame]);
+    CGFloat w = [self inner].width + 2 * EDGE, h = [self around] + [self inner].height;
 
     if (_right)
         return NSMakeRect(NSMaxX(b) - w - 14, PD_TOOLBAR_H + 14, w, MAX([self around] + 60, MIN(h, NSHeight(b) - PD_TOOLBAR_H - 28)));
@@ -270,13 +284,21 @@ NSArray *PVRunPanel(NSDictionary *options)
 {
     NSRect c = [self card];
 
-    return NSMakeRect(NSMinX(c) + EDGE, NSMinY(c) + EDGE + [self headHeight], NSWidth([body frame]), NSHeight(c) - [self around]);
+    return NSMakeRect(NSMinX(c) + EDGE, NSMinY(c) + EDGE + [self headHeight], [self inner].width, NSHeight(c) - [self around]);
 }
 - (void)resizeWithOldSuperviewSize:(NSSize)old
 {
     [super resizeWithOldSuperviewSize:old];
-    [_clip setFrame:[self bodyRect]];
+    [_clip setFrame:NSInsetRect([self bodyRect], -RIM, -RIM)];
     [body setFrameOrigin:NSMakePoint(0, MAX(MIN(0, NSHeight([_clip frame]) - NSHeight([body frame])), NSMinY([body frame])))];
+}
+- (void)fit:(CGFloat)height
+{
+    [body setFrameSize:NSMakeSize(NSWidth([body frame]), height + 2 * RIM)];
+    [body setBoundsOrigin:NSMakePoint(-RIM, -RIM)];
+    [body setFrameOrigin:NSZeroPoint];
+    [_clip setFrame:NSInsetRect([self bodyRect], -RIM, -RIM)];
+    [self setNeedsDisplay:YES];
 }
 - (NSRect)cross { return _right && ![_buttons count] ? NSMakeRect(NSMaxX([self card]) - EDGE - 18, NSMinY([self card]) + EDGE - 2, 20, 20) : NSZeroRect; }
 - (NSView *)hitTest:(NSPoint)p          // rechts: neben der Karte geht der Klick an das, was darunter liegt
@@ -314,11 +336,11 @@ NSArray *PVRunPanel(NSDictionary *options)
         PDFillRounded([self cross], 10, PDAlpha(PDColor(0x000000, 0xffffff), .1));
         PDDrawGlyph(@"x", NSInsetRect([self cross], 4, 4), PDInk());
     }
-    CGFloat seen = NSHeight([_clip frame]), all = NSHeight([body frame]);
+    CGFloat seen = NSHeight([self bodyRect]), all = [self inner].height;
     if (seen < all - 1) {               // so weit ist der Inhalt geschoben
         CGFloat l = MAX(24, seen * seen / all);
 
-        PDFillRounded(NSMakeRect(NSMaxX(c) - 9, NSMinY([_clip frame]) + (seen - l) * -NSMinY([body frame]) / (all - seen), 4, l), 2, PDAlpha(PDColor(0x000000, 0xffffff), .28));
+        PDFillRounded(NSMakeRect(NSMaxX(c) - 9, NSMinY([self bodyRect]) + (seen - l) * -NSMinY([body frame]) / (all - seen), 4, l), 2, PDAlpha(PDColor(0x000000, 0xffffff), .28));
     }
     [_rects removeAllObjects];
     for (NSInteger i = [_buttons count] - 1; i >= 0; i--) {

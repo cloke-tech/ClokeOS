@@ -24,6 +24,8 @@ static BOOL seeThrough(CGImageRef i) { CGImageAlphaInfo a = i ? CGImageGetAlphaI
 
 - (void)endTools
 {
+    if (_crop)
+        [self cropRoom:0];
     [_crop removeFromSuperview];
     _crop = nil;
     [_panel dismiss];
@@ -52,8 +54,9 @@ static BOOL seeThrough(CGImageRef i) { CGImageAlphaInfo a = i ? CGImageGetAlphaI
 }
 - (void)password:(CLDoc *)doc
 {
-    NSString *text = _tries++ ? NSLocalizedString(@"That password is not right. Try again.", @"") : NSLocalizedString(@"This document is protected. Enter its password to open it.", @"");
+    NSString *text = _tries++ ? NSLocalizedString(@"That password is not right. Try again.", @"") : NSLocalizedString(@"This document is protected. Enter its password.", @"");
 
+    [self layout];
     [window makeKeyAndOrderFront:nil];
     _shownOnce = YES;
     PVPanel *p = [self panel:[path lastPathComponent] message:text right:NO size:NSMakeSize(320, 34) buttons:@[ NSLocalizedString(@"Cancel", @""), NSLocalizedString(@"Open", @"") ] done:^BOOL(NSInteger i) {
@@ -162,12 +165,14 @@ static BOOL seeThrough(CGImageRef i) { CGImageAlphaInfo a = i ? CGImageGetAlphaI
 {
     NSString *file = temporary(@"pdf");
 
-    _busy = YES;
+    _busy = _inkSoon = YES;             // bei großen Bildern dauert es einen Moment, der Knopf zeigt es
+    [self redraw];
     [_picture load:^(BOOL ok) {
         pv_image p = [_picture pixels];
 
         if (!ok) {
-            _busy = NO;
+            _busy = _inkSoon = NO;
+            [self redraw];
             NSBeep();
             return;
         }
@@ -176,7 +181,7 @@ static BOOL seeThrough(CGImageRef i) { CGImageAlphaInfo a = i ? CGImageGetAlphaI
             NSString *error = [PVWritePixels(p, @"page", 0, 72, file, NULL) retain];
 
             dispatch_async(dispatch_get_main_queue(), ^{
-                _busy = NO;
+                _busy = _inkSoon = NO;
                 if (error) {
                     [self fail:error text:nil];
                     [error release];
@@ -203,7 +208,7 @@ static BOOL seeThrough(CGImageRef i) { CGImageAlphaInfo a = i ? CGImageGetAlphaI
                 [(NSView *)_frame addSubview:_ink];
                 _mark.pages = _ink;
                 _mark.picture = YES;
-                _mark.unit = MAX(1, MAX(p.w, p.h) / 1000.);
+                _mark.unit = MAX(.5, MAX(p.w, p.h) / 600.);
                 [_mark prepare];
                 _markOn = YES;
                 [_mark setHidden:NO];
@@ -387,8 +392,8 @@ static void drawStrokes(NSArray *strokes, NSRect r, CGFloat width, NSColor *colo
         if ([strokes count] && hypot(q.x - last.x, q.y - last.y) > 1.2)
             [[strokes lastObject] addObject:[NSValue valueWithPoint:q]];
         [view setNeedsDisplay:YES];
-        if ([strokes count] == 1 && [strokes[0] count] < 3)
-            [[view superview] setNeedsDisplay:YES];             // der Knopf Fertig gilt jetzt
+        if ([e type] == NSLeftMouseUp || ([strokes count] == 1 && [strokes[0] count] < 3))
+            [_panel setNeedsDisplay:YES];                       // der Knopf Fertig gilt jetzt
     };
 }
 - (void)useSignature:(NSMenuItem *)i
@@ -463,7 +468,8 @@ static NSArray *pictureTypes(void) { return @[ @"png", @"jpg", @"jpeg", @"heic",
 }
 - (void)markPicture:(PVMark *)m
 {
-    NSArray *a = PVRunPanel(@{ @"purpose": @"open", @"files": @YES, @"types": pictureTypes(), @"title": NSLocalizedString(@"Choose a Picture", @"") });
+    NSArray *a = PVRunPanel(@{ @"purpose": @"open", @"files": @YES, @"types": pictureTypes(), @"title": NSLocalizedString(@"Choose a Picture", @""),
+                               @"near": @YES, @"directory": [path stringByDeletingLastPathComponent] ?: @"" });
 
     if ([a count])
         [self placePicture:a[0]];
@@ -580,6 +586,15 @@ NSString *PVClipboardPicture(void)
 - (void)turnRight:(id)sender { [self turn:1]; }
 - (void)flipAcross:(id)sender { [self onPicture:^{ [_picture flip:NO]; }]; }
 - (void)flipDown:(id)sender { [self onPicture:^{ [_picture flip:YES]; }]; }
+- (void)cropRoom:(CGFloat)n             // Platz für die Griffe rund ums Bild
+{
+    CLPictureView *p = [_show picture];
+
+    if (n > 0 && ![p fits])
+        [p zoomToFit:nil];
+    p.top = p.bottom = p.side = n;
+    [p setNeedsDisplay:YES];
+}
 - (void)placeCrop
 {
     NSView *v = [_show pages] ?: (NSView *)[_show picture];
@@ -597,10 +612,12 @@ NSString *PVClipboardPicture(void)
         _crop = [[[PVCrop alloc] initWithFrame:[_show frame]] autorelease];
         _crop.real = real;
         [(NSView *)_frame addSubview:_crop];
+        [self cropRoom:22];
         [self placeCrop];
         [window makeFirstResponder:_crop];
         _crop.done = ^(BOOL take, NSRect r) {
             me->_crop = nil;
+            [me cropRoom:0];
             if (take && v)
                 [v edit:@[ @"crop", @(page), [NSString stringWithFormat:@"%g,%g,%g,%g", NSMinX(r) * real.width, NSMinY(r) * real.height, NSMaxX(r) * real.width, NSMaxY(r) * real.height] ] page:-1];
             else if (take)
@@ -613,6 +630,7 @@ NSString *PVClipboardPicture(void)
     if (_crop) {
         [_crop removeFromSuperview];
         _crop = nil;
+        [self cropRoom:0];
         [self redraw];
         return;
     }
@@ -870,6 +888,7 @@ NSString *PVClipboardPicture(void)
 - (void)insertFile:(id)sender
 {
     NSArray *a = PVRunPanel(@{ @"purpose": @"open", @"files": @YES, @"multiple": @YES, @"title": NSLocalizedString(@"Insert from File", @""), @"prompt": NSLocalizedString(@"Insert", @""),
+                               @"near": @YES, @"directory": [path stringByDeletingLastPathComponent] ?: @"",
         @"types": [pictureTypes() arrayByAddingObjectsFromArray:@[ @"pdf", @"docx", @"rtf", @"html", @"txt", @"md", @"epub", @"xps", @"svg" ]] });
 
     if ([a count])
@@ -887,7 +906,7 @@ NSString *PVClipboardPicture(void)
 - (void)extractPages:(id)sender
 {
     NSString *base = [[path lastPathComponent] stringByDeletingPathExtension] ?: [window title], *pages = [self pickedPages];
-    NSArray *a = PVRunPanel(@{ @"purpose": @"save", @"types": @[ @"pdf" ], @"createDirs": @YES, @"directory": [path stringByDeletingLastPathComponent] ?: @"",
+    NSArray *a = PVRunPanel(@{ @"purpose": @"save", @"types": @[ @"pdf" ], @"exact": @YES, @"createDirs": @YES, @"directory": [path stringByDeletingLastPathComponent] ?: @"",
         @"name": [NSString stringWithFormat:@"%@ %d.pdf", base, [pages intValue] + 1] });
 
     if (![a count])
@@ -988,11 +1007,10 @@ static const unsigned paints[] = { 0, 0xf2f2f4, 0x3a3a3f, 0xe5383b, 0xff8c1a, 0x
         [path release];
         path = [file copy];
         [window setTitle:[path lastPathComponent]];
-        [_folder release];
-        _folder = nil;
-        [_side setPaths:nil];
-        if ([_show picture] && _sideOn)
-            _sideOn = NO, [_side setHidden:YES];
+        if ([_show picture] && ![_folder containsObject:path]) {
+            [self readFolder];
+            [_side setPaths:_folder];
+        }
         [self layout];
     }
     [self refreshState];
@@ -1020,18 +1038,19 @@ static const unsigned paints[] = { 0, 0xf2f2f4, 0x3a3a3f, 0xe5383b, 0xff8c1a, 0x
         }];
     }];
 }
-- (NSString *)ask:(NSString *)ending    // wohin? mit dieser Endung
+- (NSString *)ask:(NSString *)ending any:(BOOL)any      // wohin? any: der Name darf auch auf ein anderes Bildformat enden
 {
     NSString *base = [([path lastPathComponent] ?: [window title]) stringByDeletingPathExtension];
-    NSArray *a = PVRunPanel(@{ @"purpose": @"save", @"types": @[ ending ], @"createDirs": @YES, @"directory": [path stringByDeletingLastPathComponent] ?: @"", @"name": [base stringByAppendingPathExtension:ending] });
-    NSString *f = [a count] ? a[0] : nil;
+    NSArray *types = [ending isEqualToString:@"jpg"] ? @[ ending, @"jpeg" ] : [ending isEqualToString:@"tiff"] ? @[ ending, @"tif" ] : @[ ending ];
+    NSArray *a = PVRunPanel(@{ @"purpose": @"save", @"types": any ? [@[ ending ] arrayByAddingObjectsFromArray:[PVPicture endings]] : types, @"exact": @YES, @"createDirs": @YES,
+        @"directory": [path stringByDeletingLastPathComponent] ?: @"", @"name": [base stringByAppendingPathExtension:ending] });
 
-    return f && ![[[f pathExtension] lowercaseString] isEqualToString:ending] && ![PVPicture typeOf:f] ? [f stringByAppendingPathExtension:ending] : f;
+    return [a count] ? a[0] : nil;
 }
 - (void)save:(void (^)(BOOL))done
 {
     BOOL direct = path && ([[_show doc] isPDF] || ([_show picture] && [PVPicture typeOf:path] && ![[path pathExtension] isEqualToString:@"pdf"]));
-    NSString *to = direct ? path : [self ask:[_show doc] ? @"pdf" : seeThrough([_picture image]) ? @"png" : @"jpg"];
+    NSString *to = direct ? path : [self ask:[_show doc] ? @"pdf" : seeThrough([_picture image]) ? @"png" : @"jpg" any:[_show picture] != nil];
 
     if (to)
         [self write:to own:YES done:done];
@@ -1047,12 +1066,13 @@ static const unsigned paints[] = { 0, 0xf2f2f4, 0x3a3a3f, 0xe5383b, 0xff8c1a, 0x
         e = @"pdf";
     else if (![PVPicture typeOf:path ?: @""])
         e = seeThrough([_picture image]) ? @"png" : @"jpg";
-    if ((to = [self ask:e]))
+    if ((to = [self ask:e any:[_show picture] != nil]))
         [self write:to own:[_show picture] || [[_show doc] isPDF] done:^(BOOL ok) {}];
 }
 
 // ---- ausgeben ----
 
+static NSString *numbered(NSString *file, int page) { return [NSString stringWithFormat:@"%@-%d.%@", [file stringByDeletingPathExtension], page + 1, [file pathExtension]]; }
 - (void)exportPages:(NSArray *)pages at:(int)i dpi:(int)dpi type:(NSString *)type quality:(int)quality to:(NSString *)file done:(void (^)(BOOL))done
 {
     if (i >= (int)[pages count]) {
@@ -1062,7 +1082,7 @@ static const unsigned paints[] = { 0, 0xf2f2f4, 0x3a3a3f, 0xe5383b, 0xff8c1a, 0x
     int page = [pages[i] intValue];
     NSSize s = [[_show doc] sizeOfPage:page];
     int w = MAX(1, (int)lrint(s.width * dpi / 72)), h = MAX(1, (int)lrint(s.height * dpi / 72));
-    NSString *to = [pages count] < 2 ? file : [NSString stringWithFormat:@"%@-%d.%@", [file stringByDeletingPathExtension], page + 1, [file pathExtension]];
+    NSString *to = [pages count] < 2 ? file : numbered(file, page);
 
     [[_show doc] drawPage:page width:w height:h clear:NO done:^(uint8_t *px) {
         if (px == NULL) {
@@ -1101,7 +1121,7 @@ static const unsigned paints[] = { 0, 0xf2f2f4, 0x3a3a3f, 0xe5383b, 0xff8c1a, 0x
 
         if (i == 0)
             return YES;
-        if ((to = [self ask:ends[t] ?: t]) == nil)
+        if ((to = [self ask:ends[t] ?: t any:NO]) == nil)
             return NO;
         void (^over)(BOOL) = ^(BOOL ok) {
             _busy = NO;
@@ -1120,7 +1140,25 @@ static const unsigned paints[] = { 0, 0xf2f2f4, 0x3a3a3f, 0xe5383b, 0xff8c1a, 0x
 
             for (int n = 0; all && n < pages; n++)
                 [which addObject:@(n)];
-            [self exportPages:all ? which : few at:0 dpi:dpi type:t quality:quality to:to done:over];
+            void (^go)(void) = [[^{ [self exportPages:all ? which : few at:0 dpi:dpi type:t quality:quality to:to done:over]; } copy] autorelease];
+            NSArray *these = all ? which : few;
+            int there = 0;
+
+            for (NSNumber *n in [these count] > 1 ? these : @[])
+                there += [[NSFileManager defaultManager] fileExistsAtPath:numbered(to, [n intValue])];
+            if (there == 0)
+                go();
+            else {
+                _busy = NO;
+                dispatch_async(dispatch_get_main_queue(), ^{    // erst, wenn die Karte zum Ausgeben weg ist
+                    [self panel:NSLocalizedString(@"Some of these files already exist. Replace them?", @"") message:nil right:NO size:NSMakeSize(360, 0)
+                          buttons:@[ NSLocalizedString(@"Cancel", @""), NSLocalizedString(@"Replace", @"") ] done:^BOOL(NSInteger b) {
+                              if (b == 1)
+                                  _busy = YES, go();
+                              return YES;
+                          }];
+                });
+            }
         } else if (model) {
             [self model:1024 << side clear:YES then:^(pv_image p) {
                 dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
@@ -1150,6 +1188,7 @@ static const unsigned paints[] = { 0, 0xf2f2f4, 0x3a3a3f, 0xe5383b, 0xff8c1a, 0x
             if ([s frame].origin.y > 40)
                 [s removeFromSuperview];
         key = nil;
+        ((PVFlipped *)me.body).draw = nil;
         if ([t isEqualToString:@"jpeg"] || [t isEqualToString:@"jp2"]) {
             __block PVSlider *q = nil;
 
@@ -1175,8 +1214,8 @@ static const unsigned paints[] = { 0, 0xf2f2f4, 0x3a3a3f, 0xe5383b, 0xff8c1a, 0x
                               selected:all changed:^{ all = (int)c.selected; }];
             }
         } else if (doc && [doc isPDF]) {
-            key = [[[CLField alloc] initWithFrame:NSMakeRect(0, y, 400, 30) secure:YES] autorelease];
-            [key setPlaceholder:NSLocalizedString(@"Password to open it (optional)", @"")];
+            key = [[[CLField alloc] initWithFrame:NSMakeRect(0, y + 18, 400, 30) secure:YES] autorelease];
+            ((PVFlipped *)me.body).draw = ^(NSRect r) { PVTextAt(NSLocalizedString(@"Password to open it (optional)", @""), NSMakePoint(2, 48), 12, PDInk(), NO); };
             key.submit = ^{ [me finish:1]; };
             key.cancel = ^{ [me finish:0]; };
             [me.body addSubview:key];
@@ -1185,7 +1224,10 @@ static const unsigned paints[] = { 0, 0xf2f2f4, 0x3a3a3f, 0xe5383b, 0xff8c1a, 0x
 
             c = [PVChoice choiceIn:me.body at:NSMakeRect(0, y, 400, 28) labels:@[ @"1024", @"2048", @"4096" ] selected:side changed:^{ side = (int)c.selected; }];
         }
-        [me.body setNeedsDisplay:YES];
+        CGFloat low = 30;
+        for (NSView *s in [me.body subviews])
+            low = MAX(low, NSMaxY([s frame]));
+        [me fit:low];
     } copy] autorelease];
     __block PVChoice *kinds = nil;
     kinds = [PVChoice choiceIn:panel.body at:NSMakeRect(0, 0, 400, 30) labels:labels selected:0 changed:^{

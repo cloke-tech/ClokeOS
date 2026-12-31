@@ -195,7 +195,7 @@ static NSMenu *submenu(NSMenu *bar, NSString *title) {
 	[w center];
 	[w makeKeyAndOrderFront:nil];
 	NSInteger r = [NSApp runModalForWindow:w];
-	[w orderOut:nil];
+	[w close];
 	if (r == NSModalResponseStop) {
 		NSString *p = [[f stringValue] stringByExpandingTildeInPath];
 		if ([p length]) [[self cb] goTo:p];

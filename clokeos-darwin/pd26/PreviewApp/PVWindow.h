@@ -31,6 +31,7 @@
     CLPagesView *_ink;
     NSString *_inkFile;
     BOOL _sideOn, _markOn, _sideSet, _fresh, _sized, _shownOnce, _edited, _canUndo, _canRedo, _busy, _wire, _infoOn;
+    BOOL _inkSoon;                      // das Bild wird gerade zum Beschriften vorbereitet
     int _tries, _state;
     NSMutableArray *_groups;            // Knöpfe der Leiste, von rechts
     PDToolButton *_bSide;
