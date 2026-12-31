@@ -409,6 +409,7 @@ for a in Activity Disks Logs Screenshot "System Information" Terminal; do args+=
 # arm64: eigenes sudo mit derselben Regel wie auf x86_64 (Gruppe admin ohne Kennwort), setuid am Ende gesetzt; das der Basis kennt nur root
 if [ "$A" = arm64 ]; then
   xcrun clang -arch arm64 -mmacosx-version-min=$MINV -Wall -O2 -fno-stack-check -Wl,-sectcreate,__RESTRICT,__restrict,/dev/null "$here/arm64/sudo.c" -o "$stage/sudo"
+  chmod 4755 "$stage/sudo"     # so steht es auch im Update-Archiv
   args+=("$stage/sudo=/usr/bin/sudo")
 fi
 # ihre Texte in allen Sprachen, auch die von Dock und Menüleiste, deren Bündel aus dem Basis-Image kommen
