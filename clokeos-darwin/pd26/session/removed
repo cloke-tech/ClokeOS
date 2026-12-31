@@ -1,0 +1,7 @@
+# Dateien früherer ClokeOS-Fassungen, die es nicht mehr gibt; eine je Zeile. build.sh legt die Liste dem Update bei, clokeos-update löscht sie.
+# 4.0 Beta 1 bis 3: FFmpeg 6
+/Library/ClokeOS/Media/libavcodec.60.dylib
+/Library/ClokeOS/Media/libavformat.60.dylib
+/Library/ClokeOS/Media/libavutil.58.dylib
+/Library/ClokeOS/Media/libswresample.4.dylib
+/Library/ClokeOS/Media/libswscale.7.dylib
