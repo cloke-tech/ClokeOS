@@ -140,6 +140,99 @@ static void add_prop(Class cls, const char *name, char type, BOOL isGetter) {
     class_addMethod(cls, sel_registerName(setter), s, st);
 }
 
+/* --- Beliebige Schlüssel und @dynamic-Eigenschaften wie bei Apples CALayer (gemessen mit compat/ckv). Logics EQ- und Synthesizer-Ansichten
+ * legen Schrift und Maße so ab. --------------------------------------------------------------------------------------------------- */
+@interface CALayer (ClkKeys)
++ (id) defaultValueForKey: (NSString *) k;
++ (BOOL) needsDisplayForKey: (NSString *) k;
+@end
+
+static objc_property_t dynamic_property(Class c, NSString *key) {
+    for (; c && c != [NSObject class]; c = class_getSuperclass(c)) {
+        objc_property_t p = class_getProperty(c, [key UTF8String]);
+        if (p) return p;
+    }
+    return NULL;
+}
+static id dyn_get(id l, NSString *k) { id v = props(l)[k]; return v ? v : [[l class] defaultValueForKey: k]; }
+static void dyn_put(id l, NSString *k, id v) {
+    if (v) props(l)[k] = v; else [props(l) removeObjectForKey: k];
+    if ([[l class] needsDisplayForKey: k]) [l setNeedsDisplay]; else touched(l);
+}
+
+@implementation CALayer (ClkKeys)
++ (id) defaultValueForKey: (NSString *) k { return nil; }
+- (id) initWithLayer: (id) other { return [self init]; }
+
++ (BOOL) resolveInstanceMethod: (SEL) sel {
+    if (self == [CALayer class]) return [super resolveInstanceMethod: sel];
+    const char *n = sel_getName(sel);
+    BOOL setter = strncmp(n, "set", 3) == 0 && n[3] && n[strlen(n) - 1] == ':';
+    if (!setter && strchr(n, ':')) return [super resolveInstanceMethod: sel];
+    NSString *k = [key_for(sel) retain];
+    objc_property_t p = dynamic_property(self, k);
+    char *dyn = p ? property_copyAttributeValue(p, "D") : NULL, *t = p ? property_copyAttributeValue(p, "T") : NULL;
+    BOOL ok = dyn != NULL && t != NULL;
+    free(dyn);
+    if (!ok) { free(t); [k release]; return [super resolveInstanceMethod: sel]; }
+    id b = nil;
+#define NUM(T, get) b = setter ? (id) ^(id s, T v) { dyn_put(s, k, @(v)); } : (id) ^T(id s) { return (T) [dyn_get(s, k) get]; }
+#define STRUCT(T) b = setter ? (id) ^(id s, T v) { dyn_put(s, k, [NSValue valueWithBytes: &v objCType: @encode(T)]); } \
+                             : (id) ^T(id s) { T v; memset(&v, 0, sizeof v); [dyn_get(s, k) getValue: &v]; return v; }
+    switch (t[0]) {
+    case '@': case '#': case '^':
+        b = setter ? (id) ^(id s, id v) { dyn_put(s, k, v); } : (id) ^id(id s) { return dyn_get(s, k); }; break;
+    case 'd': NUM(double, doubleValue); break;
+    case 'f': NUM(float, floatValue); break;
+    case 'B': NUM(bool, boolValue); break;
+    case 'c': NUM(signed char, charValue); break;
+    case 'C': NUM(unsigned char, unsignedCharValue); break;
+    case 's': NUM(short, shortValue); break;
+    case 'S': NUM(unsigned short, unsignedShortValue); break;
+    case 'i': NUM(int, intValue); break;
+    case 'I': NUM(unsigned, unsignedIntValue); break;
+    case 'l': case 'q': NUM(long long, longLongValue); break;
+    case 'L': case 'Q': NUM(unsigned long long, unsignedLongLongValue); break;
+    case '{':
+        if (strncmp(t, "{CGPoint", 8) == 0) { STRUCT(CGPoint); }
+        else if (strncmp(t, "{CGSize", 7) == 0) { STRUCT(CGSize); }
+        else if (strncmp(t, "{CGRect", 7) == 0) { STRUCT(CGRect); }
+        else if (strncmp(t, "{CATransform3D", 14) == 0) { STRUCT(CATransform3D); }
+        else if (strncmp(t, "{CGAffineTransform", 18) == 0) { STRUCT(CGAffineTransform); }
+        break;
+    }
+    if (b) {
+        char enc[600];
+        snprintf(enc, sizeof enc, setter ? "v@:%s" : "%s@:", t);
+        class_addMethod(self, sel, imp_implementationWithBlock([b copy]), enc);
+    }
+    free(t);
+    return b != nil ? YES : [super resolveInstanceMethod: sel];   /* k bleibt mit dem Block bestehen */
+}
+
+/* Core-Foundation-Setter (setFont: (CTFontRef)) lehnt NSObjects KVC ab; alles andere Unbekannte wird einfach abgelegt */
+- (void) setValue: (id) v forUndefinedKey: (NSString *) k {
+    if ([k length]) {
+        NSString *n = [NSString stringWithFormat: @"set%@%@:", [[k substringToIndex: 1] uppercaseString], [k substringFromIndex: 1]];
+        SEL s = NSSelectorFromString(n);
+        Method m = class_getInstanceMethod([self class], s);
+        char a[8] = "";
+        if (m) method_getArgumentType(m, 2, a, sizeof a);
+        if (a[0] == '^') { ((void (*)(id, SEL, id)) objc_msgSend)(self, s, v); return; }
+    }
+    if (k) put(self, k, v);
+}
+- (id) valueForUndefinedKey: (NSString *) k {
+    Method m = [k length] ? class_getInstanceMethod([self class], NSSelectorFromString(k)) : NULL;
+    if (m) {
+        char r[8] = "";
+        method_getReturnType(m, r, sizeof r);
+        if (r[0] == '^') return ((id (*)(id, SEL)) objc_msgSend)(self, NSSelectorFromString(k));
+    }
+    return k ? get(self, k) : nil;
+}
+@end
+
 /* --- Malen ------------------------------------------------------------------------------------------------------------------------ */
 
 /* corners wie CACornerMask: 1 minXminY, 2 maxXminY, 4 minXmaxY, 8 maxXmaxY */
