@@ -8,6 +8,7 @@
 #   PDACPIPlatform  kernel/pdacpi-power.patch     Leerlauf mit MWAIT und HWP (sysctl machdep.power.*), Deckel am Notebook
 #   USB, I2C, seriell kernel/wakeups.patch       Weniger Aufwachen im Leerlauf: Reserveabfragen seltener, Touchpad schläft mit
 #   IOGOPFramebuffer kernel/iogopfb-handover.patch  Übergabe des Bildschirms an den Grafiktreiber
+#   PDDRMFramebuffer kernel/pddrm-hdr.patch    Bildschirmdaten (EDID) und HDR10 für den Compositor: 10 Bit, ST 2084, BT.2020
 #   PDNVLoader      kernel/pdnvloader-rtx.patch   NVIDIA 580 als Option (pdnv=1), RTX-Karten ohne GSP (pdnv=2)
 #   rtw88, LinuxKPI wifi-fixes.py                 WLAN Realtek 8821CE/8822xE
 set -euo pipefail

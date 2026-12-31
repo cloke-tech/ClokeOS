@@ -1,0 +1,642 @@
+diff --git a/src/Kernel/Extensions/Graphics/PDDRMnvidia/pd_nvidia_fb.c b/src/Kernel/Extensions/Graphics/PDDRMnvidia/pd_nvidia_fb.c
+index 315b27e..4eabc40 100644
+--- a/src/Kernel/Extensions/Graphics/PDDRMnvidia/pd_nvidia_fb.c
++++ b/src/Kernel/Extensions/Graphics/PDDRMnvidia/pd_nvidia_fb.c
+@@ -25,7 +25,7 @@
+ int drm_dev_register(struct drm_device *dev, unsigned long flags);
+ 
+ struct drm_client_buffer *pd_drm_fb_alloc_pinned(struct drm_client_dev *client,
+-    u32 width, u32 height, u64 *phys);
++    u32 width, u32 height, u32 format, u64 *phys);
+ void pd_drm_fb_free_pinned(struct drm_client_buffer *buf);
+ void pd_amdgpu_fb_register(struct drm_device *dev);
+ int pd_nvdrm_dev_register(struct drm_device *dev, unsigned long flags);
+@@ -303,13 +303,13 @@ pd_nvdrm_scanout_pattern(struct drm_framebuffer *fb, struct iosys_map *map)
+ 
+ // a dumb buffer is linear nvkms video memory that never moves, its vmap maps it through BAR 1
+ struct drm_client_buffer *
+-pd_drm_fb_alloc_pinned(struct drm_client_dev *client, u32 width, u32 height, u64 *phys)
++pd_drm_fb_alloc_pinned(struct drm_client_dev *client, u32 width, u32 height, u32 format, u64 *phys)
+ {
+ 	struct drm_client_buffer *buf;
+ 	struct nv_drm_gem_nvkms_memory *mem;
+ 	struct iosys_map map;
+ 
+-	buf = drm_client_framebuffer_create(client, width, height, DRM_FORMAT_XRGB8888);
++	buf = drm_client_framebuffer_create(client, width, height, format);
+ 	if (IS_ERR(buf))
+ 		return buf;
+ 	if (drm_client_buffer_vmap(buf, &map) != 0) {
+diff --git a/src/Kernel/fbsdkpi/drm/include/pd_drm_fb.h b/src/Kernel/fbsdkpi/drm/include/pd_drm_fb.h
+index 88b6d3e..289ef3b 100644
+--- a/src/Kernel/fbsdkpi/drm/include/pd_drm_fb.h
++++ b/src/Kernel/fbsdkpi/drm/include/pd_drm_fb.h
+@@ -109,6 +109,13 @@ struct pd_drm_fb_ops {
+ 	int (*set_power)(int display, int enabled);
+ 	// optional, whether the display is lit. A mode change or a new monitor lights one that was off
+ 	int (*get_power)(int display);
++	// ClokeOS: optional, whether the display and its driver take HDR10 (ST 2084 in BT.2020, 10 bits)
++	int (*hdr_able)(int display);
++	// ClokeOS: optional, HDR10 with the display's brightest point and frame in cd/m2 and its black in
++	// 0.0001 cd/m2. The flip pair is a new one of XRGB2101010 buffers from then on and there is no
++	// hardware cursor. A peak of 0 goes back to SDR and to the XRGB8888 pair, as every mode and
++	// connector change does by itself
++	int (*set_hdr)(int display, uint32_t peak, uint32_t frame, uint32_t black);
+ };
+ extern struct pd_drm_fb_ops *pd_drm_fb;
+ 
+diff --git a/src/Kernel/fbsdkpi/drm/src/pd_amdgpu_fb.c b/src/Kernel/fbsdkpi/drm/src/pd_amdgpu_fb.c
+index f21e644..a9ce50f 100644
+--- a/src/Kernel/fbsdkpi/drm/src/pd_amdgpu_fb.c
++++ b/src/Kernel/fbsdkpi/drm/src/pd_amdgpu_fb.c
+@@ -28,6 +28,7 @@
+ #include <drm/drm_print.h>
+ #include <drm/drm_prime.h>
+ #include <drm/drm_probe_helper.h>
++#include <drm/drm_property.h>
+ #include <drm/drm_gem.h>
+ #include <drm/drm_edid.h>
+ 
+@@ -78,6 +79,12 @@ struct pd_fb_display {
+ 	struct drm_client_buffer *cursor;
+ 	s32 cursor_x, cursor_y;
+ #endif
++	// ClokeOS: in HDR10 the connector that was told so, with a reference, and the pair of 10 bit
++	// buffers it scans out. buf and back stay as they are: a presenter may have them mapped, and
++	// buf is what SDR comes back to
++	struct drm_connector *hdr;
++	struct drm_client_buffer *deep[2];
++	u64 deep_phys[2];
+ 	// the connector's modes, entry 0 is the one in use
+ 	struct drm_display_mode *modes[PD_FB_MAX_MODES];
+ 	int nmodes;
+@@ -116,7 +123,7 @@ static struct {
+ #ifdef PD_DRM_FB_DRIVER_BUFFERS
+ // another driver (i915) places scanout buffers its own way, see pd_i915_fb.c
+ struct drm_client_buffer *pd_drm_fb_alloc_pinned(struct drm_client_dev *client,
+-    u32 width, u32 height, u64 *phys);
++    u32 width, u32 height, u32 format, u64 *phys);
+ void pd_drm_fb_free_pinned(struct drm_client_buffer *buf);
+ 
+ static void
+@@ -127,9 +134,9 @@ pd_fb_free_buffer(struct drm_client_buffer *buf)
+ }
+ 
+ static struct drm_client_buffer *
+-pd_fb_alloc_pinned(u32 width, u32 height, u64 *phys)
++pd_fb_alloc_pinned(u32 width, u32 height, u32 format, u64 *phys)
+ {
+-	return pd_drm_fb_alloc_pinned(pdfb.client, width, height, phys);
++	return pd_drm_fb_alloc_pinned(pdfb.client, width, height, format, phys);
+ }
+ #else
+ static void
+@@ -167,9 +174,9 @@ pd_fb_pattern(struct iosys_map *map, u32 width, u32 height, u32 pitch)
+ 	kfree(row);
+ }
+ 
+-// a cleared XRGB8888 client buffer pinned in cpu visible vram, and where it is
++// a cleared client buffer of 32 bit pixels pinned in cpu visible vram, and where it is
+ static struct drm_client_buffer *
+-pd_fb_alloc_pinned(u32 width, u32 height, u64 *phys)
++pd_fb_alloc_pinned(u32 width, u32 height, u32 format, u64 *phys)
+ {
+ 	struct amdgpu_device *adev = drm_to_adev(pdfb.dev);
+ 	struct drm_client_buffer *buf;
+@@ -178,7 +185,7 @@ pd_fb_alloc_pinned(u32 width, u32 height, u64 *phys)
+ 	u64 offset;
+ 	int ret;
+ 
+-	buf = drm_client_framebuffer_create(pdfb.client, width, height, DRM_FORMAT_XRGB8888);
++	buf = drm_client_framebuffer_create(pdfb.client, width, height, format);
+ 	if (IS_ERR(buf))
+ 		return buf;
+ 
+@@ -489,6 +496,137 @@ pd_fb_set_scanout(struct pd_fb_display *d, struct drm_client_buffer *buf)
+ 		d->sets[i]->fb = buf != NULL ? buf->fb : NULL;
+ }
+ 
++// ClokeOS: the static HDR block (CTA-861.3) of the monitor's EDID, NULL without one. drm keeps the
++// values of the monitor before in hdr_sink_metadata, so this looks at the EDID itself
++static const u8 *
++pd_fb_hdr_block(const struct drm_connector *connector)
++{
++	const struct drm_property_blob *blob = connector->edid_blob_ptr;
++	const u8 *edid;
++
++	if (blob == NULL)
++		return NULL;
++	edid = blob->data;
++	for (size_t at = EDID_LENGTH; at + EDID_LENGTH <= blob->length; at += EDID_LENGTH) {
++		const u8 *cta = edid + at;
++		int end = min_t(int, cta[2], EDID_LENGTH - 1);
++
++		if (cta[0] != CEA_EXT || cta[1] < 3)
++			continue;
++		for (int i = 4; i < end; i += 1 + (cta[i] & 0x1f)) {
++			int length = cta[i] & 0x1f;
++
++			// an extended block with tag 6, then the curves the monitor knows
++			if (cta[i] >> 5 == 7 && length >= 3 && i + length < end && cta[i + 1] == 6)
++				return cta + i;
++		}
++	}
++	return NULL;
++}
++
++// ClokeOS: the display's connector when it takes HDR10: one crtc, a monitor that knows the ST 2084
++// curve, a driver that passes on static metadata and BT.2020, and a plane for 10 bits
++static struct drm_connector *
++pd_fb_hdr_connector(const struct pd_fb_display *d)
++{
++	struct drm_object_properties *properties;
++	struct drm_connector *connector;
++	const u8 *block;
++
++	if (d == NULL || !d->lit || d->nsets != 1 || d->sets[0]->num_connectors != 1 ||
++	    !drm_drv_uses_atomic_modeset(pdfb.dev))
++		return NULL;
++	connector = d->sets[0]->connectors[0];
++	properties = connector->base.properties;
++	block = pd_fb_hdr_block(connector);
++	if (block == NULL || (block[2] & BIT(HDMI_EOTF_SMPTE_ST2084)) == 0 || properties == NULL ||
++	    connector->colorspace_property == NULL ||
++	    !drm_plane_has_format(d->sets[0]->crtc->primary, DRM_FORMAT_XRGB2101010, DRM_FORMAT_MOD_LINEAR))
++		return NULL;
++	for (int i = 0; i < properties->count; i++) {
++		if (properties->properties[i] == pdfb.dev->mode_config.hdr_output_metadata_property)
++			return connector;
++	}
++	return NULL;
++}
++
++// ClokeOS: one commit that tells the monitor what is coming, metadata NULL for SDR, and scans out fb.
++// The drivers make a modeset of it. A connector without a crtc only forgets its metadata
++static int
++pd_fb_commit_hdr(struct drm_connector *connector, struct drm_framebuffer *fb,
++    struct drm_property_blob *metadata)
++{
++	struct drm_connector_state *connector_state;
++	struct drm_modeset_acquire_ctx ctx;
++	struct drm_plane_state *plane_state;
++	struct drm_atomic_state *state;
++	int ret;
++
++	DRM_MODESET_LOCK_ALL_BEGIN(pdfb.dev, ctx, 0, ret);
++	state = drm_atomic_state_alloc(pdfb.dev);
++	if (state == NULL) {
++		ret = -ENOMEM;
++		goto unlock;
++	}
++	state->acquire_ctx = &ctx;
++	connector_state = drm_atomic_get_connector_state(state, connector);
++	if (IS_ERR(connector_state)) {
++		ret = PTR_ERR(connector_state);
++		goto put;
++	}
++	drm_property_replace_blob(&connector_state->hdr_output_metadata, metadata);
++	connector_state->colorspace = metadata != NULL ? DRM_MODE_COLORIMETRY_BT2020_RGB :
++	    DRM_MODE_COLORIMETRY_DEFAULT;
++	if (connector_state->crtc != NULL) {
++		plane_state = drm_atomic_get_plane_state(state, connector_state->crtc->primary);
++		if (IS_ERR(plane_state)) {
++			ret = PTR_ERR(plane_state);
++			goto put;
++		}
++		if (plane_state->crtc != NULL)
++			drm_atomic_set_fb_for_plane(plane_state, fb);
++	}
++	ret = drm_atomic_commit(state);
++put:
++	drm_atomic_state_put(state);
++unlock:
++	DRM_MODESET_LOCK_ALL_END(pdfb.dev, ctx, ret);
++	return ret;
++}
++
++// ClokeOS: back to SDR and to buf, then the 10 bit pair goes. When the commit fails nothing changes, the
++// pair may still be on screen
++static int
++pd_fb_end_hdr(struct pd_fb_display *d)
++{
++	int ret;
++
++	if (d->hdr == NULL)
++		return 0;
++	if (d->buf == NULL)
++		return -EINVAL;
++	(void)pd_fb_wait_flip(d);
++	ret = pd_fb_commit_hdr(d->hdr, d->buf->fb, NULL);
++	drm_info(pdfb.dev, "pdfb: %s back to sdr (%d)\n", d->hdr->name, ret);
++	if (ret != 0)
++		return ret;
++	for (int i = 0; i < 2; i++) {
++		pd_fb_free_buffer(d->deep[i]);
++		d->deep[i] = NULL;
++	}
++	d->front = 0;
++	drm_connector_put(d->hdr);
++	d->hdr = NULL;
++	return 0;
++}
++
++// ClokeOS: flip buffer index of the pair the display uses now, NULL when it was not made yet
++static struct drm_client_buffer *
++pd_fb_pair(struct pd_fb_display *d, int index)
++{
++	return d->hdr != NULL ? d->deep[index != 0] : index == 0 ? d->buf : d->back;
++}
++
+ #ifdef PD_DRM_FB_CURSOR
+ void pd_drm_fb_flush_cursor(void);
+ 
+@@ -559,6 +697,11 @@ pd_amdgpu_fb_cursor_image(int display, const u32 *pixels, u32 width, u32 height)
+ 	d = pd_fb_display(display);
+ 	if (d == NULL || !d->lit || d->nsets == 0)
+ 		goto out;
++	// ClokeOS: its plane would show sRGB pixels as ST 2084, white as bright as the display gets
++	if (pixels != NULL && d->hdr != NULL) {
++		ret = -EOPNOTSUPP;
++		goto out;
++	}
+ 	if (pixels == NULL && d->cursor == NULL) {
+ 		ret = 0;
+ 		goto out;
+@@ -640,6 +783,12 @@ pd_fb_light(void)
+ 	u32 maxw, maxh, minw, minh;
+ 	int ret = 0;
+ 
++	// ClokeOS: the buffers below are 8 bit ones, a display must not take them for HDR. The one
++	// that lost its monitor waits until the commit has turned its crtc off
++	for (int i = 0; i < pdfb.ndisplays; i++) {
++		if (pdfb.displays[i].lit)
++			pd_fb_end_hdr(&pdfb.displays[i]);
++	}
+ 	for (int i = 0; i < pdfb.ndisplays; i++) {
+ 		struct pd_fb_display *d = &pdfb.displays[i];
+ 
+@@ -648,7 +797,7 @@ pd_fb_light(void)
+ 		pd_fb_bounds(d, &maxw, &maxh, &minw, &minh);
+ 		if (d->buf != NULL && d->buf->fb->width == maxw && d->buf->fb->height == maxh)
+ 			continue;
+-		fresh[i] = pd_fb_alloc_pinned(maxw, maxh, &phys[i]);
++		fresh[i] = pd_fb_alloc_pinned(maxw, maxh, DRM_FORMAT_XRGB8888, &phys[i]);
+ 		if (IS_ERR(fresh[i])) {
+ 			ret = PTR_ERR(fresh[i]);
+ 			fresh[i] = NULL;
+@@ -702,6 +851,7 @@ pd_fb_light(void)
+ 			drm_client_framebuffer_delete(d->cursor);
+ 			d->cursor = NULL;
+ #endif
++			pd_fb_end_hdr(d);
+ 			if (d->buf != NULL) {
+ 				pd_fb_drop_back(d);
+ 				stale[i] = d->buf;
+@@ -1288,6 +1438,8 @@ pd_amdgpu_fb_release(void)
+ 	struct drm_mode_set *modeset;
+ 
+ 	mutex_lock(&pdfb.lock);
++	for (int i = 0; i < pdfb.ndisplays; i++)
++		pd_fb_end_hdr(&pdfb.displays[i]);
+ 	if (pd_fb_any_lit()) {
+ 		// dark first, so nothing scans out of the buffers being freed
+ 		drm_client_modeset_dpms(pdfb.client, DRM_MODE_DPMS_OFF);
+@@ -1323,13 +1475,15 @@ pd_amdgpu_fb_buffer(int display, int index, uint64_t *phys)
+ 	d = pd_fb_display(display);
+ 	if (d == NULL || d->buf == NULL || index < 0 || index > 1) {
+ 		ret = -EINVAL;
++	} else if (d->hdr != NULL) {
++		*phys = d->deep_phys[index];
+ 	} else if (index == 0) {
+ 		*phys = d->info.phys;
+ 	} else {
+ 		if (d->back == NULL) {
+ 			// the same size as the scanout buffer, which can be larger than the drawing area
+ 			struct drm_client_buffer *back = pd_fb_alloc_pinned(d->buf->fb->width,
+-			    d->buf->fb->height, &d->back_phys);
++			    d->buf->fb->height, DRM_FORMAT_XRGB8888, &d->back_phys);
+ 			if (IS_ERR(back))
+ 				ret = PTR_ERR(back);
+ 			else
+@@ -1498,8 +1652,7 @@ pd_amdgpu_fb_flip(int display, int index, uint64_t *sequence, uint64_t *nanoseco
+ 
+ 	mutex_lock(&pdfb.lock);
+ 	d = pd_fb_display(display);
+-	fb = d == NULL ? NULL : index == 0 ? (d->buf != NULL ? d->buf->fb : NULL) :
+-	    (d->back != NULL ? d->back->fb : NULL);
++	fb = d == NULL || pd_fb_pair(d, index) == NULL ? NULL : pd_fb_pair(d, index)->fb;
+ 	if (d == NULL || !d->lit || d->nsets == 0 || fb == NULL) {
+ 		mutex_unlock(&pdfb.lock);
+ 		return -EINVAL;
+@@ -1575,7 +1728,7 @@ pd_amdgpu_fb_export_fd(int display, int index, int *fd)
+ 		return ret;
+ 	mutex_lock(&pdfb.lock);
+ 	d = pd_fb_display(display);
+-	buf = d == NULL ? NULL : index == 0 ? d->buf : d->back;
++	buf = d == NULL ? NULL : pd_fb_pair(d, index);
+ 	if (buf == NULL) {
+ 		mutex_unlock(&pdfb.lock);
+ 		return -EINVAL;
+@@ -1692,7 +1845,8 @@ pd_amdgpu_fb_set_brightness(int display, u32 level)
+ static int
+ pd_fb_commit_power(struct pd_fb_display *d, bool on)
+ {
+-	struct drm_framebuffer *fb = d->front != 0 && d->back != NULL ? d->back->fb : d->buf->fb;
++	struct drm_client_buffer *shown = pd_fb_pair(d, d->front);
++	struct drm_framebuffer *fb = shown != NULL ? shown->fb : d->buf->fb;
+ 	int dpms = on ? DRM_MODE_DPMS_ON : DRM_MODE_DPMS_OFF;
+ 	struct drm_modeset_acquire_ctx ctx;
+ 	struct drm_atomic_state *state;
+@@ -1792,6 +1946,106 @@ pd_amdgpu_fb_get_power(int display)
+ 	return on;
+ }
+ 
++// ClokeOS
++static int
++pd_amdgpu_fb_hdr_able(int display)
++{
++	int able;
++
++	mutex_lock(&pdfb.lock);
++	mutex_lock(&pdfb.dev->mode_config.mutex);
++	able = pd_fb_hdr_connector(pd_fb_display(display)) != NULL;
++	mutex_unlock(&pdfb.dev->mode_config.mutex);
++	mutex_unlock(&pdfb.lock);
++	return able;
++}
++
++static int
++pd_amdgpu_fb_set_hdr(int display, uint32_t peak, uint32_t frame, uint32_t black)
++{
++	struct hdr_output_metadata metadata;
++	struct hdr_metadata_infoframe *info = &metadata.hdmi_metadata_type1;
++	struct drm_client_buffer *deep[2] = { NULL, NULL };
++	struct drm_property_blob *blob;
++	struct drm_connector *connector;
++	struct pd_fb_display *d;
++	u64 phys[2] = { 0, 0 };
++	int ret = 0;
++
++	mutex_lock(&pdfb.lock);
++	d = pd_fb_display(display);
++	if (d == NULL || d->buf == NULL || peak == 0) {
++		ret = d != NULL ? pd_fb_end_hdr(d) : -EINVAL;
++		goto unlock;
++	}
++	mutex_lock(&pdfb.dev->mode_config.mutex);
++	connector = pd_fb_hdr_connector(d);
++	mutex_unlock(&pdfb.dev->mode_config.mutex);
++	if (connector == NULL) {
++		ret = -EOPNOTSUPP;
++		goto unlock;
++	}
++	// films are in P3 with a D65 white, coded in 0.00002
++	memset(&metadata, 0, sizeof(metadata));
++	metadata.metadata_type = HDMI_STATIC_METADATA_TYPE1;
++	info->eotf = HDMI_EOTF_SMPTE_ST2084;
++	info->metadata_type = HDMI_STATIC_METADATA_TYPE1;
++	info->display_primaries[0].x = 34000, info->display_primaries[0].y = 16000;
++	info->display_primaries[1].x = 13250, info->display_primaries[1].y = 34500;
++	info->display_primaries[2].x = 7500, info->display_primaries[2].y = 3000;
++	info->white_point.x = 15635, info->white_point.y = 16450;
++	info->max_display_mastering_luminance = min_t(uint32_t, peak, 10000);
++	info->min_display_mastering_luminance = min_t(uint32_t, black, 0xffff);
++	info->max_cll = min_t(uint32_t, peak, 10000);
++	info->max_fall = min_t(uint32_t, frame, 10000);
++	blob = drm_property_create_blob(pdfb.dev, sizeof(metadata), &metadata);
++	if (IS_ERR(blob)) {
++		ret = PTR_ERR(blob);
++		goto unlock;
++	}
++	(void)pd_fb_wait_flip(d);
++	if (d->hdr != NULL) {
++		// other values, the same buffers
++		ret = pd_fb_commit_hdr(connector, d->deep[d->front]->fb, blob);
++		goto put;
++	}
++	for (int i = 0; i < 2 && ret == 0; i++) {
++		deep[i] = pd_fb_alloc_pinned(d->buf->fb->width, d->buf->fb->height,
++		    DRM_FORMAT_XRGB2101010, &phys[i]);
++		if (IS_ERR(deep[i])) {
++			ret = PTR_ERR(deep[i]);
++			deep[i] = NULL;
++		}
++	}
++#ifdef PD_DRM_FB_CURSOR
++	if (ret == 0 && d->cursor != NULL) {
++		(void)pd_fb_commit_cursor(d, NULL, 0, 0);
++		drm_client_framebuffer_delete(d->cursor);
++		d->cursor = NULL;
++	}
++#endif
++	if (ret == 0)
++		ret = pd_fb_commit_hdr(connector, deep[0]->fb, blob);
++	drm_info(pdfb.dev, "pdfb: %s to hdr10, %u cd/m2 (%d)\n", connector->name, peak, ret);
++	if (ret != 0) {
++		pd_fb_free_buffer(deep[0]);
++		pd_fb_free_buffer(deep[1]);
++		goto put;
++	}
++	drm_connector_get(connector);
++	d->hdr = connector;
++	d->front = 0;
++	for (int i = 0; i < 2; i++) {
++		d->deep[i] = deep[i];
++		d->deep_phys[i] = phys[i];
++	}
++put:
++	drm_property_blob_put(blob);
++unlock:
++	mutex_unlock(&pdfb.lock);
++	return ret;
++}
++
+ static struct pd_drm_fb_ops pd_amdgpu_fb_ops = {
+ 	.connector = pd_amdgpu_fb_connector,
+ 	.setup = pd_amdgpu_fb_setup,
+@@ -1812,6 +2066,8 @@ static struct pd_drm_fb_ops pd_amdgpu_fb_ops = {
+ 	.set_brightness = pd_amdgpu_fb_set_brightness,
+ 	.set_power = pd_amdgpu_fb_set_power,
+ 	.get_power = pd_amdgpu_fb_get_power,
++	.hdr_able = pd_amdgpu_fb_hdr_able,
++	.set_hdr = pd_amdgpu_fb_set_hdr,
+ #ifdef PD_DRM_FB_CURSOR
+ 	.cursor_image = pd_amdgpu_fb_cursor_image,
+ 	.cursor_move = pd_amdgpu_fb_cursor_move,
+diff --git a/src/Kernel/fbsdkpi/drm/src/pd_i915_fb.c b/src/Kernel/fbsdkpi/drm/src/pd_i915_fb.c
+index 2afe725..2acc3ac 100644
+--- a/src/Kernel/fbsdkpi/drm/src/pd_i915_fb.c
++++ b/src/Kernel/fbsdkpi/drm/src/pd_i915_fb.c
+@@ -20,21 +20,21 @@
+ #include "display/intel_display_types.h"
+ 
+ struct drm_client_buffer *pd_drm_fb_alloc_pinned(struct drm_client_dev *client,
+-    u32 width, u32 height, u64 *phys);
++    u32 width, u32 height, u32 format, u64 *phys);
+ void pd_drm_fb_free_pinned(struct drm_client_buffer *buf);
+ void pd_amdgpu_fb_register(struct drm_device *dev);
+ void pd_i915_fb_register(struct drm_device *dev);
+ u32 pd_i915_backlight_floor(struct drm_connector *connector, u32 safe);
+ 
+ // a pinned buffer and the ggtt vma holding it in place
+-#define PD_I915_FB_MAX	4
++#define PD_I915_FB_MAX	8	// ClokeOS: a display in HDR10 has two more
+ static struct {
+ 	struct drm_client_buffer *buf;
+ 	struct i915_vma *vma;
+ } pd_i915_pins[PD_I915_FB_MAX];
+ 
+ struct drm_client_buffer *
+-pd_drm_fb_alloc_pinned(struct drm_client_dev *client, u32 width, u32 height, u64 *phys)
++pd_drm_fb_alloc_pinned(struct drm_client_dev *client, u32 width, u32 height, u32 format, u64 *phys)
+ {
+ 	struct drm_i915_private *i915 = to_i915(client->dev);
+ 	struct i915_ggtt *ggtt = to_gt(i915)->ggtt;
+@@ -48,7 +48,7 @@ pd_drm_fb_alloc_pinned(struct drm_client_dev *client, u32 width, u32 height, u64
+ 	if (slot == PD_I915_FB_MAX)
+ 		return ERR_PTR(-ENOSPC);
+ 
+-	buf = drm_client_framebuffer_create(client, width, height, DRM_FORMAT_XRGB8888);
++	buf = drm_client_framebuffer_create(client, width, height, format);
+ 	if (IS_ERR(buf))
+ 		return buf;
+ 
+diff --git a/src/Kernel/fbsdkpi/drm/src/pd_nouveau_fb.c b/src/Kernel/fbsdkpi/drm/src/pd_nouveau_fb.c
+index 23a49b0..8a8eef4 100644
+--- a/src/Kernel/fbsdkpi/drm/src/pd_nouveau_fb.c
++++ b/src/Kernel/fbsdkpi/drm/src/pd_nouveau_fb.c
+@@ -16,13 +16,13 @@
+ #include "nouveau_gem.h"
+ 
+ struct drm_client_buffer *pd_drm_fb_alloc_pinned(struct drm_client_dev *client,
+-    u32 width, u32 height, u64 *phys);
++    u32 width, u32 height, u32 format, u64 *phys);
+ void pd_drm_fb_free_pinned(struct drm_client_buffer *buf);
+ void pd_amdgpu_fb_register(struct drm_device *dev);
+ void pd_nouveau_fb_register(struct drm_device *dev);
+ 
+ struct drm_client_buffer *
+-pd_drm_fb_alloc_pinned(struct drm_client_dev *client, u32 width, u32 height, u64 *phys)
++pd_drm_fb_alloc_pinned(struct drm_client_dev *client, u32 width, u32 height, u32 format, u64 *phys)
+ {
+ 	struct drm_client_buffer *buf;
+ 	struct nouveau_bo *nvbo;
+@@ -30,7 +30,7 @@ pd_drm_fb_alloc_pinned(struct drm_client_dev *client, u32 width, u32 height, u64
+ 	struct iosys_map map;
+ 	int ret;
+ 
+-	buf = drm_client_framebuffer_create(client, width, height, DRM_FORMAT_XRGB8888);
++	buf = drm_client_framebuffer_create(client, width, height, format);
+ 	if (IS_ERR(buf))
+ 		return buf;
+ 
+diff --git a/src/Kernel/fbsdkpi/drm/src/pd_radeon_fb.c b/src/Kernel/fbsdkpi/drm/src/pd_radeon_fb.c
+index 00d58e6..61a84a0 100644
+--- a/src/Kernel/fbsdkpi/drm/src/pd_radeon_fb.c
++++ b/src/Kernel/fbsdkpi/drm/src/pd_radeon_fb.c
+@@ -13,13 +13,13 @@
+ #include "radeon_object.h"
+ 
+ struct drm_client_buffer *pd_drm_fb_alloc_pinned(struct drm_client_dev *client,
+-    u32 width, u32 height, u64 *phys);
++    u32 width, u32 height, u32 format, u64 *phys);
+ void pd_drm_fb_free_pinned(struct drm_client_buffer *buf);
+ void pd_amdgpu_fb_register(struct drm_device *dev);
+ void pd_radeon_fb_register(struct drm_device *dev);
+ 
+ struct drm_client_buffer *
+-pd_drm_fb_alloc_pinned(struct drm_client_dev *client, u32 width, u32 height, u64 *phys)
++pd_drm_fb_alloc_pinned(struct drm_client_dev *client, u32 width, u32 height, u32 format, u64 *phys)
+ {
+ 	struct radeon_device *rdev = client->dev->dev_private;
+ 	struct drm_client_buffer *buf;
+@@ -28,7 +28,7 @@ pd_drm_fb_alloc_pinned(struct drm_client_dev *client, u32 width, u32 height, u64
+ 	u64 gpu = 0, offset;
+ 	int ret;
+ 
+-	buf = drm_client_framebuffer_create(client, width, height, DRM_FORMAT_XRGB8888);
++	buf = drm_client_framebuffer_create(client, width, height, format);
+ 	if (IS_ERR(buf))
+ 		return buf;
+ 
+diff --git a/src/Kernel/fbsdkpi/xnu/PDDRMFramebuffer.cpp b/src/Kernel/fbsdkpi/xnu/PDDRMFramebuffer.cpp
+index 5718b4b..f77ae04 100644
+--- a/src/Kernel/fbsdkpi/xnu/PDDRMFramebuffer.cpp
++++ b/src/Kernel/fbsdkpi/xnu/PDDRMFramebuffer.cpp
+@@ -636,6 +636,16 @@ PDDRMFramebuffer::publishModes()
+ 		if (buf != NULL)
+ 			IOFree(buf, size);
+ 	}
++	// ClokeOS: there while the presenter's kPDDRMPresenterHDR can work
++	OSDictionary *hdr = pd_drm_fb->hdr_able != NULL && pd_drm_fb->set_hdr != NULL &&
++	    pd_drm_fb->hdr_able(fDisplay) ? OSDictionary::withCapacity(1) : NULL;
++	if (hdr != NULL) {
++		pd_dict_set_number(hdr, "Bits", 10);
++		setProperty("PDDisplayHDR", hdr);
++		hdr->release();
++	} else {
++		removeProperty("PDDisplayHDR");
++	}
+ }
+ 
+ IOReturn
+@@ -779,7 +789,11 @@ enum {
+ 	kPDDRMPresenterCursorImage = 6,	// in: width, height, struct: ARGB8888 premultiplied pixels,
+ 					// pitch width * 4; a zero size removes the cursor
+ 	kPDDRMPresenterCursorMove = 7,	// in: x, y of the image's top left, signed
+-	kPDDRMPresenterMethodCount
++	kPDDRMPresenterMethodCount,
++	// ClokeOS: in: the brightest point and frame in cd/m2, the black in 0.0001 cd/m2. HDR10 from then
++	// on, the buffers are new ones of XRGB2101010 and have to be exported again. A brightest point of 0
++	// ends it. Far from the others, PureDarwin adds methods of its own
++	kPDDRMPresenterHDR = 16
+ };
+ 
+ // the largest cursor image a presenter takes
+@@ -799,6 +813,7 @@ class PDDRMPresenter : public IOUserClient
+ 	static IOReturn cancel(OSObject *target, void *reference, IOExternalMethodArguments *args);
+ 	static IOReturn cursorImage(OSObject *target, void *reference, IOExternalMethodArguments *args);
+ 	static IOReturn cursorMove(OSObject *target, void *reference, IOExternalMethodArguments *args);
++	static IOReturn setHDR(OSObject *target, void *reference, IOExternalMethodArguments *args);
+ 
+ public:
+ 	bool start(IOService *provider) override;
+@@ -833,6 +848,9 @@ PDDRMPresenter::clientClose(void)
+ 		(void)pd_drm_fb->cursor_image(fFramebuffer->display(), NULL, 0, 0);
+ 	if (pd_drm_fb && pd_drm_fb->wait_flip)
+ 		(void)pd_drm_fb->wait_flip(fFramebuffer->display());
++	// ClokeOS: the console draws 8 bit pixels
++	if (pd_drm_fb && pd_drm_fb->set_hdr)
++		(void)pd_drm_fb->set_hdr(fFramebuffer->display(), 0, 0, 0);
+ 	if (pd_drm_fb && pd_drm_fb->restore_console)
+ 		error = pd_drm_fb->restore_console(fFramebuffer->display());
+ 	else if (pd_drm_fb != NULL)
+@@ -1005,6 +1023,17 @@ PDDRMPresenter::cursorMove(OSObject *target, void *reference, IOExternalMethodAr
+ 		(int32_t)x, (int32_t)y) ? kIOReturnError : kIOReturnSuccess;
+ }
+ 
++IOReturn
++PDDRMPresenter::setHDR(OSObject *target, void *reference, IOExternalMethodArguments *args)
++{
++	if (pd_drm_fb->set_hdr == NULL)
++		return kIOReturnUnsupported;
++	if (args->scalarInput[0] > 10000 || args->scalarInput[1] > 10000 || args->scalarInput[2] > 0xffff)
++		return kIOReturnBadArgument;
++	return pd_drm_fb->set_hdr(((PDDRMPresenter *)target)->fFramebuffer->display(), (uint32_t)args->scalarInput[0],
++		(uint32_t)args->scalarInput[1], (uint32_t)args->scalarInput[2]) ? kIOReturnError : kIOReturnSuccess;
++}
++
+ IOReturn
+ PDDRMPresenter::externalMethod(uint32_t selector, IOExternalMethodArguments *args,
+ 	IOExternalMethodDispatch *dispatch, OSObject *target, void *reference)
+@@ -1020,7 +1049,10 @@ PDDRMPresenter::externalMethod(uint32_t selector, IOExternalMethodArguments *arg
+ 		{ &PDDRMPresenter::cursorImage, 2, kIOUCVariableStructureSize, 0, 0 },
+ 		{ &PDDRMPresenter::cursorMove, 2, 0, 0, 0 },
+ 	};
++	static const IOExternalMethodDispatch hdr = { &PDDRMPresenter::setHDR, 3, 0, 0, 0 };
+ 
++	if (selector == kPDDRMPresenterHDR && pd_drm_fb != NULL)
++		return IOUserClient::externalMethod(selector, args, (IOExternalMethodDispatch *)&hdr, this, reference);
+ 	if (selector >= kPDDRMPresenterMethodCount || pd_drm_fb == NULL)
+ 		return kIOReturnBadArgument;
+ 	return IOUserClient::externalMethod(selector, args,
