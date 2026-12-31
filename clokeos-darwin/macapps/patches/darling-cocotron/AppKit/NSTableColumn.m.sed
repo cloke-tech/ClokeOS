@@ -23,6 +23,12 @@
     return cell != nil ? cell : [self dataCell];\
 }
 # ClokeOS: versteckte Spalten im Nib, und Spalten lassen sich archivieren (Test thi)
+# Beide Methoden stehen in macapps/appkit/tablehead.m; ohne Deklaration gälte die Antwort als Zeiger, und x86_64 übersetzt das gar nicht
+/^#import <AppKit\/NSRaise\.h>$/a\
+@interface NSTableColumn (ClkHiddenColumns)\
+- (BOOL) isHidden;\
+- (void) setHidden: (BOOL) flag;\
+@end
 s/^        _isEditable = \[keyed decodeBoolForKey: @"NSIsEditable"\];$/&\
         if ([keyed containsValueForKey: @"NSHidden"])\
             [self setHidden: [keyed decodeBoolForKey: @"NSHidden"]];/
