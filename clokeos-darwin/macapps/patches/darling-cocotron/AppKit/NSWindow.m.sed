@@ -234,3 +234,9 @@ s/^- \(void\) setFrame: \(NSRect\) newFrame$/- (void) _clkPutFrame: (NSRect) new
 }
 /^- \(void\) setContentSize: \(NSSize\) size \{$/,/^\}$/s/^    \[self setFrame: frame display: YES\];$/    frame.origin.y = NSMaxY([self frame]) - NSHeight(frame); \/* Oberkante bleibt stehen *\/\
 &/
+# Wie bei Apple steckt das Schließen in _close: (Aktion des Schließen-Knopfs); Programme überschreiben oder rufen es (Logics Plug-in-Fenster)
+s/^- \(void\) performClose: \(id\) sender \{$/- (void) performClose: (id) sender {\
+    [self _close: sender];\
+}\
+\
+- (void) _close: (id) sender {/
