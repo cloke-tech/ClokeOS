@@ -532,6 +532,11 @@ keyboard_set_focus(struct keyboard *keyboard, struct compositor_view *view)
 {
 	struct compositor_view *old = keyboard->focus.view;
 
+	/* ClokeOS: gesperrt behält die Anmeldung die Tastatur. Ging dahinter das letzte Fenster zu, bekam sie sonst niemand, und das
+	 * Kennwort ließ sich nicht mehr eingeben. Wer sie nach dem Entsperren bekommt, weiß pdwm (unlocked) */
+	if (!view && old && shield_locked() && !shield_hides(old)) {
+		return;
+	}
 	input_focus_set(&keyboard->focus, view);
 	// ClokeOS: der Schatten zeigt, welches Fenster vorn ist
 	if (old != view) {

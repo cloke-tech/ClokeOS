@@ -2515,7 +2515,8 @@ handle_button(struct pointer_handler *handler, uint32_t time,
 	}
 	menus_pressed(view && view->surface && view->surface->resource ? wl_resource_get_client(view->surface->resource) : NULL);
 	pointer_set_focus(swc.seat->pointer, view);
-	if (view && view->focus_on_click)
+	// ClokeOS: gesperrt trifft ein Klick nur die Anmeldung, sie bekommt die Tastatur dann auf jeden Fall
+	if (view && (view->focus_on_click || shield_locked()))
 		keyboard_set_focus(swc.seat->keyboard, view);
 	if (view && view->window)
 		window_clicked(view->window);
