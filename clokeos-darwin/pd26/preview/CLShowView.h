@@ -25,7 +25,7 @@ typedef enum { CLShowNothing, CLShowPicture, CLShowMovie, CLShowMusic, CLShowPag
 - (NSString *)path;
 - (CLShowWhat)what;
 - (BOOL)ready;                          // nach openPath: ist das Neue schon zu sehen?
-- (BOOL)onDark;                         // Film: die Leiste darüber ist schwarz
+- (BOOL)onDark;                         // Film oder Musik: dunkel bis an den Rand, darüber gehört helle Schrift
 - (NSString *)detail;                   // „4 Seiten“, „1280 × 720“, „60 × 31 × 48 mm“, …
 - (NSSize)wishIn:(NSSize)most;          // gute Größe, höchstens so groß
 - (CLDoc *)doc;                         // was hinter pages steht

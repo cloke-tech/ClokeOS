@@ -193,7 +193,7 @@ mc=(xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -Wno-deprecated-declarat
 gui_media() {   # <ausgabe> <quellen...>
   local o="$1"; shift
   xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -fno-objc-arc -fblocks -Wno-deprecated-declarations -Wno-unguarded-availability-new -Wno-objc-method-access \
-    -I"$here/include" -I"$here/glass" -I"$here/media" -I"$here/preview" -I"$here/apps/UtilityKit" -include "$here/include/pdprivate.h" "$@" "$here/media/CLMediaView.m" "$stage/PDUtility.o" \
+    -I"$here/include" -I"$here/glass" -I"$here/media" -I"$here/preview" -I"$here/apps/UtilityKit" -include "$here/include/pdprivate.h" "$@" "$here/media/CLMediaView.m" "$here/media/CLFloat.m" "$stage/PDUtility.o" \
     "$ml/libclmedia.dylib" -Wl,-force_load,"$stage/CLGlass.a" "$stage/chkstk.o" -framework AppKit -framework Foundation -framework CoreText -framework IOKit -framework SystemConfiguration -framework Carbon -o "$o"
 }
 rm -rf "$stage/doc"; mkdir -p "$stage/doc"/{ffmpeg,dav1d,dav2d,mupdf}

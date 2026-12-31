@@ -675,6 +675,30 @@ void CLDrawRoundButton(NSRect r, CLGlassStyle style, unsigned state, CLBackdrop 
     CLDrawGlass(r, -1, style, nil, state, backdrop);
 }
 
+// leicht gewölbt, die Zeichen erst unter dem Zeiger
+void CLDrawLight(NSRect r, int which, BOOL over, BOOL grey, BOOL dark)
+{
+    static const float tint[3][3] = { { 1, .37f, .345f }, { 1, .74f, .18f }, { .19f, .80f, .29f } }, arm[3] = { 2.5f, 3.2f, 3 };
+    const float *t = tint[which];
+    CGFloat s = NSWidth(r) / 14, x = NSMidX(r), y = NSMidY(r), a = arm[which] * s;
+    NSBezierPath *p = [NSBezierPath bezierPath];
+
+    CLDrawGlass(r, -1, CLGlassProminent, grey ? [NSColor colorWithCalibratedWhite:dark ? .36 : .80 alpha:1]
+                                              : [NSColor colorWithCalibratedRed:t[0] green:t[1] blue:t[2] alpha:1], CLFlat, nil);
+    if (!over || grey)
+        return;
+    [p moveToPoint:NSMakePoint(x - a, which ? y : y - a)];
+    [p lineToPoint:NSMakePoint(x + a, which ? y : y + a)];
+    if (which != 1) {
+        [p moveToPoint:NSMakePoint(which ? x : x + a, y - a)];
+        [p lineToPoint:NSMakePoint(which ? x : x - a, y + a)];
+    }
+    [p setLineWidth:(which == 1 ? 1.6 : 1.5) * s];
+    [p setLineCapStyle:NSRoundLineCapStyle];
+    [[NSColor colorWithCalibratedRed:t[0] * .42 green:t[1] * .30 blue:t[2] * .22 alpha:.95] setStroke];
+    [p stroke];
+}
+
 void CLDrawArrow(NSPoint c, CGFloat size, BOOL right, NSColor *color, CGFloat width)
 {
     NSBezierPath *p = [NSBezierPath bezierPath];

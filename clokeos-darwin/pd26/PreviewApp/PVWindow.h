@@ -19,6 +19,7 @@
     id<PVOwner> owner;
     PVFrame *_frame;
     CLShowView *_show;
+    CLFloat *_top;                      // Filme und Musik haben keine Leiste: Name und Knopf schweben darüber
     PVSide *_side;
     PVMark *_mark;
     CLField *_find;

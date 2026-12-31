@@ -1,5 +1,6 @@
 // CLMediaView.h - ClokeOS: ein Film oder ein Musikstück mit Bedienfeld, für den Player und die Vorschau (ohne ARC)
 #import <AppKit/AppKit.h>
+#import "CLFloat.h"
 #include "clmedia.h"
 #include "clokecolor.h"
 
@@ -12,8 +13,7 @@ extern NSString *const CLMediaChanged;     // Zustand oder Titel haben sich geä
     NSTimer *_timer;
     const uint8_t *_pixels;
     int _w, _h, _stride;
-    CGFloat _alpha;             // wie sichtbar das Bedienfeld ist
-    NSTimeInterval _moved;      // letzte Bewegung der Maus
+    CGFloat _alpha;             // wie sichtbar das Bedienfeld ist: bei Musik immer, bei Filmen, solange sich die Maus bewegt (CLFloat)
     int _held;                  // Regler unter der Maus
     BOOL _waiting, _muted;
     float _volume;

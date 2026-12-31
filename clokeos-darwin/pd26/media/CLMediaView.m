@@ -81,7 +81,6 @@ static void pill(NSRect r, NSColor *c)
     NSNumber *v = [[NSUserDefaults standardUserDefaults] objectForKey:@"Volume"];
 
     _volume = v ? [v floatValue] : 1;
-    _alpha = 1;
     _color = -1;
     _room = 1;
     [self setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
@@ -91,6 +90,7 @@ static void pill(NSRect r, NSColor *c)
 
 - (void)dealloc
 {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
     [self close];
     [super dealloc];
 }
@@ -181,6 +181,7 @@ CL_COVERED
         }
     }
     _waiting = YES;
+    [self faded:nil];
     [self pace];
     [self setNeedsDisplay:YES];
     [self tell];
@@ -193,7 +194,7 @@ CL_COVERED
 - (void)pace
 {
     BOOL video = _media != NULL && cl_info(_media)->video, playing = [self isPlaying];
-    double every = _media == NULL ? 0 : (video && (playing || _waiting)) || (_alpha > 0 && _alpha < 1) ? 1 / 60.0 : playing ? .25 : 0;
+    double every = _media == NULL ? 0 : video && (playing || _waiting) ? 1 / 60.0 : playing ? .25 : 0;
 
     if (_timer != nil && every > 0 && fabs([_timer timeInterval] - every) < .001)
         return;
@@ -210,7 +211,6 @@ CL_COVERED
     static NSTimeInterval bar;
     NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
     BOOL playing = [self isPlaying], video = cl_info(_media)->video;
-    CGFloat want = !playing || _held != None || now - _moved < 2.5 || !video ? 1 : 0, was = _alpha;
 
     if (video && cl_picture(_media, &_pixels, &_w, &_h, &_stride)) {
         const char *c = cl_caption(_media);
@@ -222,17 +222,28 @@ CL_COVERED
     }
     if (playing && cl_ended(_media))
         [self stopped];
-    _alpha = want > _alpha ? MIN(1, _alpha + .15) : MAX(0, _alpha - .1);
-    if (_alpha != was)
-        [self setNeedsDisplayInRect:NSInsetRect([self bar], -4, -4)];
-    else if (_alpha > 0 && playing && now - bar > .2) {
+    if (_alpha > 0 && playing && now - bar > .2) {
         bar = now;
         [self setNeedsDisplayInRect:[self bar]];
     }
-    if (want == 0 && was > 0 && _alpha == 0)
-        [NSCursor setHiddenUntilMouseMoves:YES];
     [self pace];
 }
+
+- (CLFloat *)top { return [CLFloat in:[self window]]; }
+- (void)faded:(NSNotification *)note
+{
+    CGFloat was = _alpha;
+
+    _alpha = _media == NULL || cl_info(_media)->video ? [[self top] shown] : 1;
+    if (_alpha == was)
+        return;
+    [self setNeedsDisplayInRect:NSInsetRect([self bar], -4, -4)];
+    if (_caption && (_alpha > .5) != (was > .5))
+        [self setNeedsDisplay:YES];     // die Untertitel weichen dem Bedienfeld aus
+    if (_alpha == 0 && [self isPlaying] && [[self top] inside])
+        [NSCursor setHiddenUntilMouseMoves:YES];
+}
+- (BOOL)holdsFloat:(NSPoint)inWindow { return _held != None || NSPointInRect([self convertPoint:inWindow fromView:nil], [self bar]); }
 
 - (void)stopped
 {
@@ -257,7 +268,6 @@ CL_COVERED
         notify_set_state(ownerToken, getpid());
         notify_post("org.clokeos.media.owner");
         cl_play(_media);
-        _moved = [NSDate timeIntervalSinceReferenceDate];
         if (_awake[0] == 0)
             cloke_awake_hold(_awake, sizeof(_awake), cl_info(_media)->video ? 'd' : 's', "Player");
         [self setNeedsDisplay:YES];
@@ -272,7 +282,7 @@ CL_COVERED
         return;
     cl_seek(_media, to);
     _waiting = YES;
-    _moved = [NSDate timeIntervalSinceReferenceDate];
+    [[self top] wake];
     [self setNeedsDisplayInRect:[self bar]];
     [self pace];
 }
@@ -287,7 +297,7 @@ CL_COVERED
     [[NSUserDefaults standardUserDefaults] setFloat:_volume forKey:@"Volume"];
     if (_media)
         cl_volume(_media, _volume);
-    _moved = [NSDate timeIntervalSinceReferenceDate];
+    [[self top] wake];
     [self setNeedsDisplayInRect:[self bar]];
 }
 
@@ -393,11 +403,7 @@ static NSString *trackName(const char *name)
     BOOL hours = total >= 3600;
     struct cl_track one[2];
 
-    // durchsichtig, aber dunkel genug für weiße Schrift auf jedem Film
-    [[NSColor colorWithCalibratedRed:.10 green:.09 blue:.13 alpha:.62 * _alpha] setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:b xRadius:22 yRadius:22] fill];
-    [[NSColor colorWithCalibratedWhite:1 alpha:.16 * _alpha] setStroke];
-    [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(b, .5, .5) xRadius:21.5 yRadius:21.5] stroke];
+    CLFloatGlass(b, 22, YES, _alpha);
     CLDrawSymbol([self isPlaying] ? @"pause" : @"play", [self part:Play], ink, CLSymbolFill, 0);
     CLDrawSymbol(@"rotate-ccw", [self part:Back], ink, CLSymbolLine, 1.7);
     CLDrawSymbol(@"rotate-cw", [self part:Forward], ink, CLSymbolLine, 1.7);
@@ -573,7 +579,6 @@ static NSString *trackName(const char *name)
     int part = _media ? [self partAt:p] : None;
     NSMenu *menu;
 
-    [self mouseMoved:event];
     switch (part) {
     case Play: [self togglePlay:nil]; return;
     case Back: [self skipBack:nil]; return;
@@ -583,11 +588,14 @@ static NSString *trackName(const char *name)
     case Tracks:
         menu = [[[NSMenu alloc] initWithTitle:@""] autorelease];
         [self addTracksTo:menu];
+        [self top].held = YES;
         if ([menu numberOfItems])
             [NSMenu popUpContextMenu:menu withEvent:event forView:self];
+        [self top].held = NO;
         return;
     case Volume: case Time:
         _held = part;
+        [self top].held = YES;
         [self slide:p];
         return;
     }
@@ -595,8 +603,8 @@ static NSString *trackName(const char *name)
         return;
     if ([event clickCount] == 2 && [self pictureSize].width > 0)
         [self toggleFullScreen:nil];
-    else
-        [super mouseDown:event];
+    else if (!([[self window] styleMask] & NSFullScreenWindowMask))
+        [[self window] performWindowDragWithEvent:event];
 }
 
 - (void)mouseDragged:(NSEvent *)event
@@ -609,17 +617,10 @@ static NSString *trackName(const char *name)
 
 - (void)mouseUp:(NSEvent *)event
 {
+    if (_held != None)
+        [self top].held = NO;
     _held = None;
     [super mouseUp:event];
-}
-
-- (void)mouseMoved:(NSEvent *)event
-{
-    _moved = [NSDate timeIntervalSinceReferenceDate];
-    if (_alpha < 1 && _media != NULL) {
-        _alpha = MAX(_alpha, .2);
-        [self pace];
-    }
 }
 
 - (void)scrollWheel:(NSEvent *)event { [self setLoud:(_muted ? 0 : _volume) + [event deltaY] * .02]; }
@@ -651,6 +652,14 @@ static NSString *trackName(const char *name)
         [super keyDown:event];
 }
 
-- (void)viewDidMoveToWindow { [[self window] setAcceptsMouseMovedEvents:YES]; }
+- (void)viewDidMoveToWindow
+{
+    NSNotificationCenter *n = [NSNotificationCenter defaultCenter];
+
+    [n removeObserver:self name:CLFloatChanged object:nil];
+    if ([self window])
+        [n addObserver:self selector:@selector(faded:) name:CLFloatChanged object:[self window]];
+    [self faded:nil];
+}
 
 @end

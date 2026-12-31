@@ -14,16 +14,15 @@
 __attribute__((used, section("__TEXT,__clokeos"))) static const char native[] = "1";
 
 #define IDLE 300.
-#define BAR PD_TOOLBAR_H
 
 @interface QuickView : NSView {
 @public
     CLShowView *show;
-    NSArray *_buttons;
+    CLFloat *top;
     PDToolButton *_back, *_next, *_open, *_full;
     int number, count;
 }
-- (void)place;
+- (void)sync;                           // Name und Knöpfe passend zum Gezeigten
 @end
 
 @interface Client : NSObject {          // eine Verbindung: ein Fundus-Fenster oder ein Öffnen-Dialog
@@ -105,53 +104,40 @@ static Quick *quick;
     _next = [[PDToolButton buttonWithGlyph:@"chevron-right" label:nil target:self action:@selector(next:)] retain];
     _full = [[PDToolButton buttonWithGlyph:@"maximize-2" label:nil target:self action:@selector(full:)] retain];
     _open = [[PDToolButton buttonWithGlyph:@"external-link" label:NSLocalizedString(@"Open", @"") target:self action:@selector(open:)] retain];
-    _buttons = [[NSArray alloc] initWithObjects:_back, _next, _full, _open, nil];
-    show = [[CLShowView alloc] initWithFrame:NSMakeRect(0, BAR, NSWidth(frame), NSHeight(frame) - BAR)];
+    show = [[CLShowView alloc] initWithFrame:[self bounds]];
     show.drags = show.plays = YES;
+    [show setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
     [self addSubview:show];
+    top = [[CLFloat alloc] initWithFrame:NSZeroRect];
+    top.buttons = @[ _back, _next, _full, _open ];
+    top.fixed = YES;
+    [self addSubview:top];
     return self;
 }
 - (BOOL)isFlipped { return YES; }
 - (BOOL)isOpaque { return NO; }         // sonst zeichnet AppKit nur uns neu und die Ampel darüber fehlt
+- (BOOL)isCovered { return [top shown] > 0; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)e { return YES; }
-// ein Film im Vollbild hat den Bildschirm für sich, seine Bedienung enthält den Weg zurück
-- (BOOL)bare { return [show onDark] && ([[self window] styleMask] & NSWindowStyleMaskFullScreen) != 0; }
-- (void)place
-{
-    CGFloat bar = [self bare] ? 0 : BAR;
-
-    [show setFrame:NSMakeRect(0, bar, NSWidth([self bounds]), NSHeight([self bounds]) - bar)];
-}
 - (void)setFrameSize:(NSSize)s
 {
     [super setFrameSize:s];
-    [self place];
+    [self sync];                        // auch ins Vollbild und zurück
 }
-- (void)drawRect:(NSRect)dirty
+- (void)sync
 {
-    NSRect bar = NSMakeRect(0, 0, NSWidth([self bounds]), BAR);
-    BOOL dark = [show onDark], full = ([[self window] styleMask] & NSWindowStyleMaskFullScreen) != 0;
-    CGFloat x = full ? 18 : PD_LIGHTS_W;       // im Vollbild gibt es keine Ampel
-    NSString *detail = [show detail];
-    CGFloat right;
+    BOOL full = ([[self window] styleMask] & NSWindowStyleMaskFullScreen) != 0;
+    NSString *detail = [show detail], *path = [show path];
 
-    if (!NSIntersectsRect(dirty, bar) || [self bare])
-        return;
-    if (dark) {
-        [[NSColor blackColor] setFill];
-        NSRectFill(bar);
-    } else
-        PDDrawToolbar(self, bar);
-    _back->hidden = _next->hidden = count < 2;
-    if ([_full->glyph isEqualToString:@"minimize-2"] != full) {
-        [_full->glyph release];
-        _full->glyph = [full ? @"minimize-2" : @"maximize-2" copy];
-    }
-    right = PDLayoutButtons(_buttons, NSWidth(bar) - PD_EDGE, BAR, dark);
     if (count > 1)
         detail = [detail length] ? [NSString stringWithFormat:NSLocalizedString(@"%d of %d   %@", @""), number, count, detail] : [NSString stringWithFormat:NSLocalizedString(@"%d of %d", @""), number, count];
-    if ([show path])
-        PDDrawTitle([[NSFileManager defaultManager] displayNameAtPath:[show path]], detail, NSMakePoint(x, BAR / 2), right - x - 12, dark);
+    _back->hidden = _next->hidden = count < 2;
+    [_full->glyph release];
+    _full->glyph = [full ? @"minimize-2" : @"maximize-2" copy];
+    top.title = path ? [[NSFileManager defaultManager] displayNameAtPath:path] : nil;
+    top.detail = detail;
+    top.film = [show onDark];
+    top.alone = [show what] == CLShowMovie;     // die Bedienung des Films enthält den Weg zurück
+    [top refresh];
 }
 - (void)back:(id)s { [quick tell:@"step -1"]; }
 - (void)next:(id)s { [quick tell:@"step 1"]; }
@@ -161,11 +147,7 @@ static Quick *quick;
     [quick hide];
 }
 - (void)full:(id)s { [[self window] toggleFullScreen:nil]; }
-- (void)mouseDown:(NSEvent *)e
-{
-    if (!PDClickButtons(_buttons, [self convertPoint:[e locationInWindow] fromView:nil]))
-        [[self window] performWindowDragWithEvent:e];
-}
+- (void)mouseDown:(NSEvent *)e { [[self window] performWindowDragWithEvent:e]; }
 @end
 
 @implementation Quick
@@ -187,6 +169,7 @@ static Quick *quick;
             [_window toggleFullScreen:nil];
         [_window orderOut:nil];
     }
+    [_view->top rest];
     [_view->show close];
     [self rest];
 }
@@ -197,18 +180,18 @@ static Quick *quick;
     NSSize s;
 
     if (_owner == nil || [_window styleMask] & NSWindowStyleMaskFullScreen) {
+        [_view sync];
         [_view setNeedsDisplay:YES];
         return;
     }
-    s = [_view->show wishIn:NSMakeSize(floor(NSWidth(screen) * .8), floor(NSHeight(screen) * .82) - BAR)];
-    s.height += BAR;
+    s = [_view->show wishIn:NSMakeSize(floor(NSWidth(screen) * .8), floor(NSHeight(screen) * .82))];
     if (_shown)
         _middle = NSMakePoint(NSMidX([_window frame]), NSMidY([_window frame]));
     f = NSMakeRect(floor(_middle.x - s.width / 2), floor(_middle.y - s.height / 2), s.width, s.height);
     f.origin.x = MAX(NSMinX(screen) + 8, MIN(NSMinX(f), NSMaxX(screen) - NSWidth(f) - 8));
     f.origin.y = MAX(NSMinY(screen) + 8, MIN(NSMinY(f), NSMaxY(screen) - NSHeight(f) - 8));
     [_window setFrame:f display:_shown];
-    [_view place];
+    [_view sync];
     [_window setBackgroundColor:[_view->show onDark] ? [NSColor blackColor] : PDContent()];
     if (!_shown) {
         _shown = YES;
@@ -245,7 +228,7 @@ static Quick *quick;
     _view->count = atoi(f[6]);
     _fitted = NO;
     [_view->show openPath:path];
-    [_view setNeedsDisplay:YES];
+    [_view sync];
 }
 - (void)gone:(Client *)c
 {
@@ -313,10 +296,9 @@ static Quick *quick;
     __block Quick *me = self;
 
     _clients = [[NSMutableArray alloc] init];
-    _window = [PDMakeWindow(NSMakeSize(640, 480), NSMakeSize(420, 220 + BAR), 0, self) retain];
+    _window = [PDMakeWindow(NSMakeSize(640, 480), NSMakeSize(420, 220), 0, self) retain];
     [_window setTitle:@"com.clokeos.nofocus.quicklook"];
     [_window setLevel:NSFloatingWindowLevel];
-    [[_window standardWindowButton:NSWindowMiniaturizeButton] setEnabled:NO];
     _view = [[QuickView alloc] initWithFrame:[[_window contentView] bounds]];
     _view->show.changed = ^{
         BOOL ready = [me->_view->show ready];
@@ -325,7 +307,7 @@ static Quick *quick;
             me->_fitted = ready;
             [me fit];
         } else
-            [me->_view setNeedsDisplayInRect:NSMakeRect(0, 0, NSWidth([me->_view bounds]), BAR)];
+            [me->_view sync];
     };
     [_window setContentView:_view];
     PDStandardMenus(NSLocalizedString(@"Quick Look", @""), NULL);

@@ -146,30 +146,10 @@ static void stepper(NSString *state)
     chevron(w / 2, h * .71, 5.6, 2.9, NO, 1.4, c);
 }
 
-// Ampel: leicht gewölbt, die Zeichen erst unter dem Zeiger
 static void light(NSString *part, NSString *state)
 {
-    static const float tint[3][3] = { { 1, .37f, .345f }, { 1, .74f, .18f }, { .19f, .80f, .29f } };
-    int i = [part isEqualToString:@"windowClose"] ? 0 : [part isEqualToString:@"windowMinimize"] ? 1 : 2;
-    BOOL grey = has(state, @"inactive") || has(state, @"disabled");
-    CGFloat d = NSWidth(box), m = d / 2, s = d / 14;
-    NSColor *c = grey ? [NSColor colorWithCalibratedWhite:dark ? .36 : .80 alpha:1]
-                      : [NSColor colorWithCalibratedRed:tint[i][0] green:tint[i][1] blue:tint[i][2] alpha:1];
-
-    CLDrawGlass(box, -1, CLGlassProminent, c, CLFlat, nil);
-    if (!has(state, @"hover"))
-        return;
-    NSColor *mark = [NSColor colorWithCalibratedRed:tint[i][0] * .42 green:tint[i][1] * .30 blue:tint[i][2] * .22 alpha:.95];
-    if (i == 0) {
-        CGFloat a[] = { m - 2.5 * s, m - 2.5 * s, m + 2.5 * s, m + 2.5 * s }, b[] = { m + 2.5 * s, m - 2.5 * s, m - 2.5 * s, m + 2.5 * s };
-        line(a, 2, 1.5 * s, mark), line(b, 2, 1.5 * s, mark);
-    } else if (i == 1) {
-        CGFloat a[] = { m - 3.2 * s, m, m + 3.2 * s, m };
-        line(a, 2, 1.6 * s, mark);
-    } else {
-        CGFloat a[] = { m - 3 * s, m, m + 3 * s, m }, b[] = { m, m - 3 * s, m, m + 3 * s };
-        line(a, 2, 1.5 * s, mark), line(b, 2, 1.5 * s, mark);
-    }
+    CLDrawLight(box, [part isEqualToString:@"windowClose"] ? 0 : [part isEqualToString:@"windowMinimize"] ? 1 : 2, has(state, @"hover"),
+                has(state, @"inactive") || has(state, @"disabled"), dark);
 }
 
 #pragma mark Menüs und Flächen

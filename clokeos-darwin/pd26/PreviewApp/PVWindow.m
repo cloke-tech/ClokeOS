@@ -26,7 +26,7 @@
 }
 - (BOOL)isFlipped { return YES; }
 - (BOOL)isOpaque { return NO; }         // sonst malt AppKit die Ampel nicht mit
-- (BOOL)isCovered { return [[self subviews] count] > 4; }    // mehr als Ansicht, Seitenleiste, Werkzeuge und Suchfeld
+- (BOOL)isCovered { return [[self subviews] count] > 5 || [owner->_top shown] > 0; }  // mehr als Ansicht, Seitenleiste, Werkzeuge, Suchfeld und Zeile
 - (BOOL)acceptsFirstResponder { return YES; }
 - (void)drawRect:(NSRect)dirty { [owner draw]; }
 - (void)mouseDown:(NSEvent *)e { [owner barDown:e]; }
@@ -72,7 +72,10 @@
     [_find setHidden:YES];
     [_side setHidden:YES];
     [_mark setHidden:YES];
-    for (NSView *v in @[ _show, _side, _mark, _find ]) {
+    _top = [[[CLFloat alloc] initWithFrame:NSZeroRect] autorelease];
+    _top.film = YES;
+    [_top setHidden:YES];
+    for (NSView *v in @[ _show, _side, _mark, _find, _top ]) {
         [v setAutoresizingMask:0];
         [_frame addSubview:v];
     }
@@ -96,7 +99,6 @@
     };
     [window setContentView:_frame];
     [window makeFirstResponder:_frame];
-    CLLookObserve(^{ [[window contentView] setNeedsDisplay:YES]; });
     return self;
 }
 - (void)dealloc
@@ -243,12 +245,15 @@
         [self makeButtons];
         if (!_sized) {
             NSRect most = [[NSScreen mainScreen] visibleFrame], now = [window frame];
-            CGFloat side = _sideOn ? SIDE_W + 1 : 0, bar = PD_TOOLBAR_H + 1;
+            BOOL bare = [self bare];
+            CGFloat side = _sideOn ? SIDE_W + 1 : 0, bar = bare ? 0 : PD_TOOLBAR_H + 1;
             NSSize s = [_show wishIn:NSMakeSize(NSWidth(most) * .82 - side, NSHeight(most) * .88 - bar)];
 
             _sized = YES;
-            s.width = MAX((v ? 720 : 740) + side, s.width + side);
-            s.height = MAX(420, s.height + bar);
+            if (bare)
+                [window setMinSize:NSMakeSize(360, 220)];
+            s.width = MAX(bare ? 0 : (v ? 720 : 740) + side, s.width + side);
+            s.height = MAX(bare ? 0 : 420, s.height + bar);
             now.origin.x = MAX(NSMinX(most) + 6, MIN(NSMidX(now) - s.width / 2, NSMaxX(most) - s.width - 6));
             now.origin.y = MAX(NSMinY(most) + 6, MIN(NSMidY(now) - s.height / 2, NSMaxY(most) - s.height - 6));
             now.size = s;
@@ -268,7 +273,19 @@
     } else if (_folder)
         [_side setCurrent:(int)[_folder indexOfObject:path ?: @""]];
     [_mark setNeedsDisplay:YES];
-    [_frame setNeedsDisplayInRect:NSMakeRect(0, 0, NSWidth([_frame bounds]), PD_TOOLBAR_H + 2)];
+    if ([self bare])
+        [self floats];
+    else
+        [_frame setNeedsDisplayInRect:NSMakeRect(0, 0, NSWidth([_frame bounds]), PD_TOOLBAR_H + 2)];
+}
+- (void)floats
+{
+    [_top setHidden:NO];
+    _top.title = [window title];
+    _top.detail = [self subtitle];
+    _top.buttons = [_groups lastObject];
+    _top.alone = [_show what] == CLShowMovie;
+    [_top refresh];
 }
 - (void)edited
 {
@@ -352,8 +369,7 @@
         s = [s length] ? [NSString stringWithFormat:@"%@  ·  %@", s, NSLocalizedString(@"Edited", @"")] : NSLocalizedString(@"Edited", @"");
     return s;
 }
-// ein Film im Vollbild hat den Bildschirm für sich
-- (BOOL)bare { return [_show onDark] && ([window styleMask] & NSFullScreenWindowMask) != 0; }
+- (BOOL)bare { return [_show onDark]; }     // Film und Musik füllen das ganze Fenster
 - (void)draw
 {
     NSRect b = [_frame bounds], bar = NSMakeRect(0, 0, NSWidth(b), PD_TOOLBAR_H);
@@ -404,10 +420,11 @@
 {
     NSRect b = [_frame bounds];
     BOOL bare = [self bare];
-    CGFloat x = _sideOn && !bare ? SIDE_W + 1 : 0, y = bare ? 0 : PD_TOOLBAR_H + 1, m = _markOn ? MARK_H : 0;
+    CGFloat x = _sideOn && !bare ? SIDE_W + 1 : 0, y = bare ? 0 : PD_TOOLBAR_H + 1, m = _markOn && !bare ? MARK_H : 0;
     NSRect r = NSMakeRect(x, y + m, MAX(10, NSWidth(b) - x), MAX(10, NSHeight(b) - y - m));
 
     [_side setHidden:!_sideOn || bare];
+    [_top setHidden:!bare];
     [_side setFrame:NSMakeRect(0, y, SIDE_W, NSHeight(b) - y)];
     [_mark setFrame:NSMakeRect(x, y, NSWidth(r), MARK_H)];
     [_show setFrame:r];
@@ -422,8 +439,11 @@
 {
     NSPoint p = [_frame convertPoint:[e locationInWindow] fromView:nil];
 
-    if ([self bare])
+    if ([self bare]) {
+        if (!([window styleMask] & NSFullScreenWindowMask))
+            [window performWindowDragWithEvent:e];
         return;
+    }
     if (PDClickButtons(@[ _bSide ], p))
         return;
     for (NSArray *g in _groups)

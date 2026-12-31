@@ -40,6 +40,7 @@ __attribute__((used, section("__TEXT,__clokeos"))) static const char native[] = 
     NSString *why = nil;
     NSSize s, screen = [[NSScreen mainScreen] visibleFrame].size;
     NSWindow *w;
+    CLFloat *top;
 
     if (![view openPath:path error:&why]) {
         [CLAsk ask:[NSString stringWithFormat:NSLocalizedString(@"“%@” could not be opened.", @""), [path lastPathComponent]] message:why ?: @"" symbol:@"film" color:@"purple"
@@ -58,6 +59,10 @@ __attribute__((used, section("__TEXT,__clokeos"))) static const char native[] = 
     } else {
         s = NSMakeSize(420, 520);
     }
+    top = [[[CLFloat alloc] initWithFrame:NSZeroRect] autorelease];
+    top.film = top.alone = YES;
+    top.title = [view pictureSize].width > 0 ? [view title] : nil;      // bei Musik steht der Titel schon da
+    [view addSubview:top];
     w = PDMakeWindow(s, NSMakeSize(360, 220), 22 * ([_windows count] % 6), self);
     [w setContentView:view];
     [w setTitle:[view title]];

@@ -2,6 +2,7 @@
 #import "CLShowView.h"
 #import "PDUtility.h"
 #import "CLIcons.h"
+#import "CLCover.h"
 #include "clpipe.h"
 #include "clthumb.h"
 #include <sys/stat.h>
@@ -28,6 +29,7 @@
 }
 - (BOOL)isFlipped { return YES; }
 - (BOOL)isOpaque { return YES; }
+CL_COVERED
 - (void)drawRect:(NSRect)dirty
 {
     NSRect b = [self bounds];
@@ -107,6 +109,7 @@
 @interface CLTextView : NSTextView      // Kopieren geht auch ohne Tastatur, über das Kontextmenü
 @end
 @implementation CLTextView
+CL_COVERED
 - (BOOL)acceptsFirstMouse:(NSEvent *)e { return YES; }
 - (NSMenu *)menuForEvent:(NSEvent *)e
 {
@@ -199,7 +202,7 @@ static NSString *readArchive(NSString *path)    // die Namen darin
 - (NSString *)path { return _path; }
 - (CLShowWhat)what { return _what; }
 - (BOOL)ready { return _ready; }
-- (BOOL)onDark { return _what == CLShowMovie; }
+- (BOOL)onDark { return _what == CLShowMovie || _what == CLShowMusic; }
 - (CLDoc *)doc { return _what == CLShowPages ? _doc : nil; }
 - (CLPagesView *)pages { return _what == CLShowPages ? (CLPagesView *)_inner : nil; }
 - (CLPictureView *)picture { return _what == CLShowPicture ? (CLPictureView *)_inner : nil; }
@@ -244,6 +247,7 @@ static void finish(NSView *v, CLDoc *doc)
 }
 - (void)dealloc
 {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
     [self close];
     [changed release];
     [edited release];
@@ -342,6 +346,10 @@ static void finish(NSView *v, CLDoc *doc)
     [[t textContainer] setWidthTracksTextView:YES];
     [t setString:s];
     [scroll setDocumentView:t];
+    // beim Rollen wandern die Bildpunkte, auch die der schwebenden Knöpfe: dann alles neu zeichnen
+    [[scroll contentView] setPostsBoundsChangedNotifications:YES];
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(rolled:) name:NSViewBoundsDidChangeNotification object:[scroll contentView]];
     _lines = 0;
     for (NSUInteger i = 0; i < [s length] && _lines < 400; i++)
         _lines += [s characterAtIndex:i] == '\n';
@@ -352,6 +360,8 @@ static void finish(NSView *v, CLDoc *doc)
     _nextWhat = CLShowText;
     [self swap];
 }
+
+- (void)rolled:(NSNotification *)n { CLCovered(self, [self bounds]); }
 
 - (void)openPath:(NSString *)path
 {

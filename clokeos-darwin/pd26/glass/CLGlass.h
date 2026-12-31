@@ -59,6 +59,8 @@ void CLDrawFocusRing(NSRect r, CGFloat radius, NSColor *color);
 void CLDrawGlassText(NSString *text, NSPoint at, NSDictionary *attributes, CLBackdrop *backdrop, unsigned state, CGFloat alpha);
 // Schalter wie in den Systemeinstellungen, 38 x 22
 void CLDrawSwitch(NSRect r, BOOL on, unsigned state);
+// ein Licht der Ampel: 0 schließen, 1 ablegen, 2 vergrößern; over: die Maus ist darauf, dann steht das Zeichen darin; grey: ohne Fokus oder nicht möglich
+void CLDrawLight(NSRect r, int which, BOOL over, BOOL grey, BOOL dark);
 // Pfeil nach rechts oder links in einem Knopf
 void CLDrawArrow(NSPoint c, CGFloat size, BOOL right, NSColor *color, CGFloat width);
 void CLGlassFlush(void);                // Zwischenspeicher leeren (neuer Hintergrund, anderes Erscheinungsbild)
