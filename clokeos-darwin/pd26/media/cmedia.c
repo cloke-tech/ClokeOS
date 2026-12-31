@@ -86,7 +86,9 @@ static int info(const char *path)
 	say("album", i->album, ", ");
 	say("video", i->vcodec, ", ");
 	say("audio", i->acodec, ", ");
-	say("container", i->container, "}\n");
+	say("container", i->container, ", ");
+	say("hardware", i->hardware, ", ");     // leer = der Prozessor
+	printf("\"hdr\": %s}\n", i->hdr ? "true" : "false");
 	cl_close(m);
 	return 0;
 }

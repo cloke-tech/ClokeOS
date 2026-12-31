@@ -11,7 +11,6 @@
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/display.h>
-#include <libavutil/hdr_dynamic_metadata.h>
 #include <libavutil/hwcontext.h>
 #include <libavutil/imgutils.h>
 #include <libavutil/intreadwrite.h>
@@ -23,6 +22,7 @@
 #include <pthread.h>
 #include <time.h>
 #include "hardware.h"
+#include "tone.h"
 
 #define RATE 48000
 #define RING RATE           // eine Sekunde
@@ -248,9 +248,9 @@ static void *readFile(void *arg)
 
 // ---- Bild ----
 
-// Größe und Farben eines Bildes. HDR (PQ, HLG) und die großen Farbräume bringt swscale auf das, was ein normaler Bildschirm zeigt; das
-// kostet je Bildpunkt viel, deshalb wird vorher verkleinert.
-typedef struct { struct SwsContext *size, *tone; AVFrame *soft, *small, *out; uint8_t *flat; size_t room; float top, mean; } mill;
+// Größe und Farben eines Bildes. HDR (PQ, HLG) rechnet tone.c auf das um, was der Bildschirm zeigen kann, die großen Farbräume macht
+// swscale klein. Beides kostet je Bildpunkt viel, deshalb wird vorher verkleinert.
+typedef struct { struct SwsContext *size, *tone; AVFrame *soft, *small, *out; uint8_t *flat; size_t room; float top, mean; struct tone *hdr; } mill;
 
 static void millFree(mill *k)
 {
@@ -260,6 +260,8 @@ static void millFree(mill *k)
 	av_frame_free(&k->small);
 	av_frame_free(&k->out);
 	free(k->flat);
+	free(k->hdr);
+	k->hdr = NULL;
 	k->flat = NULL;
 	k->room = 0;
 }
@@ -300,24 +302,14 @@ static void name(AVFrame *f)
 	}
 }
 
-static float nits(float code)
-{
-	float x = powf(code, 1 / 78.84375f);
-
-	return 10000 * powf(fmaxf(x - 0.8359375f, 0) / (18.8515625f - 18.6875f * x), 1 / 0.1593017578125f);
-}
-
 // Wie hell dieses Bild wirklich ist (PQ): so bleiben dunkle Szenen hell genug, und nur wo Lichter sind, wird zusammengeschoben. Geglättet,
 // damit nichts pumpt; ein Szenenwechsel gilt sofort.
-static void measure(mill *k, AVFrame *f, float limit)
+static float measure(mill *k, const AVFrame *f, float limit)
 {
 	unsigned bins[1024] = { 0 }, count = 0, seen = 0;
 	int top = 1023;
 	double sum = 0;
-	AVDynamicHDRPlus *d;
 
-	if (av_frame_get_side_data(f, AV_FRAME_DATA_DYNAMIC_HDR_PLUS))
-		return;
 	for (int y = 0; y < f->height; y += 4) {
 		const uint16_t *p = (const uint16_t *)(f->data[0] + (ptrdiff_t)y * f->linesize[0]);
 
@@ -340,33 +332,21 @@ static void measure(mill *k, AVFrame *f, float limit)
 		k->top += (high - k->top) * 0.08f;
 		k->mean += (mean - k->mean) * 0.08f;
 	}
-	if (!(d = av_dynamic_hdr_plus_create_side_data(f)))
-		return;
-	d->num_windows = 1;
-	for (int i = 0; i < 3; i++)
-		d->params[0].maxscl[i] = av_make_q((int)(fminf(fmaxf(nits(k->top), 203), limit) * 100), 1000000);
-	d->params[0].average_maxrgb = av_make_q((int)(fmaxf(nits(k->mean), 1) * 100), 1000000);
+	return fminf(fmaxf(tone_nits(k->top), TONE_WHITE), limit);
 }
 
 // bis zu welcher Helligkeit der Film geht: danach richtet sich, wie stark Lichter zusammengeschoben werden
-static float peak(AVFrame *f)
+static float peak(const AVFrame *f)
 {
-	AVFrameSideData *d = av_frame_get_side_data(f, AV_FRAME_DATA_MASTERING_DISPLAY_METADATA);
+	const AVFrameSideData *d = av_frame_get_side_data(f, AV_FRAME_DATA_MASTERING_DISPLAY_METADATA);
 	const AVFrameSideData *e = av_frame_get_side_data(f, AV_FRAME_DATA_CONTENT_LIGHT_LEVEL);
 	const AVContentLightMetadata *light = e ? (const AVContentLightMetadata *)e->data : NULL;
-	AVMasteringDisplayMetadata *m = d ? (AVMasteringDisplayMetadata *)d->data : NULL;
+	const AVMasteringDisplayMetadata *m = d ? (const AVMasteringDisplayMetadata *)d->data : NULL;
 	double top = m && m->has_luminance && m->max_luminance.den ? av_q2d(m->max_luminance) : 0;
 
 	if (light && light->MaxCLL >= 100 && (top <= 0 || light->MaxCLL < top))
 		top = light->MaxCLL;
-	if (top < 100 || top > 10000)
-		top = 1000;             // nicht angegeben: so wird das meiste abgemischt
-	if (!m && !(m = av_mastering_display_metadata_create_side_data(f)))
-		return top;
-	m->min_luminance = av_make_q(0, 1);
-	m->max_luminance = av_make_q((int)top, 1);
-	m->has_luminance = 1;
-	return top;
+	return top < 100 || top > 10000 ? 1000 : top;           // nicht angegeben: so wird das meiste abgemischt
 }
 
 static const turn upright = { 1, 0, 0, 1 };
@@ -472,12 +452,14 @@ static bool convert(mill *k, AVFrame *f, picture *p, int w, int h, turn t)
 		o->color_trc = AVCOL_TRC_IEC61966_2_1;
 		if (!scale(&k->size, s, f, SWS_INTENT_RELATIVE_COLORIMETRIC))
 			return false;
-		if (f->color_trc == AVCOL_TRC_SMPTE2084) {
-			float limit = peak(s);
+		if (f->color_trc == AVCOL_TRC_SMPTE2084 || f->color_trc == AVCOL_TRC_ARIB_STD_B67) {
+			bool pq = f->color_trc == AVCOL_TRC_SMPTE2084;
 
-			measure(k, s, limit);
-		}
-		if (!scale(&k->tone, o, s, f->color_trc == AVCOL_TRC_SMPTE2084 || f->color_trc == AVCOL_TRC_ARIB_STD_B67 ? SWS_INTENT_PERCEPTUAL : SWS_INTENT_RELATIVE_COLORIMETRIC))
+			if (!k->hdr && !(k->hdr = calloc(1, sizeof(*k->hdr))))
+				return false;
+			tone_set(k->hdr, pq ? TONE_PQ : TONE_HLG, pq ? measure(k, s, peak(s)) : 1000, 1);
+			tone_run(k->hdr, f->color_primaries == AVCOL_PRI_SMPTE432, s->data[0], s->linesize[0], o->data[0], o->linesize[0], tw, th);
+		} else if (!scale(&k->tone, o, s, SWS_INTENT_RELATIVE_COLORIMETRIC))
 			return false;
 	} else {
 		o->color_primaries = f->color_primaries;

@@ -26,7 +26,7 @@ U=$(printf %s "$n" | tr a-z A-Z)
   echo "#define AS_ARCH_LEVEL armv8.2-a"; echo "#define ARCH_AARCH64 $arm"; echo "#define ARCH_X86 $x86"; echo "#define ARCH_X86_64 $x86"; } > "$o/config.h"
 printf '%%define private_prefix %s\n%%define ARCH_X86_64 1\n%%define ARCH_X86_32 0\n%%define PIC 1\n%%define PREFIX 1\n%%define FORCE_VEX_ENCODING 0\n%%define STACK_ALIGNMENT 16\n' "$n" > "$o/config.asm"
 echo "#define ${U}_VERSION \"$v\"" > "$o/vcs_version.h"
-cc="$(xcrun --find clang) -arch $A -isysroot $(xcrun --show-sdk-path) -mmacosx-version-min=$min -std=c99 -O3 -fomit-frame-pointer -ffast-math -fno-stack-check -fvisibility=hidden -w -I$o -I$src -I$src/include -I$src/include/$n -I$src/src"
+cc="$(xcrun --find clang) -arch $A -isysroot $(xcrun --show-sdk-path) -mmacosx-version-min=$min -std=c99 -O3 -DNDEBUG -fomit-frame-pointer -ffast-math -fno-stack-check -fvisibility=hidden -w -I$o -I$src -I$src/include -I$src/include/$n -I$src/src"
 # Dateien wie in meson.build: allgemeine einmal, *_tmpl.c je Farbtiefe, dazu der Assembler der Architektur
 { awk '/files\(/{on=1} on&&/^\)/{exit} on' "$src/src/meson.build" | grep -o "'[a-z0-9_]*\.c'" | tr -d "'" | while read -r f; do echo "$cc -c $src/src/$f -o $o/${f%.c}.o"; done
   for f in "$src"/src/*_tmpl.c; do b=$(basename "$f" .c); for d in 8 16; do echo "$cc -DBITDEPTH=$d -c $f -o $o/$b$d.o"; done; done

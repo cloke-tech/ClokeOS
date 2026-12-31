@@ -188,7 +188,7 @@ ml="$stage/media"; rm -rf "$ml" "$stage/Player.app"; mkdir -p "$ml/test" "$stage
 for l in "$ff"/lib/*.dylib; do case "$(basename "$l")" in *.[0-9].dylib|*.[0-9][0-9].dylib) cp -L "$l" "$ml/"; strip -x "$ml/$(basename "$l")" 2>/dev/null;; esac; done
 cp "$here"/media/test/* "$ml/test/"     # kurze Filme, an denen clmedia prüft, ob die Grafikkarte richtig dekodiert
 mc=(xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -Wno-deprecated-declarations -fno-stack-check -I"$ff/include" -I"${CLOKEOS_VULKAN:-/opt/homebrew/opt/vulkan-headers/include}" -L"$ff/lib")
-"${mc[@]}" -dynamiclib -install_name /Library/ClokeOS/Media/libclmedia.dylib "$here/media/clmedia.c" "$here/media/hardware.c" -lavformat -lavcodec -lswresample -lswscale -lavutil -framework AudioToolbox -framework CoreAudio -o "$ml/libclmedia.dylib"
+"${mc[@]}" -dynamiclib -install_name /Library/ClokeOS/Media/libclmedia.dylib "$here/media/clmedia.c" "$here/media/hardware.c" "$here/media/tone.c" -lavformat -lavcodec -lswresample -lswscale -lavutil -framework AudioToolbox -framework CoreAudio -o "$ml/libclmedia.dylib"
 "${mc[@]}" "$here/media/cmedia.c" "$ml/libclmedia.dylib" -lavformat -lavcodec -lavutil -lz -o "$ml/cmedia"
 gui_media() {   # <ausgabe> <quellen...>
   local o="$1"; shift
