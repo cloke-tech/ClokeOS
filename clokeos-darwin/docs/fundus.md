@@ -187,5 +187,16 @@ area is wider than the 1280-pixel VM screen, so its knob could not be seen there
 * Tested in the arm64 VM with two Fundus processes: a file dragged from one into the other's window (moved, target highlighted
   and not raised, source refreshed).
 
-Not done yet: GTK and Windows programs as sources or targets are untested, desktop icons, column view, Get Info, tabs, undo, copy progress, PDF/video thumbnails, sheets attached to the
+## Icons that show the content, Quick Look as a program (PD 26.5, 2026-12-31)
+
+Everything above about pictures and Quick Look describes ClokeOS 3.0. On PureDarwin 26.5 both are done outside of Fundus, described in
+[pd26.md](pd26.md#preview-quick-look-and-icons-that-show-the-content-2026-12-31):
+
+* `pd26/preview/clthumb.c` orders the small pictures, processes of their own draw them, newest request first. FundusKit only asks and redraws, so the
+  same code works with PureDarwin's AppKit and, in the panels of Mac programs, with Darling's.
+* The space bar goes to `QuickLook.app` over a socket in the person's cache folder. Fundus keeps the keyboard and says what to show, how many are
+  chosen and where its window is; the helper answers "closed", "open" or "step".
+* Names take two lines, the extension stays visible. One notch of the wheel is three lines instead of a few pixels.
+
+Not done yet: GTK and Windows programs as sources or targets are untested, desktop icons, column view, Get Info, tabs, undo, copy progress, sheets attached to the
 parent window (panels are modal windows), x86_64 in the VM, the GTK and Windows file dialogs (phase 3).

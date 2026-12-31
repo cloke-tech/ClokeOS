@@ -64,6 +64,10 @@ The last two lines are PureDarwin's own build cache. With it a kernel build comp
   serial backstops, the touchpad's polling and its sleep mode, the headphone jack.
 * `iogopfb-handover.patch`: the framebuffer of the firmware says which driver is expected to take over (`PDDRMExpected`), and
   takes NVIDIA's driver into account.
+* `pddrm-hdr.patch`: HDR10 for the displays of the DRM drivers (`pd26.md`, "Color, calibration and HDR"). The compositor's connection gets one more
+  method (16): brightest point, brightest frame and black, and from then on a pair of 10 bit buffers, ST 2084 and BT.2020. Mode changes, another monitor and the
+  end of the connection go back to 8 bits by themselves. `PDDisplayHDR` in the I/O registry is there while display, connector and plane can do it. The hardware
+  cursor is refused in HDR, its pixels would be read as far too bright. Compiled for all five drivers, not tried on hardware yet.
 * `pdnvloader-rtx.patch`: NVIDIA's driver is an option (below), and Turing, Ampere and Ada cards run without GSP firmware.
 * `wifi-fixes.py`: Realtek `rtw88`. On the HP 15s (RTL8821CE) the radio received during a scan and went silent after the
   authentication frame. The script gives the antenna to Wi-Fi alone (nothing coordinates it with Bluetooth), wakes the chip after

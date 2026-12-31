@@ -187,7 +187,7 @@ static NSString *state(const struct cloke_color *c)
             BOOL on = s->kept.version && (s->kept.flags & CLOKE_COLOR_HDR);
             struct cloke_color now = s->kept;
 
-            [rows addObject:[self switchRow:T(@"High Dynamic Range (HDR)") sub:T(@"Brighter highlights and more colors for films and pictures made for it.") on:on toggle:^(BOOL to) {
+            [rows addObject:[self switchRow:T(@"High Dynamic Range (HDR)") sub:T(@"Brighter highlights and more colors in films made for it.") on:on toggle:^(BOOL to) {
                 struct cloke_color c = now;
 
                 if (to) {
