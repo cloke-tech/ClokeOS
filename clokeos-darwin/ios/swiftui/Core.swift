@@ -121,7 +121,7 @@ extension View {
 
 // MARK: Umgebung
 
-public protocol EnvironmentKey { associatedtype Value; static var defaultValue: Self.Value { get } }
+public protocol EnvironmentKey { associatedtype Value; static var defaultValue: Self.Value { get }; static func _valuesEqual(_ lhs: Self.Value, _ rhs: Self.Value) -> Bool }
 public struct EnvironmentValues: CustomStringConvertible {
     var d: [ObjectIdentifier: Any] = [:]
     public init() {}

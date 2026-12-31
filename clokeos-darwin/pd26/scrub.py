@@ -7,9 +7,9 @@
 macht aus Pfaden Symbolnamen wie _head__Users_<name>_…); Größen und Adressen bleiben gleich. Danach bricht das Skript ab, wenn der Name noch vorkommt oder eine von Apple signierte Datei dabei ist
 (Zertifikat „Apple Code Signing Certification Authority“ als DER-Text; der bloße Name in Quelltext und Headern zählt nicht).
 """
-import mmap, os, re, sys
+import mmap, os, pwd, re, sys
 
-home = os.path.expanduser("~").encode()
+home = pwd.getpwuid(os.getuid()).pw_dir.encode()     # nicht aus $HOME: der Bau kann mit einem eigenen laufen, die Pfade nennen das Konto
 base, name = home.rsplit(b"/", 1)
 new = base + b"/" + (b"clokeos-build" + b"_" * len(name))[:len(name)]
 assert len(new) == len(home) and new != home

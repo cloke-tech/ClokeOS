@@ -133,7 +133,7 @@ swiftfw() {   # <Modul> <ld-argumente...> -- <quellen...>: Swift-Laufzeit und Fo
 }
 [ -f "$S/mod/AppKit.swiftmodule" ] || { echo > "$S/leer.swift"
   xcrun swiftc -parse-as-library -parse-stdlib -module-name AppKit -target "$A-apple-ios14.0-macabi" -sdk "$csdk" -enable-library-evolution -emit-module -emit-module-path "$S/mod/AppKit.swiftmodule" "$S/leer.swift"; }
-swiftfw SwiftUI "$dst/UIKit.framework/UIKit" "$dst/QuartzCore.framework/QuartzCore" "$fw/CoreData.framework/CoreData" -- "$here"/swiftui/{Core,Views,Host}.swift
+swiftfw SwiftUI "$dst/UIKit.framework/UIKit" "$dst/QuartzCore.framework/QuartzCore" "$fw/CoreData.framework/CoreData" -- "$here"/swiftui/{Core,Bausteine,Views,Host}.swift
 swiftfw _MapKit_SwiftUI "$dst/CoreLocation.framework/CoreLocation" "$dst/SwiftUI.framework/SwiftUI" -- "$here/swiftui/Map.swift"
 # IOSLibs: libobjc und libSystem mit Zusätzen; clokeos-ipa schreibt die Pfade der Programme darauf um (ios/shim)
 echo IOSLibs; libs="$out/IOSLibs"; mkdir -p "$libs"
