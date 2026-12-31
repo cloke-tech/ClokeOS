@@ -425,10 +425,43 @@ static void paint_own_content(CALayer *l, CGContextRef c, BOOL flipped) {
 }
 
 static void paint_sublayers(CALayer *l, CGContextRef c, BOOL flipped, int depth);
+static void paint_layer(CALayer *l, CGContextRef c, BOOL parentFlipped, int depth);
+
+/* Maskenebene: ihre Deckkraft (gemalt in ein eigenes Bild) schneidet alles, was die Ebene malt */
+static void clip_to_mask(CALayer *l, CGContextRef c, BOOL flipped, int depth) {
+    CALayer *m = get(l, @"mask");
+    if (m == nil || depth > 32) return;
+    CGRect b = [l bounds];
+    CGAffineTransform t = CGContextGetCTM(c);
+    CGFloat q = MIN(4, MAX(1, ceil(sqrt(fabs(t.a * t.d - t.b * t.c)))));
+    size_t w = (size_t) ceil(b.size.width * q), h = (size_t) ceil(b.size.height * q);
+    if (w == 0 || h == 0 || w > 8192 || h > 8192) { CGContextClipToRect(c, CGRectZero); return; }
+    unsigned char *px = calloc(h, w * 4), *grey = malloc(w * h);
+    CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB(), g = CGColorSpaceCreateDeviceGray();
+    CGContextRef mc = CGBitmapContextCreate(px, w, h, 8, w * 4, rgb, kCGImageAlphaPremultipliedLast);
+    if (mc) {
+        CGContextScaleCTM(mc, q, q);
+        CGContextTranslateCTM(mc, -b.origin.x, -b.origin.y);
+        [NSGraphicsContext saveGraphicsState];
+        [NSGraphicsContext setCurrentContext: [NSGraphicsContext graphicsContextWithGraphicsPort: mc flipped: flipped]];
+        paint_layer(m, mc, flipped, depth + 1);
+        [NSGraphicsContext restoreGraphicsState];
+        CGContextRelease(mc);
+    }
+    for (size_t i = 0; i < w * h; i++) grey[i] = px[i * 4 + 3];
+    CFDataRef d = CFDataCreate(NULL, grey, w * h);
+    CGDataProviderRef p = CGDataProviderCreateWithCFData(d);
+    CGImageRef img = CGImageCreate(w, h, 8, 8, w, g, kCGImageAlphaNone, p, NULL, false, kCGRenderingIntentDefault);
+    if (img) CGContextClipToMask(c, b, img);
+    CGImageRelease(img); CGDataProviderRelease(p); CFRelease(d);
+    CGColorSpaceRelease(rgb); CGColorSpaceRelease(g);
+    free(px); free(grey);
+}
 
 static void paint_layer(CALayer *l, CGContextRef c, BOOL parentFlipped, int depth) {
     if (depth > 32 || g_b(l, @selector(hidden))) return;
-    if ([[l delegate] isKindOfClass: [NSView class]]) return;   /* Ebene einer anderen Ansicht: zeichnet die Ansicht selbst */
+    /* Ebene einer anderen Ansicht: zeichnet die Ansicht selbst. Unterebenen, deren Delegat die Ansicht nur ist (Logics Drehknöpfe), gehören hierher. */
+    if ([[l delegate] isKindOfClass: [NSView class]] && [(NSView *) [l delegate] layer] == l) return;
     CGFloat op = [l opacity];
     if (op <= 0.001f) return;
     CGRect b = [l bounds];
@@ -449,6 +482,7 @@ static void paint_layer(CALayer *l, CGContextRef c, BOOL parentFlipped, int dept
         CGContextClip(c);
         CGPathRelease(p);
     }
+    clip_to_mask(l, c, parentFlipped, depth);
     paint_background(l, c);
     paint_own_content(l, c, parentFlipped);
     paint_sublayers(l, c, parentFlipped, depth);
@@ -493,7 +527,18 @@ static void v_draw_layer_backed(NSView *self, SEL cmd, NSRect rect) {
     }
     /* Die Ebene der Ansicht deckt deren bounds (wie bei Apple nachgeführt) */
     CGRect vb = NSRectToCGRect([self bounds]);
-    if (!CGRectEqualToRect([l bounds], vb)) [l setBounds: vb];
+    static char k_laid;
+    BOOL resized = !CGRectEqualToRect([l bounds], vb);
+    if (resized) [l setBounds: vb];
+    /* Ansicht legt ihre Unterebenen selbst (layoutSublayersOfLayer:): beim ersten Malen, nach neuer Größe und nach setNeedsLayout */
+    if ([[l sublayers] count] && (resized || [l needsLayout] || objc_getAssociatedObject(l, &k_laid) == nil)) {
+        objc_setAssociatedObject(l, &k_laid, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        @try {
+            if ([l delegate] == nil && [self respondsToSelector: @selector(layoutSublayersOfLayer:)]) [(id) self layoutSublayersOfLayer: l];
+            [l setNeedsLayout];
+            [l layoutIfNeeded];
+        } @catch (id e) {}
+    }
     display_by_delegate(l);
     CGContextSaveGState(c);
     BOOL flipped = [self isFlipped];
@@ -528,7 +573,8 @@ static void v_draw_layer_backed(NSView *self, SEL cmd, NSRect rect) {
     g_painting--;
 }
 
-static IMP o_addsub, o_remove, o_setneeds, o_setcontents;
+static IMP o_addsub, o_remove, o_setneeds, o_setcontents, o_setlayout;
+static void l_setlayout(CALayer *s, SEL c) { ((void (*)(id, SEL)) o_setlayout)(s, c); touched(s); }
 static void l_addsub(CALayer *s, SEL c, CALayer *sub) { ((void (*)(id, SEL, id)) o_addsub)(s, c, sub); touched(s); }
 static void l_remove(CALayer *s, SEL c) { CALayer *sup = [s superlayer]; ((void (*)(id, SEL)) o_remove)(s, c); if (sup) touched(sup); }
 static void l_setneeds(CALayer *s, SEL c) { objc_setAssociatedObject(s, &k_shown, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); ((void (*)(id, SEL)) o_setneeds)(s, c); touched(s); }
@@ -588,6 +634,7 @@ __attribute__((constructor)) static void clk_softlayers_init(void) {
     for (size_t i = 0; G && i < sizeof gp / sizeof *gp; i++) add_prop(G, gp[i].name, gp[i].type, YES);
     o_addsub = method_setImplementation(class_getInstanceMethod(L, @selector(addSublayer:)), (IMP) l_addsub);
     o_remove = method_setImplementation(class_getInstanceMethod(L, @selector(removeFromSuperlayer)), (IMP) l_remove);
+    o_setlayout = method_setImplementation(class_getInstanceMethod(L, @selector(setNeedsLayout)), (IMP) l_setlayout);
     o_setneeds = method_setImplementation(class_getInstanceMethod(L, @selector(setNeedsDisplay)), (IMP) l_setneeds);
     o_setcontents = method_setImplementation(class_getInstanceMethod(L, @selector(setContents:)), (IMP) l_setcontents);
     class_addMethod(L, sel_registerName("insertSublayer:atIndex:"), (IMP) l_insert, "v@:@I");

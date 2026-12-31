@@ -146,3 +146,81 @@ s/^    _frame = \[self constrainFrameRect: _frame toScreen: \[NSScreen mainScree
             newFrame = [self constrainFrameRect: newFrame toScreen: on];\
     }\
 &/
+
+# ClokeOS: Wer wen aufruft, wie am Mac gemessen (compat-Test frk): setFrameOrigin: und setFrame:display: gehen je für sich in die private Methode,
+# setFrameTopLeftPoint:, center und cascade… über setFrameOrigin:. Logic Pros Plug-in-Fenster verwirft Ortswechsel in setFrame:display: und blieb unter dem Bild liegen.
+s/^- \(void\) setFrame: \(NSRect\) newFrame$/- (void) _clkPutFrame: (NSRect) newFrame/
+/^- \(void\) setFrame: \(NSRect\) frame display: \(BOOL\) display \{$/,/^\}$/c\
+- (void) setFrame: (NSRect) frame display: (BOOL) display {\
+    [self _clkPutFrame: frame display: display animate: NO];\
+}\
+\
+- (void) setFrame: (NSRect) frame display: (BOOL) display animate: (BOOL) animate {\
+    if (animate)\
+        [self _clkPutFrame: frame display: display animate: YES];\
+    else\
+        [self setFrame: frame display: display];\
+}
+/^- \(void\) setFrameOrigin: \(NSPoint\) point \{$/,/^\}$/s/^    \[self setFrame: frame display: NO\];$/    [self _clkPutFrame: frame display: NO animate: NO];/
+/^- \(void\) setFrameTopLeftPoint: \(NSPoint\) point \{$/,/^\}$/c\
+- (void) setFrameTopLeftPoint: (NSPoint) point {\
+    [self setFrameOrigin: NSMakePoint(point.x, point.y - NSHeight([self frame]))];\
+}
+# Lage und Grenzen wie am Mac gemessen (compat-Test wnp)
+/^- \(void\) center \{$/,/^\}$/c\
+- (void) center {\
+    NSScreen *screen = [self screen] ? [self screen] : [NSScreen screens][0];\
+    NSRect vis = [screen visibleFrame], frame = [self frame];\
+    CGFloat free = NSHeight(vis) - NSHeight(frame);\
+    [self setFrameOrigin: NSMakePoint(floor(NSMidX(vis) - NSWidth(frame) / 2), floor(NSMinY(vis) + (free < 0 ? free : free * .75)))];\
+}
+/^- \(NSPoint\) cascadeTopLeftFromPoint: \(NSPoint\) topLeftPoint \{$/,/^\}$/c\
+- (NSPoint) cascadeTopLeftFromPoint: (NSPoint) topLeftPoint {\
+    NSRect frame = [self frame];\
+    if (!NSEqualPoints(topLeftPoint, NSZeroPoint)) {\
+        NSScreen *screen = [self screen] ? [self screen] : [NSScreen screens][0];\
+        NSRect vis = [screen visibleFrame];\
+        frame.origin = NSMakePoint(topLeftPoint.x, topLeftPoint.y - NSHeight(frame));\
+        if (NSMaxX(frame) > NSMaxX(vis))\
+            frame.origin.x = NSMinX(vis) + 14;\
+        if (NSMinY(frame) < NSMinY(vis))\
+            frame.origin.y = NSMaxY(vis) - 14 - NSHeight(frame);\
+        frame = [self constrainFrameRect: frame toScreen: screen];\
+        [self setFrameOrigin: frame.origin];\
+        frame = [self frame];\
+    }\
+    return NSMakePoint(NSMinX(frame) + 29, NSMaxY(frame) - 29);\
+}
+/^- \(NSSize\) contentMinSize \{$/,/^\}$/c\
+- (NSSize) contentMinSize {\
+    if (NSEqualSizes(_minSize, NSZeroSize))\
+        return NSZeroSize;\
+    NSSize s = [self contentRectForFrameRect: NSMakeRect(0, 0, _minSize.width, _minSize.height)].size;\
+    return NSMakeSize(MAX(0, s.width), MAX(0, s.height));\
+}
+/^- \(NSSize\) contentMaxSize \{$/,/^\}$/c\
+- (NSSize) contentMaxSize {\
+    NSSize s = [self contentRectForFrameRect: NSMakeRect(0, 0, _maxSize.width, _maxSize.height)].size;\
+    return NSMakeSize(_maxSize.width >= FLT_MAX ? FLT_MAX : s.width, _maxSize.height >= FLT_MAX ? FLT_MAX : s.height);\
+}
+/^- \(void\) setContentMinSize: \(NSSize\) value \{$/,/^\}$/c\
+- (void) setContentMinSize: (NSSize) value {\
+    [self setMinSize: NSEqualSizes(value, NSZeroSize) ? value : [self frameRectForContentRect: NSMakeRect(0, 0, value.width, value.height)].size];\
+}
+/^- \(void\) setContentMaxSize: \(NSSize\) value \{$/,/^\}$/c\
+- (void) setContentMaxSize: (NSSize) value {\
+    NSSize s = [self frameRectForContentRect: NSMakeRect(0, 0, value.width, value.height)].size;\
+    [self setMaxSize: NSMakeSize(value.width >= FLT_MAX ? FLT_MAX : s.width, value.height >= FLT_MAX ? FLT_MAX : s.height)];\
+}
+/^- \(void\) setFrameFromString: \(NSString \*\) value \{$/,/^\}$/s/^    if \(!NSIsEmptyRect\(rect\)\) \{$/&\
+        CGFloat top = NSMaxY(rect);\
+        rect.size.width = MAX([self minSize].width, MIN(NSWidth(rect), [self maxSize].width));\
+        rect.size.height = MAX([self minSize].height, MIN(NSHeight(rect), [self maxSize].height));\
+        rect.origin.y = top - NSHeight(rect);/
+/^- \(NSString \*\) stringWithSavedFrame \{$/,/^\}$/c\
+- (NSString *) stringWithSavedFrame {\
+    NSRect f = [self frame], v = [([self screen] ? [self screen] : [NSScreen screens][0]) visibleFrame];\
+    return [NSString stringWithFormat: @"%g %g %g %g %g %g %g %g ", f.origin.x, f.origin.y, f.size.width, f.size.height, v.origin.x, v.origin.y, v.size.width, v.size.height];\
+}
+/^- \(void\) setContentSize: \(NSSize\) size \{$/,/^\}$/s/^    \[self setFrame: frame display: YES\];$/    frame.origin.y = NSMaxY([self frame]) - NSHeight(frame); \/* Oberkante bleibt stehen *\/\
+&/

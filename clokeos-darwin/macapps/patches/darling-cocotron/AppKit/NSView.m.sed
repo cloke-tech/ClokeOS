@@ -94,3 +94,39 @@ s/return 0\.;/return ClkViewAlpha(self);/
 # ClokeOS: addTrackingRect:… reicht userData an die Mausereignisse weiter wie bei Apple; vorher kam NULL an und Logic Pros Musical Typing las
 # beim Zeigen auf eine Taste daraus (Absturz).
 /^- \(NSTrackingRectTag\) addTrackingRect: /,/^\}$/s/^                                        userData: NULL$/                                        userData: userData/
+
+# ClokeOS: Maßstab einer Ansicht (am Mac gemessen, compat-Tests bsc und bsd): bleibt bei neuem Rahmen erhalten, setBoundsSize: und scaleUnitSquareToSize:
+# rechnen den Ursprung mit um, und solange er nicht 1 ist, werden Unteransichten nicht automatisch angepasst. Logic Pros Plug-in-Fenster skalieren damit.
+/^- \(BOOL\) isRotatedOrScaledFromBase \{$/,/^\}$/c\
+extern id objc_getAssociatedObject(id, const void *);\
+extern void objc_setAssociatedObject(id, const void *, id, uintptr_t);\
+static char clk_scale_key;\
+static void clk_note_scale(NSView *v, NSSize f, NSSize b) {\
+    NSValue *s = nil;\
+    if (f.width > 0 && f.height > 0 && b.width > 0 && b.height > 0 && !NSEqualSizes(f, b))\
+        s = [NSValue valueWithSize: NSMakeSize(f.width / b.width, f.height / b.height)];\
+    if (s || objc_getAssociatedObject(v, &clk_scale_key))\
+        objc_setAssociatedObject(v, &clk_scale_key, s, 1);\
+}\
+- (BOOL) isRotatedOrScaledFromBase {\
+    for (NSView *v = self; v; v = [v superview])\
+        if (objc_getAssociatedObject(v, &clk_scale_key)) return YES;\
+    return NO;\
+}
+s/^    if \(_bounds\.size\.width == 0 \|\| _bounds\.size\.height == 0\) \{$/    NSValue *clk_scale = objc_getAssociatedObject(self, \&clk_scale_key);\
+    if (clk_scale) {\
+        NSSize sc = [clk_scale sizeValue];\
+        _bounds.size = NSMakeSize(frame.size.width \/ sc.width, frame.size.height \/ sc.height);\
+    } else if (_bounds.size.width == 0 || _bounds.size.height == 0) {/
+s/^    if \(_autoresizesSubviews && clk_resized\) \{$/    if (_autoresizesSubviews \&\& clk_resized \&\& clk_scale == nil) {/
+/^- \(void\) setBounds: \(NSRect\) bounds \{$/,/^\}$/s/^        _bounds = bounds;$/&\
+        clk_note_scale(self, _frame.size, bounds.size);/
+/^- \(void\) setBoundsSize: \(NSSize\) size \{$/,/^\}$/s/^    bounds\.size = size;$/    if (bounds.size.width > 0 \&\& bounds.size.height > 0) {\
+        bounds.origin.x *= size.width \/ bounds.size.width;\
+        bounds.origin.y *= size.height \/ bounds.size.height;\
+    }\
+&/
+/^- \(void\) scaleUnitSquareToSize: \(NSSize\) size \{$/,/^\}$/s/^    NSUnimplementedMethod\(\);$/    if (size.width == 0 || size.height == 0)\
+        return;\
+    NSSize b = [self bounds].size;\
+    [self setBoundsSize: NSMakeSize(b.width \/ size.width, b.height \/ size.height)];/
