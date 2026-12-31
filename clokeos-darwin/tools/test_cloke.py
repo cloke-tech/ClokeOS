@@ -38,6 +38,20 @@ class Cloke(unittest.TestCase):
                                                       "Steam-Windows (winget)", "Steam-Windows (choco)"])
         self.assertEqual(cloke.recommended(picks), 3)
 
+    def test_window_programs_bring_bus_and_xwayland(self):
+        """Ein frisches System hat keinen Sitzungsbus: ohne ihn stehen GTK-Menüs im Fenster statt in der ClokeOS-Leiste."""
+        with tempfile.TemporaryDirectory() as root:
+            def put(f):
+                os.makedirs(os.path.dirname(root + f), exist_ok=True); open(root + f, "w").close()
+            self.assertEqual(cloke.linux_desktop_missing(root), [])        # Programm fürs Terminal
+            put("/usr/lib/libwayland-client.so.0")
+            self.assertEqual(cloke.linux_desktop_missing(root), ["dbus"])
+            put("/usr/lib/libX11.so.6")
+            self.assertEqual(cloke.linux_desktop_missing(root), [*cloke.X11_BRIDGE, "dbus"])
+            for f in [*cloke.X11_BRIDGE.values(), "/usr/bin/dbus-daemon"]:
+                put(f)
+            self.assertEqual(cloke.linux_desktop_missing(root), [])
+
     def test_caps_only_probe_what_is_needed(self):
         """Ein Linux-Paket wartet nicht auf Ravens Selbsttest; 'doctor' (force) prüft alles."""
         asked = []

@@ -1319,14 +1319,25 @@ def linux_x11_missing(root):
     return [p for p, f in X11_BRIDGE.items() if not os.path.exists(root + f)]
 
 
-def linux_x11_bridge():
-    """Zieht eine Installation libX11 herein, kommt Xwayland dazu: sonst startet ein reines X11-Programm aus Launchpad wortlos nicht."""
+def linux_desktop_missing(root):
+    """Pakete, die ein Fensterprogramm auf ClokeOS braucht, die Alpine aber nicht als Abhängigkeit nennt. dbus: ohne Sitzungsbus bleiben die
+    Menüs von GTK-Programmen im Fenster statt in der ClokeOS-Leiste (tux/menu)."""
+    x11 = os.path.exists(root + "/usr/lib/libX11.so.6")
+    out = list(X11_BRIDGE) if x11 and linux_x11_missing(root) else []
+    gui = x11 or any(os.path.exists(f"{root}/usr/lib/{f}") for f in ("libwayland-client.so.0", "libdbus-1.so.3"))
+    if gui and not os.path.exists(root + "/usr/bin/dbus-daemon"):
+        out.append("dbus")
+    return out
+
+
+def linux_desktop_parts():
+    """Zieht eine Installation Fensterbibliotheken herein, kommen Xwayland (nur für X11) und der Sitzungsbus dazu."""
     root = tux_root()
-    if (root and os.path.exists(root + "/usr/lib/libX11.so.6") and os.path.exists("/usr/bin/tux-session")
-            and linux_x11_missing(root)):
+    parts = linux_desktop_missing(root) if root and os.path.exists("/usr/bin/tux-session") else []
+    if parts:
         try:
-            if call(linux_cmd(["/sbin/apk", "add"] + list(X11_BRIDGE), True)) != 0:
-                err("Xwayland could not be installed, X11 programs will not open windows (cloke doctor shows linux-x11)")
+            if call(linux_cmd(["/sbin/apk", "add"] + parts, True)) != 0:
+                err(f"could not install {' '.join(parts)}: X11 windows or the menus of Linux programs may be missing (cloke doctor)")
         except NeedRoot as e:
             err(str(e))
 
@@ -1521,7 +1532,7 @@ def do_install(p):
                     if call(linux_cmd(["/sbin/apk", "info", "-e", p.name], False)) == 0:
                         rc = 0
                 if rc == 0:
-                    linux_x11_bridge()
+                    linux_desktop_parts()
                     linux_apps_sync()
                 return rc, p.version, ""
             cmd = native_cmd(p, "install")
