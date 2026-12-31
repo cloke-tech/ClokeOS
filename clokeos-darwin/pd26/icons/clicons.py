@@ -219,11 +219,6 @@ app('logs', ('#9a96b0', '#47435a'),
 _photo = (fill(rr(282, 336, 460, 352, 30), ('#74cbff', '#d9f1ff')) + fill(circle(630, 428, 44), '#ffd24a') +
           '<clipPath id="ph"><path d="%s"/></clipPath><g clip-path="url(#ph)">%s%s</g>' % (
               rr(282, 336, 460, 352, 30), fill('M282 610L420 470L560 620L640 545L742 640V700H282Z', ('#4fcf83', '#1f9d5c')), fill('M282 660L390 580L520 690H282Z', '#167f49')))
-app('imageviewer', ('#ffa6c9', '#ee3b80'),
-    L(turn(fill(rr(258, 304, 508, 416, 54), W), 9), .50, blur=20),
-    L(turn(fill(rr(250, 304, 524, 416, 54), W), -4), .97),
-    L(turn(_photo, -4), 1, keep=1, rim=.35, shadow=0, hair=0, grad=0))
-
 app('screenshot', ('#bda5ff', '#6435ec'),
     L(line('M244 376V318a74 74 0 0 1 74-74h58M648 244h58a74 74 0 0 1 74 74v58M780 648v58a74 74 0 0 1-74 74h-58M376 780h-58a74 74 0 0 1-74-74v-58', '#ffffff', 42), .92),
     L(fill('M340 446a56 56 0 0 1 56-56h34l26-38a40 40 0 0 1 33-18h46a40 40 0 0 1 33 18l26 38h34a56 56 0 0 1 56 56v168a56 56 0 0 1-56 56H396a56 56 0 0 1-56-56z', W), .90),

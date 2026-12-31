@@ -16,7 +16,7 @@
 # Kernel und Zusatztreiber passen nur zusammen, der Kernel liegt aber auf der EFI-Partition. Ein Update legt beide unter
 # /usr/standalone/ClokeOS ab, "boot" setzt sie gemeinsam ein; so gelingt es auch einem System, dessen altes Skript das Update entpackt hat.
 # Zum Testen ohne GitHub: CLOKEOS_RELEASES_URL (Ordner mit clokeos4-<arch>.txt) und CLOKEOS_RELEASES_API (JSON des Releases).
-import glob, hashlib, json, lzma, os, platform, pwd, re, stat, subprocess, sys, tarfile, time
+import glob, hashlib, json, lzma, os, platform, pwd, re, shutil, stat, subprocess, sys, tarfile, time
 
 REPO = "cloke-tech/ClokeOS"
 URL = os.environ.get("CLOKEOS_RELEASES_URL", f"https://github.com/{REPO}/releases/latest/download")
@@ -235,6 +235,7 @@ def boot_():
     # erst die Dateien, dann der Kernel, der mit ihnen kam; beides wirkt erst nach einem Neustart
     if trusted() and (os.path.exists(NAMES) or os.path.exists(os.path.join(DEST, "apply"))):
         status(0)
+    drop_removed()
     done = [install_archive()]
     if os.path.exists(PAIR + "/kernel"):
         status(97)
@@ -245,6 +246,34 @@ def boot_():
     subprocess.run(["sync"])
     if ROOT == "/":
         subprocess.run(["/bin/shutdown", "-r"])
+
+
+def drop_removed():
+    # Was es seit einem Update nicht mehr gibt: Die Liste kommt mit dem Archiv, weggeräumt wird beim Start danach. So gelingt es auch einem
+    # System, dessen altes Skript das Update entpackt hat und die Liste noch nicht kannte
+    path = PAIR + "/removed"
+    if not os.path.isfile(path):
+        return
+    n = 0
+    for name in open(path).read().splitlines():
+        name = os.path.normpath("/" + name.strip("/"))
+        # nur Teile des Systems, nie einen der großen Ordner selbst oder etwas vom Benutzer
+        if not re.fullmatch(r"/(Applications/[^/]+\.app|(Library/ClokeOS|System|usr)/[^/]+/.+)", name):
+            continue
+        dst = os.path.join(ROOT, name[1:])
+        try:
+            if os.path.isdir(dst) and not os.path.islink(dst):
+                shutil.rmtree(dst)
+            elif os.path.lexists(dst):
+                os.remove(dst)
+            else:
+                continue
+            n += 1
+        except OSError as e:
+            say(f"{dst}: {e.strerror}")
+    os.remove(path)
+    if n:
+        say(f"{n} abgelöste Teile entfernt")
 
 
 def install_archive():

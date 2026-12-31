@@ -173,8 +173,8 @@ app_mac() {   # <ordner> <name des Programms> [weitere Quellen und Schalter...]
     "$stage/PDUtility.o" -Wl,-force_load,"$stage/CLGlass.a" "$stage/chkstk.o" -framework AppKit -framework Foundation -framework CoreText -framework IOKit -o "$stage/apps/$n"
 }
 pids=()
-for a in Activity Calculator Disks ImageViewer Logs Screenshot TextEditor; do app_mac $a $a & pids+=($!); done
-for a in Activity Calculator Disks ImageViewer Logs Screenshot TextEditor SystemInformation Terminal; do rm -rf "$stage/l10n/$a"; python3 "$here/l10n/l10n.py" bau "$stage/l10n/$a" $a & pids+=($!); done
+for a in Activity Calculator Disks Logs Screenshot TextEditor; do app_mac $a $a & pids+=($!); done
+for a in Activity Calculator Disks Logs Screenshot TextEditor SystemInformation Terminal; do rm -rf "$stage/l10n/$a"; python3 "$here/l10n/l10n.py" bau "$stage/l10n/$a" $a & pids+=($!); done
 app_mac SystemInformation "System Information" & pids+=($!)
 mkdir -p "$stage/vterm"
 for f in "$vt"/src/*.c; do xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -std=c99 -w -I"$vt/include" -c "$f" -o "$stage/vterm/$(basename "$f" .c).o"; done
@@ -182,29 +182,60 @@ app_mac Terminal Terminal -I"$vt/include" "$stage/vterm"/*.o & pids+=($!)
 for p in "${pids[@]}"; do wait "$p"; done
 
 echo "Medien"
-# Filme und Musik: FFmpeg (media/ffmpeg.sh, einmal gebaut), darüber libclmedia, das Werkzeug cmedia (Vorschaubilder), der Player
-md="${CLOKEOS_MEDIA:-$HOME/ClokeOS-work/pd26/media}"; [ -d "$md/$A/lib" ] || bash "$here/media/ffmpeg.sh" $A
-ml="$stage/media"; rm -rf "$ml" "$stage/Player.app"; mkdir -p "$ml" "$stage/Player.app/Contents/MacOS" "$stage/Player.app/Contents/Resources"
-for l in "$md/$A"/lib/*.dylib; do case "$(basename "$l")" in *.[0-9].dylib|*.[0-9][0-9].dylib) cp -L "$l" "$ml/"; strip -x "$ml/$(basename "$l")" 2>/dev/null;; esac; done
-mc=(xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -Wno-deprecated-declarations -fno-stack-check -I"$md/$A/include" -L"$md/$A/lib")
-"${mc[@]}" -dynamiclib -install_name /Library/ClokeOS/Media/libclmedia.dylib "$here/media/clmedia.c" -lavformat -lavcodec -lswresample -lswscale -lavutil -framework AudioToolbox -framework CoreAudio -o "$ml/libclmedia.dylib"
+# Filme und Musik: FFmpeg mit dav1d und dav2d (media/ffmpeg.sh, einmal gebaut), darüber libclmedia, das Werkzeug cmedia (Vorschaubilder), der Player
+md="${CLOKEOS_MEDIA:-$HOME/ClokeOS-work/pd26/media}"; ff="$md/ffmpeg-$A"; ffs="${CLOKEOS_FFMPEG:-$md/ffmpeg-9.0.2}"; [ -d "$ff/lib" ] || bash "$here/media/ffmpeg.sh" $A
+ml="$stage/media"; rm -rf "$ml" "$stage/Player.app"; mkdir -p "$ml/test" "$stage/Player.app/Contents/MacOS" "$stage/Player.app/Contents/Resources"
+for l in "$ff"/lib/*.dylib; do case "$(basename "$l")" in *.[0-9].dylib|*.[0-9][0-9].dylib) cp -L "$l" "$ml/"; strip -x "$ml/$(basename "$l")" 2>/dev/null;; esac; done
+cp "$here"/media/test/* "$ml/test/"     # kurze Filme, an denen clmedia prüft, ob die Grafikkarte richtig dekodiert
+mc=(xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -Wno-deprecated-declarations -fno-stack-check -I"$ff/include" -I"${CLOKEOS_VULKAN:-/opt/homebrew/opt/vulkan-headers/include}" -L"$ff/lib")
+"${mc[@]}" -dynamiclib -install_name /Library/ClokeOS/Media/libclmedia.dylib "$here/media/clmedia.c" "$here/media/hardware.c" -lavformat -lavcodec -lswresample -lswscale -lavutil -framework AudioToolbox -framework CoreAudio -o "$ml/libclmedia.dylib"
 "${mc[@]}" "$here/media/cmedia.c" "$ml/libclmedia.dylib" -lavformat -lavcodec -lavutil -lz -o "$ml/cmedia"
 gui_media() {   # <ausgabe> <quellen...>
   local o="$1"; shift
   xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -fno-objc-arc -fblocks -Wno-deprecated-declarations -Wno-unguarded-availability-new -Wno-objc-method-access \
-    -I"$here/include" -I"$here/glass" -I"$here/media" -I"$here/apps/UtilityKit" -include "$here/include/pdprivate.h" "$@" "$here/media/CLMediaView.m" "$here/apps/UtilityKit/PDUtility.m" \
-    "$ml/libclmedia.dylib" -Wl,-force_load,"$stage/CLGlass.a" "$stage/chkstk.o" -framework AppKit -framework Foundation -framework CoreText -framework IOKit -o "$o"
+    -I"$here/include" -I"$here/glass" -I"$here/media" -I"$here/preview" -I"$here/apps/UtilityKit" -include "$here/include/pdprivate.h" "$@" "$here/media/CLMediaView.m" "$stage/PDUtility.o" \
+    "$ml/libclmedia.dylib" -Wl,-force_load,"$stage/CLGlass.a" "$stage/chkstk.o" -framework AppKit -framework Foundation -framework CoreText -framework IOKit -framework SystemConfiguration -framework Carbon -o "$o"
 }
-mkdir -p "$stage/media-doc"; cp "$md/ffmpeg/COPYING.LGPLv2.1" "$md/ffmpeg/LICENSE.md" "$stage/media-doc/"
-cat > "$stage/media-doc/README" <<'DOC'
-/Library/ClokeOS/Media holds unmodified FFmpeg 6.0.2 libraries (https://ffmpeg.org), built as shared libraries under the
-GNU Lesser General Public License 2.1 or later, see COPYING.LGPLv2.1. You may replace them with your own build.
-Source: ffmpeg-6.0.2-source.tar.xz next to the ClokeOS download, or commit b37bf81a7a9782438e4fe06a249329e279694494 of
-https://git.ffmpeg.org/ffmpeg.git. Build script: clokeos-darwin/pd26/media/ffmpeg.sh in the ClokeOS repository.
+rm -rf "$stage/doc"; mkdir -p "$stage/doc"/{ffmpeg,dav1d,dav2d,mupdf}
+cp "$ffs/COPYING.LGPLv2.1" "$ffs/LICENSE.md" "$stage/doc/ffmpeg/"; for n in dav1d dav2d; do cp "$md/dav-$A/$n-COPYING" "$stage/doc/$n/COPYING"; done
+cat > "$stage/doc/ffmpeg/README" <<'DOC'
+/Library/ClokeOS/Media holds FFmpeg 9.0.2 (https://ffmpeg.org), built as shared libraries under the GNU Lesser General Public
+License 2.1 or later, see COPYING.LGPLv2.1. You may replace them with your own build. AV1 and AV2 are decoded by VideoLAN's
+dav1d 1.5.4 and dav2d 0.0.1 (BSD-2-Clause), which are part of libavcodec here.
+Source: ffmpeg-9.0.2.tar.xz, dav1d-1.5.4.tar.xz and dav2d-0.0.1.tar.bz2 next to the ClokeOS download, or from the projects.
+Changes and build scripts: clokeos-darwin/pd26/media (ffmpeg.sh, dav.sh, *.patch) in the ClokeOS repository.
 DOC
 cp "$here/Player/Info.plist" "$stage/Player.app/Contents/"
 gui_media "$stage/Player.app/Contents/MacOS/Player" "$here/Player/main.m"
 python3 "$here/l10n/l10n.py" bau "$stage/Player.app/Contents/Resources" Player
+
+echo "Vorschau"
+# Leertaste, Symbolvorschau und die App Vorschau (pd26/preview, QuickLook, PreviewApp). PDF, EPUB und Verwandtes liest MuPDF (AGPL) in einem eigenen
+# Programm, clokeos-pdf, 3D-Modelle rechnet clokeos-model: eine kaputte Datei trifft nur diese beiden
+mu="$md/mupdf-$A" mus="${CLOKEOS_MUPDF:-$HOME/ClokeOS-work/download/mupdf/mupdf-1.28.1-source}"; [ -f "$mu/libmupdf.a" ] && [ -d "$mus/include" ] || bash "$here/preview/mupdf.sh" $A
+pv="$stage/preview"; rm -rf "$pv" "$stage/QuickLook.app" "$stage/Preview.app"; mkdir -p "$pv/bin" "$pv/o"
+pids=()
+"${mc[@]}" -I"$mus/include" "$here"/preview/{clpdf,clsession,cledit,clwrite,clhtml}.c "$mu/libmupdf.a" "$mu/libmupdf-third.a" -Wl,-dead_strip -o "$pv/bin/clokeos-pdf" & pids+=($!)
+"${mc[@]}" "$here"/preview/{cmodel,clmodel}.c "$ml/libclmedia.dylib" -lz -o "$pv/bin/clokeos-model" & pids+=($!)
+for c in clmodel clthumb clquick clexif; do "${mc[@]}" -c "$here/preview/$c.c" -o "$pv/o/$c.o" & pids+=($!); done
+"${mc[@]}" -c "$here/PreviewApp/pvpixels.c" -o "$pv/pvpixels.o" & pids+=($!)
+for p in "${pids[@]}"; do wait "$p"; done; pids=()
+strip -x "$pv"/bin/* 2>/dev/null
+preview_app() {   # <name> <quellordner> [weitere Teile...]
+  local n="$1" d="$2" b="$stage/$1.app/Contents"; shift 2; mkdir -p "$b/MacOS" "$b/Resources"
+  gui_media "$b/MacOS/$n" "$here/$d"/*.m "$here"/preview/*.m "$pv"/o/*.o "$@" -lz
+  cp "$here/$d/Info.plist" "$b/"; python3 "$here/l10n/l10n.py" bau "$b/Resources" "$n"
+}
+preview_app QuickLook QuickLook & pids+=($!); preview_app Preview PreviewApp "$pv/pvpixels.o" & pids+=($!)
+for p in "${pids[@]}"; do wait "$p"; done
+cp "$mus/COPYING" "$stage/doc/mupdf/"
+cat > "$stage/doc/mupdf/README" <<'DOC'
+/Library/ClokeOS/Preview/clokeos-pdf reads PDF, EPUB, XPS, comic books, Word files and fonts with unmodified MuPDF 1.28.1
+(https://mupdf.com, Copyright Artifex Software, Inc.). MuPDF, and with it this program, is under the GNU Affero General Public
+License 3 or later, see COPYING. The rest of ClokeOS only starts it and talks to it over a pipe.
+Source: mupdf-1.28.1-source.tar.gz next to the ClokeOS download, or from the project; the program itself and its build script
+are in clokeos-darwin/pd26/preview (clpdf.c, clsession.c, cledit.c, clwrite.c, clhtml.c, mupdf.sh) in the ClokeOS repository.
+DOC
 
 # Installer (pdinstall, e2fsprogs, Release-Image) gibt es bisher nur für x86_64
 if [ "$A" != arm64 ]; then
@@ -280,9 +311,10 @@ args+=("$ic/pictures=/Library/User Pictures/ClokeOS" "-=/Library/User Pictures/P
 old="$stage/pdicons"; rm -rf "$old"; mkdir -p "$old"
 icon() { local px="$1" from="$2" to="$3"; shift 3   # <seite> <bild> <ziel im image>: verkleinert ablegen
   mkdir -p "$old$(dirname "$to")"; sips -Z "$px" "$from" --out "$old$to" >/dev/null; args+=("$old$to=$to"); }
-for n in activity calculator disks files imageviewer logs maps screenshot settings terminal texteditor web; do
+for n in activity calculator disks files logs maps screenshot settings terminal texteditor web; do
   icon 128 "$ic/apps/$n.png" "/System/Library/CoreServices/Dock.app/Contents/Resources/$n.png"; done
 icon 128 "$ic/items/trash.png" /System/Library/CoreServices/Dock.app/Contents/Resources/trash.png
+icon 128 "$ic/apps/preview.png" /System/Library/CoreServices/Dock.app/Contents/Resources/imageviewer.png
 fr=/System/Library/CoreServices/Finder.app/Contents/Resources
 for n in folder folder-documents folder-download folder-music folder-pictures folder-videos user-desktop user-home volume; do
   icon 96 "$ic/items/$n.png" "$fr/$n.png"; icon 32 "$ic/items/$n.png" "$fr/$n-small.png"; done
@@ -293,7 +325,6 @@ while read -r n b; do
   icon 256 "$ic/apps/$n.png" "$b/Contents/Resources/AppIcon.png"; done <<'APPS'
 files /System/Library/CoreServices/Finder.app
 calculator /Applications/Calculator.app
-imageviewer /Applications/Image Viewer.app
 texteditor /Applications/Text Editor.app
 web /Applications/Web.app
 activity /Applications/Utilities/Activity.app
@@ -303,7 +334,7 @@ screenshot /Applications/Utilities/Screenshot.app
 sysinfo /Applications/Utilities/System Information.app
 terminal /Applications/Utilities/Terminal.app
 APPS
-cp "$ic/apps/player.png" "$stage/Player.app/Contents/Resources/AppIcon.png"; cp "$ic/apps/settings.png" "$se/Resources/AppIcon.png"; cp "$ic/apps/launchpad.png" "$lp/Resources/AppIcon.png"
+cp "$ic/apps/player.png" "$stage/Player.app/Contents/Resources/AppIcon.png"; for n in QuickLook Preview; do cp "$ic/apps/preview.png" "$stage/$n.app/Contents/Resources/AppIcon.png"; done; cp "$ic/apps/settings.png" "$se/Resources/AppIcon.png"; cp "$ic/apps/launchpad.png" "$lp/Resources/AppIcon.png"
 [ "$A" = arm64 ] || cp "$ic/apps/installer.png" "$ins/Resources/AppIcon.png"
 [ ! -d "$stage/Web.app" ] || args+=("$stage/Web.app=/Applications/Web.app")
 args+=("$stage/bluetooth/coreaudiod=/usr/sbin/coreaudiod")
@@ -369,8 +400,7 @@ cat > "$stage/GlobalPreferences.plist" <<'PLIST'
 </dict></plist>
 PLIST
 args+=("$stage/GlobalPreferences.plist=/Library/Preferences/.GlobalPreferences.plist" "$stage/Default.theme=/System/Library/Themes/Default.theme")
-args+=("$stage/apps/Calculator=/Applications/Calculator.app/Contents/MacOS/Calculator" "$stage/apps/ImageViewer=/Applications/Image Viewer.app/Contents/MacOS/ImageViewer"
-       "$stage/apps/TextEditor=/Applications/Text Editor.app/Contents/MacOS/TextEditor")
+args+=("$stage/apps/Calculator=/Applications/Calculator.app/Contents/MacOS/Calculator" "$stage/apps/TextEditor=/Applications/Text Editor.app/Contents/MacOS/TextEditor")
 for a in Activity Disks Logs Screenshot "System Information" Terminal; do args+=("$stage/apps/$a=/Applications/Utilities/$a.app/Contents/MacOS/$a"); done
 # arm64: eigenes sudo mit derselben Regel wie auf x86_64 (Gruppe admin ohne Kennwort), setuid am Ende gesetzt; das der Basis kennt nur root
 if [ "$A" = arm64 ]; then
@@ -382,7 +412,6 @@ while read -r a b; do for l in "$stage/l10n/$a"/*.lproj; do args+=("$l=$b/Conten
 Dock /System/Library/CoreServices/Dock.app
 MenuBar /System/Library/CoreServices/MenuBar.app
 Calculator /Applications/Calculator.app
-ImageViewer /Applications/Image Viewer.app
 TextEditor /Applications/Text Editor.app
 Activity /Applications/Utilities/Activity.app
 Disks /Applications/Utilities/Disks.app
@@ -402,7 +431,9 @@ CODENAME=Venus
 BUILD=${CLOKEOS_BUILD:-}
 BASE="PureDarwin 26.5"
 REL
-args+=("$ml=/Library/ClokeOS/Media" "$stage/media-doc=/usr/share/doc/ffmpeg" "$stage/Player.app=/Applications/Player.app")
+args+=("$ml=/Library/ClokeOS/Media" "$stage/doc=/usr/share/doc" "$stage/Player.app=/Applications/Player.app")
+# die Vorschau löst PureDarwins Image Viewer ab
+args+=("$pv/bin=/Library/ClokeOS/Preview" "$stage/QuickLook.app=/System/Library/CoreServices/QuickLook.app" "$stage/Preview.app=/Applications/Preview.app" "-=/Applications/Image Viewer.app")
 if [ "$A" != arm64 ]; then
 # PD 26.5 hat weder newfs_msdos noch e2fsprogs: FAT32 schreibt clokeos-installer (recovery/installer.c aus 3.0),
 # ext4 die statischen e2fsprogs aus recovery/e2fsprogs.sh
@@ -480,8 +511,10 @@ echo "Dateisystem"
 if [ -n "${CLOKEOS_UPDATE_TAR:-}" ]; then
   echo "Update-Archiv"
   ur="$stage/updroot"; rm -rf "$ur"; mkdir -p "$ur"
+  # was es nicht mehr gibt, räumt clokeos-update nach dem Einspielen weg: Teile früherer ClokeOS-Fassungen (session/removed) und Ersetztes aus PureDarwin
+  mkdir -p "$ur/usr/standalone/ClokeOS"; grep -v '^#' "$here/session/removed" > "$ur/usr/standalone/ClokeOS/removed"
   while IFS= read -r pair; do
-    case "$pair" in -=*) continue ;; esac   # Entferntes betrifft nur neue Images
+    case "$pair" in -=*) echo "${pair#-=}" >> "$ur/usr/standalone/ClokeOS/removed"; continue ;; esac
     src="${pair%%=*}" dst="${pair#*=}" links=L
     case "$src" in @*) src="${src#@}" links="" ;; esac   # wie inject.sh: nur "@"-Bäume behalten ihre Links
     case "$dst" in /.pd-install-media|/etc/hosts|/Library/Preferences/*) continue ;; "$auxkc") dst=/usr/standalone/ClokeOS/aux.kc ;; esac

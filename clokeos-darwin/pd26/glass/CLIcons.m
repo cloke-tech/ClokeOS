@@ -196,7 +196,7 @@ NSString *CLSystemAppName(NSString *identifier)
         return nil;
     if (names == nil) {
         names = [@{ @"org.puredarwin.Activity": @"activity", @"org.puredarwin.Calculator": @"calculator", @"org.puredarwin.Disks": @"disks",
-                    @"org.puredarwin.ImageViewer": @"imageviewer", @"org.puredarwin.Installer": @"package", @"com.clokeos.Installer": @"installer",
+                    @"org.puredarwin.ImageViewer": @"preview", @"org.puredarwin.Installer": @"package", @"com.clokeos.Installer": @"installer",
                     @"org.puredarwin.Logs": @"logs", @"org.puredarwin.Maps": @"maps", @"org.puredarwin.Screenshot": @"screenshot",
                     @"org.puredarwin.Settings": @"settings", @"org.puredarwin.SystemInformation": @"sysinfo", @"org.puredarwin.Terminal": @"terminal",
                     @"org.puredarwin.TextEditor": @"texteditor", @"org.puredarwin.Web": @"web", @"org.puredarwin.Finder": @"files",

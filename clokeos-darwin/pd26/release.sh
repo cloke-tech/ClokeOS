@@ -28,9 +28,10 @@ python3 "$here/scrub.py" "$img"
 
 echo "Packen"
 xz -T0 -6 -k -f "$img"
-# FFmpeg steht unter der LGPL: der Quelltext liegt neben dem Abbild
-tar -C "${CLOKEOS_MEDIA:-$HOME/ClokeOS-work/pd26/media}" --exclude .git --uid 0 --gid 0 --uname root --gname wheel -cf - ffmpeg | xz -T0 -6 > "$out/ffmpeg-6.0.2-source.tar.xz"
-(cd "$out" && shasum -a 256 "$(basename "$img").xz" "$(basename "$upd")" ffmpeg-6.0.2-source.tar.xz > SHA256SUMS)
+# FFmpeg steht unter der LGPL, MuPDF unter der AGPL: die Quelltexte liegen neben dem Abbild, eigene Änderungen stehen im Repository
+dl="${CLOKEOS_DOWNLOAD:-$HOME/ClokeOS-work/download}"; src=(ffmpeg-9/ffmpeg-9.0.2.tar.xz dav1d/dav1d-1.5.4.tar.xz dav2d/dav2d-0.0.1.tar.bz2 mupdf/mupdf-1.28.1-source.tar.gz)
+for f in "${src[@]}"; do cp "$dl/$f" "$out/"; done
+(cd "$out" && shasum -a 256 "$(basename "$img").xz" "$(basename "$upd")" "${src[@]##*/}" > SHA256SUMS)
 # Manifest für Softwareupdate (Schlüssel update= = Datei-Update des Systembaums). clokeos-<arch>.txt gehört ClokeOS 3.0: dessen
 # Online-Installer und Wiederherstellung holen damit ihre Dateien aus dem neuesten Release, sie liegen deshalb weiter bei
 rawsize=$(xz -l --robot "$upd" | awk '$1 == "totals" { print $5 }')

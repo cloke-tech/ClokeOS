@@ -532,7 +532,7 @@ static NSBitmapImageRep *readPPM(NSString *path)
     } copy];
     v->click = [^(NSPoint p, NSEvent *e) {
         if (_lastPath != nil)
-            [[NSWorkspace sharedWorkspace] openFile:_lastPath withApplication:@"Image Viewer"];
+            [[NSWorkspace sharedWorkspace] openFile:_lastPath withApplication:@"Preview"];
         [_thumb orderOut:nil];
     } copy];
     [_thumb setContentView:v];
