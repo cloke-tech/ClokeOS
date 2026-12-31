@@ -2,8 +2,9 @@
  * Logic Pros MAToolKit legt Texte so aus und stürzte bei CFArrayGetCount(NULL) ab).
  *
  * Einfach, aber echt: eine Zeile hält ihre Zeichenkette und teilt sie an Attributgrenzen in Läufe. Glyphen und Vorschübe kommen aus der
- * Schrift des Laufs (NSFont; CTFontCreateWithName liefert hier NSFonts), ohne Ligaturen, Kerning, bidirektionalen Text oder
- * Schriftersatz. Positionen sind die Summe der Vorschübe auf der Grundlinie. CTLineDraw/CTRunDraw zeichnen die Glyphen über
+ * Schrift des Laufs (NSFont; CTFontCreateWithName liefert hier NSFonts), ohne Ligaturen. Schriftersatz, Umordnung von Hebräisch und Arabisch
+ * und die arabischen Buchstabenformen kommen aus AppKit (NSMutableAttributedString, NSBidiHelper.m.sed); die Läufe einer Zeile stehen
+ * wie bei Apple in der Reihenfolge auf dem Bildschirm, die Glyphen darin ebenso. Positionen sind die Summe der Vorschübe auf der Grundlinie. CTLineDraw/CTRunDraw zeichnen die Glyphen über
  * CoreGraphics in jeden Kontext (auch CGLayer- und Bitmap-Kontexte) an der Textposition, mit Textmatrix und Füllfarbe aus den Attributen,
  * wie Apples CoreText. CTFramesetter/CTFrame: Zeilen an Zeilenumbrüchen und, wo nötig, an Leerzeichen umbrochen, von oben im
  * Hüllrechteck des Pfads. AppKit wird zur Laufzeit gefunden. */
@@ -33,6 +34,7 @@
     CGPoint *positions;
     CFIndex *indices;
     CGFloat ascent, descent, leading, width;
+    BOOL rtl;
 }
 @end
 @implementation ClkCTRun
@@ -48,6 +50,7 @@
     NSAttributedString *string;
     NSArray *runs;
     CGFloat ascent, descent, leading, width;
+    BOOL mixed;   /* enthält Läufe von rechts nach links */
 }
 @end
 @implementation ClkCTLine
@@ -70,7 +73,7 @@ static id run_font(NSDictionary *a) {
     return f;
 }
 
-static ClkCTRun *make_run(NSString *text, NSDictionary *a, NSRange r, CGFloat x) {
+static ClkCTRun *make_run(NSString *text, NSDictionary *a, NSRange r, CGFloat x, BOOL rtl) {
     ClkCTRun *run = [ClkCTRun new];
     run->attrs = [a copy];
     run->range = CFRangeMake(r.location, r.length);
@@ -83,6 +86,9 @@ static ClkCTRun *make_run(NSString *text, NSDictionary *a, NSRange r, CGFloat x)
     [text getCharacters: chars range: r];
     id font = run_font(a);
     NSUInteger *g32 = calloc(r.length + 1, sizeof(NSUInteger));
+    static void (*shape)(NSString *, NSRange, unichar *, id);
+    if (rtl && shape == NULL) shape = dlsym(RTLD_DEFAULT, "ClkShapeArabic");
+    if (rtl && shape && font) shape(text, r, chars, font);
     BOOL haveGlyphs = font && [font respondsToSelector: sel_registerName("getGlyphs:forCharacters:length:")];
     if (haveGlyphs)
         ((NSUInteger (*)(id, SEL, NSUInteger *, unichar *, NSUInteger)) objc_msgSend)(font, sel_registerName("getGlyphs:forCharacters:length:"), g32, chars, r.length);
@@ -93,7 +99,7 @@ static ClkCTRun *make_run(NSString *text, NSDictionary *a, NSRange r, CGFloat x)
         CGSize adv = CGSizeMake(size * 0.55, 0);
         if (font && [font respondsToSelector: sel_registerName("advancementForGlyph:")]) {
             NSSize s = ((NSSize (*)(id, SEL, NSUInteger)) objc_msgSend)(font, sel_registerName("advancementForGlyph:"), (NSUInteger) run->glyphs[i]);
-            if (s.width > 0 || chars[i] == ' ') adv = CGSizeMake(s.width, s.height);
+            if (s.width > 0 || chars[i] == ' ' || rtl) adv = CGSizeMake(s.width, s.height);
             if (i > 0 && run->glyphs[i] && [font respondsToSelector: @selector(positionOfGlyph:precededByGlyph:isNominal:)]) {   /* Unterschneidung */
                 BOOL nominal;
                 CGFloat k = ((NSPoint (*)(id, SEL, NSUInteger, NSUInteger, BOOL *)) objc_msgSend)(font, @selector(positionOfGlyph:precededByGlyph:isNominal:),
@@ -108,6 +114,15 @@ static ClkCTRun *make_run(NSString *text, NSDictionary *a, NSRange r, CGFloat x)
         run->width += adv.width;
     }
     free(chars); free(g32);
+    if (rtl) {   /* auf den Bildschirm gedreht: das letzte Zeichen steht links */
+        run->rtl = YES;
+        for (CFIndex i = 0, j = run->count - 1; i < j; i++, j--) {
+            CGGlyph g = run->glyphs[i]; run->glyphs[i] = run->glyphs[j]; run->glyphs[j] = g;
+            CGSize v = run->advances[i]; run->advances[i] = run->advances[j]; run->advances[j] = v;
+            CFIndex k = run->indices[i]; run->indices[i] = run->indices[j]; run->indices[j] = k;
+        }
+        for (CFIndex i = 0; i < run->count; i++) { run->positions[i].x = x; x += run->advances[i].width; }
+    }
     run->ascent = fmsg(font, "ascender");
     run->descent = -fmsg(font, "descender");
     if (run->ascent <= 0) run->ascent = size * 0.8;
@@ -122,13 +137,29 @@ static ClkCTLine *make_line(NSAttributedString *s) {
     NSMutableArray *runs = [NSMutableArray array];
     NSString *text = [s string];
     NSUInteger pos = 0, n = [text length];
+    /* über die lateinischen Grundzeichen hinaus kann eine Glyphe fehlen: Ersatzschrift suchen */
+    for (NSUInteger i = 0; i < n; i++)
+        if ([text characterAtIndex: i] > 0x17f) {
+            NSMutableAttributedString *m = [[s mutableCopy] autorelease];
+            SEL fix = sel_registerName("fixFontAttributeInRange:");
+            if ([m respondsToSelector: fix]) { ((void (*)(id, SEL, NSRange)) objc_msgSend)(m, fix, NSMakeRange(0, n)); s = m; }
+            break;
+        }
+    static BOOL (*bidi)(NSString *, uint8_t *, NSInteger *);
+    if (bidi == NULL) bidi = dlsym(RTLD_DEFAULT, "ClkBidiLevels");
+    uint8_t *levels = calloc(n + 1, 1);
+    NSInteger base = 0;
+    line->mixed = bidi && n && bidi(text, levels, &base);
     while (pos < n) {
         NSRange eff;
         NSDictionary *a = [s attributesAtIndex: pos effectiveRange: &eff];
         if (eff.location + eff.length > n) eff.length = n - eff.location;
         NSRange r = NSMakeRange(pos, NSMaxRange(eff) - pos);
         if (r.length == 0) break;
-        ClkCTRun *run = make_run(text, a ?: @{}, r, line->width);
+        if (line->mixed)
+            for (NSUInteger i = pos + 1; i < NSMaxRange(r); i++)
+                if (levels[i] != levels[pos]) { r.length = i - pos; break; }
+        ClkCTRun *run = make_run(text, a ?: @{}, r, line->width, levels[pos] & 1);
         [runs addObject: run];
         [run release];
         line->width += run->width;
@@ -137,6 +168,20 @@ static ClkCTLine *make_line(NSAttributedString *s) {
         if (run->leading > line->leading) line->leading = run->leading;
         pos = NSMaxRange(r);
     }
+    if (line->mixed && [runs count] > 1) {   /* Regel L2: von der höchsten Ebene abwärts jeden zusammenhängenden Abschnitt umdrehen */
+        NSUInteger count = [runs count];
+        for (int level = 126; level > 0; level--)
+            for (NSUInteger i = 0; i < count; i++) {
+                NSUInteger j = i;
+                while (j < count && levels[((ClkCTRun *) runs[j])->range.location] >= level) j++;
+                for (NSUInteger p = i, q = j; p + 1 < q; p++) [runs exchangeObjectAtIndex: p withObjectAtIndex: --q];
+                if (j > i) i = j;
+            }
+        CGFloat x = 0;
+        for (ClkCTRun *run in runs)
+            for (CFIndex i = 0; i < run->count; i++) { run->positions[i].x = x; x += run->advances[i].width; }
+    }
+    free(levels);
     line->runs = [runs copy];
     return line;
 }
@@ -174,7 +219,7 @@ CTLineRef CTLineCreateTruncatedLine(CTLineRef line, double width, CTLineTruncati
     for (ClkCTRun *r in l->runs) n += r->count;
     CGFloat *adv = calloc(n + 1, sizeof(CGFloat));
     for (ClkCTRun *r in l->runs)
-        for (CFIndex k = 0; k < r->count; k++) adv[i++] = r->advances[k].width;
+        for (CFIndex k = 0; k < r->count; k++, i++) adv[l->mixed ? r->indices[k] : i] = r->advances[k].width;
     if (type == kCTLineTruncationStart) {
         while (tail < n && adv[n - 1 - tail] <= room) room -= adv[n - 1 - tail++];
     } else if (type == kCTLineTruncationMiddle) {
@@ -232,6 +277,14 @@ CGRect CTLineGetImageBounds(CTLineRef line, CGContextRef context) { return CTLin
 double CTLineGetTrailingWhitespaceWidth(CTLineRef line) {
     if (!line) return 0;
     double w = 0;
+    if (LINE(line)->mixed) {
+        NSString *t = [LINE(line)->string string];
+        NSUInteger n = [t length], from = n;
+        while (from > 0 && [t characterAtIndex: from - 1] == ' ') from--;
+        for (ClkCTRun *r in LINE(line)->runs)
+            for (CFIndex i = 0; i < r->count; i++) if (r->indices[i] >= (CFIndex) from) w += r->advances[i].width;
+        return w;
+    }
     for (ClkCTRun *r in [LINE(line)->runs reverseObjectEnumerator]) {
         NSString *t = [LINE(line)->string string];
         for (CFIndex i = r->count - 1; i >= 0; i--) {
@@ -245,12 +298,18 @@ CFIndex CTLineGetStringIndexForPosition(CTLineRef line, CGPoint p) {
     if (!line) return kCFNotFound;
     for (ClkCTRun *r in LINE(line)->runs)
         for (CFIndex i = 0; i < r->count; i++)
-            if (p.x < r->positions[i].x + r->advances[i].width / 2) return r->range.location + i;
+            if (r->rtl ? p.x < r->positions[i].x + r->advances[i].width : p.x < r->positions[i].x + r->advances[i].width / 2)
+                return r->rtl && p.x < r->positions[i].x + r->advances[i].width / 2 ? r->indices[i] + 1 : r->indices[i];
     return [LINE(line)->string length];
 }
 CGFloat CTLineGetOffsetForStringIndex(CTLineRef line, CFIndex index, CGFloat *secondary) {
     CGFloat x = 0;
-    if (line)
+    if (line && LINE(line)->mixed) {   /* vor dem Zeichen index, am Ende hinter dem letzten; rechts vom Zeichen, wenn es nach links läuft */
+        CFIndex n = [LINE(line)->string length], at = index < n ? index : n - 1;
+        for (ClkCTRun *r in LINE(line)->runs)
+            for (CFIndex i = 0; i < r->count; i++)
+                if (r->indices[i] == at) x = r->positions[i].x + ((index < n) == r->rtl ? r->advances[i].width : 0);
+    } else if (line)
         for (ClkCTRun *r in LINE(line)->runs)
             for (CFIndex i = 0; i < r->count; i++)
                 if (r->range.location + i < index) x = r->positions[i].x + r->advances[i].width;
@@ -513,7 +572,7 @@ void CTFrameDraw(CTFrameRef f, CGContextRef ctx) {
 
 CFIndex CTRunGetGlyphCount(CTRunRef run) { return run ? RUN(run)->count : 0; }
 CFDictionaryRef CTRunGetAttributes(CTRunRef run) { return run ? (CFDictionaryRef) RUN(run)->attrs : NULL; }
-CTRunStatus CTRunGetStatus(CTRunRef run) { return 0; }
+CTRunStatus CTRunGetStatus(CTRunRef run) { return run && RUN(run)->rtl ? kCTRunStatusRightToLeft : kCTRunStatusNoStatus; }
 const CGGlyph *CTRunGetGlyphsPtr(CTRunRef run) { return run ? RUN(run)->glyphs : NULL; }
 const CGPoint *CTRunGetPositionsPtr(CTRunRef run) { return run ? RUN(run)->positions : NULL; }
 const CGSize *CTRunGetAdvancesPtr(CTRunRef run) { return run ? RUN(run)->advances : NULL; }

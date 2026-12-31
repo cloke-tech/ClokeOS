@@ -126,6 +126,9 @@ while read -r f; do
   sed -E "${p[@]}" "$COC/$f" | "${flt[@]}" > "$src/$f.neu"
   if cmp -s "$src/$f.neu" "$src/$f"; then rm "$src/$f.neu"; else mv "$src/$f.neu" "$src/$f"; case "$f" in *.h) touch "$HSTAMP" ;; esac; fi
 done < "$obj/patched.list"
+# Unicode-Tabellen für NSBidiHelper.m
+python3 -I -B "$M/bididata.py" "$COC/AppKit/UNIDATA" > "$obj/bididata.neu"
+cmp -s "$obj/bididata.neu" "$src/AppKit/NSTextView.subproj/bididata.h" || cp "$obj/bididata.neu" "$src/AppKit/NSTextView.subproj/bididata.h"
 
 # --- Übersetzen ---------------------------------------------------------------------------------
 # Darlings Framework-Header (-I) gehen Apples SDK-Frameworks vor. appkit/include ersetzt Darlings
@@ -150,6 +153,9 @@ CC=(clang -target "$TARGET" -isysroot "$SDK" -O2 -g0 -w -ffile-prefix-map="$WORK
 # nicht benutzt (Cocoa verlöre AppKit und CoreData).
 LD=(clang -target "$TARGET" -dynamiclib -nostdlib -Wl,-platform_version,macos,11.0,11.5
     -Wl,-syslibroot,"$pd" -Wl,-unexported_symbols_list,"$M/appkit/sysstubs.unexp" ${ARCHLD[@]+"${ARCHLD[@]}"})
+
+# Hilfsfunktionen des Compilers, die -nostdlib weglässt (x86_64: __fp16 in swmetal.m); statisch, nur was gebraucht wird
+CLANGRT="$(clang -print-resource-dir)/lib/darwin/libclang_rt.osx.a"
 
 # compile_all <objdir> <quellordner> <liste> <flags…>: wie in foundation.sh. Übersetzt die Liste
 # parallel (.c als Objective-C, wie Darling), neu nur, was fehlt, sich geändert hat oder andere
@@ -217,7 +223,7 @@ framework() {
   echo "Linke $name"
   rm -f "$obj/$name"
   "${LD[@]}" -o "$obj/$name" "$o"/*.o -install_name "$inst" -compatibility_version "$compat" -current_version "$cur" \
-    "$@" 2>&1 | grep -v '^ld: warning' || true
+    "$@" "$CLANGRT" 2>&1 | grep -v '^ld: warning' || true
   [ -f "$obj/$name" ] || exit 1
   rm -rf "$d"
   mkdir -p "$d/Versions/$ver/Resources"

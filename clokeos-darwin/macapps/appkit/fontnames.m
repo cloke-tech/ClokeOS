@@ -2,6 +2,12 @@
  * bei nil die Systemschrift); fontconfig liefert dagegen immer irgendeinen Ersatz. Bekannt ist, was installiert ist oder auf macOS mitgeliefert
  * wird (dafür gibt es hier eine Ersatzschrift). */
 #import <Foundation/Foundation.h>
+#import <AppKit/NSFont.h>
+#import <Onyx2D/O2Font_freetype.h>
+#import <objc/runtime.h>
+#include <ft2build.h>
+#include FT_FREETYPE_H
+#include FT_TRUETYPE_TABLES_H
 #include <fontconfig/fontconfig.h>
 #include <string.h>
 
@@ -73,8 +79,128 @@ BOOL ClkFontNameKnown(NSString *name) {
         snprintf(key, sizeof key, " %s ", [[flat substringToIndex: k] UTF8String]);
         if (k < sizeof key - 2 && strstr(k_mac, key)) yes = YES;
     }
+    if (!yes && strchr(u, ':')) {   /* die Namen aus availableFonts: "Liberation Sans:style=Regular:slant=0:weight=80:width=100" */
+        FcPattern *p = FcNameParse((const FcChar8 *) u);
+        FcChar8 *family;
+        if (p && FcPatternGetString(p, FC_FAMILY, 0, &family) == FcResultMatch) yes = installed(FC_FAMILY, (const char *) family);
+        if (p) FcPatternDestroy(p);
+    }
     if (!yes) yes = installed(FC_FAMILY, u) || installed(FC_FULLNAME, u) || installed("postscriptname", u);
     /* nur Treffer merken: ein Programm kann später eigene Schriften anmelden */
     if (yes) @synchronized([NSFileManager class]) { [cache setObject: [NSNumber numberWithBool: YES] forKey: name]; }
     return yes;
+}
+
+static BOOL is_cjk(unichar c) { return (c >= 0x1100 && c <= 0x11ff) || (c >= 0x2e80 && c <= 0xd7ff) || (c >= 0xf900 && c <= 0xfaff) || (c >= 0xfe30 && c <= 0xfe4f) || (c >= 0xff00 && c <= 0xffef); }
+static BOOL is_hangul(unichar c) { return (c >= 0x1100 && c <= 0x11ff) || (c >= 0x3130 && c <= 0x318f) || (c >= 0xa960 && c <= 0xa97f) || (c >= 0xac00 && c <= 0xd7ff); }
+
+/* Dieselben Schriftzeichen sehen je Land anders aus. Wie bei macOS entscheidet die Liste der bevorzugten Sprachen, ohne Treffer gelten die
+ * vereinfachten Formen; Hangul nimmt die koreanische Schrift. */
+static const char *cjk_family(unichar c) {
+    if (is_hangul(c)) return "Noto Sans CJK KR";
+    static const char *family;
+    if (family == NULL) {
+        const char *f = "Noto Sans CJK SC";
+        for (NSString *l in [NSLocale preferredLanguages]) {
+            if ([l hasPrefix: @"ja"]) f = "Noto Sans CJK JP";
+            else if ([l hasPrefix: @"ko"]) f = "Noto Sans CJK KR";
+            else if ([l hasPrefix: @"zh-HK"] || [l hasPrefix: @"zh-Hant-HK"]) f = "Noto Sans CJK HK";
+            else if ([l hasPrefix: @"zh-Hant"] || [l hasPrefix: @"zh-TW"]) f = "Noto Sans CJK TC";
+            else if (![l hasPrefix: @"zh"]) continue;
+            break;
+        }
+        family = f;
+    }
+    return family;
+}
+
+/* der Name, unter dem availableFonts die Schrift in dieser Datei führt */
+static NSString *listed_name(const FcChar8 *family, const FcChar8 *file, int index) {
+    NSString *name = nil;
+    FcPattern *p = FcPatternBuild(NULL, FC_FAMILY, FcTypeString, family, NULL);
+    FcObjectSet *o = FcObjectSetBuild(FC_FAMILY, FC_STYLE, FC_SLANT, FC_WIDTH, FC_WEIGHT, "postscriptname", FC_FILE, FC_INDEX, NULL);
+    FcFontSet *s = p && o ? FcFontList(O2FontSharedFontConfig(), p, o) : NULL;
+    for (int i = 0; s && name == nil && i < s->nfont; i++) {
+        FcChar8 *f;
+        int n;
+        if (FcPatternGetString(s->fonts[i], FC_FILE, 0, &f) != FcResultMatch || strcmp((char *) f, (char *) file)) continue;
+        if (FcPatternGetInteger(s->fonts[i], FC_INDEX, 0, &n) != FcResultMatch || n != index) continue;
+        FcChar8 *ps, *other;
+        int same = 0;
+        if (FcPatternGetString(s->fonts[i], "postscriptname", 0, &ps) == FcResultMatch && ps[0]) {   /* wie WSDisplay.m: eindeutig oder Muster */
+            for (int j = 0; j < s->nfont; j++)
+                if (FcPatternGetString(s->fonts[j], "postscriptname", 0, &other) == FcResultMatch && !strcmp((char *) other, (char *) ps)) same++;
+            if (same == 1) { name = [NSString stringWithUTF8String: (char *) ps]; break; }
+        }
+        FcPatternDel(s->fonts[i], "postscriptname");
+        FcPatternDel(s->fonts[i], FC_FILE);
+        FcPatternDel(s->fonts[i], FC_INDEX);
+        FcChar8 *u = FcNameUnparse(s->fonts[i]);
+        if (u) { name = [NSString stringWithUTF8String: (char *) u]; FcStrFree(u); }
+    }
+    if (s) FcFontSetDestroy(s);
+    if (o) FcObjectSetDestroy(o);
+    if (p) FcPatternDestroy(p);
+    return name;
+}
+
+static FT_Face face_of(NSFont *font) {
+    Ivar v = class_getInstanceVariable([NSFont class], "_cgFont");
+    id cg = v ? object_getIvar(font, v) : nil;
+    return [cg isKindOfClass: [O2Font_freetype class]] ? [(O2Font_freetype *) cg face] : NULL;
+}
+
+/* Schrift für ein Zeichen, das font fehlt: fontconfig kennt den Zeichenvorrat aller Schriften, ohne sie zu öffnen, und wählt nach Strichstärke und
+ * Neigung. Vorher öffnete AppKit der Reihe nach alle Schriften (und fand keine, weil fontWithName: die Namen aus availableFonts nicht kannte).
+ * Gemerkt wird je Block von 256 Zeichen, bei CJK für alle zusammen. nil: keine Schrift hat das Zeichen. */
+NSFont *ClkSubstituteFont(unichar c, NSFont *font) {
+    static NSMutableDictionary *cache;
+    FT_Face face = face_of(font);
+    int weight = FC_WEIGHT_REGULAR, slant = FC_SLANT_ROMAN, mono = 0;
+    if (face) {
+        TT_OS2 *os2 = (TT_OS2 *) FT_Get_Sfnt_Table(face, FT_SFNT_OS2);
+        weight = os2 && os2->usWeightClass >= 1 && os2->usWeightClass <= 1000 ? FcWeightFromOpenType(os2->usWeightClass) : face->style_flags & FT_STYLE_FLAG_BOLD ? FC_WEIGHT_BOLD : FC_WEIGHT_REGULAR;
+        if (face->style_flags & FT_STYLE_FLAG_ITALIC) slant = FC_SLANT_ITALIC;
+        mono = FT_IS_FIXED_WIDTH(face) != 0;
+    }
+    const char *cjk = is_cjk(c) ? cjk_family(c) : NULL;
+    NSString *key = [NSString stringWithFormat: @"%s %d %d %d %d", cjk ?: "", cjk ? 0 : c >> 8, weight, slant, mono];
+    NSString *name;
+    @synchronized([NSFileManager class]) { name = [[[cache objectForKey: key] retain] autorelease]; }
+    if (name) {
+        NSFont *f = [NSFont fontWithName: name size: [font pointSize]];
+        if ([[f coveredCharacterSet] characterIsMember: c]) return f;
+        name = nil;
+    }
+    FcPattern *p = FcPatternCreate();
+    FcCharSet *set = FcCharSetCreate();
+    FcCharSetAddChar(set, c);
+    if (cjk) FcPatternAddString(p, FC_FAMILY, (const FcChar8 *) cjk);
+    FcPatternAddString(p, FC_FAMILY, (const FcChar8 *) (mono ? "monospace" : "sans-serif"));
+    FcPatternAddCharSet(p, FC_CHARSET, set);
+    FcPatternAddInteger(p, FC_WEIGHT, weight);
+    FcPatternAddInteger(p, FC_SLANT, slant);
+    FcPatternAddBool(p, FC_VARIABLE, FcFalse);
+    FcConfigSubstitute(O2FontSharedFontConfig(), p, FcMatchPattern);
+    FcDefaultSubstitute(p);
+    FcResult r;
+    FcPattern *m = FcFontMatch(O2FontSharedFontConfig(), p, &r);
+    FcCharSet *has;
+    FcChar8 *file, *family;
+    int index = 0;
+    if (m && FcPatternGetCharSet(m, FC_CHARSET, 0, &has) == FcResultMatch && FcCharSetHasChar(has, c) &&
+        FcPatternGetString(m, FC_FILE, 0, &file) == FcResultMatch && FcPatternGetString(m, FC_FAMILY, 0, &family) == FcResultMatch) {
+        FcPatternGetInteger(m, FC_INDEX, 0, &index);
+        name = listed_name(family, file, index);
+    }
+    if (m) FcPatternDestroy(m);
+    FcCharSetDestroy(set);
+    FcPatternDestroy(p);
+    NSFont *f = name ? [NSFont fontWithName: name size: [font pointSize]] : nil;
+    if (![[f coveredCharacterSet] characterIsMember: c]) return nil;
+    @synchronized([NSFileManager class]) {
+        if (cache == nil) cache = [NSMutableDictionary new];
+        [cache setObject: name forKey: key];
+    }
+    return f;
 }

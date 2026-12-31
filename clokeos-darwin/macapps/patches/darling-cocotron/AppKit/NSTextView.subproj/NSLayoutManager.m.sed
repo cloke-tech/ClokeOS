@@ -74,3 +74,16 @@ s/^    return fragment->location;$/    NSPoint clkAt = fragment->location;\
     }\
     return clkAt;/
 }
+# ClokeOS: arabische Buchstaben in der Form, die ihre Nachbarn verlangen (NSBidiHelper.m.sed)
+/^- \(NSUInteger\) getGlyphs: \(NSGlyph \*\) glyphs range: \(NSRange\) glyphRange \{$/,/^\}$/s/^    \[font getGlyphs: glyphs$/    ClkShapeArabic([_textStorage string], characterRange, buffer, font);\
+&/
+/^- \(NSUInteger\) getOrderedGlyphs: \(NSGlyph \*\) glyphs$/,/^\}$/s/^        result = \[font getGlyphs: glyphs$/        ClkShapeArabic([_textStorage string], characterRange, buffer, font);\
+&/
+s/^- \(NSUInteger\) getGlyphs: \(NSGlyph \*\) glyphs range: \(NSRange\) glyphRange \{$/extern void ClkShapeArabic(NSString *s, NSRange r, unichar *buf, NSFont *font);\
+&/
+# ClokeOS: NSBidiHelperProcessLine stellt Leerzeichen am Ende auf die Grundrichtung (Regel L1, gilt für das Zeilenende). Hier kommt aber jedes Stück einer
+# Zeile einzeln an, "€ " vor einem arabischen Wort wurde nicht gedreht. Gespiegelt wird darum mit einer Kopie der Ebenen, geordnet mit den echten.
+/^- \(NSUInteger\) getOrderedGlyphs: \(NSGlyph \*\) glyphs$/,/^\}$/s/^        NSBidiHelperProcessLine\(baseLevel, order, buffer, bidiLevels, true,$/        uint8_t clk_levels[glyphRange.length];\
+        memcpy(clk_levels, bidiLevels, glyphRange.length);\
+        NSBidiHelperProcessLine(baseLevel, NULL, buffer, clk_levels, true, characterRange.length);\
+        NSBidiHelperProcessLine(baseLevel, order, NULL, bidiLevels, false,/

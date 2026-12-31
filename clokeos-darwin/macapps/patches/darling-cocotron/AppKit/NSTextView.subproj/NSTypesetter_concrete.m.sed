@@ -78,3 +78,17 @@ s/^                totalUsedWidth = NSMaxX\(usedRect\);$/&\
                             CFRelease(line);\
                     }\
                 }/
+# ClokeOS: ohne Zeichen von rechts nach links keine Umordnung (NSBidiHelper.m.sed)
+/^- \(void\) _updateBidiLevelsForRange: \(NSRange\) range \{$/a\
+    extern BOOL ClkHasRTL(NSString *s);\
+    if (_bidiLevels == NULL \&\& !ClkHasRTL([[self attributedString] string]))\
+        return;
+# ClokeOS: Grundrichtung des Absatzes ist die kleinste Ebene darin. Vorher galt die des ersten Zeichens: beginnt arabischer Text mit einer Zahl (Ebene 2),
+# lag sie über allen anderen, und die Umordnung kam in eine Endlosschleife.
+s/^        _currentParagraphBidiLevel = _bidiLevels\[paragraphRange\.location\];$/        _currentParagraphBidiLevel = 2;\
+        for (NSUInteger i = paragraphRange.location; i < NSMaxRange(paragraphRange); i++)\
+            _currentParagraphBidiLevel = MIN(_currentParagraphBidiLevel, _bidiLevels[i]);\
+        if (_currentParagraphBidiLevel > 1)   \/* nur Ziffern *\/\
+            _currentParagraphBidiLevel = 0;/
+# ClokeOS: ein neues Stück bei jeder anderen Ebene, nicht nur bei gerade gegen ungerade: in "abc سلام 42!" blieben 42 (Ebene 2) und "!" (Ebene 0) zusammen
+s/^            if \(\(levels\[i - range\.location\] & 1\) != \(_currentBidiLevel & 1\)\) \{$/            if (levels[i - range.location] != _currentBidiLevel) {/

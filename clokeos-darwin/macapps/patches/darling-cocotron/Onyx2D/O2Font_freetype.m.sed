@@ -23,10 +23,11 @@ static NSString *clkFileForPostscript(NSString *name, int *index) {\
     NSString *r = nil;\
     FcChar8 *file = NULL;\
     int i = 0;\
-    /* dieselbe Schrift kann aus mehreren Ordnern angemeldet sein; über 0xffff: Ausprägung einer variablen Schrift */\
-    for (int k = 0; s != NULL && r == nil && k < s->nfont; k++) {\
-        if (FcPatternGetInteger(s->fonts[k], FC_INDEX, 0, &i) != FcResultMatch) i = 0;\
-        if (i <= 0xffff && FcPatternGetString(s->fonts[k], FC_FILE, 0, &file) == FcResultMatch) { *index = i; r = [NSString stringWithUTF8String: (char *) file]; }\
+    /* dieselbe Schrift kann aus mehreren Ordnern angemeldet sein; über 0xffff: Schnitt einer variablen Schrift (NotoSansCJKjp-Bold),\
+     * den nimmt FT_New_Face mit demselben Index; eine eigene Datei geht vor */\
+    for (int k = 0, n = s != NULL ? s->nfont : 0; r == nil && k < 2 * n; k++) {\
+        if (FcPatternGetInteger(s->fonts[k % n], FC_INDEX, 0, &i) != FcResultMatch) i = 0;\
+        if (i >= 0 && (i <= 0xffff || k >= n) && FcPatternGetString(s->fonts[k % n], FC_FILE, 0, &file) == FcResultMatch) { *index = i; r = [NSString stringWithUTF8String: (char *) file]; }\
     }\
     if (s != NULL) FcFontSetDestroy(s);\
     FcObjectSetDestroy(o);\
@@ -131,5 +132,43 @@ s/^    _italicAngle = 0;$/    if (ClkFaceScale(face) != 1) {\
 # PostScript-Name zuerst, mit der richtigen Schrift aus einer Sammlung (.ttc)
 s/^    NSString \*filename = \[\[self class\] filenameForPattern: name\];$/    int clkIndex = 0;\
     NSString *filename = clkFileForPostscript(name, \&clkIndex);\
-    if (filename == nil) filename = [[self class] filenameForPattern: name];/
+    if (filename == nil) filename = [[self class] clkFilenameForPattern: name index: \&clkIndex];/
+s/^        filename = \[\[self class\] filenameForPattern: @""\];$/        filename = [[self class] clkFilenameForPattern: @"" index: \&clkIndex];/
 s/^                                 \[filename fileSystemRepresentation\], 0, &face\);$/                                 [filename fileSystemRepresentation], clkIndex, \&face);/
+# ClokeOS: Schrift und Schnitt innerhalb der Datei: fontconfig nennt neben der Datei einen Index (untere 16 Bit die Schrift einer Sammlung, darüber der
+# benannte Schnitt einer variablen Schrift, so nimmt ihn auch FT_New_Face). Vorher galt immer der erste Eintrag: aus NotoSansCJK-VF.otf.ttc
+# stets die japanische Schrift in der dünnsten Strichstärke.
+/^\+ \(NSString \*\) filenameForPattern: \(NSString \*\) pattern \{$/,/^\}$/{
+s/^\+ \(NSString \*\) filenameForPattern: \(NSString \*\) pattern \{$/+ (NSString *) filenameForPattern: (NSString *) pattern {\
+    return [self clkFilenameForPattern: pattern index: NULL];\
+}\
+\
++ (NSString *) clkFilenameForPattern: (NSString *) pattern index: (int *) clkIndex {/
+s/^    FcConfigSubstitute\(config, pat, FcMatchPattern\);$/    FcBool clk_var;\
+    if (FcPatternGetBool(pat, FC_VARIABLE, 0, \&clk_var) != FcResultMatch)\
+        FcPatternAddBool(pat, FC_VARIABLE, FcFalse);   \/* die benannten Schnitte, nicht die variable Schrift als Ganzes *\/\
+&/
+s/^    FcPatternGetString\(match, FC_FILE, 0, &filename\);$/&\
+    int clk_n = 0;\
+    if (clkIndex != NULL)\
+        *clkIndex = FcPatternGetInteger(match, FC_INDEX, 0, \&clk_n) != FcResultMatch ? 0 : (clk_n \& 0x80000000) ? (clk_n \& 0xffff) : clk_n;/
+}
+s/^@implementation O2Font_freetype$/@interface O2Font_freetype (ClkIndex)\
++ (NSString *) clkFilenameForPattern: (NSString *) pattern index: (int *) clkIndex;\
+@end\
+\
+&/
+# ClokeOS: große Schriften (CJK: 65535 Glyphen, variabel): Vorschübe erst, wenn sie gebraucht werden (O2Font.m.sed), sonst stand das erste Zeichnen still
+/^- \(void\) fetchAdvances \{$/a\
+    if (_numberOfGlyphs > 8192) {\
+        _advances = NSZoneMalloc(NULL, sizeof(NSInteger) * _numberOfGlyphs);\
+        for (size_t g = 0; g < _numberOfGlyphs; g++) _advances[g] = NSIntegerMin;\
+        return;\
+    }
+$a\
+\
+NSInteger ClkLazyAdvance(O2Font *font, O2Glyph glyph) {\
+    FT_Fixed a = 0;\
+    FT_Get_Advance([(O2Font_freetype *) font face], glyph, FT_LOAD_NO_SCALE, \&a);\
+    return a;\
+}

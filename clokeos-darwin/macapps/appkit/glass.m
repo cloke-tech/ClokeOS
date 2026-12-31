@@ -157,7 +157,10 @@ NSEdgeInsets ClkButtonInsets(NSButtonCell *c) {
         in = ClkButtonInsets(self);
         return NSMakeRect(in.left, 0, in.left, 0);
     }
-    if ([self isKindOfClass: [NSPopUpButtonCell class]] || ![self isBordered] || [[self controlView] isKindOfClass: [NSSegmentedControl class]] || !ClkClassic() || !ClkClassicButton(self, NULL, &in)) return [self _clkOldAdjustment: flipped];
+    BOOL plain = [self isBordered] && ![self isKindOfClass: [NSPopUpButtonCell class]] && ![self isKindOfClass: [NSComboBoxCell class]] && ![[self controlView] isKindOfClass: [NSSegmentedControl class]];
+    /* neue Maße: der Rahmen ist so breit wie der Körper, der sitzt in der Mitte (am Mac gemessen, Höhen 20 bis 40, drei Größen) */
+    if (plain && !ClkClassic() && _bezelStyle == NSRoundedBezelStyle) return NSZeroRect;
+    if (!plain || !ClkClassic() || !ClkClassicButton(self, NULL, &in)) return [self _clkOldAdjustment: flipped];
     ClkClassicButton(self, &body, NULL);
     NSView *v = [self controlView];
     CGFloat full = body.height + in.top + in.bottom;
@@ -196,7 +199,7 @@ NSEdgeInsets ClkButtonInsets(NSButtonCell *c) {
 
     if (!classic && (style == 1 || style == 14)) {   /* der Körper ist niedriger als das Feld, das alte Programme dafür vorsehen (32) */
         CGFloat want = [self controlSize] == NSSmallControlSize ? 20 : [self controlSize] == NSMiniControlSize ? 16 : [self controlSize] == 3 ? 28 : 24;
-        if (NSHeight(f) > want && NSHeight(f) <= want + 8) f = NSInsetRect(f, 0, floor((NSHeight(f) - want) / 2)), f.size.height = want;
+        if (NSHeight(f) > want && (style == 1 || NSHeight(f) <= want + 8)) f = NSInsetRect(f, 0, floor((NSHeight(f) - want) / 2)), f.size.height = want;
     }
     start(f, v);
     st |= night();

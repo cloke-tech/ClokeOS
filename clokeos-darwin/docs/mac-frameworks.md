@@ -46,6 +46,14 @@ statements. Apple's stores can be read (Logic's sound library). Stores written b
   as outdated in that override, and since drawing changes layers it never finished. Setting an equal value does nothing.
 * **Look** (`glass.m`, `popup.m`, `menus.m`, `toolbar.m`, `modernviews.m`): Liquid Glass controls with the accent colour, light and dark. Default buttons
   answer Return, key equivalents follow the key window, `flagsChanged` is sent.
+* **Rounded buttons** are drawn at every height with the Mac's measurements: the body is 24, 20 or 16 points high and centred in the frame. Programs
+  built with an older SDK get the older, narrower body.
+* **Other scripts** (`fontnames.m`, `NSBidiHelper.m.sed`, `ctline.m`): fontconfig picks a substitute font for characters the chosen font lacks, with the
+  same weight. Chinese characters and kana follow the preferred languages (simplified Chinese forms if none is Chinese, Japanese or Korean, as on
+  macOS), Hangul uses the Korean font. Hebrew and Arabic run from right to left, Arabic letters are joined, in text fields and in CoreText lines.
+  Glyph order was compared with Apple's CoreText. Differences: brackets are not paired, so `(abc)` followed by a number
+  in Hebrew text can end up on the other side, and the ligature lam-alef keeps an empty second glyph. Thai and Devanagari stay blank, the
+  image has no font for them; so do emoji, because AppKit's text system looks up one 16-bit character at a time. The Unicode tables come from Darling's `UNIDATA` at build time (`macapps/bididata.py`).
 * **Sheets, alerts, popovers** (`sheets.m`, `alert.m`): the parent is dimmed. `documents.m` has the save question and hides known extensions.
 * **Clip views** drop their cached transform when the document view changes. Otherwise a second column in a browser was drawn upside down.
 * **Images** are looked up in the program's own bundle only.
