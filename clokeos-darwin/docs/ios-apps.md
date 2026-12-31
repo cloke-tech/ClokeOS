@@ -129,7 +129,8 @@ xtool and Swift for Linux need glibc, which Alpine does not have (`gcompat` is n
 therefore runs them under `tux` in a small Ubuntu 24.04 base of their own, `/Library/ClokeOS/xtool`. Nothing of it is in the image.
 
 **It needs `tux` from 2026-12-24 or later.** With an older one `clokeos-swift` still downloads 1.1 GB, and the SDK installation and the build then
-fail. Repeated on 2026-12-31 with the version on main: SDK installed, `ios/xtool/demo` built in 180 s, the `.ipa` installed by double click and started.
+fail. Repeated on 2026-12-31 with the version on main: SDK installed, `ios/xtool/demo` built in 180 s, the `.ipa` installed by double click and started
+(it needs the Swift Foundation overlay in the image, see "Swift apps"; without it the app crashes at start).
 If you pack the SDK yourself to move it into ClokeOS, use `tar --format gnutar`: ClokeOS's `tar` stops at pax headers ("bad header").
 
 1. `sudo xtool clokeos-setup` downloads the Ubuntu base and xtool 1.26.0 (about 85 MB, checksums are in the script).
@@ -209,5 +210,5 @@ storyboards load and were used as a test.
   curl pages scroll instead. Classes that exist only as empty shells are logged when used.
 * Symbols (`systemImageNamed:`): own drawings for common names only; others show a circle and are logged.
 * x86_64, arm64 apps: `a64run` aborts inside libdispatch when `dispatch_sync` meets a busy queue on a workloop
-  (`_dispatch_event_loop_wait_for_ownership`, then `_dispatch_lane_class_barrier_complete`). Puzzles hits it each time a game is opened, through
-  `-[NSUserDefaults setObject:forKey:]`. The fix belongs into `xlat/a64run.c` (`kevent_id`, `sync_wait_ev`). xtool was not tried on x86_64.
+  (seen once in `_dispatch_event_loop_wait_for_ownership` and once in `_dispatch_lane_class_barrier_complete`). Puzzles hit it both times a game was
+  opened, through `-[NSUserDefaults setObject:forKey:]`. Suspected, not confirmed: `kevent_id` / `sync_wait_ev` in `xlat/a64run.c`. xtool was not tried on x86_64.
