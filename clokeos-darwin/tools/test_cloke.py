@@ -51,6 +51,8 @@ class Cloke(unittest.TestCase):
             for f in [*cloke.X11_BRIDGE.values(), "/usr/bin/dbus-daemon"]:
                 put(f)
             self.assertEqual(cloke.linux_desktop_missing(root), [])
+            put("/usr/share/icons/hicolor/scalable/apps/spiel.svg")        # Symbol nur als SVG
+            self.assertEqual(cloke.linux_desktop_missing(root), ["rsvg-convert"])
 
     def test_caps_only_probe_what_is_needed(self):
         """Ein Linux-Paket wartet nicht auf Ravens Selbsttest; 'doctor' (force) prüft alles."""

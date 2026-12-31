@@ -20,6 +20,7 @@ Options: -y/--yes takes the recommended version without asking, --from <backend>
 --os macos|linux|windows|android limits the list to one OS, --json (search) prints machine-readable output.
 """
 import argparse
+import glob
 import json
 import os
 import platform
@@ -1327,6 +1328,10 @@ def linux_desktop_missing(root):
     gui = x11 or any(os.path.exists(f"{root}/usr/lib/{f}") for f in ("libwayland-client.so.0", "libdbus-1.so.3"))
     if gui and not os.path.exists(root + "/usr/bin/dbus-daemon"):
         out.append("dbus")
+    # tux-app macht aus SVG-Symbolen das Bild für Launchpad und Dock
+    if (gui and glob.glob(root + "/usr/share/icons/hicolor/scalable/apps/*.svg")
+            and not os.path.exists(root + "/usr/bin/rsvg-convert")):
+        out.append("rsvg-convert")
     return out
 
 
