@@ -64,11 +64,18 @@ static NSEvent *nextEvent(NSApplication *app, SEL cmd, NSUInteger mask, NSDate *
     return [event autorelease];
 }
 
+// AppKit gibt jedem Programm ein Menü mit "Beenden". Cmd+Q auf dem Sperrbildschirm beendete so die Anmeldung und mit ihr die
+// gesperrte Sitzung samt offener Arbeit. Diese Programme beendet nur, wer sie gestartet hat, mit einem Signal
+static void stay(NSApplication *app, SEL cmd, id sender)
+{
+}
+
 void CLQuietAgent(void)
 {
     SEL next = @selector(nextEventMatchingMask:untilDate:inMode:dequeue:);
     Method m = class_getInstanceMethod([NSApplication class], next);
 
+    class_replaceMethod([NSApplication class], @selector(terminate:), (IMP)stay, "v@:@");
     displayClass = NSClassFromString(@"NSDisplay");
     currentEvent = class_getInstanceVariable([NSApplication class], "_currentEvent");
     if (m == NULL || currentEvent == NULL || ![displayClass respondsToSelector:@selector(currentDisplay)] ||
