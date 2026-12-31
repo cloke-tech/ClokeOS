@@ -29,6 +29,7 @@
 - (void)setPaths:(NSArray *)paths;
 - (void)sync;                                   // vielleicht andere Seiten oder Größen
 - (void)refresh;                                // die Seiten sehen anders aus
+- (void)pickPages:(NSRange)r;            // eben verschobene oder eingefügte Seiten
 - (void)setCurrent:(int)i;
 - (NSIndexSet *)picked;                         // gewählte Seiten, mindestens die jetzige
 - (void)stop;

@@ -826,12 +826,31 @@ NSString *PVClipboardPicture(void)
 
 // ---- Seiten ----
 
+- (void)goThere
+{
+    int n = [[_show doc] pages], count = _thereCount < 0 ? n - _thereWas : _thereCount, page = _there;
+
+    if (count <= 0 || page + count > n)
+        return;                         // die neue Seitenzahl kommt erst noch
+    _thereCount = 0;
+    [_side pickPages:NSMakeRange((NSUInteger)page, (NSUInteger)count)];
+    [[_show pages] goToPage:page];
+}
+- (void)change:(NSArray *)edit show:(int)page count:(int)n
+{
+    int was = [[_show doc] pages];
+
+    [[_show pages] edit:edit page:-1 then:^(NSString *answer) {
+        _there = page;
+        _thereCount = n;
+        _thereWas = was;
+        [self goThere];
+    }];
+}
 - (void)insertFiles:(NSArray *)files at:(int)page
 {
-    CLPagesView *v = [_show pages];
-
     for (NSString *f in [files reverseObjectEnumerator])        // jedes kommt vor das vorige
-        [v edit:@[ @"insert", @(page), f ] page:-1];
+        [self change:@[ @"insert", @(page), f ] show:page count:-1];
 }
 - (int)afterPicked
 {
@@ -844,8 +863,9 @@ NSString *PVClipboardPicture(void)
 - (void)insertBlank:(id)sender
 {
     NSSize s = [[_show doc] sizeOfPage:[[_show pages] currentPage]];
+    int at = [self afterPicked];
 
-    [[_show pages] edit:@[ @"blank", @([self afterPicked]), @(s.width), @(s.height) ] page:-1];
+    [self change:@[ @"blank", @(at), @(s.width), @(s.height) ] show:at count:-1];
 }
 - (void)insertFile:(id)sender
 {

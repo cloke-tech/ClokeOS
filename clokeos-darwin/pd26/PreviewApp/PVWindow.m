@@ -254,6 +254,7 @@
     }
     if (v) {
         [_side sync];
+        [self goThere];
         [_side setCurrent:[v currentPage]];
     } else if (_folder)
         [_side setCurrent:(int)[_folder indexOfObject:path ?: @""]];
@@ -478,7 +479,14 @@ static NSString *list(NSIndexSet *set)
         [a addObject:[NSString stringWithFormat:@"%lu", (unsigned long)i]];
     return [a componentsJoinedByString:@","];
 }
-- (void)side:(PVSide *)s move:(NSIndexSet *)set before:(int)page { [[_show pages] edit:@[ @"move", list(set), @(page) ] page:-1]; }
+- (void)side:(PVSide *)s move:(NSIndexSet *)set before:(int)page
+{
+    int to = page;                      // vor dem Ziel weggenommene Seiten zählen dort nicht mehr mit
+
+    for (NSUInteger i = [set firstIndex]; i != NSNotFound && (int)i < page; i = [set indexGreaterThanIndex:i])
+        to--;
+    [self change:@[ @"move", list(set), @(page) ] show:to count:(int)[set count]];
+}
 - (void)side:(PVSide *)s dropped:(NSArray *)files before:(int)page { [self insertFiles:files at:page]; }
 - (NSMenu *)side:(PVSide *)s menuFor:(NSIndexSet *)set
 {

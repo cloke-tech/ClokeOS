@@ -147,8 +147,54 @@ static NSDictionary *textAttrs(CGFloat size, BOOL bold, NSColor *color, NSTextAl
 		NSForegroundColorAttributeName: color, NSParagraphStyleAttributeName: p };
 }
 
+// Nicht jedes AppKit kürzt beim Zeichnen: hier selbst, in der Mitte, damit die Endung lesbar bleibt
+static NSString *fitted(NSString *s, CGFloat w, NSDictionary *at) {
+	NSUInteger n = [s length], lo = 1, hi = n;
+	NSString *best = @"…";
+	if (n < 2 || [s sizeWithAttributes:at].width <= w) return s;
+	while (lo <= hi) {
+		NSUInteger k = (lo + hi) / 2, head = k - k / 2, tail = n - k / 2;
+		head = [s rangeOfComposedCharacterSequenceAtIndex:head].location;
+		if (tail < n && [s rangeOfComposedCharacterSequenceAtIndex:tail].location != tail) tail = NSMaxRange([s rangeOfComposedCharacterSequenceAtIndex:tail]);
+		NSString *t = [NSString stringWithFormat:@"%@…%@", [s substringToIndex:head], [s substringFromIndex:tail]];
+		if (k < n && [t sizeWithAttributes:at].width <= w) { best = t; lo = k + 1; } else hi = k - 1;
+	}
+	return best;
+}
+// Text zu messen kostet mehr, als ihn zu zeichnen: was schon einmal berechnet ist, bleibt
+static id kept(NSString *key, id (^make)(void)) {
+	static NSMutableDictionary *all;
+	id v = all[key];
+	if (!v) {
+		if (!all || [all count] > 3000) all = [NSMutableDictionary dictionary];
+		all[key] = v = make();
+	}
+	return v;
+}
+// Name unter einem Symbol: höchstens zwei Zeilen, getrennt an einem Leer- oder Bindezeichen, wenn eines günstig liegt
+static NSArray *twoLines(NSString *s, CGFloat w, NSDictionary *at) {
+	NSUInteger lo = 1, hi = [s length], k = 1, cut = 0;
+	if (hi < 2 || [s sizeWithAttributes:at].width <= w) return @[ s ];
+	while (lo <= hi) {
+		NSUInteger m = (lo + hi) / 2;
+		if ([[s substringToIndex:m] sizeWithAttributes:at].width <= w) { k = m; lo = m + 1; } else hi = m - 1;
+	}
+	for (NSUInteger i = k; i > k / 3 && !cut; i--) {
+		unichar c = [s characterAtIndex:i - 1];
+		if (c == ' ' || c == '-' || c == '_' || c == 0x2013 || c == ',' || c == ')') cut = i;
+	}
+	if (!cut) cut = [s rangeOfComposedCharacterSequenceAtIndex:k].location ?: k;
+	return @[ [s substringToIndex:cut], fitted([s substringFromIndex:cut], w, at) ];
+}
+static NSArray *nameLines(NSString *s, CGFloat w, NSDictionary *at) {
+	return kept([@"2" stringByAppendingString:s], ^id{ return twoLines(s, w, at); });       // immer dieselbe Breite und Schrift
+}
+
 static void drawText(NSString *s, NSRect r, CGFloat size, BOOL bold, NSColor *c, NSTextAlignment a) {
-	[s drawInRect:r withAttributes:textAttrs(size, bold, c, a)];
+	NSDictionary *at = textAttrs(size, bold, c, a);
+	if ([s length] * size > NSWidth(r))     // sonst passt es in jedem Fall
+		s = kept([NSString stringWithFormat:@"%d %d %d %@", (int)NSWidth(r), (int)size, bold, s], ^id{ return fitted(s, NSWidth(r), at); });
+	[s drawInRect:r withAttributes:at];
 }
 
 // Anzeigename: Standardordner übersetzt wie im Finder ("Documents" heißt auf Deutsch "Dokumente")
@@ -379,8 +425,9 @@ static NSImage *thumbnail(FKItem *it) {
 	CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
 	if (!t) {
 		if ([gThumbs count] >= FK_THUMBS) {     // das am längsten nicht Gezeigte vergessen
-			NSArray *old = [gThumbs keysSortedByValueUsingComparator:^NSComparisonResult(FKThumb *a, FKThumb *b) {
-				return a.used < b.used ? NSOrderedAscending : a.used > b.used ? NSOrderedDescending : NSOrderedSame; }];
+			NSArray *old = [[gThumbs allKeys] sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
+				FKThumb *x = gThumbs[a], *y = gThumbs[b];
+				return x.used < y.used ? NSOrderedAscending : x.used > y.used ? NSOrderedDescending : NSOrderedSame; }];
 			[gThumbs removeObjectsForKeys:[old subarrayWithRange:NSMakeRange(0, FK_THUMBS / 4)]];
 		}
 		gThumbs[k] = t = [[FKThumb alloc] init];
@@ -901,6 +948,15 @@ static void fkOpen(NSString *path, NSString *with) { fkOpenArgs(with ? @[ @"-b",
 - (BOOL)shouldDelayWindowOrderingForEvent:(NSEvent *)e {
 	return [self indexAtPoint:[self convertPoint:[e locationInWindow] fromView:nil]] >= 0;
 }
+- (void)scrollWheel:(NSEvent *)e {     // PureDarwins und Darlings AppKit bewegen je Raste des Mausrads nur drei Punkte
+	NSScrollView *sv = [self enclosingScrollView];
+	NSClipView *cv = [sv contentView];
+	if (!cv) { [super scrollWheel:e]; return; }
+	NSPoint o = [cv bounds].origin;
+	o.y = MIN(MAX(0, NSHeight([self frame]) - NSHeight([cv bounds])), MAX(0, o.y - CLScrollPoints(e)));
+	[cv scrollToPoint:o];
+	[sv reflectScrolledClipView:cv];
+}
 - (NSInteger)columns { return MAX(1, (NSInteger)((NSWidth([[self enclosingScrollView] contentView].bounds) - 16) / ICON_W)); }
 - (void)layoutForWidth:(CGFloat)w {
 	CGFloat h;
@@ -991,14 +1047,18 @@ static void fkOpen(NSString *path, NSString *with) { fkOpenArgs(with ? @[ @"-b",
 			}
 			if (i == self.editing) continue;
 			NSDictionary *at = textAttrs(13, NO, sel && key ? [NSColor whiteColor] : (it.dimmed ? fkTertiary() : fkText()), NSCenterTextAlignment);
-			NSSize ts = [it.name sizeWithAttributes:at];
-			CGFloat ty = r.origin.y + 79;
+			NSArray *lines = nameLines(it.name, ICON_W - 14, at);
+			CGFloat ty = r.origin.y + 79, tw = 0;
 			if (sel) {
-				CGFloat tw = MIN(ts.width + 12, ICON_W - 6);
+				for (NSString *l in lines) tw = MAX(tw, ceil([l sizeWithAttributes:at].width) + 12);
+				tw = MIN(tw, ICON_W - 2);
 				[selFill setFill];
-				[[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(NSMidX(r) - tw / 2, ty - 1, tw, 19) xRadius:5 yRadius:5] fill];
+				[[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(floor(NSMidX(r) - tw / 2), ty - 1, tw, [lines count] > 1 ? 34 : 19) xRadius:5 yRadius:5] fill];
 			}
-			[it.name drawInRect:NSMakeRect(r.origin.x + 6, ty, ICON_W - 12, 18) withAttributes:at];
+			for (NSString *l in lines) {
+				[l drawInRect:NSMakeRect(r.origin.x + 2, ty, ICON_W - 4, 18) withAttributes:at];
+				ty += 15;
+			}
 		} else {
 			NSRect rr = NSMakeRect(10, r.origin.y, W - 20, LIST_ROW);
 			if (sel) { [selFill setFill]; [[NSBezierPath bezierPathWithRoundedRect:rr xRadius:6 yRadius:6] fill]; }
@@ -2068,7 +2128,7 @@ static void quickSaid(void *round, const char *line) {
 	NSRect tr = [self labelRect];
 	[rgb(124, 92, 255, self.solid ? 1 : 0.85) setFill];
 	[[NSBezierPath bezierPathWithRoundedRect:tr xRadius:5 yRadius:5] fill];
-	[self.item.name drawInRect:NSInsetRect(tr, 6, 1) withAttributes:at];
+	[fitted(self.item.name, NSWidth(tr) - 11, at) drawInRect:NSInsetRect(tr, 5, 1) withAttributes:at];
 	// Zähler (mehrere Einträge) und grünes Plus (kopieren) oben rechts am Symbol, wie bei macOS
 	if (self.copying) {
 		NSRect b = [self copyBadgeRect];

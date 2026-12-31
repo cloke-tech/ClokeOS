@@ -492,7 +492,7 @@ static NSArray *recentFiles(NSUInteger max)
 {
     if (![self listMode]) return;
     CGFloat max = MAX(0, [[self listed] count] * 48.0 - (NSMinY([self footer]) - 8 - 116));
-    _scroll = MIN(max, MAX(0, _scroll - CLScrollDelta(e) * ([e hasPreciseScrollingDeltas] ? 1 : 12)));
+    _scroll = MIN(max, MAX(0, _scroll - CLScrollPoints(e)));
     [self setNeedsDisplay:YES];
 }
 

@@ -321,10 +321,10 @@ static NSString *plain(NSString *s)     // \n, \t und \\ aus der Antwort zurück
 - (void)scrollWheel:(NSEvent *)e
 {
     if ([e modifierFlags] & (NSCommandKeyMask | NSControlKeyMask)) {
-        [self zoomTo:_scale * pow(1.0035, CLScrollDelta(e)) at:[self convertPoint:[e locationInWindow] fromView:nil]];
+        [self zoomTo:_scale * pow(1.004, CLScrollPoints(e)) at:[self convertPoint:[e locationInWindow] fromView:nil]];
         return;
     }
-    CGFloat dx = [e scrollingDeltaX] * ([e hasPreciseScrollingDeltas] ? 1 : 12), dy = CLScrollDelta(e);
+    CGFloat dx = [e scrollingDeltaX] * ([e hasPreciseScrollingDeltas] ? 1 : 24), dy = CLScrollPoints(e);
 
     if ([e modifierFlags] & NSShiftKeyMask && dx == 0)
         dx = dy, dy = 0;
@@ -946,7 +946,7 @@ static NSRect gripRect(NSRect r, int g)         // 1 bis 8, von links oben im Uh
     [_editor setString:o ? o->text : @""];
     [_editScroll setDocumentView:_editor];
     [self addSubview:_editScroll];
-    [self textDidChange:nil];
+    [self textDidChange:(id _Nonnull)nil];
     [[self window] makeFirstResponder:_editor];
     if (field)
         [_editor selectAll:nil];

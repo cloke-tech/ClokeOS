@@ -244,6 +244,16 @@ static NSString *plain(NSString *s)
         [self show:[self outline] ? [self rowOfPage:i] : i];
     [self setNeedsDisplay:YES];
 }
+- (void)pickPages:(NSRange)r
+{
+    [self sync];
+    [_picked removeAllIndexes];
+    [_picked addIndexesInRange:r];
+    _current = _anchor = (int)r.location;
+    if (![self outline])
+        [self show:_current];
+    [self setNeedsDisplay:YES];
+}
 - (NSIndexSet *)picked { return [_picked count] ? _picked : [NSIndexSet indexSetWithIndex:(NSUInteger)MAX(0, _current)]; }
 
 // ---- zeichnen ----
@@ -422,7 +432,7 @@ static NSString *plain(NSString *s)
 
 - (void)scrollWheel:(NSEvent *)e
 {
-    _off -= CLScrollDelta(e);
+    _off -= CLScrollPoints(e);
     [self clamp];
     [self setNeedsDisplay:YES];
 }
@@ -530,7 +540,7 @@ static NSString *plain(NSString *s)
         NSUInteger a = [_picked firstIndex], n = [_picked count];
 
         // an der eigenen Stelle abgelegt ändert nichts
-        if (![_picked containsIndexesInRange:NSMakeRange(a, n)] || gap < (int)a || gap > (int)(a + n))
+        if (gap >= 0 && (![_picked containsIndexesInRange:NSMakeRange(a, n)] || gap < (int)a || gap > (int)(a + n)))
             [delegate side:self move:[[_picked copy] autorelease] before:gap];
     } else if (_down.x > 0 && !([e modifierFlags] & (NSShiftKeyMask | NSCommandKeyMask)) && [_picked count] > 1)
         [self pick:[self rowAt:p.y] flags:0];

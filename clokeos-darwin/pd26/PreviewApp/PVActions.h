@@ -14,6 +14,8 @@
 - (void)password:(CLDoc *)doc;
 - (void)search;
 - (void)insertFiles:(NSArray *)files at:(int)page;
+- (void)goThere;
+- (void)change:(NSArray *)edit show:(int)page count:(int)n;    // Seiten ändern und danach n Seiten ab dieser zeigen und wählen; n < 0: alles, was dazukam
 - (void)save:(void (^)(BOOL ok))done;
 - (void)saveDocument:(id)sender;
 - (void)saveAs:(id)sender;

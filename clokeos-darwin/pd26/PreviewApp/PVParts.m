@@ -203,7 +203,7 @@ NSArray *PVRunPanel(NSDictionary *options)
     NSView *b = [[self subviews] lastObject];
     NSPoint o = [b frame].origin;
 
-    o.y = MAX(MIN(0, NSHeight([self bounds]) - NSHeight([b frame])), MIN(0, o.y + CLScrollDelta(e)));
+    o.y = MAX(MIN(0, NSHeight([self bounds]) - NSHeight([b frame])), MIN(0, o.y + CLScrollPoints(e)));
     [b setFrameOrigin:o];
     [[self superview] setNeedsDisplay:YES];
 }

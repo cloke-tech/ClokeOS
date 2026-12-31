@@ -143,6 +143,20 @@ CGFloat CLScrollDelta(NSEvent *event)
     return y;
 }
 
+CGFloat CLScrollPoints(NSEvent *event)
+{
+    static CFAbsoluteTime last;
+    static CGFloat pace;                // Zeilen je Sekunde, geglättet
+    CGFloat lines = CLScrollDelta(event);
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent(), gap = now - last;
+
+    if ([event hasPreciseScrollingDeltas])
+        return lines;
+    last = now;
+    pace = gap > .3 ? 0 : pace * .6 + .4 * fabs(lines) / MAX(.004, gap);
+    return lines * MIN(36, 18 + pace / 2);
+}
+
 BOOL CLReduceTransparency(void) { return accessibility(CFSTR("reduceTransparency"), &plain); }
 BOOL CLReduceMotion(void) { return accessibility(CFSTR("reduceMotion"), &calm); }
 

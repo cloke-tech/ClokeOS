@@ -36,6 +36,7 @@
     PDToolButton *_bSide;
     dispatch_queue_t _queue;
     int _round;                         // Vorschau der Farbregler
+    int _there, _thereCount, _thereWas; // nach dem Verschieben oder Einfügen: diese Seiten zeigen
 }
 - (instancetype)initWithOwner:(id<PVOwner>)o offset:(CGFloat)offset;
 - (void)open:(NSString *)path;
