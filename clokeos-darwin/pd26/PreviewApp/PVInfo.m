@@ -186,7 +186,7 @@ static NSString *codec(const char *name)       // so, wie die Formate heißen, n
         return;
     }
     [self closeSmall];
-    [rows addObject:@[ NSLocalizedString(@"File", @"") ]];
+    [rows addObject:@[ NSLocalizedString(@"General", @"") ]];
     put(rows, NSLocalizedString(@"Name", @""), [file lastPathComponent] ?: [window title]);
     if (file && !stat([file fileSystemRepresentation], &st)) {
         put(rows, NSLocalizedString(@"Kind", @""), [[file pathExtension] length] ? [NSString stringWithFormat:NSLocalizedString(@"%@ file", @""), [[file pathExtension] uppercaseString]] : nil);
