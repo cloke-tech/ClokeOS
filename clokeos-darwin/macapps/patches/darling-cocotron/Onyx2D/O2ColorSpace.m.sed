@@ -20,8 +20,16 @@ s/^    CFShow\(name\);$/    static NSArray *rgb, *gray;\
     O2ColorSpaceRef named = [gray containsObject: kind] ? [[O2ColorSpace alloc] initWithDeviceGray]\
             : [rgb containsObject: kind]                ? [[O2ColorSpace alloc] initWithDeviceRGB]\
             : [kind isEqualToString: @"GenericCMYK"]    ? [[O2ColorSpace alloc] initWithDeviceCMYK] : nil;\
+    if ([kind isEqualToString: @"GenericLab"] || [kind isEqualToString: @"GenericXYZ"]) {\
+        named = [[O2ColorSpace alloc] initWithDeviceRGB];\
+        named->_type = [kind hasSuffix: @"Lab"] ? kO2ColorSpaceModelLab : 7;\
+    }\
     if (named != nil) {\
         named->_name = (CFStringRef) [(NSString *) name copy];\
         return named;\
     }/
 }
+# Lab und XYZ haben drei Anteile
+/^size_t O2ColorSpaceGetNumberOfComponents\(/,/^\}$/s/^    case kO2ColorSpaceModelRGB:$/&\
+    case kO2ColorSpaceModelLab:\
+    case 7:/

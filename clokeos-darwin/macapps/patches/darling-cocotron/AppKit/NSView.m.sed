@@ -130,3 +130,5 @@ s/^    if \(_autoresizesSubviews && clk_resized\) \{$/    if (_autoresizesSubvie
         return;\
     NSSize b = [self bounds].size;\
     [self setBoundsSize: NSMakeSize(b.width \/ size.width, b.height \/ size.height)];/
+# ClokeOS: acceptsFirstMouse: ist in NSView schlicht NO, ohne Meldung (die Bedienelemente: gaps2.m)
+/^- \(BOOL\) acceptsFirstMouse: \(NSEvent \*\) event \{$/,/^\}$/s/^    NSUnimplementedMethod\(\);$//

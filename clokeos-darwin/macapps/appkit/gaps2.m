@@ -257,3 +257,13 @@ static NSInteger group_number(NSString *pattern, NSString *name) {
     return n != NSNotFound && (NSUInteger) n < [self numberOfRanges] ? [self rangeAtIndex: n] : NSMakeRange(NSNotFound, 0);
 }
 @end
+
+#pragma mark acceptsFirstMouse:
+
+/* Welche Bedienelemente den ersten Klick in ein nicht aktives Fenster annehmen (Test afm). NSView, NSControl, Textansichten, Bilder, Kästen,
+ * Browser, Datumswähler, Tabellenköpfe und Lineale nehmen ihn nicht an; NSView meldet dafür schlicht NO. */
+#define ERSTKLICK(K) @interface K (ClkErstKlick) @end @implementation K (ClkErstKlick) \
+    - (BOOL) acceptsFirstMouse: (NSEvent *) e { return YES; } @end
+ERSTKLICK(NSButton) ERSTKLICK(NSTextField) ERSTKLICK(NSSegmentedControl) ERSTKLICK(NSTableView) ERSTKLICK(NSScroller)
+ERSTKLICK(NSStepper) ERSTKLICK(NSColorWell) ERSTKLICK(NSTabView) ERSTKLICK(NSMatrix) ERSTKLICK(NSSplitView) ERSTKLICK(NSPathControl)
+ERSTKLICK(NSCollectionView)

@@ -84,6 +84,15 @@ s/alpha: components\[3\]$/alpha: components[3] * clk_ga/
 s/^( *)alpha: 1$/\1alpha: clk_ga/
 }
 /^- \(void\) drawImage: /,/^\}$/{
+# Bildmasken malen mit der Füllfarbe; ihr Leser (imageformats.m) liefert schon die Deckung
+s/^    O2GState \*gState = O2ContextCurrentGState\(self\);$/    if (O2ImageIsMask(image)) {\
+        O2ContextSaveGState(self);\
+        O2ContextClipToMask(self, rect, image);\
+        O2ContextFillRect(self, rect);\
+        O2ContextRestoreGState(self);\
+        return;\
+    }\
+&/
 /^    O2Paint \*paint =$/{
 N
 c\
@@ -137,7 +146,6 @@ static void clkRenderImageMask(O2ClipPhase *phase, ClkClipTarget *t, int h) {\
         if (direct != NULL)\
             memcpy(px + (size_t) y * iw, direct, sizeof(O2argb8u) * iw);\
     }\
-    BOOL inverted = O2ImageIsMask(image);\
     O2AffineTransform inv = O2AffineTransformInvert(tr);\
     for (int y = 0; y < h; y++)\
         for (int x = 0; x < t->w; x++) {\
@@ -153,7 +161,7 @@ static void clkRenderImageMask(O2ClipPhase *phase, ClkClipTarget *t, int h) {\
             O2Float g = (px[v0 * (size_t) iw + u0].g * (1 - fu) + px[v0 * (size_t) iw + u1].g * fu) * (1 - fv) +\
                         (px[v1 * (size_t) iw + u0].g * (1 - fu) + px[v1 * (size_t) iw + u1].g * fu) * fv;\
             int c = (int) (g + 0.5);\
-            t->m[(size_t) y * t->w + x] = inverted ? 255 - c : c;\
+            t->m[(size_t) y * t->w + x] = c;\
         }\
     free(px);\
 }\
@@ -284,3 +292,5 @@ s/^( *)self->_writeCoverageFunction\(surface, mask, paint, node->scanx,$/\1clkWr
 /^    if \(self->_writeCoverage_argb8u_PRE != NULL\) \{$/i\
     extern O2BlendSpan_argb32f ClkBlendSpan(int mode, O2BlendSpan_argb32f other);\
     self->_blend_argb32f_PRE = ClkBlendSpan(blendMode, self->_blend_argb32f_PRE);
+# ClokeOS: Standardgüte ist bei Apple dieselbe wie Hoch (appkit/imagescale.m)
+s/^        iq = kO2InterpolationLow;$/        iq = kO2InterpolationHigh;/

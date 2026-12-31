@@ -78,3 +78,22 @@ s/initWithFocusedViewRect: r\];$/initWithCGImage: shot];\
 /^            \[self unlockFocus\];$/d
 }
 }
+# ClokeOS: isValid war ein STUB (immer NO). Gemessen (iva): gültig ist ein Bild mit Darstellung oder mit Größe, auch leer; init allein nicht.
+/^- \(BOOL\) isValid \{$/,/^\}$/{
+s/^    NSUnimplementedMethod\(\);$/    if ([_representations count] > 0)\
+        return YES;/
+s/^    return 0;$/    return _size.width > 0 \&\& _size.height > 0;/
+}
+# … ein Verweis auf eine fehlende oder unlesbare Datei gibt am Mac ein leeres, ungültiges Bild statt nil; nur ein Verweis auf nil ist nil (imi)
+/^- initByReferencingFile: \(NSString \*\) path \{$/,/^\}$/s/^    return \[self initWithContentsOfFile: path\];$/    if (path == nil) {\
+        [self release];\
+        return nil;\
+    }\
+    NSArray *reps = [NSImageRep imageRepsWithContentsOfFile: path];\
+    if ((self = [self initWithSize: NSZeroSize]) != nil \&\& reps != nil)\
+        [_representations addObjectsFromArray: reps];\
+    return self;/
+/^- initByReferencingURL: \(NSURL \*\) url \{$/,/^\}$/{
+s/^    \/\/ Better than nothing$/    if ([url isFileURL])\
+        return [self initByReferencingFile: [url path]];/
+}

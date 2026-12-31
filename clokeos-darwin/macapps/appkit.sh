@@ -271,16 +271,16 @@ fwlib() { echo "$obj/$1"; }   # frisch gelinktes Framework zum Linken der nächs
 # Ohne GIF (giflib fehlt in PureDarwin), TIFF mit Cocotrons eigenem Decoder statt libtiff.
 echo "Baue Onyx2D"
 sources Onyx2D Onyx2D_sources O2ImageSource_GIF.m > "$obj/o2.list"
-printf '%s\n' "$M/appkit/shadows.m" "$M/appkit/blending.m" "$M/appkit/tiffpixels.m" "$M/appkit/sysfontmetrics.m" "$M/appkit/clusterglyphs.c" >> "$obj/o2.list"
+printf '%s\n' "$M/appkit/shadows.m" "$M/appkit/blending.m" "$M/appkit/tiffpixels.m" "$M/appkit/imageformats.m" "$M/appkit/imagescale.m" "$M/appkit/sysfontmetrics.m" "$M/appkit/clusterglyphs.c" >> "$obj/o2.list"
 compile_all "$obj/o2" "$src/Onyx2D" "$obj/o2.list" -I"$src/Onyx2D" -I"$src/CoreText" $hbflag
 framework Onyx2D A 1 1 "$obj/o2" "$cf" "$fnd" "${sys[@]}" "$pd/usr/lib/libz.1.dylib" "$pd/lib/libpng16.a" "$pd/lib/libjpeg.a" ${hblib[@]+"${hblib[@]}"} \
   "$pd/lib/libfreetype.6.20.6.dylib" "$pd/lib/libfontconfig.1.dylib"
 
 # --- CoreGraphics ------------------------------------------------------------------------------
 echo "Baue CoreGraphics"
-# CGGradient.m ist ein Platzhalter (NULL); appkit/cggradient.m setzt CGGradient und die Verlaufs-/Kachelfunktionen um
-sources CoreGraphics CoreGraphics_sources | grep -vE '(^|/)CGGradient\.m$' > "$obj/cg.list"
-printf "%s\n" "$M/appkit/sysstubs.c" "$M/appkit/cgsprivate.c" "$M/appkit/cggradient.m" "$M/appkit/cgdirect_pd.c" "$M/appkit/typeids.m" >> "$obj/cg.list"
+# CGGradient.m ist ein Platzhalter (NULL); appkit/cggradient.m setzt CGGradient und die Verlaufs-/Kachelfunktionen um. CGGeometry.m ersetzt cggeometry.m
+sources CoreGraphics CoreGraphics_sources | grep -vE '(^|/)CG(Gradient|Geometry)\.m$' > "$obj/cg.list"
+printf "%s\n" "$M/appkit/sysstubs.c" "$M/appkit/cgsprivate.c" "$M/appkit/cggradient.m" "$M/appkit/cgdirect_pd.c" "$M/appkit/typeids.m" "$M/appkit/cgmore.m" "$M/appkit/cggeometry.m" >> "$obj/cg.list"
 compile_all "$obj/cg" "$src/CoreGraphics" "$obj/cg.list" -I"$src/CoreGraphics" -I"$src/CoreText"
 framework CoreGraphics A 64 1070.22 "$obj/cg" "$(fwlib Onyx2D)" "$cf" "$fnd" "${sys[@]}"
 

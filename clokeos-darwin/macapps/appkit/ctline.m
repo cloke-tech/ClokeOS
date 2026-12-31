@@ -367,8 +367,15 @@ static void draw_run(ClkCTRun *r, CGContextRef ctx, CGPoint origin, CFIndex from
     CGFloat size = fmsg(font, "pointSize");
     CGContextSetFont(ctx, cg);
     CGContextSetFontSize(ctx, size > 0 ? size : 12);
-    CGContextSetTextPosition(ctx, origin.x + r->positions[from].x, origin.y + r->positions[from].y);
-    CGContextShowGlyphsWithAdvances(ctx, r->glyphs + from, r->advances + from, count);
+    CGAffineTransform tm = CGContextGetTextMatrix(ctx);
+    if (tm.a == 1 && tm.b == 0) {
+        CGContextSetTextPosition(ctx, origin.x + r->positions[from].x, origin.y + r->positions[from].y);
+        CGContextShowGlyphsWithAdvances(ctx, r->glyphs + from, r->advances + from, count);
+    } else   /* die Textmatrix dreht und verzerrt nur die Glyphen, ihre Abstände bleiben wie in der Zeile (Test txm) */
+        for (CFIndex i = from; i < from + count; i++) {
+            CGContextSetTextPosition(ctx, origin.x + r->positions[i].x, origin.y + r->positions[i].y);
+            CGContextShowGlyphsWithAdvances(ctx, r->glyphs + i, r->advances + i, 1);
+        }
     CGContextRestoreGState(ctx);
 }
 

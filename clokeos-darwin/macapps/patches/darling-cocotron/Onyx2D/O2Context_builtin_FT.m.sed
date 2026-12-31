@@ -115,7 +115,17 @@ s/^        ftError = FT_Load_Glyph\(face, glyphs\[i\], FT_LOAD_DEFAULT\);$/     
                 break;\
             }\
         }\
-        ftError = FT_Load_Glyph(face, clk_c ? clk_c->part[clk_k].glyph : glyphs[i], FT_LOAD_DEFAULT);/
+        ftError = FT_Load_Glyph(face, clk_c ? clk_c->part[clk_k].glyph : glyphs[i], FT_LOAD_DEFAULT);\
+        if (clk_turned \&\& ftError == 0 \&\& slot->format == FT_GLYPH_FORMAT_OUTLINE)\
+            FT_Outline_Transform(\&slot->outline, \&clk_turn);/
+# ClokeOS: Glyphen folgen Spiegelung, Drehung und Verzerrung aus Textmatrix und CTM wie bei Apple. Cocotron malte sie immer aufrecht in den Speicher;
+# Programme, die in einen Puffer zeichnen und ihn gespiegelt ausgeben (Logic Pros Ultrabeat), hatten ihren Text auf dem Kopf.
+s/^    FT_GlyphSlot slot = face->glyph;$/&\
+    BOOL clk_turned = scaleY > 0 \&\& !(fabs(Trm.b) < 1e-4 * scaleY \&\& fabs(Trm.c) < 1e-4 * scaleY \&\& Trm.d < 0 \&\& fabs(Trm.a + Trm.d) < 0.01 * scaleY);\
+    FT_Matrix clk_turn = {0};\
+    if (clk_turned)\
+        clk_turn = (FT_Matrix) {(FT_Fixed) (Trm.a \/ scaleY * 65536), (FT_Fixed) (Trm.c \/ scaleY * 65536),\
+                (FT_Fixed) (-Trm.b \/ scaleY * 65536), (FT_Fixed) (-Trm.d \/ scaleY * 65536)};/
 # Farbiges Emoji über die Fläche legen, mit Clip-Maske und Deckkraft der Schriftfarbe
 /^- \(void\) showGlyphs: \(const O2Glyph \*\) glyphs$/i\
 static void clkRenderColor(O2Context_builtin_FT *self, O2Surface *surface, const O2argb8u *bits, NSInteger w, NSInteger h, NSInteger x, NSInteger y, O2Float alpha) {\
