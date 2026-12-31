@@ -169,8 +169,7 @@ enum { kSideItems = 4 };
     [_address setPlaceholderString:@"https://"];
     [_address setFont:font(13, NO)];
     [_address setFocusRingType:NSFocusRingTypeNone];
-    [_address setTarget:self];
-    [_address setAction:@selector(addressDone:)];
+    [_address setDelegate:self];
     [_address setHidden:YES];
     [self addSubview:_address];
     [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
@@ -370,7 +369,13 @@ enum { kSideItems = 4 };
 
     if ([path isKindOfClass:[NSString class]] && [path hasSuffix:@".app"] && [[NSFileManager defaultManager] fileExistsAtPath:path])
         img = CLAppIcon(path);
-    else if ([self imageAt:r[@"png"]] != nil)   // Bild aus dem Paket (Android)
+    else if ([r[@"os"] isEqual:@"ios"] && [self imageAt:r[@"png"]] != nil) {   // iOS-Symbole sind eckig, das System rundet sie
+        [NSGraphicsContext saveGraphicsState];
+        [[NSBezierPath bezierPathWithRoundedRect:ir xRadius:NSWidth(ir) * .225 yRadius:NSWidth(ir) * .225] addClip];
+        [[self imageAt:r[@"png"]] drawInRect:ir fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1 respectFlipped:YES hints:nil];
+        [NSGraphicsContext restoreGraphicsState];
+        return;
+    } else if ([self imageAt:r[@"png"]] != nil)   // Bild aus dem Paket (Android)
         img = CLFramedIcon([self imageAt:r[@"png"]], r[@"png"]);
     else if ([self imageAt:meta] != nil)
         img = CLFramedIcon([self imageAt:meta], meta);
@@ -825,7 +830,7 @@ static void centered(NSString *t, NSDictionary *a, NSRect r)
 {
     [self ask:NSLocalizedString(@"Add a source", @"")
          text:NSLocalizedString(@"Address of a list in the AltStore format. Only add sources you trust: ClokeOS does not check their apps.", @"")
-         icon:nil ok:NSLocalizedString(@"Add", @"") then:^{ [self source:@"add" name:[_address stringValue]]; }];
+         icon:nil ok:NSLocalizedString(@"Add", @"") then:^{ [self source:@"add" name:[_address stringValue]]; }];   // das Feld behält seinen Text
     NSRect c = [self askCard];
     [_address setStringValue:@""];
     [_address setFrame:NSMakeRect(NSMinX(c) + 20, NSMaxY(c) - 88, NSWidth(c) - 40, 24)];
@@ -833,11 +838,14 @@ static void centered(NSString *t, NSDictionary *a, NSRect r)
     [[self window] makeFirstResponder:_address];
 }
 
-- (void)addressDone:(id)s
+// Eingabetaste und Escape im Adressfeld gelten für die Karte
+- (BOOL)control:(NSControl *)c textView:(NSTextView *)t doCommandBySelector:(SEL)a
 {
-    // auch beim Verlassen des Felds gerufen: nur die Eingabetaste bestätigt
-    NSEvent *e = [NSApp currentEvent];
-    if (_ask && ![_address isHidden] && [e type] == NSEventTypeKeyDown && [[e characters] isEqual:@"\r"]) [self answer:YES];
+    if (c != _address || !_ask) return NO;
+    if (a == @selector(cancelOperation:)) [self answer:NO];
+    else if (a == @selector(insertNewline:)) [self answer:YES];
+    else return NO;
+    return YES;
 }
 
 - (void)removeSource:(NSMenuItem *)it
