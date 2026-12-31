@@ -88,26 +88,53 @@ compile uk ios "$gen"/gen_{const,class,table}.m "$gen/gen_func.c"
 # Swift-Teil (ios/swift): gehört seit iOS 16 zu UIKit selbst. Die Swift-Laufzeit ist schwach gelinkt (Listen aus den benutzten Namen):
 # in einem Image ohne sie laufen Objective-C-Programme weiter.
 swo=()
-{ echo "UIKit (Swift)"; csdk="$(cd "$(xcrun --sdk macosx --show-sdk-path)" && pwd -P)"; S="$obj/swift"; mkdir -p "$S"
+{ echo "UIKit (Swift)"; csdk="$(cd "$(xcrun --sdk macosx --show-sdk-path)" && pwd -P)"; S="$obj/swift"; mkdir -p "$S/mod"
   IOS+=(-I"$here/swift/include"); compile swift ios "$here/swift/UKSwift.m"
-  if [ ! -f "$S/UIKit.o" ] || [ -n "$(find "$here/swift" -newer "$S/UIKit.o" -type f)" ]; then
+  if [ ! -f "$S/UIKit.o" ] || [ ! -f "$S/mod/UIKit.swiftmodule" ] || [ -n "$(find "$here/swift" -newer "$S/UIKit.o" -type f)" ]; then
     xcrun swiftc -parse-as-library -O -enable-library-evolution -module-name UIKit -import-underlying-module -I "$here/swift/include" \
       -target "$A-apple-ios14.0-macabi" -sdk "$csdk" -Fsystem "$csdk/System/iOSSupport/System/Library/Frameworks" -runtime-compatibility-version none \
-      -Xfrontend -disable-all-autolinking -file-prefix-map "$here/"= -c "$here/swift/UIKit.swift" -o "$S/UIKit.neu" 2> "$S/swift.log" \
+      -Xfrontend -disable-all-autolinking -file-prefix-map "$here/"= -emit-module -emit-module-path "$S/mod/UIKit.swiftmodule" -c "$here/swift/UIKit.swift" -o "$S/UIKit.neu" 2> "$S/swift.log" \
       || { grep error: "$S/swift.log" >&2; exit 1; }
     mv "$S/UIKit.neu" "$S/UIKit.o"; python3 -I "$here/machoplat.py" "$S/UIKit.o"
   fi
   nm -u "$S/UIKit.o" | sed -n 's/^\(__swift_FORCE_LOAD_.*\)$/.globl "\1"\n.private_extern "\1"\n"\1":/p' > "$S/force.s"
-  { echo .data; cat "$S/force.s"; echo .quad 0; } | clang -target "$A-apple-macos11.0" -c -x assembler - -o "$S/force.o"
+  # ___chkstk_darwin berührt nur den Stapel im Voraus; PureDarwins libSystem hat es nicht
+  chk='.text
+.private_extern ___chkstk_darwin
+___chkstk_darwin: ret'
+  { echo .data; cat "$S/force.s"; echo .quad 0; echo "$chk"; } | clang -target "$A-apple-macos11.0" -c -x assembler - -o "$S/force.o"
   liste() {   # <Bibliothek> <Muster>: .tbd mit den von uns benutzten Namen
     { printf -- '--- !tapi-tbd\ntbd-version: 4\ntargets: [ %s-macos ]\ninstall-name: /usr/lib/swift/libswift%s.dylib\ncompatibility-version: 0\nexports:\n  - targets: [ %s-macos ]\n    symbols: [ ' "$A" "$1" "$A"
       nm -u "$S/UIKit.o" | grep -v FORCE_LOAD | grep -E "$2" | sed "s/.*/'&'/" | paste -sd, -; printf ' ]\n...\n'; } > "$S/$1.tbd"
     swo+=("-Wl,-weak_library,$S/$1.tbd")
   }
-  liste Core '^(__?swift|_\$s(SQ|Ss))'; liste Foundation '^_\$s(.*10Foundation|12CoreGraphics)'
+  liste Core '^(__?swift|_\$s(s[^C]|S[^oC]))'; liste Foundation '^_\$s(.*10Foundation|12CoreGraphics)'
   swo+=("$S/UIKit.o" "$S/UKSwift.m.o" "$S/force.o")
 }
 framework UIKit uk "${sys[@]}" ${swo[@]+"${swo[@]}"} "$dst/QuartzCore.framework/QuartzCore" "$dst/UIKitHost.framework/UIKitHost" "$fw/ImageIO.framework/ImageIO" "$pd/libz.1.dylib" "$fw/Onyx2D.framework/Onyx2D" -Wl,-not_for_dyld_shared_cache
+# Kleinere Frameworks (ios/frameworks) und SwiftUI (ios/swiftui). Übersetzt wird gegen den eigenen Swift-Teil von UIKit und ein leeres
+# AppKit-Modul: Apples Fassungen zögen SwiftUICore herein, das dieselben Symbole wie unser SwiftUI hat.
+echo "CoreLocation, UserNotifications, Contacts, CoreServices"
+for n in CoreLocation UserNotifications Contacts CoreServices; do compile "fw-$n" ios "$here/frameworks/$n.m"; framework "$n" "fw-$n" "${sys[@]}"; done
+compile leer mac "$here/frameworks/leer.m"
+framework MobileCoreServices leer -Wl,-reexport_library,"$dst/CoreServices.framework/CoreServices" "$pd/libSystem.B.dylib"
+echo SwiftUI
+swiftfw() {   # <Modul> <ld-argumente...> -- <quellen...>: Swift-Laufzeit und Foundation werden flach gesucht (jedes SwiftUI-Programm lädt sie)
+  local n="$1" l=() o="$obj/$1.swift/$1.o"; shift; while [ "$1" != -- ]; do l+=("$1"); shift; done; shift; mkdir -p "$obj/$n.swift"
+  if [ ! -f "$o" ] || [ -n "$(find "$@" "$S/mod/UIKit.swiftmodule" -newer "$o")" ]; then
+    xcrun swiftc -parse-as-library -O -wmo -enable-library-evolution -module-name "$n" -swift-version 5 -suppress-warnings -I "$S/mod" -I "$here/swift/include" \
+      -target "$A-apple-ios16.0-macabi" -sdk "$csdk" -Fsystem "$csdk/System/iOSSupport/System/Library/Frameworks" -runtime-compatibility-version none \
+      -Xfrontend -disable-all-autolinking -file-prefix-map "$here/"= -emit-module -emit-module-path "$S/mod/$n.swiftmodule" -c "$@" -o "$o.neu" 2> "$o.log" \
+      || { grep error: "$o.log" >&2; exit 1; }
+    mv "$o.neu" "$o"; python3 -I "$here/machoplat.py" "$o"
+  fi
+  { echo .data; nm -u "$o" | sed -n 's/^\(__swift_FORCE_LOAD_.*\)$/.globl "\1"\n.private_extern "\1"\n"\1":/p'; echo .quad 0; echo "$chk"; } | clang -target "$A-apple-macos11.0" -c -x assembler - -o "$obj/$n.swift/force.o"
+  framework "$n" "$n.swift" "${sys[@]}" ${l[@]+"${l[@]}"} -Wl,-undefined,dynamic_lookup -Wl,-not_for_dyld_shared_cache
+}
+[ -f "$S/mod/AppKit.swiftmodule" ] || { echo > "$S/leer.swift"
+  xcrun swiftc -parse-as-library -parse-stdlib -module-name AppKit -target "$A-apple-ios14.0-macabi" -sdk "$csdk" -enable-library-evolution -emit-module -emit-module-path "$S/mod/AppKit.swiftmodule" "$S/leer.swift"; }
+swiftfw SwiftUI "$dst/UIKit.framework/UIKit" "$dst/QuartzCore.framework/QuartzCore" "$fw/CoreData.framework/CoreData" -- "$here"/swiftui/{Core,Views,Host}.swift
+swiftfw _MapKit_SwiftUI "$dst/CoreLocation.framework/CoreLocation" "$dst/SwiftUI.framework/SwiftUI" -- "$here/swiftui/Map.swift"
 # IOSLibs: libobjc und libSystem mit Zusätzen; clokeos-ipa schreibt die Pfade der Programme darauf um (ios/shim)
 echo IOSLibs; libs="$out/IOSLibs"; mkdir -p "$libs"
 # Programme für iOS 13 bis 15 holen Swifts Foundation und UIKit aus eigenen Bibliotheken: beide reichen nur weiter

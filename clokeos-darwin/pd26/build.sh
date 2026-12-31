@@ -248,6 +248,9 @@ echo "Mac-Frameworks"
 if [ -z "${CLOKEOS_NO_MACFW:-}" ]; then
   rm -rf "$stage/mac"
   CLOKEOS_PD26_BASE="$base" "$top/macapps/install.sh" "$stage/mac" | tail -1
+  # Ohne das Swift-Foundation-Overlay starten Swift-Programme nicht, und das fiel erst im fertigen Image auf (4B3): lieber abbrechen
+  [ -f "$stage/mac/usr/lib/sov/fo.dylib" ] || [ -n "${CLOKEOS_NO_SWIFT:-}" ] || {
+    echo "FEHLER: kein Swift-Foundation-Overlay in ${CLOKEOS_WORK:-$HOME/ClokeOS-work}/swiftsrc/run-$A (swift/pd26-overlay.sh; CLOKEOS_NO_SWIFT=1 lässt es weg)" >&2; exit 1; }
 fi
 
 echo "Raven"

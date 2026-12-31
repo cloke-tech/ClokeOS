@@ -83,3 +83,22 @@ extension UIBarButtonItem {
         self.init(ukTitle: title, image: image, primaryAction: primaryAction, menu: menu)
     }
 }
+
+extension IndexPath {
+    public init(row: Int, section: Int) { self.init(indexes: [section, row]) }
+    public init(item: Int, section: Int) { self.init(indexes: [section, item]) }
+    public var section: Int { get { self[0] } set { self[0] = newValue } }
+    public var row: Int { get { self[1] } set { self[1] = newValue } }
+    public var item: Int { get { self[1] } set { self[1] = newValue } }
+}
+// Aus Foundation, dort noch nicht vorhanden (wie UIKit/UKExtra.m: flach gesucht)
+extension IndexPath {
+    @_silgen_name("$s10Foundation9IndexPathV19_bridgeToObjectiveCSo07NSIndexC0CyF")
+    public func _ukNS() -> NSIndexPath { let a = Array(self); return a.withUnsafeBufferPointer { NSIndexPath(indexes: $0.baseAddress, length: a.count) } }
+    @_silgen_name("$s10Foundation9IndexPathV36_unconditionallyBridgeFromObjectiveCyACSo07NSIndexC0CSgFZ")
+    public static func _ukFrom(_ p: NSIndexPath?) -> IndexPath { guard let p = p else { return IndexPath() }; return IndexPath(indexes: (0..<p.length).map { p.index(atPosition: $0) }) }
+}
+extension Date {
+    @_silgen_name("$s10Foundation4DateV9formattedSSyF")
+    public func _ukFormatted() -> String { let f = DateFormatter(); f.dateStyle = .short; f.timeStyle = .short; return f.string(from: self) }
+}

@@ -207,7 +207,7 @@ def has(lib, sym, seen=None):
 
 
 def imports(m):
-    """Importierte Symbole: [(Name, Nummer der Bibliothek, Ort der Schwach-Kennung)], Ort = Funktion, die sie setzt"""
+    """Importierte Symbole: [(Name, Nummer der Bibliothek, Ort der Schwach-Kennung, Ort der Bibliotheksnummer oder None)]"""
     out = []
     for c, p, s in commands(m):
         if c == (0x34 | REQ):                               # LC_DYLD_CHAINED_FIXUPS
@@ -219,14 +219,14 @@ def imports(m):
                     v = struct.unpack_from("<Q", m, a)[0]
                     lib, name = v & 0xFFFF, v >> 32
                     lib = lib - 0x10000 if lib > 0xFFF0 else lib
-                    bit = (a + 2, 1)
+                    bit, num = (a + 2, 1), (a, 2)
                 else:
                     a = off + imp + i * (8 if fmt == 2 else 4)
                     v = struct.unpack_from("<I", m, a)[0]
                     lib, name = v & 0xFF, v >> 9
                     lib = lib - 0x100 if lib > 0xF0 else lib
-                    bit = (a + 1, 1)
-                out.append((cstr(m, off + names + name), lib, bit))
+                    bit, num = (a + 1, 1), (a, 1)
+                out.append((cstr(m, off + names + name), lib, bit, num))
         elif c in (0x22, 0x22 | REQ):                       # LC_DYLD_INFO: bind und lazy_bind
             f = struct.unpack_from("<10I", m, p + 8)
             for o, z in ((f[2], f[3]), (f[6], f[7])):
@@ -249,7 +249,7 @@ def imports(m):
                     elif op == 0xC0:
                         _, q = uleb(m, q); _, q = uleb(m, q)
                     if op in (0x90, 0xA0, 0xB0, 0xC0) and name:
-                        out.append((name, lib, bit)); name = name if op == 0xC0 else name
+                        out.append((name, lib, bit, None))
     seen, res = set(), []
     for x in out:
         if x[2] not in seen:
@@ -291,7 +291,7 @@ def adapt(m, where, report, inside):
                     elif c == REEXPORT:
                         report["fatal"].add(name)
             libs.append((name, path))
-    for sym, lib, bit in imports(m):
+    for sym, lib, bit, num in imports(m):
         if not 1 <= lib <= len(libs):
             continue
         name, path = libs[lib - 1]
@@ -299,6 +299,9 @@ def adapt(m, where, report, inside):
             continue
         if path is None or has(path, sym) is False:
             m[bit[0]] |= bit[1]
+            if num and has(ROOT + IOSFW + "/UIKit.framework/UIKit", sym):   # Ergänzungen (UIKit/UKExtra.m): in allen geladenen Bibliotheken suchen
+                m[num[0]:num[0] + num[1]] = b"\xfe\xff"[:num[1]]
+                continue
             if "swift_FORCE_LOAD_$_" in sym:      # Bindemarke von Swift, niemand liest sie
                 continue
             fw = re.sub(r".*/([^/]+)\.framework/.*", r"\1", name)
