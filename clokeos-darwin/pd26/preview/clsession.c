@@ -4,7 +4,7 @@
 // Koordinaten sind Punkte auf der Seite, wie man sie sieht, von links oben. Jeder Befehl bekommt genau eine Antwort.
 //
 //   (Anfang) / password PW / sizes     "locked" oder "kind pdf|other", "pages N", N Zeilen "size B H", "ready"
-//   page I B H X Y b h                 Seite in der Größe B x H, davon der Ausschnitt: "image b h" und die Bildpunkte (BGRA) oder "none"
+//   page I B H X Y b h [clear]         Seite in der Größe B x H, davon der Ausschnitt: "image b h" und die Bildpunkte (BGRA) oder "none"
 //   select I x0 y0 x1 y1 0|1|2         Text von Punkt zu Punkt (Zeichen, Wörter, Zeilen): "quads N", N Zeilen "x0 y0 x1 y1", "text TEXT"
 //   search TEXT                        "hits N", N Zeilen "SEITE x0 y0 x1 y1"
 //   links I                            "links N", N Zeilen "x0 y0 x1 y1 page|uri ZIEL"
@@ -17,6 +17,10 @@
 //   change I NUMMER rect|color|fill|width|opacity|text|size WERT        delete I NUMMER        field I NUMMER WERT
 //   rotate I GRAD     remove I,J,…     move I J     insert VOR DATEI     blank VOR B H        "ok SEITEN"
 //   undo / redo / state                "ok SEITEN" / "state KANN_ZURÜCK KANN_VOR GEÄNDERT"
+//   line I x y                         Text dort: "line x0 y0 x1 y1 GRUNDLINIE GRÖSSE FARBE STIL TEXT" oder "none"
+//   retype I x y TEXT                  diesen Text neu schreiben, möglichst in seiner Schrift; leer: entfernen
+//   redact I x0,y0,x1,y1;…             schwärzen, was darunter liegt, ist weg       crop I x0,y0,x1,y1|all     beschneiden
+//   extract I,J,… DATEI                diese Seiten als eigenes Dokument
 //   save DATEI                         auch über das Original, das bleibt bis zum Schluss heil
 //   convert DATEI                      jedes Dokument als PDF sichern
 #include "clpdf.h"
@@ -28,7 +32,7 @@
 #define LISTS 12        // so viele Seiten bleiben gelesen im Speicher
 
 static fz_document *doc;
-static pdf_document *pdf;
+pdf_document *pdf;
 static char *file;
 static bool sheet;      // eine Schrift: eine Seite mit dem Alphabet
 static int saved;       // Schritt im Verlauf, der auf der Platte steht
@@ -37,7 +41,7 @@ static unsigned clock_;
 
 // ---- Zeilen ----
 
-static char *field(char **line)
+char *field(char **line)
 {
 	char *s = *line, *tab = s ? strchr(s, '\t') : NULL;
 
@@ -46,8 +50,8 @@ static char *field(char **line)
 	*line = tab;
 	return s ? s : (char *)"";
 }
-static float num(char **line) { return strtof(field(line), NULL); }
-static char *plain(char *s)
+float num(char **line) { return strtof(field(line), NULL); }
+char *plain(char *s)
 {
 	char *d = s;
 
@@ -56,7 +60,7 @@ static char *plain(char *s)
 	*d = 0;
 	return s;
 }
-static void say(const char *s)
+void say(const char *s)
 {
 	for (; s && *s; s++)
 		switch (*s) {
@@ -75,7 +79,7 @@ static unsigned color(const char *s, float c[3])
 		c[i] = (v >> (16 - 8 * i) & 255) / 255.f;
 	return v;
 }
-static fz_rect rect(const char *s)
+fz_rect rect(const char *s)
 {
 	fz_rect r = fz_empty_rect;
 
@@ -86,7 +90,7 @@ static fz_rect rect(const char *s)
 
 // ---- Seiten ----
 
-static void forget(int page)        // -1 = alle
+void forget(int page)        // -1 = alle
 {
 	for (int i = 0; i < LISTS; i++)
 		if (lists[i].list && (page < 0 || lists[i].page == page)) {
@@ -113,7 +117,7 @@ static fz_display_list *read_page(int number)
 	lists[old].used = ++clock_;
 	return l;
 }
-static fz_rect bounds(int number)
+fz_rect bounds(int number)
 {
 	fz_page *p = fz_load_page(ctx, doc, number);
 	fz_rect r = fz_empty_rect;
@@ -181,10 +185,11 @@ static void page(char *line)
 {
 	int number = (int)num(&line), W = (int)num(&line), H = (int)num(&line), X = (int)num(&line), Y = (int)num(&line);
 	int w = (int)num(&line), h = (int)num(&line);
+	bool clear = *field(&line) != 0;        // ohne weißes Papier
 	fz_pixmap *pix = NULL;
 	fz_device *dev = NULL;
 
-	if (w < 1 || h < 1 || w > 8192 || h > 8192 || (int64_t)w * h > 40 << 20 || W < 1 || H < 1)
+	if (w < 1 || h < 1 || w > 60000 || h > 60000 || (int64_t)w * h > 400 << 20 || W < 1 || H < 1)
 		fz_throw(ctx, FZ_ERROR_ARGUMENT, "bad size");
 	fz_var(pix);
 	fz_var(dev);
@@ -208,7 +213,10 @@ static void page(char *line)
 		fz_matrix m = fz_concat(fz_translate(-r.x0, -r.y0), fz_scale(W / fz_max(1, r.x1 - r.x0), H / fz_max(1, r.y1 - r.y0)));
 
 		pix = fz_new_pixmap_with_bbox(ctx, fz_device_bgr(ctx), box, NULL, 1);
-		fz_clear_pixmap_with_value(ctx, pix, 255);
+		if (clear)
+			fz_clear_pixmap(ctx, pix);
+		else
+			fz_clear_pixmap_with_value(ctx, pix, 255);
 		dev = fz_new_draw_device(ctx, fz_identity, pix);
 		fz_try(ctx)
 			fz_run_display_list(ctx, l, dev, m, fz_rect_from_irect(box), NULL);
@@ -232,7 +240,7 @@ static void page(char *line)
 
 // ---- Text ----
 
-static fz_stext_page *words(int number, fz_rect *r)
+fz_stext_page *words(int number, fz_rect *r)
 {
 	fz_stext_options o = { .flags = FZ_STEXT_PRESERVE_WHITESPACE | FZ_STEXT_DEHYPHENATE };
 
@@ -430,7 +438,7 @@ static const struct { const char *name; enum pdf_annot_type type; } kinds[] = {
 };
 #define KINDS (int)(sizeof kinds / sizeof kinds[0])
 
-static void needs_pdf(void)
+void needs_pdf(void)
 {
 	if (!pdf)
 		fz_throw(ctx, FZ_ERROR_ARGUMENT, "not a PDF");
@@ -973,7 +981,7 @@ static void save(char *line, bool convert)
 static bool edit(const char *what, char *line)
 {
 	static const struct { const char *name; void (*go)(char *); } v[] = { { "change", change }, { "delete", drop }, { "field", fill }, { "rotate", rotate }, { "remove", removed },
-		{ "move", moved }, { "insert", insert }, { "blank", blank }, { "add", NULL } };
+		{ "move", moved }, { "insert", insert }, { "blank", blank }, { "retype", retype }, { "redact", redact }, { "crop", crop }, { "add", NULL } };
 	size_t i = 0;
 	int id = -1;
 
@@ -1012,6 +1020,8 @@ static void command(char *line)
 	else if (!strcmp(what, "info")) info();
 	else if (!strcmp(what, "text")) text_of(line);
 	else if (!strcmp(what, "sizes")) sizes();
+	else if (!strcmp(what, "line")) line_at(line);
+	else if (!strcmp(what, "extract")) { needs_pdf(); extract(line); printf("ok\n"); }
 	else if (!strcmp(what, "convert")) { save(line, true); printf("ok\n"); }
 	else if (!strcmp(what, "save")) { needs_pdf(); save(line, false); printf("ok\n"); }
 	else if (!strcmp(what, "undo") || !strcmp(what, "redo")) {

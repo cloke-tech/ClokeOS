@@ -412,6 +412,8 @@ int main(int argc, char **argv)
 		return session(argv[2]);
 	if (argc >= 3 && !strcmp(argv[1], "text"))
 		return text(argv[2], argc > 3 ? atoi(argv[3]) : 0);
-	fprintf(stderr, "clokeos-pdf thumb DATEI PUNKTE BILD.png | thumbs | session DATEI | text DATEI [SEITE]\n");
+	if (argc == 9 && !strcmp(argv[1], "write"))
+		return write_picture(argv + 2);
+	fprintf(stderr, "clokeos-pdf thumb DATEI PUNKTE BILD.png | thumbs | session DATEI | text DATEI [SEITE] | write ART GUETE B H DPI DATEI EXIF\n");
 	return 64;
 }
