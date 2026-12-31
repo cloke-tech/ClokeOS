@@ -969,7 +969,10 @@ bool cl_ended(cl_media *m)
 	bool end;
 
 	pthread_mutex_lock(&m->lock);
-	end = m->threads && m->eof && !m->seeking && (!m->v || (m->vdone && !m->count)) && (!m->a || m->adone);
+	if (m->v || m->a)
+		end = m->threads && m->eof && !m->seeking && (!m->v || (m->vdone && !m->count)) && (!m->a || m->adone);
+	else            // Musik ohne Tonausgang: nur die Uhr läuft
+		end = m->threads && !m->seeking && timeNow(m) >= m->info.duration;
 	if (end)
 		m->ended = true;
 	pthread_mutex_unlock(&m->lock);
