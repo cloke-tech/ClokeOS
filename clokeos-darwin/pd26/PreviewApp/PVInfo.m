@@ -156,6 +156,23 @@ static CGFloat rowsIn(NSArray *rows, CGFloat width, BOOL draw)
     return y;
 }
 
+static NSString *codec(const char *name)       // so, wie die Formate heißen, nicht wie FFmpeg sie nennt
+{
+    static const struct { const char *name, *shown; } all[] = {
+        { "h264", "H.264" }, { "hevc", "H.265 (HEVC)" }, { "vvc", "H.266 (VVC)" }, { "av1", "AV1" }, { "av2", "AV2" }, { "vp8", "VP8" }, { "vp9", "VP9" },
+        { "mpeg1video", "MPEG-1" }, { "mpeg2video", "MPEG-2" }, { "mpeg4", "MPEG-4" }, { "h263", "H.263" }, { "vc1", "VC-1" }, { "wmv3", "WMV 9" },
+        { "wmv2", "WMV 8" }, { "wmv1", "WMV 7" }, { "theora", "Theora" }, { "prores", "ProRes" }, { "apv", "APV" }, { "dnxhd", "DNxHD" }, { "mjpeg", "Motion JPEG" },
+        { "jpeg2000", "JPEG 2000" }, { "gif", "GIF" }, { "png", "PNG" }, { "webp", "WebP" },
+        { "aac", "AAC" }, { "aac_latm", "AAC" }, { "ac3", "Dolby Digital" }, { "eac3", "Dolby Digital Plus" }, { "ac4", "Dolby AC-4" }, { "truehd", "Dolby TrueHD" },
+        { "dts", "DTS" }, { "mp3", "MP3" }, { "mp2", "MP2" }, { "flac", "FLAC" }, { "alac", "Apple Lossless" }, { "opus", "Opus" }, { "vorbis", "Vorbis" },
+        { "wmav1", "WMA" }, { "wmav2", "WMA" }, { "wmapro", "WMA Pro" }, { "wmalossless", "WMA Lossless" } };
+
+    for (size_t i = 0; i < sizeof(all) / sizeof(all[0]); i++)
+        if (strcmp(all[i].name, name) == 0)
+            return [NSString stringWithUTF8String:all[i].shown];
+    return strncmp(name, "pcm_", 4) == 0 ? @"PCM" : [[NSString stringWithUTF8String:name] uppercaseString];
+}
+
 @implementation PVWindow (Info)
 
 - (void)showInfo:(id)sender
@@ -244,11 +261,11 @@ static CGFloat rowsIn(NSArray *rows, CGFloat width, BOOL draw)
                 put(rows, NSLocalizedString(@"Length", @""), d >= 3600 ? [NSString stringWithFormat:@"%d:%02d:%02d", d / 3600, d / 60 % 60, d % 60] : [NSString stringWithFormat:@"%d:%02d", d / 60, d % 60]);
             if (m->video) {
                 put(rows, NSLocalizedString(@"Dimensions", @""), [NSString stringWithFormat:@"%d × %d", m->width, m->height]);
-                put(rows, NSLocalizedString(@"Video", @""), [NSString stringWithFormat:@"%s%s%@", m->vcodec, m->hdr ? "  HDR" : "", m->fps > 0 ? [NSString stringWithFormat:@"  %@ fps", amount(m->fps, 2)] : @""]);
+                put(rows, NSLocalizedString(@"Video", @""), [NSString stringWithFormat:@"%@%s%@", codec(m->vcodec), m->hdr ? "  HDR" : "", m->fps > 0 ? [NSString stringWithFormat:@"  %@ fps", amount(m->fps, 2)] : @""]);
                 put(rows, NSLocalizedString(@"Decoded by", @""), m->hardware[0] ? [NSString stringWithFormat:NSLocalizedString(@"Graphics card (%@)", @""), [NSString stringWithUTF8String:m->hardware]] : NSLocalizedString(@"Processor", @""));
             }
             if (m->audio) {
-                [sound addObject:[NSString stringWithUTF8String:m->acodec]];
+                [sound addObject:codec(m->acodec)];
                 if (m->rate > 0)
                     [sound addObject:[NSString stringWithFormat:@"%@ kHz", amount(m->rate / 1000., 1)]];
                 if (m->channels > 0)

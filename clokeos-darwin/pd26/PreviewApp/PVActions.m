@@ -711,7 +711,7 @@ NSString *PVClipboardPicture(void)
                 });
             });
         } copy] autorelease];
-        panel = [self panel:NSLocalizedString(@"Adjust Color", @"") message:nil right:YES size:NSMakeSize(236, 74 + 9 * 42) buttons:@[ NSLocalizedString(@"Reset", @""), NSLocalizedString(@"Cancel", @""), NSLocalizedString(@"Apply", @"") ]
+        panel = [self panel:NSLocalizedString(@"Adjust Color", @"") message:nil right:YES size:NSMakeSize(246, 74 + 9 * 42) buttons:@[ NSLocalizedString(@"Reset", @""), NSLocalizedString(@"Cancel", @""), NSLocalizedString(@"Apply", @"") ]
             done:^BOOL(NSInteger i) {
             pv_look now = look;
 
@@ -751,7 +751,7 @@ NSString *PVClipboardPicture(void)
             __block PVSlider *s = nil;
             int at = v[i].at;
 
-            s = [PVSlider sliderIn:panel.body at:NSMakeRect(0, 74 + i * 42, 236, 36) label:NSLocalizedString([NSString stringWithUTF8String:v[i].name], @"") from:v[i].low to:1 rest:0 value:0 changed:^(BOOL done) {
+            s = [PVSlider sliderIn:panel.body at:NSMakeRect(0, 74 + i * 42, 246, 36) label:NSLocalizedString([NSString stringWithUTF8String:v[i].name], @"") from:v[i].low to:1 rest:0 value:0 changed:^(BOOL done) {
                 (&look.light)[at] = (float)s.value;
                 show();
             }];
@@ -961,7 +961,7 @@ NSString *PVClipboardPicture(void)
     for (NSUInteger i = 0; i < 7; i++) {
         if (i == 6)
             [m addItem:[NSMenuItem separatorItem]];
-        NSMenuItem *it = [m addItemWithTitle:i < 6 ? n[i] : NSLocalizedString(@"Perspective", @"") action:@selector(viewed:) keyEquivalent:@""];
+        NSMenuItem *it = [m addItemWithTitle:i < 6 ? n[i] : NSLocalizedString(@"Default View", @"") action:@selector(viewed:) keyEquivalent:@""];
 
         [it setTarget:self];
         [it setTag:(NSInteger)i];

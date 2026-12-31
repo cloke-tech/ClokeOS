@@ -390,7 +390,8 @@
         }
         right = PDLayoutButtons(g, right, PD_TOOLBAR_H, NO) - 8;
     }
-    PDDrawTitle([window title], [self subtitle], NSMakePoint(left, PD_TOOLBAR_H / 2), MAX(20, right - left - 6), NO);
+    if (right - left - 6 >= 46)     // sonst bliebe nur „…“
+        PDDrawTitle([window title], [self subtitle], NSMakePoint(left, PD_TOOLBAR_H / 2), right - left - 6, NO);
 }
 - (void)layout
 {

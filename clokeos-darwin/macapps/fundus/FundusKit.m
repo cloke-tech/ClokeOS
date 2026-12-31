@@ -2164,6 +2164,9 @@ static NSArray *wrapped(NSString *s, CGFloat size, BOOL bold, CGFloat width) {
 		NSUInteger n = [[[c.nameField stringValue] stringByDeletingPathExtension] length];      // die Endung bleibt beim Tippen stehen
 		if (n && [[w firstResponder] isKindOfClass:[NSText class]]) [(NSText *)[w firstResponder] setSelectedRange:NSMakeRange(0, n)];
 	}
+	// PureDarwins AppKit zählt die Schleife modaler Fenster nicht zu den gewöhnlichen: Was andere Fäden an den Hauptfaden schicken (Vorschaubilder,
+	// Suchergebnisse), käme sonst erst nach dem Schließen an. Apples AppKit und Cocotron melden sie beim Start selbst an
+	CFRunLoopAddCommonMode(CFRunLoopGetMain(), (__bridge CFStringRef)NSModalPanelRunLoopMode);
 	[NSApp runModalForWindow:w];
 	// das Fenster lebt noch, bis AppKit es losgelassen hat: Es darf niemanden mehr ansprechen, den es dann nicht mehr gibt
 	[w setDelegate:nil];

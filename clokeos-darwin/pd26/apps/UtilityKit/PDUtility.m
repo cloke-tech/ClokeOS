@@ -412,14 +412,16 @@ void PDDrawSectionHeading(NSString *text, NSPoint at)
 - (void)drawAt:(NSPoint)origin height:(CGFloat)h onDark:(BOOL)onDark
 {
     BOOL dark = onDark || PDDark();
-    NSColor *ink = !enabled ? (dark ? PDFixed(0x6b6873) : PDFixed(0xb9b6bf)) : on ? CLAccent() : dark ? PDFixed(0xe9e8ec) : PDFixed(0x2b2831);
+    // im Dunkeln eine hellere Fassung der Akzentfarbe, sonst steht Lila auf Dunkellila
+    NSColor *lit = dark ? [[CLAccent() colorUsingColorSpaceName:NSCalibratedRGBColorSpace] blendedColorWithFraction:.5 ofColor:[NSColor whiteColor]] ?: CLAccent() : CLAccent();
+    NSColor *ink = !enabled ? (dark ? PDFixed(0x6b6873) : PDFixed(0xb9b6bf)) : on ? lit : dark ? PDFixed(0xe9e8ec) : PDFixed(0x2b2831);
     CGFloat x = origin.x + (label != nil ? 10 : 9);
 
     frame = NSMakeRect(origin.x, origin.y, [self width], h);
     if (hidden)
         return;
     if (on)
-        PDFillRounded(NSInsetRect(frame, 1, 3), (h - 6) / 2, PDAlpha(CLAccent(), dark ? .26 : .16));
+        PDFillRounded(NSInsetRect(frame, 1, 3), (h - 6) / 2, PDAlpha(CLAccent(), dark ? .36 : .16));
     if (glyph != nil) {
         PDDrawGlyph(glyph, NSMakeRect(x, NSMidY(frame) - 8, 16, 16), ink);
         x += 22;
