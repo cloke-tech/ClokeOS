@@ -130,7 +130,7 @@ echo "Einstellungen"
 se="$stage/Settings.app/Contents"; rm -rf "$stage/Settings.app"; mkdir -p "$se/MacOS" "$se/Resources"
 xcrun clang -arch $A -mmacosx-version-min=$MINV -fno-objc-arc -fblocks -Wno-deprecated-declarations -Wno-unguarded-availability-new \
   -Wno-objc-method-access -I"$here/Settings" -I"$here/include" -I"$here/glass" -I"$here/loginwindow" -I"$here/MenuBar/wifi" -include "$here/include/pdprivate.h" \
-  "$here"/Settings/{main,SettingsView,Kit,PowerPanes,LookPanes,InputPanes,GeneralPanes,RegionPane,SettingsData,AccountSheet,SoundPane,GraphicsPane,BluetoothPane,RunTool}.m -Wl,-force_load,"$stage/CLGlass.a" "$stage/chkstk.o" "$stage/PDWiFiUI.o" "$stage/pdwifi.o" "$stage/pdaccounts_client.o" "$stage/fp_client.o" \
+  "$here"/Settings/{main,SettingsView,Kit,PowerPanes,LookPanes,InputPanes,GeneralPanes,RegionPane,SettingsData,AccountSheet,SoundPane,GraphicsPane,BluetoothPane,ColorPane,RunTool}.m -Wl,-force_load,"$stage/CLGlass.a" "$stage/chkstk.o" "$stage/PDWiFiUI.o" "$stage/pdwifi.o" "$stage/pdaccounts_client.o" "$stage/fp_client.o" \
   -framework AppKit -framework Foundation -framework IOKit -framework CoreAudio -framework SystemConfiguration -framework Carbon -Wl,-bind_at_load -o "$se/MacOS/Settings"
 cp "$here/Settings/Info.plist" "$se/"
 python3 "$here/l10n/l10n.py" bau "$se/Resources" Settings
@@ -219,6 +219,7 @@ pids=()
 "${mc[@]}" "$here"/preview/{cmodel,clmodel}.c "$ml/libclmedia.dylib" -lz -o "$pv/bin/clokeos-model" & pids+=($!)
 for c in clmodel clthumb clquick clexif; do "${mc[@]}" -c "$here/preview/$c.c" -o "$pv/o/$c.o" & pids+=($!); done
 "${mc[@]}" -c "$here/PreviewApp/pvpixels.c" -o "$pv/pvpixels.o" & pids+=($!)
+for c in chart phone profile qr; do "${mc[@]}" -fblocks -I"$here/include" -c "$here/Calibration/$c.c" -o "$pv/cal-$c.o" & pids+=($!); done
 for p in "${pids[@]}"; do wait "$p"; done; pids=()
 strip -x "$pv"/bin/* 2>/dev/null
 preview_app() {   # <name> <quellordner> [weitere Teile...]
@@ -227,7 +228,11 @@ preview_app() {   # <name> <quellordner> [weitere Teile...]
   cp "$here/$d/Info.plist" "$b/"; python3 "$here/l10n/l10n.py" bau "$b/Resources" "$n"
 }
 preview_app QuickLook QuickLook & pids+=($!); preview_app Preview PreviewApp "$pv/pvpixels.o" & pids+=($!)
+# Bildschirm kalibrieren, bedient vom Handy (pd26/Calibration); Einstellungen, „Bildschirme“, startet es
+ca="$stage/Calibration.app/Contents"; rm -rf "$stage/Calibration.app"; mkdir -p "$ca/MacOS" "$ca/Resources"
+gui_media "$ca/MacOS/Calibration" "$here/Calibration/main.m" "$pv"/cal-*.o & pids+=($!)
 for p in "${pids[@]}"; do wait "$p"; done
+cp "$here/Calibration/Info.plist" "$ca/"; cp "$here/Calibration/page.html" "$ca/Resources/"; python3 "$here/l10n/l10n.py" bau "$ca/Resources" Calibration
 cp "$mus/COPYING" "$stage/doc/mupdf/"
 cat > "$stage/doc/mupdf/README" <<'DOC'
 /Library/ClokeOS/Preview/clokeos-pdf reads PDF, EPUB, XPS, comic books, Word files and fonts with unmodified MuPDF 1.28.1
@@ -334,7 +339,7 @@ screenshot /Applications/Utilities/Screenshot.app
 sysinfo /Applications/Utilities/System Information.app
 terminal /Applications/Utilities/Terminal.app
 APPS
-cp "$ic/apps/player.png" "$stage/Player.app/Contents/Resources/AppIcon.png"; for n in QuickLook Preview; do cp "$ic/apps/preview.png" "$stage/$n.app/Contents/Resources/AppIcon.png"; done; cp "$ic/apps/settings.png" "$se/Resources/AppIcon.png"; cp "$ic/apps/launchpad.png" "$lp/Resources/AppIcon.png"
+cp "$ic/apps/player.png" "$stage/Player.app/Contents/Resources/AppIcon.png"; for n in QuickLook Preview; do cp "$ic/apps/preview.png" "$stage/$n.app/Contents/Resources/AppIcon.png"; done; for r in "$se" "$ca"; do cp "$ic/apps/settings.png" "$r/Resources/AppIcon.png"; done; cp "$ic/apps/launchpad.png" "$lp/Resources/AppIcon.png"
 [ "$A" = arm64 ] || cp "$ic/apps/installer.png" "$ins/Resources/AppIcon.png"
 [ ! -d "$stage/Web.app" ] || args+=("$stage/Web.app=/Applications/Web.app")
 args+=("$stage/bluetooth/coreaudiod=/usr/sbin/coreaudiod")
@@ -433,7 +438,7 @@ BASE="PureDarwin 26.5"
 REL
 args+=("$ml=/Library/ClokeOS/Media" "$stage/doc=/usr/share/doc" "$stage/Player.app=/Applications/Player.app")
 # die Vorschau löst PureDarwins Image Viewer ab
-args+=("$pv/bin=/Library/ClokeOS/Preview" "$stage/QuickLook.app=/System/Library/CoreServices/QuickLook.app" "$stage/Preview.app=/Applications/Preview.app" "-=/Applications/Image Viewer.app")
+args+=("$pv/bin=/Library/ClokeOS/Preview" "$stage/QuickLook.app=/System/Library/CoreServices/QuickLook.app" "$stage/Calibration.app=/System/Library/CoreServices/Calibration.app" "$stage/Preview.app=/Applications/Preview.app" "-=/Applications/Image Viewer.app")
 if [ "$A" != arm64 ]; then
 # PD 26.5 hat weder newfs_msdos noch e2fsprogs: FAT32 schreibt clokeos-installer (recovery/installer.c aus 3.0),
 # ext4 die statischen e2fsprogs aus recovery/e2fsprogs.sh

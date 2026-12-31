@@ -51,7 +51,7 @@ static NSArray *pages(void)
         @[ @"appearance", T(@"Appearance"), @"contrast", @"graphite", @"", @[ T(@"Dark"), T(@"Light"), T(@"Accent color"), T(@"Icon style"), T(@"Liquid Glass"), T(@"Window shadows"), T(@"Rounded window corners") ] ],
         @[ @"menubar", T(@"Menu Bar"), @"panel-top", @"graphite", @"", @[ T(@"Battery percentage"), T(@"Show the date"), T(@"24-hour clock"), T(@"ISO 8601") ] ],
         @[ @"dock", T(@"Desktop & Dock"), @"dock", @"graphite", @"", @[ T(@"Magnification"), T(@"Size"), T(@"Automatically hide and show the Dock"), T(@"Show indicators for open applications"), T(@"Taskbar like on Windows") ] ],
-        @[ @"displays", T(@"Displays"), @"monitor", @"blue", @"", @[ T(@"Resolution"), T(@"Refresh rate"), T(@"Brightness") ] ],
+        @[ @"displays", T(@"Displays"), @"monitor", @"blue", @"", @[ T(@"Resolution"), T(@"Refresh rate"), T(@"Brightness"), T(@"Color Calibration"), T(@"High Dynamic Range (HDR)") ] ],
         @[ @"graphics", T(@"Graphics"), @"microchip", @"green", @"", @[ @"NVIDIA", @"Intel", @"AMD", T(@"Drivers at startup"), T(@"Performance mode") ] ],
         @[ @"wallpaper", T(@"Wallpaper"), @"wallpaper", @"teal", @"", @[ T(@"Your Pictures") ] ],
         @[ @"sound", T(@"Sound"), @"volume-2", @"pink", @"", @[ T(@"Output device"), T(@"Output volume"), T(@"Mute"), T(@"Input device") ] ],
@@ -213,6 +213,7 @@ static NSArray *renderChoices;
     } else if ([pane isEqualToString:@"displays"]) {
         [_displayModes release];
         _displayModes = (NSArray *)CGDisplayCopyAllDisplayModes(CGMainDisplayID(), NULL);
+        [self loadColor];
     }
     [self bluetoothWatch:nil];
     [[CKGraphics shared] watch:[pane isEqualToString:@"graphics"]];
@@ -992,10 +993,10 @@ static NSString *shortName(NSString *real)
     };
 
     if (count == 0) {
-        return [self card:@[
+        return [self drawColorAt:[self card:@[
             [self valueRow:NSLocalizedString(@"Display", @"") value:PDGraphics()],
             [self valueRow:NSLocalizedString(@"Resolution", @"") value:[NSString stringWithFormat:NSLocalizedString(@"%zu × %zu", @""), currentW, currentH]],
-        ] at:y];
+        ] at:y]];
     }
     // five sizes from Larger Text to More Space, each a little desktop drawn at that mode's scale
     NSMutableArray *previews = [NSMutableArray array];
@@ -1075,7 +1076,7 @@ static NSString *shortName(NSString *real)
         }],
     ] at:y];
 
-    return [self card:@[
+    return [self drawColorAt:[self card:@[
         [self valueRow:NSLocalizedString(@"Display", @"") value:PDGraphics()],
         [self popupRow:NSLocalizedString(@"Resolution", @"") items:sizeNames selected:sizeIndex pick:^(NSUInteger i) {
             apply(find([sizes[i] sizeValue], currentHz));
@@ -1083,7 +1084,7 @@ static NSString *shortName(NSString *real)
         [self popupRow:NSLocalizedString(@"Refresh rate", @"") items:rateNames selected:rateIndex pick:^(NSUInteger i) {
             apply(find(NSMakeSize(currentW, currentH), [rates[i] doubleValue]));
         }],
-    ] at:y];
+    ] at:y]];
 }
 
 // one network: the glyph in its circle, the name with a line under it, and what can be done with it

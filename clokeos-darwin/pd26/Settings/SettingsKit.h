@@ -137,6 +137,12 @@ NSArray *action(NSString *title, BOOL button, void (^block)(void));
 - (CGFloat)drawLayoutsAt:(CGFloat)y;
 @end
 
+// ColorPane.m
+@interface SettingsView (ColorPane)
+- (void)loadColor;                          // was der Compositor je Bildschirm aufgehoben hat
+- (CGFloat)drawColorAt:(CGFloat)y;
+@end
+
 // BluetoothPane.m
 NSString *CKBluetoothTitle(void);       // Name des Geräts, dessen Seite offen ist
 @interface SettingsView (BluetoothPane)
