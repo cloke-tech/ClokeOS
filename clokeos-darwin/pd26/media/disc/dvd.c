@@ -815,7 +815,7 @@ static struct disc_title *find(dvd *d, int id)
 	return NULL;
 }
 
-static bool look(void *v)
+static double look(void *v)
 {
 	dvd *d = v;
 	uint64_t *times = NULL, all = 0;
@@ -825,14 +825,14 @@ static bool look(void *v)
 		for (t = 1; t <= d->titles && find(d, t);)
 			t++;
 	if (t > d->titles || d->listed == 100)
-		return false;
+		return -1;
 	n = (int)dvdnav_describe_title_chapters(d->dvd, t, &times, &all);
 	d->marks[d->listed] = calloc(n + 1, sizeof(double));
 	for (int i = 1; i < n; i++)
 		d->marks[d->listed][i] = times[i - 1] / 90000.0;
 	d->list[d->listed++] = (struct disc_title){ .id = t, .chapters = n, .duration = all / 90000.0 };
 	free(times);
-	return true;
+	return 0;
 }
 
 static int titles(void *v, struct disc_title *out, int max)

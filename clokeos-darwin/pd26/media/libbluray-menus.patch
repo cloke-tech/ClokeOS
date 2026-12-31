@@ -1,0 +1,77 @@
+--- a/src/libbluray/bluray.c
++++ b/src/libbluray/bluray.c
+@@ -646,6 +646,8 @@
+ 
+     m2ts_filter_close(&st->m2ts_filter);
+ }
++
++static int _find_ig_stream(BLURAY *bd, uint16_t *pid, int *sub_path_idx, unsigned *sub_clip_idx);
+ 
+ static int _open_m2ts(BLURAY *bd, BD_STREAM *st)
+ {
+@@ -694,6 +696,17 @@
+                 _init_pg_stream(bd);
+ 
+                 _init_textst_timer(bd);
++
++                /* ClokeOS: the menu can start in a later play item than the first one */
++                if (bd->title_type == title_hdmv && bd->graphics_controller && bd->title && !bd->st_ig.clip) {
++                    uint16_t ig_pid     = 0;
++                    int      ig_subpath = -1;
++                    unsigned ig_subclip = 0;
++
++                    if (_find_ig_stream(bd, &ig_pid, &ig_subpath, &ig_subclip) && ig_subpath < 0) {
++                        st->ig_pid = ig_pid;
++                    }
++                }
+             }
+ 
+             return 1;
+@@ -2550,12 +2563,8 @@
+     return 0;
+ }
+ 
+-int bd_select_playlist(BLURAY *bd, uint32_t playlist)
++static int _select_playlist(BLURAY *bd, uint32_t playlist)
+ {
+-    int result;
+-
+-    bd_mutex_lock(&bd->mutex);
+-
+     if (bd->title_list) {
+         /* update current title */
+         unsigned i;
+@@ -2567,8 +2576,23 @@
+         }
+     }
+ 
+-    result = _open_playlist(bd, playlist, 0);
++    return _open_playlist(bd, playlist, 0);
++}
+ 
++int bd_select_playlist(BLURAY *bd, uint32_t playlist)
++{
++    int result;
++
++    bd_mutex_lock(&bd->mutex);
++
++    result = _select_playlist(bd, playlist);
++
++    /* ClokeOS: the pop-up menu is there too when the application chose the title */
++    if (result && bd->title_type == title_hdmv && bd->graphics_controller) {
++        _init_ig_stream(bd);
++        _run_gc(bd, GC_CTRL_INIT_MENU, 0);
++    }
++
+     bd_mutex_unlock(&bd->mutex);
+ 
+     return result;
+@@ -3318,7 +3342,7 @@
+             /* will be selected automatically */
+             return;
+         case PSR_PLAYLIST:
+-            bd_select_playlist(bd, ev->new_val);
++            _select_playlist(bd, ev->new_val);
+             nav_set_angle(bd->title, bd_psr_read(bd->regs, PSR_ANGLE_NUMBER) - 1);
+             return;
+         case PSR_PLAYITEM:

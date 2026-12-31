@@ -13,7 +13,7 @@
 
 const struct disc_class *disc_class(int kind)
 {
-	static const struct disc_class *const all[] = { NULL, &disc_cd, &disc_dvd, NULL, NULL };
+	static const struct disc_class *const all[] = { NULL, &disc_cd, &disc_dvd, &disc_bluray, NULL };
 
 	return kind > 0 && kind < 5 ? all[kind] : NULL;
 }

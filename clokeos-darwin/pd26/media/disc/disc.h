@@ -47,6 +47,8 @@ struct disc_host {              // was clmedia dem Navigator bietet, nur aus dem
 	double (*jump)(void *m);        // alles Vorausgelesene verwerfen; ab dieser Zeit geht es weiter
 	struct disc_place (*shown)(void *m);                    // der Ort zu now(), time ist bis dahin weitergezählt
 	void (*log)(void *m, const char *fmt, ...);
+	void (*state)(void *m, double at, bool menu, bool popup);       // ab dann ein Menü oder keins, sonst bleibt der Ort, wie er ist
+	void (*sound)(void *m, const int16_t *samples, int frames, int channels);       // ein Knopfton, sofort: 48 kHz, höchstens zwei Kanäle
 };
 
 enum { DISC_MORE, DISC_DRAIN, DISC_WAIT, DISC_END, DISC_FAIL };       // read(): weiter; erst alles zeigen; dann hold Sekunden warten
@@ -57,7 +59,7 @@ struct disc_class {
 	void (*close)(void *d);
 	// DISC_WAIT: hold < 0 heißt, bis eine Taste kommt. Beim Aufruf steht in hold 1, wenn das letzte Warten zu Ende ging, sonst 0
 	int (*read)(void *d, double *hold);
-	bool (*idle)(void *d);                  // genug vorausgelesen: etwas im Hintergrund erledigen; true, wenn noch etwas übrig ist
+	double (*idle)(void *d);                // genug vorausgelesen: etwas im Hintergrund erledigen; in so vielen Sekunden wieder, < 0: nichts mehr
 	bool (*key)(void *d, int key);
 	bool (*point)(void *d, double x, double y, bool click);  // 0…1 im Bild; true, wenn dort ein Knopf ist
 	bool (*seek)(void *d, double time);     // im Titel; false: geht hier nicht
@@ -75,7 +77,7 @@ struct disc_class {
 // die Wurzel, auch wenn eine Datei darin genannt war; name: wie sie heißt
 int disc_kind(char *path, char *name, int size);
 const struct disc_class *disc_class(int kind);
-extern const struct disc_class disc_cd, disc_dvd;
+extern const struct disc_class disc_cd, disc_dvd, disc_bluray;
 int disc_cd_has(const char *path);                       // Tontitel auf der Disc im Laufwerk
 
 // aus "THE_BIG_FILM_D1" wird "The Big Film D1"
@@ -95,10 +97,10 @@ typedef struct disc_flow {
 	int64_t pts, dts;               // des Stücks, das gerade hineinläuft
 	uint8_t *whole;                 // PES, die über mehrere Pakete gehen
 	int size, room;
-	double fps;
+	double fps;                     // wenn es die Disc besser weiß als der Datenstrom, ebenso sar
 	bool open;
 	int rate, channels;
-	AVRational sar;                 // Seitenverhältnis der Bildpunkte, wenn es die Disc besser weiß als der Datenstrom
+	AVRational sar;                 // Seitenverhältnis der Bildpunkte
 } disc_flow;
 
 typedef struct {

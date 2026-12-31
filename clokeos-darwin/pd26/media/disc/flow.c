@@ -121,7 +121,7 @@ static bool announce(disc_feed *f, int flow, const uint8_t *data, int size)
 	}
 	avcodec_parameters_free(&w->par);
 	w->par = p;
-	f->h->stream(f->h->m, flow, p, w->hull->framerate.num ? av_q2d(w->hull->framerate) : 0);
+	f->h->stream(f->h->m, flow, p, w->fps > 0 ? w->fps : w->hull->framerate.num ? av_q2d(w->hull->framerate) : 0);
 	return true;
 }
 
@@ -178,7 +178,7 @@ void feed_data(disc_feed *f, int flow, const uint8_t *data, int size, int64_t pt
 	if (!w->whole)
 		return;
 	memcpy(w->whole, data, size);
-	for (const uint8_t *p = w->whole; size > 0;) {
+	for (const uint8_t *p = w->whole, *stuck = NULL; size > 0;) {
 		uint8_t *out = NULL;
 		int n = 0, used = av_parser_parse2(w->parser, w->hull, &out, &n, p, size, pts, dts, 0);
 
@@ -192,8 +192,11 @@ void feed_data(disc_feed *f, int flow, const uint8_t *data, int size, int64_t pt
 			// Nach "Ende der Folge" kommt vielleicht lange nichts mehr: der Decoder soll das Bild jetzt herausgeben
 			if (flow == DISC_VIDEO && w->codec == AV_CODEC_ID_MPEG2VIDEO && n > 4 && AV_RB32(out + n - 4) == 0x1b7)
 				give(f, flow, out + n - 4, 4, AV_NOPTS_VALUE, AV_NOPTS_VALUE, false);
-		} else if (used == 0)
-			return;
+		} else if (used == 0) {         // TrueHD: "hier fängt es an", das Stück selbst will er noch einmal sehen
+			if (stuck == p)
+				return;
+			stuck = p;
+		}
 	}
 }
 

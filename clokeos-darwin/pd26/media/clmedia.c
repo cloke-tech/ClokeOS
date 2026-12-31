@@ -39,6 +39,7 @@
 #define SHOWN 4             // fertige Bilder auf Vorrat
 #define FULL (32 << 20)     // so viele Bytes werden höchstens vorausgelesen
 #define AHEAD 2.5           // Disc: so viele Sekunden
+#define MENU_AHEAD 1.
 #define PLACES 64
 
 // was in einer Schlange steht: Daten; hier ist (erst einmal) Schluss; ab hier ein anderes Format; bis "at" gibt es keinen Ton
@@ -106,6 +107,9 @@ struct cl_media {
 	bool hot;
 	picture mix;            // das Bild von jetzt mit dem, was darüber liegt
 	sheet sheet;
+	double bare;            // seit wann nur ein Menü da ist und noch kein Bild
+	float *blip;            // ein Knopfton, der gerade über allem anderen läuft
+	int blipAt, blipLen;
 };
 
 static double now(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e9; }
@@ -827,8 +831,10 @@ static OSStatus render(void *arg, AudioUnitRenderActionFlags *flags, const Audio
 		m->taken += n;
 		pthread_cond_broadcast(&m->wake);
 	}
-	pthread_mutex_unlock(&m->lock);
 	memset(to + 2 * n, 0, (frames - n) * 2 * sizeof(float));
+	for (uint32_t i = 0; i < 2 * frames && m->blipAt < m->blipLen; i++)
+		to[i] += m->blip[m->blipAt++] * m->volume;
+	pthread_mutex_unlock(&m->lock);
 	return noErr;
 }
 
@@ -1012,6 +1018,9 @@ static void *decodeAudio(void *arg)
 
 // ---- Disc ----
 
+// ein Menü über dem Film hält ihn nicht an
+static bool runs(const struct disc_place *p) { return (!p->menu || p->popup) && !p->still; }
+
 // mit gehaltenem lock: der Ort, der gerade zu sehen ist, die Zeit im Titel bis jetzt weitergezählt
 static struct disc_place placeNow(cl_media *m)
 {
@@ -1021,7 +1030,7 @@ static struct disc_place placeNow(cl_media *m)
 	for (int i = 0; i < m->placeCount; i++)
 		if (!i || m->places[i].at <= t + .001)
 			p = m->places[i];
-	if (!p.menu && !p.still && t > p.at)
+	if (runs(&p) && t > p.at)
 		p.time += t - p.at;
 	if (p.duration > 0)
 		p.time = fmin(p.time, p.duration);
@@ -1151,6 +1160,48 @@ static void hostLog(void *arg, const char *fmt, ...)
 		fprintf(stderr, "disc: %s\n", m->error);
 }
 
+static void hostState(void *arg, double at, bool menu, bool popup)
+{
+	cl_media *m = arg;
+	int i;
+
+	pthread_mutex_lock(&m->lock);
+	at = fmax(at, timeNow(m));
+	for (i = m->placeCount; i > 0 && m->places[i - 1].at >= at; i--) {
+		m->places[i - 1].menu = menu;
+		m->places[i - 1].popup = popup;
+	}
+	if (i > 0 && (m->places[i - 1].menu != menu || m->places[i - 1].popup != popup) && (i == m->placeCount || m->places[i].at > at)) {
+		struct disc_place p = m->places[i - 1];
+
+		if (m->placeCount == PLACES)
+			memmove(m->places, m->places + 1, --i * sizeof(p));
+		else
+			memmove(m->places + i + 1, m->places + i, (m->placeCount++ - i) * sizeof(p));
+		p.time += runs(&p) ? at - p.at : 0;
+		p.at = at;
+		p.menu = menu;
+		p.popup = popup;
+		m->places[i] = p;
+	}
+	pthread_mutex_unlock(&m->lock);
+}
+
+static void hostSound(void *arg, const int16_t *samples, int frames, int channels)
+{
+	cl_media *m = arg;
+	float *to = malloc((size_t)frames * 2 * sizeof(float));
+
+	for (int i = 0; i < 2 * frames; i++)
+		to[i] = samples[i / 2 * channels + (channels > 1 ? i & 1 : 0)] / 32768.f;
+	pthread_mutex_lock(&m->lock);
+	free(m->blip);
+	m->blip = to;
+	m->blipAt = 0;
+	m->blipLen = 2 * frames;
+	pthread_mutex_unlock(&m->lock);
+}
+
 // Spuren, Titel und Kapitel für die Menüs des Programms; der Navigator verträgt nur den Lesefaden
 static void lists(cl_media *m)
 {
@@ -1184,7 +1235,7 @@ static bool beginDisc(cl_media *m)
 	int what = kind && class ? kind(m->path, m->info.title, sizeof(m->info.title)) : DISC_NONE;
 	char error[sizeof(m->error)] = "";
 
-	m->host = (struct disc_host){ m, hostStream, hostPacket, hostPlace, hostNow, hostJump, hostShown, hostLog };
+	m->host = (struct disc_host){ m, hostStream, hostPacket, hostPlace, hostNow, hostJump, hostShown, hostLog, hostState, hostSound };
 	m->k = what ? class(what) : NULL;
 	m->d = m->k ? m->k->open(m->path, &m->host, error, sizeof(error)) : NULL;
 	pthread_mutex_lock(&m->lock);
@@ -1230,12 +1281,15 @@ static void carry(cl_media *m, const order *o)
 	}
 }
 
+// In einem Menü weniger weit voraus: jede Runde baut es neu auf, und eine Taste gilt dem, das zu sehen ist
+static bool inMenu(cl_media *m) { return m->placeCount && m->places[m->placeCount - 1].menu && !m->places[m->placeCount - 1].popup; }
+
 static void *readDisc(void *arg)
 {
 	cl_media *m = arg;
-	bool open = beginDisc(m), rest = true;
+	bool open = beginDisc(m);
 	int state = open ? DISC_MORE : DISC_FAIL;
-	double until = 0, hold;
+	double until = 0, hold, again = 0;
 
 	pthread_mutex_lock(&m->lock);
 	while (!m->stop) {
@@ -1248,7 +1302,7 @@ static void *readDisc(void *arg)
 			lists(m);
 			pthread_mutex_lock(&m->lock);
 			state = DISC_MORE;
-			hold = 0;
+			hold = again = 0;
 		} else if (state == DISC_FAIL || state == DISC_END) {
 			m->eof = true;
 			m->seeking = false;
@@ -1260,14 +1314,16 @@ static void *readDisc(void *arg)
 				continue;
 			}
 			hold = 1;
-		} else if (m->readTo - timeNow(m) > AHEAD || m->vq.bytes + m->aq.bytes > 2 * FULL) {
-			if (rest) {
+		} else if (m->readTo - timeNow(m) > (inMenu(m) ? MENU_AHEAD : AHEAD) || m->vq.bytes + m->aq.bytes > 2 * FULL) {
+			if (again <= now()) {
 				pthread_mutex_unlock(&m->lock);
-				rest = m->k->idle && m->k->idle(m->d);
-				lists(m);
+				again = m->k->idle ? m->k->idle(m->d) : -1;
+				if (again <= 0 || m->stale)
+					lists(m);
+				again = again < 0 ? INFINITY : now() + again;
 				pthread_mutex_lock(&m->lock);
 			} else if (m->playing)
-				pthread_cond_timedwait_relative_np(&m->wake, &m->lock, &(struct timespec){ 0, 300000000 });
+				pthread_cond_timedwait_relative_np(&m->wake, &m->lock, &(struct timespec){ 0, (long)(fmin(fmax(again - now(), .001), .3) * 1e9) });
 			else
 				pthread_cond_wait(&m->wake, &m->lock);
 			continue;
@@ -1277,7 +1333,7 @@ static void *readDisc(void *arg)
 		state = m->k->read(m->d, &hold);
 		if (m->stale) {
 			lists(m);
-			rest = true;
+			again = 0;
 		}
 		pthread_mutex_lock(&m->lock);
 		if (state == DISC_WAIT)
@@ -1407,7 +1463,8 @@ static bool cover(cl_media *m, double t, bool fresh)
 
 	pthread_mutex_lock(&m->gate);
 	if (m->ready && m->k->overlay && m->k->overlay(m->d, t, &s) && s.w > 0 && s.h > 0 && s.pw > 0 && s.ph > 0) {
-		if (!m->now.data) {     // ein Menü ganz ohne Film darunter: auf Schwarz
+		m->bare = m->now.data || m->bare ? m->bare : now();
+		if (!m->now.data && now() - m->bare > .8) {     // ein Menü ganz ohne Film darunter: auf Schwarz
 			int w = 1920, h = 1080;
 
 			fit(m->wantW, m->wantH, &w, &h);
@@ -1661,6 +1718,7 @@ static void *bury(void *arg)
 	free(m->now.data);
 	free(m->mix.data);
 	free(m->sheet.data);
+	free(m->blip);
 	free(m->ring);
 	free(m->path);
 	avcodec_free_context(&m->v);
