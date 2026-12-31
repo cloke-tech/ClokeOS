@@ -1,0 +1,46 @@
+#!/bin/sh
+# Netzwerkzeit: läuft als org.ntp.ntpd, solange es /etc/ntp.conf gibt (zum Ausschalten legen die Systemeinstellungen sie beiseite)
+#
+# ntpd beendet sich absichtlich, wenn die Uhr auf einmal mehr als 1000 s danebenliegt, und PDs launchd startet ihn nicht wieder:
+# Die Uhr blieb dann bis zum nächsten Neustart falsch. In einer virtuellen Maschine kommt das nach jedem längeren Schlaf des
+# Rechners darunter vor, denn ihre Uhr steht so lange, und innen merkt es niemand. Deshalb eine Schleife um ntpd, und in einer
+# VM zusätzlich alle zwei Minuten ein Vergleich mit einem Zeitserver
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+conf=/etc/ntp.conf
+ntpd= nap=
+trap 'kill $ntpd $nap 2>/dev/null; exit 0' TERM INT
+
+# wartet unterbrechbar: Die Falle oben soll sofort greifen
+rest() {
+    sleep "$1" & nap=$!
+    wait $nap; nap=
+}
+
+# wahr, wenn der erste Zeitserver, der antwortet, mehr als zwei Sekunden abweicht
+wrong() {
+    for server in $(awk '/^server/ { print $2 }' $conf 2>/dev/null); do
+        off=$(sntp -K /dev/null -t 5 "$server" 2>/dev/null | awk '$4 ~ /^[-+][0-9.]+$/ { print ($4 > 2 || $4 < -2) ? "yes" : "no"; exit }')
+        [ -n "$off" ] && { [ "$off" = yes ]; return; }
+    done
+    return 1
+}
+
+vm=$(sysctl -n kern.hv_vmm_present 2>/dev/null)
+pause=6
+while [ -e $conf ]; do
+    # die Pause ist auch für sntp: Es liest die Uhr über libevent, und das liefert kurz nach dem Start des Systems die Zeit seit
+    # dem Start. Die Uhr stand dann auf 2055
+    rest $pause
+    pause=$((pause < 600 ? pause * 2 : 600))
+    /usr/libexec/ntpd-wrapper & ntpd=$!
+    while [ "$vm" = 1 ]; do
+        rest 120
+        kill -0 $ntpd 2>/dev/null || break
+        if wrong; then
+            kill $ntpd
+            pause=6
+            break
+        fi
+    done
+    wait $ntpd; ntpd=
+done
