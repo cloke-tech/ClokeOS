@@ -40,7 +40,7 @@ No Apple binaries are shipped: neither the iOS SDK nor any framework from it is 
   untouched iOS bundle in a Mac-style bundle, so Dock, Launchpad and Fundus need no special case.
 * **Windows** have no separate title bar; the traffic lights sit in the status bar strip, which is part of the top safe
   area. Mouse button down, drag and up are one touch.
-* **x86_64:** later through `a64run`, which belongs to `xlat/`.
+* **x86_64:** an app with an x86_64 part (a simulator build) runs natively, an arm64 app through `a64run` (`xlat/`). See "x86_64".
 * **xtool** builds apps on ClokeOS. The user supplies `Xcode.xip` and signs in to Apple, if at all, in person.
 
 ## How an app gets in
@@ -58,6 +58,19 @@ call chain there.
 
 Windows open at 375x667 (iPhone) or 1024x768 (iPad only); `CLOKEOS_IOS_SIZE=1000x640` overrides that. Right click opens a context
 menu, Option-drag is a second, mirrored finger. `CLOKEOS_IOS_TRACE=1` logs touches.
+
+## x86_64
+
+UIKit and the other frameworks are built for both processors. The installer picks the part to run and notes it as `ClokeOSiOSCPU` in the
+wrapper's `Info.plist`:
+
+* **x86_64 part in the app** (what Xcode builds for the simulator on an Intel Mac): runs natively. Simulator programs call `stat`, `readdir` and
+  others under their plain names and mean the versions with 64-bit inode numbers; macOS and PureDarwin call those `...$INODE64`, so
+  `libSystem.I.dylib` (`ios/shim/system.c`) passes them on.
+* **arm64 only** (every published `.ipa`): runs through `a64run`. `pd26/a64-macfw.sh` puts the arm64 UIKit into the guest root
+  `/Library/ClokeOS/arm64`. The wrapper holds a copy of `a64run` named like the program, because the Dock recognises an app by the path of its
+  process; the copy is renewed at start when its size differs from the system's.
+* 32-bit apps go to touchHLE as on arm64.
 
 ## Swift apps
 
@@ -131,9 +144,13 @@ What stood in the way, and where the answer is:
 ## Building
 
 `ios/build.sh` compiles against UIKit's headers from the Command Line Tools (Mac Catalyst part, `ios/testsdk.py` builds the
-search path); no Xcode and no iOS SDK. `ios/gen.py` adds what the headers name and nobody wrote yet: constants, empty
-classes, a table of missing methods. `pd26/ios.sh` brings it into the image, called by `pd26/build.sh`. On x86_64 only the
-installer is included, and it says why an app cannot run.
+search path); no Xcode and no iOS SDK. It builds for arm64 and x86_64. `ios/gen.py` adds what the headers name and nobody wrote yet: constants, empty
+classes, a table of missing methods. `pd26/ios.sh` brings it into the image, called by `pd26/build.sh`.
+
+**AppKit in the same process (2026-12-31).** The Mac AppKit extends `CALayer` with categories and method hooks written for Darling's
+QuartzCore (`macapps/appkit/modernviews.m`, `softlayers.m`). They also land in the `CALayer` of `ios/QuartzCore`, and the two then call each
+other in a circle: every iOS app crashed at start. `ios/QuartzCore/CLKOwn.m` notes its own methods when it loads, `UKBind.m` restores them
+once AppKit is ready. Start an iOS app after changes to AppKit's layer code.
 
 ## Status
 

@@ -36,6 +36,8 @@ if [ "$1" = clokeos-swift ]; then
   [ "$(id -u)" = 0 ] || { echo "xtool: run sudo xtool clokeos-swift" >&2; exit 1; }
   [ $a = arm64 ] || { echo "xtool: Swift is only set up on arm64 so far" >&2; exit 1; }
   t="$R/opt/neu"; rm -rf "$t"; mkdir -p "$t/debs" "$t/swift" "$t/lld"
+  # undeb.py entpackt .deb-Dateien mit zstd aus Alpine; ein frisches /TUX hat es nicht
+  [ -e /TUX/usr/bin/zstd ] || tux -r /TUX -C / /sbin/apk add --no-interactive zstd
   # Ubuntu-Pakete für Swift: dpkg und apt laufen unter tux noch nicht, darum feste Summen (debs.py) und undeb.py
   grep -v '^#' "$L/debs-$a.txt" | while read -r sum url; do hol "$url" "$sum" "$t/debs/${url##*/}"; done
   python3 "$L/undeb.py" "$R" "$t"/debs/*.deb
