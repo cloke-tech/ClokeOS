@@ -512,7 +512,7 @@ static void paint_shape(CALayer *l, CGContextRef c) {
     CGContextRestoreGState(c);
 }
 
-static void paint_gradient(CALayer *l, CGContextRef c, BOOL flipped) {
+static void paint_gradient(CALayer *l, CGContextRef c) {
     NSArray *colors = get(l, @"colors");
     if ([colors count] == 0) return;
     NSArray *locs = get(l, @"locations");
@@ -526,8 +526,8 @@ static void paint_gradient(CALayer *l, CGContextRef c, BOOL flipped) {
     if (g == NULL) return;
     CGRect b = cur_bounds(l);
     CGPoint sp = g_p(l, @selector(startPoint)), ep = g_p(l, @selector(endPoint));
-    /* Einheitskoordinaten der Ebene; Apple: (0,0) unten links (aufrecht) */
-    upright_begin(c, b, flipped);
+    /* Einheitskoordinaten der Ebene, gekippt wie sie (Test lfg) */
+    CGContextSaveGState(c);
     CGContextClipToRect(c, b);
     CGContextDrawLinearGradient(c, g, CGPointMake(b.origin.x + sp.x * b.size.width, b.origin.y + sp.y * b.size.height),
                                 CGPointMake(b.origin.x + ep.x * b.size.width, b.origin.y + ep.y * b.size.height),
@@ -561,19 +561,27 @@ static BOOL display_by_delegate(CALayer *l) {
     return YES;
 }
 
-static void paint_own_content(CALayer *l, CGContextRef c, BOOL flipped) {
-    display_by_delegate(l);
+static void own_content(CALayer *l, CGContextRef c, BOOL flipped) {
     if ([l contents] != nil) { paint_contents(l, c, flipped); return; }
-    if ([l isKindOfClass: [CAGradientLayer class]]) { paint_gradient(l, c, flipped); return; }
+    if ([l isKindOfClass: [CAGradientLayer class]]) { paint_gradient(l, c); return; }
     if ([l isKindOfClass: [CAShapeLayer class]]) { paint_shape(l, c); return; }
     id d = [l delegate];
     /* Textebenen immer über drawInContext:, Unterklassen richten den Text dort aus (_MATextLayer) */
     BOOL custom = [l isKindOfClass: [CATextLayer class]] || overrides([l class], @selector(drawInContext:), [CALayer class]);
     if (custom || (d && ![d isKindOfClass: [NSView class]] && [d respondsToSelector: @selector(drawLayer:inContext:)])) {
-        upright_begin(c, cur_bounds(l), flipped);
+        CGContextSaveGState(c);   /* gekippt übergeben, wenn contentsAreFlipped gilt: gezeichnet wird in den Koordinaten der Ebene (Test lfl) */
         @try { [l drawInContext: c]; } @catch (id e) {}
         CGContextRestoreGState(c);
     }
+}
+
+/* geometryFlipped kippt auch den eigenen Inhalt; Bilder bleiben aufrecht */
+static void paint_own_content(CALayer *l, CGContextRef c, BOOL flipped) {
+    display_by_delegate(l);
+    if (!g_b(l, @selector(geometryFlipped))) { own_content(l, c, flipped); return; }
+    upright_begin(c, cur_bounds(l), YES);
+    own_content(l, c, !flipped);
+    CGContextRestoreGState(c);
 }
 
 static void paint_sublayers(CALayer *l, CGContextRef c, BOOL flipped, int depth);
@@ -693,11 +701,12 @@ static void v_draw_layer_backed(NSView *self, SEL cmd, NSRect rect) {
     BOOL resized = !CGRectEqualToRect([l bounds], vb);
     if (resized) [l setBounds: vb];
     /* Ansicht legt ihre Unterebenen selbst (layoutSublayersOfLayer:): beim ersten Malen, nach neuer Größe und nach setNeedsLayout */
-    if ([[l sublayers] count] && (resized || [l needsLayout] || objc_getAssociatedObject(l, &k_laid) == nil)) {
+    if ([[l sublayers] count] && (resized || ClkLayoutNeeded(l) || ClkLayoutBelow(l) || objc_getAssociatedObject(l, &k_laid) == nil)) {
+        BOOL first = objc_getAssociatedObject(l, &k_laid) == nil;
         objc_setAssociatedObject(l, &k_laid, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         @try {
             if ([l delegate] == nil && [self respondsToSelector: @selector(layoutSublayersOfLayer:)]) [(id) self layoutSublayersOfLayer: l];
-            [l setNeedsLayout];
+            if (resized || first) ClkMarkLayout(l);
             [l layoutIfNeeded];
         } @catch (id e) {}
     }
@@ -739,6 +748,25 @@ static void v_draw_layer_backed(NSView *self, SEL cmd, NSRect rect) {
 static IMP o_addsub, o_remove, o_setneeds, o_setcontents, o_setlayout;
 static void l_setlayout(CALayer *s, SEL c) { ((void (*)(id, SEL)) o_setlayout)(s, c); touched(s); }
 static void l_addsub(CALayer *s, SEL c, CALayer *sub) { ((void (*)(id, SEL, id)) o_addsub)(s, c, sub); touched(s); }
+static IMP o_setsubs;
+/* wie bei Apple: was nicht mehr dabei ist, verliert seine Oberebene, und was von woanders kommt, verschwindet dort */
+@interface CALayer (ClkSuper)
+- (void) _setSuperLayer: (CALayer *) p;
+@end
+static void l_setsubs(CALayer *s, SEL c, NSArray *a) {
+    NSArray *was = [[[s sublayers] copy] autorelease];
+    for (CALayer *l in a) if ([l superlayer] && [l superlayer] != s) [[l retain] autorelease], [l removeFromSuperlayer];
+    ((void (*)(id, SEL, id)) o_setsubs)(s, c, a);
+    for (CALayer *l in was) if ([l superlayer] == s && [a indexOfObjectIdenticalTo: l] == NSNotFound) [l _setSuperLayer: nil];
+    ClkSublayersSet(s);
+    touched(s);
+}
+extern void ClkWeakStore(id owner, id *slot, id value);
+static void l_setdelegate(CALayer *s, SEL c, id d) {
+    static ptrdiff_t at;
+    if (at == 0) at = ivar_getOffset(class_getInstanceVariable([CALayer class], "_delegate"));
+    ClkWeakStore(s, (id *) ((char *) s + at), d);
+}
 static void l_remove(CALayer *s, SEL c) { CALayer *sup = [s superlayer]; ((void (*)(id, SEL)) o_remove)(s, c); if (sup) touched(sup); }
 static void l_setneeds(CALayer *s, SEL c) { objc_setAssociatedObject(s, &k_shown, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); ((void (*)(id, SEL)) o_setneeds)(s, c); touched(s); }
 static void l_setcontents(CALayer *s, SEL c, id v) { ((void (*)(id, SEL, id)) o_setcontents)(s, c, v); touched(s); }
@@ -800,6 +828,7 @@ static void l_set_bounds(CALayer *self, SEL c, CGRect b) {
     if (CGRectEqualToRect(was, b)) return;
     if (!g_painting) ClkImplicit(self, @"bounds");
     ((void (*)(id, SEL, CGRect)) o_set_bounds)(self, c, b);
+    ClkResized(self);
     touched(self);
     ((void (*)(id, SEL, CGSize)) objc_msgSend)(self, sel_registerName("resizeSublayersWithOldSize:"), was.size);
 }
@@ -972,6 +1001,8 @@ __attribute__((constructor)) static void clk_softlayers_init(void) {
     for (size_t i = 0; G && i < sizeof gp / sizeof *gp; i++) add_prop(G, gp[i].name, gp[i].type, NO);
     o_addsub = method_setImplementation(class_getInstanceMethod(L, @selector(addSublayer:)), (IMP) l_addsub);
     o_remove = method_setImplementation(class_getInstanceMethod(L, @selector(removeFromSuperlayer)), (IMP) l_remove);
+    method_setImplementation(class_getInstanceMethod(L, @selector(setDelegate:)), (IMP) l_setdelegate);
+    o_setsubs = method_setImplementation(class_getInstanceMethod(L, @selector(setSublayers:)), (IMP) l_setsubs);
     o_setlayout = method_setImplementation(class_getInstanceMethod(L, @selector(setNeedsLayout)), (IMP) l_setlayout);
     o_setneeds = method_setImplementation(class_getInstanceMethod(L, @selector(setNeedsDisplay)), (IMP) l_setneeds);
     o_setcontents = method_setImplementation(class_getInstanceMethod(L, @selector(setContents:)), (IMP) l_setcontents);

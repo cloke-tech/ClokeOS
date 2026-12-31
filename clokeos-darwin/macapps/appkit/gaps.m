@@ -18,7 +18,11 @@
 @implementation CALayer (ClkGaps)
 - (BOOL) contentsAreFlipped {
     BOOL f = NO;
-    for (CALayer *l = self; l; l = [l superlayer]) if (((BOOL (*)(id, SEL)) objc_msgSend)(l, sel_registerName("isGeometryFlipped"))) f = !f;
+    for (CALayer *l = self; l; l = [l superlayer]) {
+        id v = [l delegate];   /* gekippte Ansicht: AppKit kippt am Mac deren Ebene */
+        if ([v isKindOfClass: [NSView class]] && [(NSView *) v layer] == l && [v isFlipped]) f = !f;
+        if (((BOOL (*)(id, SEL)) objc_msgSend)(l, sel_registerName("isGeometryFlipped"))) f = !f;
+    }
     return f;
 }
 @end

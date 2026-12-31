@@ -17,6 +17,8 @@
 #include <math.h>
 #import "clkanim.h"
 
+bool _objc_rootIsDeallocating(id obj);   /* libobjc */
+
 CFTimeInterval CACurrentMediaTime(void);
 
 static void later(void (^b)(void)) { CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, b); CFRunLoopWakeUp(CFRunLoopGetMain()); }
@@ -522,7 +524,7 @@ static ClkTxn *current(void) {
     later(^{ pop(s, x); });
     return x;
 }
-static void run_starts(void);
+static void run_starts(void), layout_pass(void);
 static id txn_get(NSString *k) {
     for (ClkTxn *x = [stack() lastObject]; x; x = x->up) { id v = x->values[k]; if (v) return v == [NSNull null] ? nil : v; }
     return nil;
@@ -532,7 +534,7 @@ static void x_commit(id c, SEL s) { ClkTxn *x = [stack() lastObject]; if (x) pop
 static void x_flush(id c, SEL s) {
     ClkTxn *x = [stack() lastObject];
     if (x && x->implicit) pop(stack(), x);
-    if ([NSThread isMainThread]) run_starts();
+    if ([NSThread isMainThread]) { layout_pass(); run_starts(); }
 }
 static id x_value(id c, SEL s, NSString *k) { return txn_get(k); }
 static void x_set_value(id c, SEL s, id v, NSString *k) { if (k) current()->values[k] = v ?: [NSNull null]; }
@@ -790,6 +792,60 @@ static void l_set_value_path(CALayer *l, SEL c, id v, NSString *path) {
 static double l_from(CALayer *l, SEL c, double t, CALayer *o) { return layer_time(l, parent_time(o, t)); }
 static double l_to(CALayer *l, SEL c, double t, CALayer *o) { return layer_time(o, parent_time(l, t)); }
 
+#pragma mark Unterebenen anordnen (gemessen mit compat-Test lnl)
+
+/* Vermerkt wird eine Ebene bei neuer Größe (auch ihre Oberebene), bei neuen oder entfernten Unterebenen und durch setNeedsLayout. Angeordnet
+ * wird von oben nach unten am Ende des Durchlaufs, spätestens beim Malen; die Oberebenen wissen, dass darunter etwas ansteht. */
+static char k_need, k_below;
+static NSMutableArray *g_layout;   /* oberste Ebenen, unter denen etwas ansteht */
+static int g_laying;
+BOOL ClkLayoutNeeded(CALayer *l) { return objc_getAssociatedObject(l, &k_need) != nil; }
+BOOL ClkLayoutBelow(CALayer *l) { return objc_getAssociatedObject(l, &k_below) != nil; }
+static void lay(CALayer *l) {
+    if (ClkLayoutNeeded(l)) {
+        g_laying++;
+        @try { [l layoutSublayers]; } @finally { g_laying--; }
+        objc_setAssociatedObject(l, &k_need, nil, OBJC_ASSOCIATION_ASSIGN);
+    }
+    if (!ClkLayoutBelow(l)) return;
+    objc_setAssociatedObject(l, &k_below, nil, OBJC_ASSOCIATION_ASSIGN);
+    for (CALayer *s in [[[l sublayers] copy] autorelease]) lay(s);
+}
+void ClkLayout(CALayer *l) {
+    for (CALayer *p = [l superlayer]; p && ClkLayoutNeeded(p); p = [p superlayer]) l = p;
+    lay(l);
+}
+static void layout_pass(void) {
+    NSArray *a = [[g_layout copy] autorelease];
+    [g_layout removeAllObjects];
+    for (CALayer *l in a) if (in_window(l)) @try { lay(l); } @catch (id e) { NSLog(@"layoutSublayers: %@", e); }
+}
+void ClkMarkLayout(CALayer *l) {
+    if (_objc_rootIsDeallocating(l)) return;
+    if (!ClkLayoutNeeded(l)) objc_setAssociatedObject(l, &k_need, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    CALayer *top = l;
+    for (CALayer *p = [l superlayer]; p; p = [p superlayer]) {
+        top = p;
+        if (!ClkLayoutBelow(p)) objc_setAssociatedObject(p, &k_below, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (_objc_rootIsDeallocating(top)) return;   /* wird gerade freigegeben (Unterebenen gehen in dealloc) */
+    if (![NSThread isMainThread] || g_laying || [g_layout indexOfObjectIdenticalTo: top] != NSNotFound) return;
+    if ([g_layout count] == 0) later(^{ layout_pass(); });
+    [g_layout addObject: top];
+}
+/* neue Unterebenen; eine davon kann schon etwas anstehen haben */
+void ClkSublayersSet(CALayer *l) {
+    BOOL any = NO;
+    for (CALayer *s in [l sublayers]) any = any || ClkLayoutNeeded(s) || ClkLayoutBelow(s);
+    if (any) objc_setAssociatedObject(l, &k_below, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    ClkMarkLayout(l);
+}
+/* neue Größe: die Ebene und, wenn nicht gerade diese anordnet, die Oberebene */
+void ClkResized(CALayer *l) {
+    ClkMarkLayout(l);
+    if (g_laying == 0 && [l superlayer]) ClkMarkLayout([l superlayer]);
+}
+
 #pragma mark CAAnimation
 
 static id a_init(id self, SEL c) { return self; }
@@ -814,6 +870,7 @@ static void meth(Class k, const char *sel, IMP imp, const char *types) { if (k) 
 __attribute__((constructor)) static void clk_caanim_init(void) {
     g_active = [NSMutableArray new];
     g_stops = [NSMutableArray new];
+    g_layout = [NSMutableArray new];
     Class A = objc_getClass("CAAnimation"), P = objc_getClass("CAPropertyAnimation"), B = objc_getClass("CABasicAnimation"), K = objc_getClass("CAKeyframeAnimation"),
           G = objc_getClass("CAAnimationGroup"), T = objc_getClass("CATransition"), S = objc_getClass("CASpringAnimation"), L = objc_getClass("CALayer");
     struct { Class c; const char *name; char type; } p[] = {

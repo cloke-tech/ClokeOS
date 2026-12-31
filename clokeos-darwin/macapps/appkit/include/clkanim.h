@@ -8,6 +8,12 @@ void ClkAddProp(Class c, const char *name, char type);        /* Zugriffsmethode
 void ClkTouched(CALayer *l);                                  /* Ansicht der Ebene neu zeichnen lassen */
 NSDictionary *ClkAnimated(CALayer *l);                        /* gerade animierte Werte, nil ohne */
 void ClkImplicit(CALayer *l, NSString *key);                  /* vor dem Setzen: Standardübergang */
+BOOL ClkLayoutNeeded(CALayer *l);                             /* Anordnen der Unterebenen, siehe caanim.m */
+BOOL ClkLayoutBelow(CALayer *l);
+void ClkMarkLayout(CALayer *l);
+void ClkLayout(CALayer *l);
+void ClkResized(CALayer *l);
+void ClkSublayersSet(CALayer *l);
 CFTypeID CGColorGetTypeID(void);
 CFTypeID CGPathGetTypeID(void);
 /* transform3d.m; Cocotrons Header kennt sie nicht */

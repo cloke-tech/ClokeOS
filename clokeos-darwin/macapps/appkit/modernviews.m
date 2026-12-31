@@ -5,6 +5,7 @@
 #import <AppKit/AppKit.h>
 #import <QuartzCore/CALayer.h>
 #import <AppKit/NSStringDrawer.h>
+#import "clkanim.h"
 #import <objc/runtime.h>
 #import <objc/message.h>
 
@@ -344,19 +345,13 @@ static CGRect span(CGPoint a, CGPoint b) { return CGRectMake(MIN(a.x, b.x), MIN(
 }
 - (CGSize) preferredFrameSize { return [self bounds].size; }
 - (CGRect) visibleRect { return [self bounds]; }
-- (BOOL) needsLayout { return [objc_getAssociatedObject(self, @selector(needsLayout)) boolValue]; }
-- (void) setNeedsLayout { objc_setAssociatedObject(self, @selector(needsLayout), @YES, OBJC_ASSOCIATION_RETAIN); }
+- (BOOL) needsLayout { return ClkLayoutNeeded(self); }
+- (void) setNeedsLayout { ClkMarkLayout(self); }
 - (void) layoutSublayers {
     id d = [self delegate];
     if ([d respondsToSelector: @selector(layoutSublayersOfLayer:)]) [d layoutSublayersOfLayer: self];
 }
-- (void) layoutIfNeeded {
-    if ([self needsLayout]) {
-        objc_setAssociatedObject(self, @selector(needsLayout), nil, OBJC_ASSOCIATION_RETAIN);
-        [self layoutSublayers];
-    }
-    for (CALayer *l in [self sublayers]) [l layoutIfNeeded];
-}
+- (void) layoutIfNeeded { ClkLayout(self); }
 + (BOOL) needsDisplayForKey: (NSString *) k { return NO; }
 + (id) defaultActionForKey: (NSString *) k { return nil; }
 ASSOC_NUM(float, speed, setSpeed, 1, floatValue)
