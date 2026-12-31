@@ -16,6 +16,8 @@ cp "$bin" "$top/tux/tux-run" "$top/tux/tux-open" "$top/tux/tux-app" "$top/tux/tu
 # Gamepads: Dienst für Linux-Programme und das HID-Plugin, das PureDarwins IOKit zum Öffnen der Geräte braucht (auch für Mac-Programme)
 "$top/tux/input/build.sh" "$st/bin" >/dev/null 2>&1
 "$here/iohidlib/build.sh" "$st" >/dev/null
+# Ton der Linux-Programme an coreaudiod
+"$top/tux/audio/build.sh" "$st/bin" >/dev/null
 chmod 755 "$st/bin/"*
 # Alpine-Wurzel; die Rechte von /tmp und /root setzt tar auf dem Mac nicht immer
 tar -xzf "$ALPINE_TGZ" -C "$st/root"
@@ -52,6 +54,7 @@ $st/bin/tux-open=/usr/bin/tux-open
 $st/bin/tux-app=/usr/bin/tux-app
 $st/bin/tux-session=/usr/bin/tux-session
 $st/bin/tux-input=/usr/bin/tux-input
+$st/bin/tux-audio=/usr/bin/tux-audio
 $st/bin/tux-menubar=/usr/bin/tux-menubar
 @$st/IOHIDLib.plugin=/System/Library/Extensions/IOHIDFamily.kext/Contents/PlugIns/IOHIDLib.plugin
 $top/tux/tux.desktop=/share/applications/tux.desktop

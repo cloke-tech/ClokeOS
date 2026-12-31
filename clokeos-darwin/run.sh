@@ -143,7 +143,7 @@ if [ -n "$disk2" ]; then
   esac
 fi
 
-# CLOKEOS_VM_AUDIO=1: Ton von Linux-Programmen (tux, PulseAudio) kommt auf dem Mac an: tools/audio_sink.py nimmt rohes PCM
+# CLOKEOS_VM_AUDIO=1: Ton von Linux-Programmen (tux-audio, wenn die VM keine Tonkarte hat) kommt auf dem Mac an: tools/audio_sink.py nimmt rohes PCM
 # von der VM (10.0.2.2:8733) entgegen und spielt es mit ffplay. Das braucht keinen Kerneltreiber (arm64 hat kein IOAudioFamily).
 # CLOKEOS_VM_AUDIO=wav: HD-Audio und USB-Lautsprecher in Dateien.
 # CLOKEOS_VM_AUDIO=hda zusaetzlich eine virtuelle HD-Audio-Karte (nur x86_64: RavynHDAudio/dev/dsp0), Ausgabe ueber CoreAudio des Macs.

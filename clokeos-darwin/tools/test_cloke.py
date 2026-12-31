@@ -53,6 +53,14 @@ class Cloke(unittest.TestCase):
             self.assertEqual(cloke.linux_desktop_missing(root), [])
             put("/usr/share/icons/hicolor/scalable/apps/spiel.svg")        # Symbol nur als SVG
             self.assertEqual(cloke.linux_desktop_missing(root), ["rsvg-convert"])
+            put("/usr/bin/rsvg-convert")
+            put("/usr/lib/libSDL2-2.0.so.0")                               # SDL lädt libpulse erst zur Laufzeit
+            self.assertEqual(cloke.linux_desktop_missing(root), ["pulseaudio", "pulseaudio-utils"])
+            put("/usr/lib/libasound.so.2")
+            self.assertEqual(cloke.linux_desktop_missing(root), list(cloke.LINUX_SOUND))
+            for f in cloke.LINUX_SOUND.values():
+                put(f)
+            self.assertEqual(cloke.linux_desktop_missing(root), [])
 
     def test_caps_only_probe_what_is_needed(self):
         """Ein Linux-Paket wartet nicht auf Ravens Selbsttest; 'doctor' (force) prüft alles."""

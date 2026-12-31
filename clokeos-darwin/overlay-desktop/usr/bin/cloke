@@ -462,7 +462,7 @@ CAPS = {
     "linux-userns": "Linux sandboxes (Flatpak, Steam runtime: bubblewrap / user namespaces)",
     "linux-opengl": "Linux OpenGL / OpenGL ES (software, Mesa llvmpipe)",
     "linux-vulkan": "Linux Vulkan (software, Mesa lavapipe)",
-    "linux-audio": "Linux audio (PulseAudio under tux, streamed to the Mac by tux-session)",
+    "linux-audio": "Linux audio (PulseAudio under tux, played by the system's sound output)",
     "linux-dbus": "Linux D-Bus session bus (notifications, portals, GTK/Qt apps)",
     "linux-x11": "Linux X11 programs (Xwayland, windows via xwayland-satellite)",
     "linux-gamepad": "Gamepads in Linux programs (tux-input)",
@@ -603,7 +603,7 @@ def _probe_linux():
                 except (OSError, subprocess.TimeoutExpired):
                     st = ""
                 res["linux-dbus"] = ("bus: up" in st, "session bus is up" if "bus: up" in st else "tux-session ensure starts it (apk add dbus)")
-                res["linux-audio"] = ("pulse/native: up" in st, "PulseAudio runs (PCM goes to the Mac: run.sh with CLOKEOS_VM_AUDIO=1)" if "pulse/native: up" in st else "tux-session ensure starts it (apk add pulseaudio)")
+                res["linux-audio"] = ("pulse/native: up" in st, "PulseAudio runs, tux-audio plays it through coreaudiod" if "pulse/native: up" in st else "tux-session ensure starts it (apk add pulseaudio pulseaudio-utils)")
                 g = re.search(r"input: up \((\d+)\)", st)
                 res["linux-gamepad"] = (bool(g), f"tux-input runs, {g.group(1)} connected" if g else "tux-session ensure starts it")
                 x = re.search(r"x11: up \((:\d+)\)", st)
@@ -1326,6 +1326,10 @@ def linux_x11_missing(root):
     return [p for p, f in X11_BRIDGE.items() if not os.path.exists(root + f)]
 
 
+LINUX_SOUND = {"pulseaudio": "/usr/bin/pulseaudio", "pulseaudio-utils": "/usr/bin/parec",
+               "alsa-plugins-pulse": "/usr/lib/alsa-lib/libasound_module_pcm_pulse.so"}
+
+
 def linux_desktop_missing(root):
     """Pakete, die ein Fensterprogramm auf ClokeOS braucht, die Alpine aber nicht als Abhängigkeit nennt. dbus: ohne Sitzungsbus bleiben die
     Menüs von GTK-Programmen im Fenster statt in der ClokeOS-Leiste (tux/menu)."""
@@ -1338,17 +1342,23 @@ def linux_desktop_missing(root):
     if (gui and glob.glob(root + "/usr/share/icons/hicolor/scalable/apps/*.svg")
             and not os.path.exists(root + "/usr/bin/rsvg-convert")):
         out.append("rsvg-convert")
+    # Ton: Programme laden libpulse oft erst zur Laufzeit (SDL) und schweigen ohne Server. pulseaudio-utils bringt parec mit, das den Ton an
+    # tux-audio gibt; Programme, die nur ALSA kennen, brauchen dessen Umleitung
+    lib = lambda *n: any(os.path.exists(f"{root}/usr/lib/{f}") for f in n)
+    alsa = lib("libasound.so.2")
+    if alsa or lib("libpulse.so.0", "libSDL2-2.0.so.0", "libSDL3.so.0", "libopenal.so.1"):
+        out += [p for p, f in LINUX_SOUND.items() if not os.path.exists(root + f) and (alsa or p != "alsa-plugins-pulse")]
     return out
 
 
 def linux_desktop_parts():
-    """Zieht eine Installation Fensterbibliotheken herein, kommen Xwayland (nur für X11) und der Sitzungsbus dazu."""
+    """Zieht eine Installation Fenster- oder Tonbibliotheken herein, kommen Xwayland (nur für X11), Sitzungsbus und PulseAudio dazu."""
     root = tux_root()
     parts = linux_desktop_missing(root) if root and os.path.exists("/usr/bin/tux-session") else []
     if parts:
         try:
             if call(linux_cmd(["/sbin/apk", "add"] + parts, True)) != 0:
-                err(f"could not install {' '.join(parts)}: X11 windows or the menus of Linux programs may be missing (cloke doctor)")
+                err(f"could not install {' '.join(parts)}: X11 windows, menus or sound of Linux programs may be missing (cloke doctor)")
         except NeedRoot as e:
             err(str(e))
 
