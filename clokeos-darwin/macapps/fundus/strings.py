@@ -59,6 +59,7 @@ T = {
     'menu.newfolder': 'New Folder',
     'menu.open': 'Open',
     'menu.close': 'Close Window',
+    'menu.quicklook': 'Quick Look',
     'menu.rename': 'Rename',
     'menu.duplicate': 'Duplicate',
     'menu.compress': 'Compress',

@@ -8,6 +8,7 @@
 #import "CLSymbols.h"
 #import "../../pd26/include/clokemacapp.h"
 #import "../../pd26/include/clokepath.h"
+#include "../../pd26/preview/clquick.h"
 #include "../../pd26/preview/clthumb.h"
 #include "fcore.h"
 #include <objc/message.h>
@@ -418,7 +419,8 @@ static NSString *textSnippet(FKItem *it, NSUInteger maxBytes) {
 	size_t n = fread(buf, 1, maxBytes, f);
 	fclose(f);
 	buf[n] = 0;
-	t = [[NSString alloc] initWithBytes:buf length:n encoding:NSUTF8StringEncoding];
+	if (!memchr(buf, 0, n)) t = [[NSString alloc] initWithBytes:buf length:n encoding:NSUTF8StringEncoding];   // sonst kein Text
+	else t = @"";
 	if (!t) t = [[NSString alloc] initWithBytes:buf length:n encoding:NSISOLatin1StringEncoding];
 	free(buf);
 	if (!t) t = @"";
@@ -447,9 +449,10 @@ static BOOL drawPreview(FKItem *it, NSRect box, CGFloat alpha, BOOL small) {
 		[t drawInRect:r fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:alpha respectFlipped:YES hints:nil];
 		return YES;
 	}
-	if ((mode & 2) && hasTextPreview(it) && !small) {
+	// was ein richtiges Vorschaubild bekommt, zeigt bis dahin sein Symbol und nicht seinen Quelltext
+	if ((mode & 2) && hasTextPreview(it) && !small && cl_show_kind([it.path fileSystemRepresentation]) == CL_SHOW_NONE) {
 		NSString *txt = textSnippet(it, 1200);
-		if (!txt) return NO;
+		if (![txt length]) return NO;
 		CGFloat h = NSHeight(box) - 4, w = round(h * 0.78);
 		NSRect page = NSMakeRect(NSMidX(box) - w / 2, NSMinY(box) + 2, w, h);
 		[[NSColor whiteColor] setFill];
@@ -616,6 +619,7 @@ static void fkTitlebarMouseDown(NSView *v, NSEvent *e) {
 - (NSMenu *)contextMenuForItem:(NSInteger)index;
 - (void)toggleQuickLook;
 - (BOOL)quickLookVisible;
+- (void)quickLookStep:(NSInteger)by;
 @end
 
 static void fkRunDrag(FKItemsView *src, NSEvent *ev, NSPoint startInWindow, NSInteger grabbed);
@@ -1184,6 +1188,10 @@ static void fkOpen(NSString *path, NSString *with) { fkOpenArgs(with ? @[ @"-b",
 	NSUInteger mods = [e modifierFlags];
 	BOOL cmd = (mods & NSCommandKeyMask) != 0, shift = (mods & NSShiftKeyMask) != 0;
 	NSInteger cols = self.mode == FKViewModeIcons ? [self columns] : 1;
+	if ([self.browser quickLookVisible] && [self.selection count] > 1 && (k == NSLeftArrowFunctionKey || k == NSRightArrowFunctionKey)) {
+		[self.browser quickLookStep:k == NSRightArrowFunctionKey ? 1 : -1];
+		return;
+	}
 	switch (k) {
 	case NSUpArrowFunctionKey:
 		if (cmd) { [self.browser goUp]; return; }
@@ -1673,9 +1681,60 @@ static void fkOpen(NSString *path, NSString *with) { fkOpenArgs(with ? @[ @"-b",
 static NSWindow *gQLWindow;
 static FKQuickLookView *gQLView;
 
-- (BOOL)quickLookVisible { return gQLWindow && [gQLWindow isVisible]; }
+// Das Vorschaufenster zeichnet QuickLook.app (pd26/QuickLook), die Tastatur bleibt hier. gQuickRound: Meldungen eines früheren Fensters
+// gelten nicht mehr. Fehlt das Programm (andere Systeme mit unseren Mac-Frameworks), gibt es die einfache Ansicht oben.
+static cl_quick *gQuick;
+static intptr_t gQuickRound;
+static __weak FKBrowserView *gQuickBrowser;
+static NSUInteger gQuickAt;
+
+static void quickSaid(void *round, const char *line) {
+	NSString *s = [NSString stringWithUTF8String:line];
+	dispatch_async(dispatch_get_main_queue(), ^{ if (gQuick && (intptr_t)round == gQuickRound) [gQuickBrowser quickLookSaid:s]; });
+}
+- (BOOL)quickLookVisible { return (gQuick && gQuickBrowser == self) || (gQLWindow && [gQLWindow isVisible]); }
+- (void)endQuickLook {
+	if (gQuick) cl_quick_close(gQuick);
+	gQuick = NULL;
+	gQuickBrowser = nil;
+}
+- (void)sendQuickLook {
+	NSArray *sel = [_itemsView.items objectsAtIndexes:_itemsView.selection];
+	NSRect f = [[self window] frame];
+	if (!gQuick || ![sel count]) return;
+	gQuickAt = MIN(gQuickAt, [sel count] - 1);
+	cl_quick_show(gQuick, [[sel[gQuickAt] path] fileSystemRepresentation], NSMinX(f), NSMinY(f), NSWidth(f), NSHeight(f), (int)gQuickAt + 1, (int)[sel count]);
+}
+- (void)quickLookStep:(NSInteger)by {      // unter mehreren Gewählten blättern, wie am Mac im Kreis
+	NSInteger n = (NSInteger)[_itemsView.selection count];
+	if (!gQuick || n < 2) return;
+	gQuickAt = (NSUInteger)((((NSInteger)gQuickAt + by) % n + n) % n);
+	[self sendQuickLook];
+}
+- (void)quickLookSaid:(NSString *)line {
+	NSArray *sel = [_itemsView.items objectsAtIndexes:_itemsView.selection];
+	if ([line hasPrefix:@"step "]) { [self quickLookStep:[[line substringFromIndex:5] integerValue]]; return; }
+	if ([line isEqualToString:@"open"] && gQuickAt < [sel count]) {
+		FKItem *it = sel[gQuickAt];
+		[self endQuickLook];
+		if ([sel count] == 1) [self openSelection]; else [self openPath:it];
+		return;
+	}
+	if ([line isEqualToString:@"closed"]) [self endQuickLook];
+}
 
 - (void)toggleQuickLook {
+	if (gQuick && gQuickBrowser == self) { [self endQuickLook]; return; }
+	if (![self quickLookVisible] && [_itemsView.selection count] && cl_quick_there()) {
+		[self endQuickLook];
+		gQuickAt = 0;
+		gQuick = cl_quick_open(quickSaid, (void *)++gQuickRound);
+		if (gQuick) {
+			gQuickBrowser = self;
+			[self sendQuickLook];
+			return;
+		}
+	}
 	if ([self quickLookVisible]) {
 		[gQLWindow orderOut:nil];
 		[[self window] makeKeyAndOrderFront:nil];
@@ -1702,7 +1761,10 @@ static FKQuickLookView *gQLView;
 }
 
 - (void)selectionChanged {
-	if ([self quickLookVisible] && [_itemsView.selection count])
+	if (gQuick && gQuickBrowser == self && [_itemsView.selection count]) {
+		gQuickAt = 0;
+		[self sendQuickLook];
+	} else if ([self quickLookVisible] && [_itemsView.selection count])
 		[gQLView showItem:_itemsView.items[[_itemsView.selection lastIndex]]];
 	[self updateStatus];
 	if ([_delegate respondsToSelector:@selector(browserSelectionDidChange:)]) [_delegate browserSelectionDidChange:self];
@@ -1803,6 +1865,7 @@ static FKQuickLookView *gQLView;
 	}
 	if (index >= 0) {
 		[[m addItemWithTitle:L("menu.open") action:@selector(openSelection) keyEquivalent:@""] setTarget:self];
+		[[m addItemWithTitle:L("menu.quicklook") action:@selector(toggleQuickLook) keyEquivalent:@""] setTarget:self];
 		[m addItem:[NSMenuItem separatorItem]];
 		[[m addItemWithTitle:L("menu.trash") action:@selector(trashSelection) keyEquivalent:@""] setTarget:self];
 		[m addItem:[NSMenuItem separatorItem]];

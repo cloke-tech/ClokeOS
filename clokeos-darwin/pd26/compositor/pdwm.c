@@ -192,6 +192,17 @@ window_mapped(void *data)
 		focus_front(window);
 }
 
+/* ClokeOS: AppKit legt ein Fenster an und schickt seinen Namen erst danach. Sagt der, dass es keinen Fokus nimmt, geht die Tastatur
+ * sofort dahin zurück, wo sie war. */
+static void
+window_title_changed(void *data)
+{
+	struct window *window = data;
+
+	if (focused_window == window && no_focus(window))
+		focus(next_focus(window));
+}
+
 static void
 window_entered(void *data)
 {
@@ -210,6 +221,7 @@ window_keep_floating(void *data)
 
 static const struct swc_window_handler window_handler = {
     .destroy = &window_destroy,
+    .title_changed = &window_title_changed,
     .entered = &window_entered,
     .move = &window_keep_floating,
     .resize = &window_keep_floating,

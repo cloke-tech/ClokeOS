@@ -261,6 +261,10 @@ void PDDrawGlyph(NSString *name, NSRect r, NSColor *color)
         [p appendBezierPathWithRoundedRect:R(2.5, 4, 11, 8) xRadius:s * .6 yRadius:s * .6];
         [p setLineDash:dash count:2 phase:0];
     }
+    if ([p isEmpty]) {          // ClokeOS: alles andere aus unserem Satz
+        CLDrawSymbol(name, r, color, CLSymbolLine, 0);
+        return;
+    }
     [color set];
     [p setLineWidth:MAX(1, 1.5 * s)];
     [p setLineCapStyle:NSRoundLineCapStyle];
