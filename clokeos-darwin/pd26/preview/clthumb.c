@@ -4,7 +4,7 @@
 // "PUNKTE<Tab>DATEI" und antworten "image B H" mit den Bildpunkten oder "none"; hängt eine Datei, beenden sie sich nach 20 Sekunden selbst,
 // und der nächste Auftrag startet einen neuen. Ohne Arbeit enden sie nach zehn Sekunden.
 #include "clthumb.h"
-#include "../include/clokespawn.h"
+#include "clpipe.h"
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -25,8 +25,6 @@
 #define VERSION 1                   // hochzählen, wenn die Bilder anders aussehen sollen: dann entstehen alle neu
 #define WAITING 600                 // so viele Aufträge warten höchstens, die ältesten fallen weg
 #define KEEP 5000                   // so viele Bilder bleiben auf der Platte
-
-extern char **environ;
 
 // ---- Dateiarten ----
 
@@ -81,9 +79,7 @@ typedef struct {
 	job *first;                     // das Neueste vorn
 	int count;
 	bool started;
-	pid_t pid;
-	int to;
-	FILE *from;
+	cl_pipe pipe;
 } worker;
 
 enum { LOOKUP, MEDIA, PAPER, SOLID, WORKERS };
@@ -312,81 +308,8 @@ static void tidy(void)
 
 // ---- Rechenprozesse ----
 
-// eigene Umgebung: Mac-Programme laufen mit den Mac-Frameworks, die Rechenprozesse nicht
-static char **plain(void)
-{
-	int n = 0, k = 0;
-
-	while (environ[n])
-		n++;
-	char **e = calloc((size_t)n + 1, sizeof *e);
-	for (int i = 0; e && i < n; i++)
-		if (strncmp(environ[i], "DYLD_", 5))
-			e[k++] = environ[i];
-	return e;
-}
-
-static bool run(worker *w)
-{
-	int in[2], out[2];
-	posix_spawn_file_actions_t fa;
-	posix_spawnattr_t at;
-	const char *argv[] = { w->program, w->command, NULL };
-	char **env = plain();
-	int r = -1;
-
-	if (w->pid)
-		return true;
-	if (!env || pipe(in)) {
-		free(env);
-		return false;
-	}
-	if (pipe(out)) {
-		close(in[0]);
-		close(in[1]);
-		free(env);
-		return false;
-	}
-	posix_spawn_file_actions_init(&fa);
-	posix_spawn_file_actions_adddup2(&fa, in[0], 0);
-	posix_spawn_file_actions_adddup2(&fa, out[1], 1);
-	posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", O_WRONLY, 0);
-	ClokeSpawnAttr(&at, POSIX_SPAWN_CLOEXEC_DEFAULT);
-	r = posix_spawn(&w->pid, w->program, &fa, &at, (char *const *)argv, env);
-	posix_spawnattr_destroy(&at);
-	posix_spawn_file_actions_destroy(&fa);
-	free(env);
-	close(in[0]);
-	close(out[1]);
-	if (r) {
-		close(in[1]);
-		close(out[0]);
-		w->pid = 0;
-		return false;
-	}
-	fcntl(in[1], F_SETFD, FD_CLOEXEC);
-	fcntl(out[0], F_SETFD, FD_CLOEXEC);
-	fcntl(in[1], F_SETNOSIGPIPE, 1);        // ein gestorbener Rechenprozess darf Fundus nicht mitnehmen
-	w->to = in[1];
-	w->from = fdopen(out[0], "r");
-	return w->from != NULL;
-}
-
-static void end(worker *w)
-{
-	int st;
-
-	if (!w->pid)
-		return;
-	close(w->to);
-	if (w->from)
-		fclose(w->from);
-	w->from = NULL;
-	kill(w->pid, SIGTERM);
-	while (waitpid(w->pid, &st, 0) < 0 && errno == EINTR)
-		;
-	w->pid = 0;
-}
+static bool run(worker *w) { return w->pipe.pid || cl_pipe_open(&w->pipe, (const char *const[]){ w->program, w->command, NULL }); }
+static void end(worker *w) { cl_pipe_close(&w->pipe); }
 
 // 1 = Antwort (Bild oder keins), 0 = der Prozess ist daran gestorben, -1 = es gibt ihn nicht
 static int ask(worker *w, const char *path, uint8_t **px, int *width, int *height)
@@ -399,13 +322,13 @@ static int ask(worker *w, const char *path, uint8_t **px, int *width, int *heigh
 		return 1;
 	if (!run(w))
 		return -1;
-	if (write(w->to, line, (size_t)n) == n && fgets(line, 64, w->from)) {
+	if (write(w->pipe.to, line, (size_t)n) == n && fgets(line, 64, w->pipe.from)) {
 		if (!strcmp(line, "none\n"))
 			return 1;
 		if (sscanf(line, "image %d %d", width, height) == 2 && *width > 0 && *height > 0 && *width <= CL_THUMB_SIDE && *height <= CL_THUMB_SIDE) {
 			size_t size = (size_t)*width * *height * 4;
 
-			if ((*px = malloc(size)) && fread(*px, 1, size, w->from) == size)
+			if ((*px = malloc(size)) && fread(*px, 1, size, w->pipe.from) == size)
 				return 1;
 			free(*px);
 			*px = NULL;
@@ -418,15 +341,14 @@ static int ask(worker *w, const char *path, uint8_t **px, int *width, int *heigh
 // SVG zeichnet librsvg (/usr/bin/rsvg-convert) in ein PNG, das cmedia dann liest
 static bool drawn(const char *path, char *png, size_t room)
 {
-	const char *tmp = getenv("TMPDIR");
 	char side[16];
 	pid_t pid;
 	int st = 1;
 	posix_spawnattr_t at;
 	posix_spawn_file_actions_t fa;
-	char **env = plain();
+	char **env = cl_plain_env();
 
-	snprintf(png, room, "%s/clthumb-%d.png", tmp && *tmp ? tmp : "/tmp", getpid());
+	snprintf(png, room, "%s/.svg-%d.png", folder(), getpid());        // im eigenen Ordner: in /tmp könnte ein anderer den Namen vorbelegen
 	snprintf(side, sizeof side, "%d", CL_THUMB_SIDE);
 	const char *argv[] = { "/usr/bin/rsvg-convert", "-a", "-w", side, "-h", side, "-o", png, path, NULL };
 
@@ -469,7 +391,7 @@ static void *serve(void *arg)
 		while (!w->first) {
 			struct timespec ten = { 10, 0 };
 
-			if (!w->pid)
+			if (!w->pipe.pid)
 				pthread_cond_wait(&w->wake, &lock);
 			else if (pthread_cond_timedwait_relative_np(&w->wake, &lock, &ten) == ETIMEDOUT && !w->first) {
 				pthread_mutex_unlock(&lock);
