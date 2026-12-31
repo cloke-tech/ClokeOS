@@ -91,3 +91,6 @@ s/return 0\.;/return ClkViewAlpha(self);/
         return;\
 \
 &/
+# ClokeOS: addTrackingRect:… reicht userData an die Mausereignisse weiter wie bei Apple; vorher kam NULL an und Logic Pros Musical Typing las
+# beim Zeigen auf eine Taste daraus (Absturz).
+/^- \(NSTrackingRectTag\) addTrackingRect: /,/^\}$/s/^                                        userData: NULL$/                                        userData: userData/

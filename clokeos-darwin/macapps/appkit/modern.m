@@ -974,3 +974,34 @@ __attribute__((constructor)) static void clk_modern_appkit(void) {
     class_addMethod(objc_getClass("NSFontDescriptor"), sel_registerName("fontDescriptorWithDesign:"), (IMP)fd_design, "@@:@");
     class_addMethod([NSFont class], sel_registerName("boundingRect"), (IMP)font_bounds, "{CGRect={CGPoint=dd}{CGSize=dd}}@:");
 }
+
+/* Einzeiliger Text, der für width zu breit ist, gekürzt nach seiner Umbruchart: 3 vorn, 4 hinten, 5 Mitte. always: auch ohne eine kürzende Umbruchart hinten
+ * kürzen (Zellen). Passt der Text, kommt er selbst zurück. */
+NSAttributedString *ClkTruncated(NSAttributedString *s, CGFloat width, BOOL always) {
+    NSUInteger n = [s length];
+    if (n < 2 || width <= 0 || width >= 1e6) return s;
+    NSParagraphStyle *p = [s attribute: NSParagraphStyleAttributeName atIndex: 0 effectiveRange: NULL];
+    int mode = (int) [p lineBreakMode];
+    if (mode < 3 || mode > 5) {
+        if (!always) return s;
+        mode = 4;
+    }
+    if ([s size].width <= width + 0.01) return s;
+    NSString *str = [s string];
+    if ([str rangeOfCharacterFromSet: [NSCharacterSet newlineCharacterSet]].location != NSNotFound && !always) return s;
+    NSMutableAttributedString *best = nil;
+    NSUInteger lo = 0, hi = n - 1;   /* so viele Zeichen bleiben */
+    while (lo <= hi) {
+        NSUInteger keep = (lo + hi) / 2, head = mode == 3 ? 0 : mode == 4 ? keep : (keep + 1) / 2, tail = keep - head;
+        if (head > 0 && CFStringIsSurrogateHighCharacter([str characterAtIndex: head - 1])) head--;
+        if (tail > 0 && CFStringIsSurrogateLowCharacter([str characterAtIndex: n - tail])) tail--;
+        NSMutableAttributedString *t = [[[s attributedSubstringFromRange: NSMakeRange(0, head)] mutableCopy] autorelease];
+        NSDictionary *a = [s attributesAtIndex: head > 0 ? head - 1 : n - tail - (tail == 0) effectiveRange: NULL];
+        [t appendAttributedString: [[[NSAttributedString alloc] initWithString: @"\u2026" attributes: a] autorelease]];
+        if (tail > 0) [t appendAttributedString: [s attributedSubstringFromRange: NSMakeRange(n - tail, tail)]];
+        if ([t size].width <= width + 0.01) { best = t; lo = keep + 1; }
+        else if (keep == 0) { best = t; break; }
+        else hi = keep - 1;
+    }
+    return best ?: s;
+}

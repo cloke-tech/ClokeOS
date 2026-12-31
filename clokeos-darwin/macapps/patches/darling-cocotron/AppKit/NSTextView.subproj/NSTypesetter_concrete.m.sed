@@ -65,3 +65,16 @@ static CGFloat clkTabShift(NSAttributedString *text, NSString *string, NSUIntege
 }\
 \
 &/
+# ClokeOS: Leerzeichen am Ende einer umbrochenen Zeile zählen bei rechtsbündigem und mittigem Text nicht mit (Test drw)
+s/^                totalUsedWidth = NSMaxX\(usedRect\);$/&\
+                if ((_alignment == NSRightTextAlignment || _alignment == NSCenterTextAlignment) \&\& !endOfString \&\& !endOfLine) {\
+                    NSUInteger clkEnd = MIN(NSMaxRange(_lineRange), [_string length]), clkFrom = clkEnd;\
+                    while (clkFrom > _lineRange.location \&\& [_string characterAtIndex: clkFrom - 1] == ' ')\
+                        clkFrom--;\
+                    if (clkFrom < clkEnd) {\
+                        const void *line = CTLineCreateWithAttributedString([_attributedString attributedSubstringFromRange: NSMakeRange(clkFrom, clkEnd - clkFrom)]);\
+                        totalUsedWidth -= CTLineGetTypographicBounds(line, NULL, NULL, NULL);\
+                        if (line)\
+                            CFRelease(line);\
+                    }\
+                }/

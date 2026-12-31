@@ -136,6 +136,14 @@ CGFloat ClkTableHeadHeight(CGFloat old) { return dyld_get_program_sdk_version() 
 void ClkTableNeedsLayout(NSTableView *t);
 static char k_hidden;
 @implementation NSTableColumn (ClkHead)
+/* so breit wie der Titel in der Kopfzeile, in den Grenzen der Spalte */
+- (void) sizeToFit {
+    CGFloat w = ceil([[self headerCell] cellSize].width);
+    if (w <= 0 || w >= 10000) return;
+    w = MAX(w, [self minWidth]);
+    if ([self maxWidth] > 0) w = MIN(w, [self maxWidth]);
+    [self setWidth: w];
+}
 /* versteckte Spalte: Breite bleibt gemerkt, Platz und Zeichnen entfallen, die übrigen teilen sich die Breite neu (Test thi) */
 - (BOOL) isHidden { return objc_getAssociatedObject(self, &k_hidden) != nil; }
 - (void) setHidden: (BOOL) v {
