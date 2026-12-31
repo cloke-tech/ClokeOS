@@ -79,7 +79,7 @@ xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -fno-objc-arc -Wno-deprecate
 cc_mac "$stage/bin/MenuBar" "$here"/MenuBar/*.m -Wl,-force_load,"$stage/CLGlass.a" "$stage/CLSubmenu.o" "$stage/PDWiFiUI.o" "$stage/pdwifi.o" "$stage/chkstk.o" -I"$w" -framework IOKit -framework CoreAudio
 mb="$stage/menubar"; rm -rf "$mb"; mkdir -p "$mb"
 r() { swift "$here/MenuBar/art/render.swift" "$here/MenuBar/art/$1.svg" "$mb/$2" "$3"; }
-r logo beak.png 16; r logo beak@2x.png 32; r spot search.png 16; r spot search@2x.png 32; r cc cc.png 16; r cc cc@2x.png 32
+r logo beak.png 16; r logo beak@2x.png 32; r logo-light beak-light.png 16; r logo-light beak-light@2x.png 32; r spot search.png 16; r spot search@2x.png 32; r cc cc.png 16; r cc cc@2x.png 32
 r logo-gradient beak-large.png 192; r spot search-large.png 44
 
 echo "Launchpad"

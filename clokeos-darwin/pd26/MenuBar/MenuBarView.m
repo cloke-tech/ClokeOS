@@ -89,68 +89,6 @@ static NSColor *ink(void)
     return lightDark(lookoutRGB(0x1b, 0x1b, 0x1b, 1), lookoutRGB(0xee, 0xee, 0xee, 1));
 }
 
-// the icon's shape in the light ink, worked out on the pixels so it does not depend on compositing into an image's focus
-static NSImage *lightTint(NSImage *image)
-{
-    static NSMutableDictionary *cache;
-    NSValue *key = [NSValue valueWithNonretainedObject:image];
-    NSImage *done = [cache objectForKey:key];
-
-    if (done)
-        return done;
-
-    NSBitmapImageRep *src = [NSBitmapImageRep imageRepWithData:[image TIFFRepresentation]];
-    if (!src || [src bitsPerSample] != 8 || [src samplesPerPixel] != 4 || [src isPlanar])
-        return nil;
-
-    NSInteger w = [src pixelsWide], h = [src pixelsHigh], row = [src bytesPerRow];
-    BOOL alphaFirst = ([src bitmapFormat] & NSAlphaFirstBitmapFormat) != 0;
-    BOOL premultiplied = ([src bitmapFormat] & NSAlphaNonpremultipliedBitmapFormat) == 0;
-    NSBitmapImageRep *dst = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:w pixelsHigh:h
-        bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSCalibratedRGBColorSpace
-        bitmapFormat:[src bitmapFormat] bytesPerRow:row bitsPerPixel:32];
-    if (!dst)
-        return nil;
-
-    const unsigned char *in = [src bitmapData];
-    unsigned char *out = [dst bitmapData];
-
-    for (NSInteger y = 0; y < h; y++) {
-        for (NSInteger x = 0; x < w; x++) {
-            const unsigned char *p = in + y * row + x * 4;
-            unsigned char *q = out + y * row + x * 4;
-            unsigned char a = alphaFirst ? p[0] : p[3];
-            unsigned char ink = premultiplied ? (unsigned char)(a * 0xf0 / 255) : 0xf0;
-
-            if (alphaFirst) {
-                q[0] = a;
-                q[1] = q[2] = q[3] = ink;
-            } else {
-                q[0] = q[1] = q[2] = ink;
-                q[3] = a;
-            }
-        }
-    }
-
-    done = [[NSImage alloc] initWithSize:[image size]];
-    [done addRepresentation:dst];
-    if (!cache)
-        cache = [[NSMutableDictionary alloc] init];
-    [cache setObject:done forKey:key];
-    return done;
-}
-
-// monochrome icons are drawn light on the dark bar
-static void drawIcon(NSImage *image, NSRect rect)
-{
-    if (!darkNow()) {
-        [image drawInRect:rect fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1];
-        return;
-    }
-    NSImage *tinted = lightTint(image);
-    [(tinted ?: image) drawInRect:rect fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1];
-}
-
 static NSFont *lookoutFont(NSString *name, CGFloat size)
 {
     return [NSFont fontWithName:name size:size] ?: [NSFont systemFontOfSize:size];
@@ -407,6 +345,7 @@ static NSImage *loadImage(NSString *name)
     self = [super initWithFrame:frame];
     _titleRects = [[NSMutableArray alloc] init];
     _beak = loadImage(@"beak");
+    _beakLight = loadImage(@"beak-light");
     [self readStatus];
     _open = NoMenu;
     __weak MenuBarView *me = self;
@@ -749,7 +688,9 @@ static NSAppearance *backdropAppearance(void)
     beakRect = NSMakeRect(4, 0, IconSize + 2 * 6, MenuBarHeight);
     if (_open == BeakIndex)
         [self drawHighlight:beakRect];
-    drawIcon(_beak, NSMakeRect(NSMinX(beakRect) + 6, (MenuBarHeight - IconSize) / 2, IconSize, IconSize));
+    // ClokeOS: die helle Fassung kommt fertig aus dem Bau, das Einfärben zur Laufzeit ließ das Zeichen auf dunklem Grund verschwinden
+    [darkNow() ? _beakLight : _beak drawInRect:NSMakeRect(NSMinX(beakRect) + 6, (MenuBarHeight - IconSize) / 2, IconSize, IconSize)
+                                      fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1];
 
     x = NSMaxX(beakRect) + 2;
     for (NSUInteger i = 0; i < count; i++) {

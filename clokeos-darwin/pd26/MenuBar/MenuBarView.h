@@ -21,7 +21,7 @@
     id<MenuBarViewDelegate> _delegate;
     NSDictionary *_menuData;
     NSMutableArray *_titleRects;
-    NSImage *_beak;
+    NSImage *_beak, *_beakLight;
     NSArray *_status;       // Namen der Zeichen rechts, von links nach rechts
     CKBattery _battery;
     BOOL _percent;          // Akkustand auch als Zahl

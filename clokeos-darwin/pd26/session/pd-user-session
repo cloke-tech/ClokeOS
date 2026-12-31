@@ -33,7 +33,8 @@ keep() {
 # the Dock draws the desktop picture, the menu bar serves every app's menus, both before the first app
 keep /System/Library/CoreServices/Dock.app/Contents/MacOS/Dock &
 keep /System/Library/CoreServices/pddecor.app/Contents/MacOS/pddecor 2>/dev/null &
-/System/Library/CoreServices/MenuBar.app/Contents/MacOS/MenuBar &
+# ClokeOS: the menu bar comes back as well, a crash must not log the person out with everything unsaved. Log Out ends it with status 0
+keep /System/Library/CoreServices/MenuBar.app/Contents/MacOS/MenuBar &
 menubar=$!
 
 # the session lasts as long as the menu bar, and whatever it leaves behind goes with it
