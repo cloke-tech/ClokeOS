@@ -126,6 +126,8 @@
 "Always" = "Всегда";
 "America" = "Америка";
 "An account name uses letters, digits, '.', '_' and '-' only." = "Имя учётной записи содержит только буквы, цифры и знаки «.», «_» и «-».";
+"Angle %d" = "Ракурс %d";
+"Angles" = "Ракурсы";
 "Antarctica" = "Антарктида";
 "App" = "Приложение";
 "App Memory" = "Память приложений";
@@ -156,6 +158,8 @@
 "Atlantic" = "Атлантика";
 "Audio" = "Аудио";
 "Audio and Subtitles" = "Звук и субтитры";
+"Audio CD" = "Аудио-CD";
+"Audio CD · %d tracks" = "Аудио-CD · дорожек: %d";
 "Audio device" = "Аудиоустройство";
 "Audio playback" = "Воспроизведение аудио";
 "Audio Track" = "Звуковая дорожка";
@@ -223,6 +227,8 @@
 "Change…" = "Изменить…";
 "Changing…" = "Изменение…";
 "Channel" = "Канал";
+"Chapter %d" = "Глава %d";
+"Chapters" = "Главы";
 "Charge cycles" = "Циклы зарядки";
 "Charging" = "Заряжается";
 "Charging, full in %@" = "Заряжается, полный заряд через %@";
@@ -261,6 +267,7 @@
 "Cloke HD" = "Cloke HD";
 "ClokeOS %@" = "ClokeOS %@";
 "ClokeOS comes as is, without warranty of any kind. Back up anything you care about before installing." = "ClokeOS предоставляется как есть, без каких-либо гарантий. Перед установкой сделайте резервную копию всего, что вам важно.";
+"ClokeOS does not come with software that unlocks protected discs. It would need “%@”, which you would have to install yourself." = "В ClokeOS нет программ для разблокировки защищённых дисков. Для этого нужна библиотека «%@», которую пришлось бы установить самостоятельно.";
 "ClokeOS is free software. Read how you can use and share it." = "ClokeOS — свободное ПО. Прочитайте, как его можно использовать и распространять.";
 "ClokeOS is installed" = "ClokeOS установлена";
 "ClokeOS is running from this drive" = "ClokeOS работает с этого диска";
@@ -370,6 +377,8 @@
 "Devices" = "Устройства";
 "Dimensions" = "Размеры";
 "Disagree" = "Не принимаю";
+"Disc" = "Диск";
+"Disc Menu" = "Меню диска";
 "Discard" = "Отменить";
 "Disconnect" = "Отключить";
 "Discover" = "Обзор";
@@ -413,6 +422,7 @@
 "Edit Text" = "Изменить текст";
 "Edited" = "Изменено";
 "Eject" = "Извлечь";
+"Eject Disc" = "Извлечь диск";
 "Empty" = "Пусто";
 "Empty Trash" = "Очистить Корзину";
 "Empty Trash…" = "Очистить Корзину…";
@@ -624,6 +634,7 @@
 "IPv6 address" = "Адрес IPv6";
 "ISO 8601" = "ISO 8601";
 "It is part of the system. Restart instead from the ClokeOS menu." = "Это часть системы. Вместо этого перезагрузите компьютер из меню ClokeOS.";
+"It may be dirty or scratched. Clean it from the center outward and insert it again." = "Возможно, он загрязнён или поцарапан. Протрите его от центра к краю и вставьте снова.";
 "It may be waiting for an answer, for example whether to save a document. Unsaved changes are lost if you continue." = "Возможно, программа ждёт ответа, например нужно ли сохранить документ. Если продолжить, несохранённые изменения будут потеряны.";
 "It shows on the login screen. Pictures in your Pictures and Desktop folders are listed after the system's own." = "Показывается в окне входа. Изображения из ваших папок «Изображения» и «Рабочий стол» идут после системных.";
 "Its format is not supported." = "Его формат не поддерживается.";
@@ -784,8 +795,10 @@
 "New Terminal Window" = "Новое окно Терминала";
 "New Window" = "Новое окно";
 "Next" = "Следующее";
+"Next Chapter" = "Следующая глава";
 "Next Image" = "Следующее изображение";
 "Next keyboard, if there are several" = "Следующая клавиатура, если их несколько";
+"Next Track" = "Следующая дорожка";
 "No" = "Нет";
 "No accounts yet" = "Учётных записей пока нет";
 "No action" = "Нет действия";
@@ -844,6 +857,7 @@
 "Nothing found." = "Ничего не найдено.";
 "Nothing from this window is kept after it closes" = "После закрытия этого окна ничего из него не сохранится";
 "Nothing installed from the App Store yet." = "Из App Store пока ничего не установлено.";
+"Nothing to play here" = "Здесь нечего воспроизводить";
 "nouveau (experimental)" = "nouveau (экспериментальный)";
 "nouveau (open source)" = "nouveau (открытый код)";
 "NT mode · Off" = "Режим NT · Выкл.";
@@ -956,7 +970,9 @@
 "Preview" = "Просмотр";
 "Preview|Back" = "Сзади";
 "Previous" = "Предыдущее";
+"Previous Chapter" = "Предыдущая глава";
 "Previous Image" = "Предыдущее изображение";
+"Previous Track" = "Предыдущая дорожка";
 "Primary button" = "Основная кнопка";
 "Privacy" = "Конфиденциальность";
 "Private" = "Частная";
@@ -993,6 +1009,7 @@
 "read and write" = "чтение и запись";
 "Read License…" = "Прочитать лицензию…";
 "Read the documentation and release notes on GitHub" = "Документация и примечания к выпуску на GitHub";
+"Reading the disc…" = "Чтение диска…";
 "Recommended" = "Рекомендуется";
 "recommended" = "рекомендуется";
 "Recovery mode" = "Режим восстановления";
@@ -1257,6 +1274,8 @@
 "The content follows the movement of your finger." = "Содержимое движется вслед за пальцем.";
 "The data of all sites has been removed." = "Данные всех сайтов удалены.";
 "The device no longer knows this computer. Remove it and connect again." = "Устройство больше не знает этот компьютер. Удалите его и подключите заново.";
+"The disc cannot be read" = "Не удаётся прочитать диск";
+"The disc image seems to be damaged or incomplete." = "Образ диска, похоже, повреждён или неполон.";
 "The display did not accept HDR." = "Экран не принял режим HDR.";
 "The display is calibrated." = "Экран откалиброван.";
 "The display runs at %1$d × %2$d, its own resolution is %3$d × %4$d. Tones can only be measured at its own resolution. You can still match the white." = "Экран работает в разрешении %1$d × %2$d, а его собственное — %3$d × %4$d. Тона можно измерить только в собственном разрешении. Белый всё равно можно подобрать.";
@@ -1346,10 +1365,12 @@
 "This connection is not private" = "Это соединение не защищено";
 "This could not be changed. Settings for all users can only be changed by an administrator." = "Не удалось изменить. Настройки всех пользователей может менять только администратор.";
 "This device is not paired with the computer any more." = "Это устройство больше не связано с компьютером.";
+"This disc is copy-protected" = "Этот диск защищён от копирования";
 "This document is protected by a password. Open it to read it." = "Этот документ защищен паролем. Откройте его, чтобы прочитать.";
 "This document is protected. Enter its password." = "Этот документ защищен. Введите пароль.";
 "This file cannot be read as a photo." = "Этот файл не удаётся прочитать как снимок.";
 "This folder is empty" = "Эта папка пуста";
+"This is neither an audio CD nor a DVD, Blu-ray or HD DVD with a film." = "Это не аудио-CD и не DVD, Blu-ray или HD DVD с фильмом.";
 "This kind of encryption is not supported." = "Этот вид шифрования не поддерживается.";
 "This model uses a compression that cannot be read yet." = "В этой модели используется сжатие, которое пока не поддерживается.";
 "This Page" = "Эта страница";
@@ -1366,6 +1387,8 @@
 "Tint" = "Оттенок";
 "Tinted" = "Тонированный";
 "Title" = "Название";
+"Title %d" = "Раздел %d";
+"Titles" = "Разделы";
 "To continue, agree to the terms of the license." = "Чтобы продолжить, примите условия лицензии.";
 "To log in, type" = "Чтобы войти, введите";
 "To use the device again, it has to be connected anew." = "Чтобы снова использовать устройство, его придётся подключить заново.";
@@ -1376,8 +1399,10 @@
 "Tools" = "Инструменты";
 "Top" = "Сверху";
 "Top Hit" = "Лучший результат";
+"Top Menu" = "Главное меню";
 "Total Number of Cores" = "Общее количество ядер";
 "Touch the sensor." = "Коснитесь сенсора.";
+"Track %d" = "Дорожка %d";
 "Transparency" = "Прозрачность";
 "Trash" = "Корзина";
 "Triangles" = "Треугольники";

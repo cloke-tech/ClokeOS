@@ -182,21 +182,20 @@ app_mac Terminal Terminal -I"$vt/include" "$stage/vterm"/*.o & pids+=($!)
 for p in "${pids[@]}"; do wait "$p"; done
 
 echo "Medien"
-# Filme und Musik: FFmpeg mit dav1d und dav2d (media/ffmpeg.sh, einmal gebaut), darüber libclmedia, das Werkzeug cmedia (Vorschaubilder), der Player
-md="${CLOKEOS_MEDIA:-$HOME/ClokeOS-work/pd26/media}"; ff="$md/ffmpeg-$A"; ffs="${CLOKEOS_FFMPEG:-$md/ffmpeg-9.0.2}"; [ -d "$ff/lib" ] || bash "$here/media/ffmpeg.sh" $A
-ml="$stage/media"; rm -rf "$ml" "$stage/Player.app"; mkdir -p "$ml/test" "$stage/Player.app/Contents/MacOS" "$stage/Player.app/Contents/Resources"
-for l in "$ff"/lib/*.dylib; do case "$(basename "$l")" in *.[0-9].dylib|*.[0-9][0-9].dylib) cp -L "$l" "$ml/"; strip -x "$ml/$(basename "$l")" 2>/dev/null;; esac; done
-cp "$here"/media/test/* "$ml/test/"     # kurze Filme, an denen clmedia prüft, ob die Grafikkarte richtig dekodiert
-mc=(xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -Wno-deprecated-declarations -fno-stack-check -I"$ff/include" -I"${CLOKEOS_VULKAN:-/opt/homebrew/opt/vulkan-headers/include}" -L"$ff/lib")
-"${mc[@]}" -dynamiclib -install_name /Library/ClokeOS/Media/libclmedia.dylib "$here/media/clmedia.c" "$here/media/hardware.c" "$here/media/tone.c" -lavformat -lavcodec -lswresample -lswscale -lavutil -framework AudioToolbox -framework CoreAudio -o "$ml/libclmedia.dylib"
-"${mc[@]}" "$here/media/cmedia.c" "$ml/libclmedia.dylib" -lavformat -lavcodec -lavutil -lz -o "$ml/cmedia"
+# Filme, Musik und Discs (media/media.sh): FFmpeg, die Disc-Bibliotheken von VideoLAN, darüber libclmedia und libcldisc, das Werkzeug cmedia
+# (Vorschaubilder), der Player
+md="${CLOKEOS_MEDIA:-$HOME/ClokeOS-work/pd26/media}"; ff="$md/ffmpeg-$A"; ffs="${CLOKEOS_FFMPEG:-$md/ffmpeg-9.0.2}"
+ml="$stage/media"; rm -rf "$ml" "$stage/Player.app"; mkdir -p "$stage/Player.app/Contents/MacOS" "$stage/Player.app/Contents/Resources"
+bash "$here/media/media.sh" $A "$ml"
+mc=(xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -Wno-deprecated-declarations -fno-stack-check -I"$ff/include")
 gui_media() {   # <ausgabe> <quellen...>
   local o="$1"; shift
   xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -fno-objc-arc -fblocks -Wno-deprecated-declarations -Wno-unguarded-availability-new -Wno-objc-method-access \
     -I"$here/include" -I"$here/glass" -I"$here/media" -I"$here/preview" -I"$here/apps/UtilityKit" -include "$here/include/pdprivate.h" "$@" "$here/media/CLMediaView.m" "$here/media/CLFloat.m" "$stage/PDUtility.o" \
     "$ml/libclmedia.dylib" -Wl,-force_load,"$stage/CLGlass.a" "$stage/chkstk.o" -framework AppKit -framework Foundation -framework CoreText -framework IOKit -framework SystemConfiguration -framework Carbon -o "$o"
 }
-rm -rf "$stage/doc"; mkdir -p "$stage/doc"/{ffmpeg,dav1d,dav2d,mupdf}
+rm -rf "$stage/doc"; mkdir -p "$stage/doc"/{ffmpeg,dav1d,dav2d,mupdf,discs}
+cp "$md/disc-$A"/doc/* "$stage/doc/discs/"
 cp "$ffs/COPYING.LGPLv2.1" "$ffs/LICENSE.md" "$stage/doc/ffmpeg/"; for n in dav1d dav2d; do cp "$md/dav-$A/$n-COPYING" "$stage/doc/$n/COPYING"; done
 cat > "$stage/doc/ffmpeg/README" <<'DOC'
 /Library/ClokeOS/Media holds FFmpeg 9.0.2 (https://ffmpeg.org), built as shared libraries under the GNU Lesser General Public
@@ -206,7 +205,7 @@ Source: ffmpeg-9.0.2.tar.xz, dav1d-1.5.4.tar.xz and dav2d-0.0.1.tar.bz2 next to 
 Changes and build scripts: clokeos-darwin/pd26/media (ffmpeg.sh, dav.sh, *.patch) in the ClokeOS repository.
 DOC
 cp "$here/Player/Info.plist" "$stage/Player.app/Contents/"
-gui_media "$stage/Player.app/Contents/MacOS/Player" "$here/Player/main.m"
+gui_media "$stage/Player.app/Contents/MacOS/Player" "$here"/Player/*.m
 python3 "$here/l10n/l10n.py" bau "$stage/Player.app/Contents/Resources" Player
 
 echo "Vorschau"

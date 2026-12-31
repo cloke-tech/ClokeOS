@@ -33,6 +33,7 @@ extern NSString *const CLFloatChanged;      // Objekt: das Fenster, shown ist an
 
 @interface NSObject (CLFloatHolds)
 - (BOOL)holdsFloat:(NSPoint)inWindow;               // eine Ansicht darunter: hier bleibt alles sichtbar, solange die Maus da ist
+- (BOOL)takesMouse:(NSPoint)inWindow;               // der Fensterinhalt erfährt jede Bewegung; YES: er braucht sie selbst (Menü einer Disc)
 @end
 
 // die Fläche unter schwebenden Knöpfen

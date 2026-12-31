@@ -126,6 +126,8 @@
 "Always" = "Altijd";
 "America" = "Amerika";
 "An account name uses letters, digits, '.', '_' and '-' only." = "Een accountnaam bevat alleen letters, cijfers, “.”, “_” en “-”.";
+"Angle %d" = "Camerahoek %d";
+"Angles" = "Camerahoeken";
 "Antarctica" = "Antarctica";
 "App" = "App";
 "App Memory" = "Appgeheugen";
@@ -156,6 +158,8 @@
 "Atlantic" = "Atlantische Oceaan";
 "Audio" = "Audio";
 "Audio and Subtitles" = "Audio en ondertiteling";
+"Audio CD" = "Audio-cd";
+"Audio CD · %d tracks" = "Audio-cd · %d nummers";
 "Audio device" = "Audioapparaat";
 "Audio playback" = "Audioweergave";
 "Audio Track" = "Audiospoor";
@@ -223,6 +227,8 @@
 "Change…" = "Wijzig…";
 "Changing…" = "Wijzigen…";
 "Channel" = "Kanaal";
+"Chapter %d" = "Hoofdstuk %d";
+"Chapters" = "Hoofdstukken";
 "Charge cycles" = "Laadcycli";
 "Charging" = "Laadt op";
 "Charging, full in %@" = "Laadt op, vol over %@";
@@ -261,6 +267,7 @@
 "Cloke HD" = "Cloke HD";
 "ClokeOS %@" = "ClokeOS %@";
 "ClokeOS comes as is, without warranty of any kind. Back up anything you care about before installing." = "ClokeOS wordt geleverd zoals het is, zonder enige garantie. Maak vóór de installatie een reservekopie van alles wat je belangrijk vindt.";
+"ClokeOS does not come with software that unlocks protected discs. It would need “%@”, which you would have to install yourself." = "ClokeOS bevat geen software die beveiligde schijven ontgrendelt. Daarvoor is ‘%@’ nodig, dat je zelf zou moeten installeren.";
 "ClokeOS is free software. Read how you can use and share it." = "ClokeOS is vrije software. Lees hoe je het mag gebruiken en delen.";
 "ClokeOS is installed" = "ClokeOS is geïnstalleerd";
 "ClokeOS is running from this drive" = "ClokeOS draait vanaf deze schijf";
@@ -370,6 +377,8 @@
 "Devices" = "Apparaten";
 "Dimensions" = "Afmetingen";
 "Disagree" = "Niet akkoord";
+"Disc" = "Schijf";
+"Disc Menu" = "Schijfmenu";
 "Discard" = "Verwerp";
 "Disconnect" = "Verbreek verbinding";
 "Discover" = "Ontdek";
@@ -413,6 +422,7 @@
 "Edit Text" = "Bewerk tekst";
 "Edited" = "Bewerkt";
 "Eject" = "Verwijder medium";
+"Eject Disc" = "Schijf uitwerpen";
 "Empty" = "Leeg";
 "Empty Trash" = "Leeg prullenmand";
 "Empty Trash…" = "Leeg prullenmand…";
@@ -624,6 +634,7 @@
 "IPv6 address" = "IPv6-adres";
 "ISO 8601" = "ISO 8601";
 "It is part of the system. Restart instead from the ClokeOS menu." = "Het hoort bij het systeem. Herstart in plaats daarvan via het ClokeOS-menu.";
+"It may be dirty or scratched. Clean it from the center outward and insert it again." = "Misschien is hij vuil of bekrast. Veeg hem van het midden naar buiten schoon en plaats hem opnieuw.";
 "It may be waiting for an answer, for example whether to save a document. Unsaved changes are lost if you continue." = "Misschien wacht het op een antwoord, bijvoorbeeld of een document moet worden bewaard. Niet-bewaarde wijzigingen gaan verloren als je doorgaat.";
 "It shows on the login screen. Pictures in your Pictures and Desktop folders are listed after the system's own." = "Is te zien in het inlogvenster. Afbeeldingen in je mappen Afbeeldingen en Bureaublad staan onder die van het systeem.";
 "Its format is not supported." = "De structuur wordt niet ondersteund.";
@@ -784,8 +795,10 @@
 "New Terminal Window" = "Nieuw Terminal-venster";
 "New Window" = "Nieuw venster";
 "Next" = "Volgende";
+"Next Chapter" = "Volgend hoofdstuk";
 "Next Image" = "Volgende afbeelding";
 "Next keyboard, if there are several" = "Volgend toetsenbord, als er meer zijn";
+"Next Track" = "Volgend nummer";
 "No" = "Nee";
 "No accounts yet" = "Nog geen accounts";
 "No action" = "Geen actie";
@@ -844,6 +857,7 @@
 "Nothing found." = "Niets gevonden.";
 "Nothing from this window is kept after it closes" = "Niets uit dit venster wordt bewaard nadat je het sluit";
 "Nothing installed from the App Store yet." = "Er is nog niets uit de App Store geïnstalleerd.";
+"Nothing to play here" = "Hier is niets af te spelen";
 "nouveau (experimental)" = "nouveau (experimenteel)";
 "nouveau (open source)" = "nouveau (open source)";
 "NT mode · Off" = "NT-modus · Uit";
@@ -956,7 +970,9 @@
 "Preview" = "Voorvertoning";
 "Preview|Back" = "Achter";
 "Previous" = "Vorige";
+"Previous Chapter" = "Vorig hoofdstuk";
 "Previous Image" = "Vorige afbeelding";
+"Previous Track" = "Vorig nummer";
 "Primary button" = "Primaire knop";
 "Privacy" = "Privacy";
 "Private" = "Privé";
@@ -993,6 +1009,7 @@
 "read and write" = "lezen en schrijven";
 "Read License…" = "Lees licentie…";
 "Read the documentation and release notes on GitHub" = "Lees de documentatie en de releasenotes op GitHub";
+"Reading the disc…" = "Schijf wordt gelezen…";
 "Recommended" = "Aanbevolen";
 "recommended" = "aanbevolen";
 "Recovery mode" = "Herstelmodus";
@@ -1257,6 +1274,8 @@
 "The content follows the movement of your finger." = "De inhoud volgt de beweging van je vinger.";
 "The data of all sites has been removed." = "De gegevens van alle websites zijn verwijderd.";
 "The device no longer knows this computer. Remove it and connect again." = "Het apparaat kent deze computer niet meer. Verwijder het en maak opnieuw verbinding.";
+"The disc cannot be read" = "De schijf kan niet worden gelezen";
+"The disc image seems to be damaged or incomplete." = "De schijfkopie lijkt beschadigd of onvolledig.";
 "The display did not accept HDR." = "Het beeldscherm heeft HDR niet geaccepteerd.";
 "The display is calibrated." = "Het beeldscherm is gekalibreerd.";
 "The display runs at %1$d × %2$d, its own resolution is %3$d × %4$d. Tones can only be measured at its own resolution. You can still match the white." = "Het beeldscherm werkt op %1$d × %2$d, de eigen resolutie is %3$d × %4$d. Tinten kunnen alleen op de eigen resolutie worden gemeten. Het wit kun je wel afstemmen.";
@@ -1346,10 +1365,12 @@
 "This connection is not private" = "Deze verbinding is niet privé";
 "This could not be changed. Settings for all users can only be changed by an administrator." = "Dit kon niet worden gewijzigd. Alleen een beheerder kan instellingen voor alle gebruikers wijzigen.";
 "This device is not paired with the computer any more." = "Dit apparaat is niet meer met de computer gekoppeld.";
+"This disc is copy-protected" = "Deze schijf is beveiligd tegen kopiëren";
 "This document is protected by a password. Open it to read it." = "Dit document is met een wachtwoord beveiligd. Open het om het te lezen.";
 "This document is protected. Enter its password." = "Dit document is beveiligd. Voer het wachtwoord in.";
 "This file cannot be read as a photo." = "Dit bestand kan niet als foto worden gelezen.";
 "This folder is empty" = "Deze map is leeg";
+"This is neither an audio CD nor a DVD, Blu-ray or HD DVD with a film." = "Dit is geen audio-cd en ook geen dvd, blu-ray of hd-dvd met een film.";
 "This kind of encryption is not supported." = "Dit type versleuteling wordt niet ondersteund.";
 "This model uses a compression that cannot be read yet." = "Dit model gebruikt een compressie die nog niet kan worden gelezen.";
 "This Page" = "Deze pagina";
@@ -1366,6 +1387,8 @@
 "Tint" = "Tint";
 "Tinted" = "Getint";
 "Title" = "Titel";
+"Title %d" = "Titel %d";
+"Titles" = "Titels";
 "To continue, agree to the terms of the license." = "Ga akkoord met de licentievoorwaarden om door te gaan.";
 "To log in, type" = "Om in te loggen, typ";
 "To use the device again, it has to be connected anew." = "Om het apparaat weer te gebruiken, moet je het opnieuw verbinden.";
@@ -1376,8 +1399,10 @@
 "Tools" = "Hulpmiddelen";
 "Top" = "Boven";
 "Top Hit" = "Beste resultaat";
+"Top Menu" = "Hoofdmenu";
 "Total Number of Cores" = "Totaal aantal kernen";
 "Touch the sensor." = "Raak de sensor aan.";
+"Track %d" = "Nummer %d";
 "Transparency" = "Doorzichtigheid";
 "Trash" = "Prullenmand";
 "Triangles" = "Driehoeken";

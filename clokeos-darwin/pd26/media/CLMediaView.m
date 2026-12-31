@@ -10,19 +10,18 @@ NSString *const CLMediaChanged = @"CLMediaChanged";
 
 #define BAR_W 468
 #define BAR_H 72
-enum { None, Play, Back, Forward, Mute, Volume, Time, Tracks, Full, Parts };
 
 static CLMediaView *active;    // hat in diesem Programm zuletzt gespielt
 static int ownerToken = -1;    // Zustand: das Programm, das zuletzt gespielt hat; nur dieses setzt fort, wenn Kopfhörer "weiter" sagen
 
-static NSString *clockText(double t, BOOL hours)
+NSString *CLClock(double t, BOOL hours)
 {
     int s = (int)(t + .001);
 
     return hours ? [NSString stringWithFormat:@"%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60] : [NSString stringWithFormat:@"%d:%02d", s / 60, s % 60];
 }
 
-static void say(NSString *text, NSRect r, CGFloat size, int weight, NSColor *color, NSTextAlignment align)
+void CLSay(NSString *text, NSRect r, CGFloat size, int weight, NSColor *color, NSTextAlignment align)
 {
     NSMutableParagraphStyle *p = [[[NSMutableParagraphStyle alloc] init] autorelease];
 
@@ -31,7 +30,7 @@ static void say(NSString *text, NSRect r, CGFloat size, int weight, NSColor *col
     [text drawInRect:r withAttributes:@{ NSFontAttributeName: CLFont(size, weight), NSForegroundColorAttributeName: color, NSParagraphStyleAttributeName: p }];
 }
 
-static void pill(NSRect r, NSColor *c)
+void CLPill(NSRect r, NSColor *c)
 {
     CGFloat k = MIN(NSWidth(r), NSHeight(r)) / 2;
 
@@ -156,12 +155,25 @@ CL_COVERED
     _media = m;
     _path = [path copy];
     cl_volume(m, _muted ? 0 : _volume);
-    if (cl_info(m)->video) {
+    [self opened];
+    _waiting = YES;
+    [self faded:nil];
+    [self pace];
+    [self setNeedsDisplay:YES];
+    [self tell];
+    return YES;
+}
+
+- (void)opened
+{
+    NSString *path = _path;
+
+    if (cl_info(_media)->video) {
         // Untertitel mit demselben Namen neben dem Film
         for (NSString *kind in @[ @"srt", @"ass", @"vtt" ]) {
             NSString *s = [[path stringByDeletingPathExtension] stringByAppendingPathExtension:kind];
 
-            if ([[NSFileManager defaultManager] fileExistsAtPath:s] && cl_attach(m, [s fileSystemRepresentation]))
+            if ([[NSFileManager defaultManager] fileExistsAtPath:s] && cl_attach(_media, [s fileSystemRepresentation]))
                 break;
         }
     } else {
@@ -180,21 +192,21 @@ CL_COVERED
             free(px);
         }
     }
-    _waiting = YES;
-    [self faded:nil];
-    [self pace];
-    [self setNeedsDisplay:YES];
-    [self tell];
-    return YES;
 }
 
 - (void)tell { [[NSNotificationCenter defaultCenter] postNotificationName:CLMediaChanged object:self]; }
 
 // so oft nachsehen wie nötig: 60 Mal für einen laufenden Film, viermal für Musik, in der Pause gar nicht
-- (void)pace
+- (double)rhythm
 {
     BOOL video = _media != NULL && cl_info(_media)->video, playing = [self isPlaying];
-    double every = _media == NULL ? 0 : video && (playing || _waiting) ? 1 / 60.0 : playing ? .25 : 0;
+
+    return _media == NULL ? 0 : video && (playing || _waiting) ? 1 / 60.0 : playing ? .25 : 0;
+}
+
+- (void)pace
+{
+    double every = [self rhythm];
 
     if (_timer != nil && every > 0 && fabs([_timer timeInterval] - every) < .001)
         return;
@@ -230,11 +242,12 @@ CL_COVERED
 }
 
 - (CLFloat *)top { return [CLFloat in:[self window]]; }
+- (BOOL)barStays { return _media != NULL && !cl_info(_media)->video; }
 - (void)faded:(NSNotification *)note
 {
     CGFloat was = _alpha;
 
-    _alpha = _media == NULL || cl_info(_media)->video ? [[self top] shown] : 1;
+    _alpha = [self barStays] ? 1 : [[self top] shown];
     if (_alpha == was)
         return;
     [self setNeedsDisplayInRect:NSInsetRect([self bar], -4, -4)];
@@ -243,7 +256,7 @@ CL_COVERED
     if (_alpha == 0 && [self isPlaying] && [[self top] inside])
         [NSCursor setHiddenUntilMouseMoves:YES];
 }
-- (BOOL)holdsFloat:(NSPoint)inWindow { return _held != None || NSPointInRect([self convertPoint:inWindow fromView:nil], [self bar]); }
+- (BOOL)holdsFloat:(NSPoint)inWindow { return _held != BarNone || NSPointInRect([self convertPoint:inWindow fromView:nil], [self bar]); }
 
 - (void)stopped
 {
@@ -268,12 +281,19 @@ CL_COVERED
         notify_set_state(ownerToken, getpid());
         notify_post("org.clokeos.media.owner");
         cl_play(_media);
-        if (_awake[0] == 0)
-            cloke_awake_hold(_awake, sizeof(_awake), cl_info(_media)->video ? 'd' : 's', "Player");
+        [self keepAwake];
         [self setNeedsDisplay:YES];
         [self tell];
     }
     [self pace];
+}
+
+- (void)keepAwake
+{
+    cloke_awake_release(_awake);
+    _awake[0] = 0;
+    if ([self isPlaying])
+        cloke_awake_hold(_awake, sizeof(_awake), cl_info(_media)->video ? 'd' : 's', "Player");
 }
 
 - (void)jump:(double)to
@@ -374,53 +394,73 @@ static NSString *trackName(const char *name)
     CGFloat top = NSMinY(b) + 34, mid = NSMidX(b);
 
     switch (p) {
-    case Play: return NSMakeRect(mid - 16, top, 32, 32);
-    case Back: return NSMakeRect(mid - 58, top + 2, 28, 28);
-    case Forward: return NSMakeRect(mid + 30, top + 2, 28, 28);
-    case Mute: return NSMakeRect(NSMinX(b) + 14, top + 5, 22, 22);
-    case Volume: return NSMakeRect(NSMinX(b) + 40, top + 6, MIN(84, mid - 66 - NSMinX(b) - 40), 20);
-    case Time: return NSMakeRect(NSMinX(b) + 62, NSMinY(b) + 10, NSWidth(b) - 124, 20);
-    case Tracks: return NSMakeRect(NSMaxX(b) - 68, top + 5, 22, 22);
-    case Full: return NSMakeRect(NSMaxX(b) - 36, top + 5, 22, 22);
+    case BarPlay: return NSMakeRect(mid - 16, top, 32, 32);
+    case BarBack: return NSMakeRect(mid - 58, top + 2, 28, 28);
+    case BarForward: return NSMakeRect(mid + 30, top + 2, 28, 28);
+    case BarMute: return NSMakeRect(NSMinX(b) + 14, top + 5, 22, 22);
+    case BarVolume: return NSMakeRect(NSMinX(b) + 40, top + 6, MIN(84, mid - 66 - NSMinX(b) - 40), 20);
+    case BarTime: return NSMakeRect(NSMinX(b) + 62, NSMinY(b) + 10, NSWidth(b) - 124, 20);
+    case BarMenu: return NSMakeRect(NSMaxX(b) - 100, top + 5, 22, 22);
+    case BarTracks: return NSMakeRect(NSMaxX(b) - 68, top + 5, 22, 22);
+    case BarFull: return NSMakeRect(NSMaxX(b) - 36, top + 5, 22, 22);
     }
     return NSZeroRect;
+}
+
+- (NSString *)symbolFor:(int)part
+{
+    struct cl_track one[2];
+
+    switch (part) {
+    case BarPlay: return [self isPlaying] ? @"pause" : @"play";
+    case BarBack: return @"rotate-ccw";
+    case BarForward: return @"rotate-cw";
+    case BarMute: return !cl_info(_media)->audio ? nil : _muted || _volume == 0 ? @"volume-x" : _volume < .5 ? @"volume-1" : @"volume-2";
+    case BarTracks: return cl_tracks(_media, CL_SUBTITLE, one, 2) > 0 || cl_tracks(_media, CL_AUDIO, one, 2) > 1 ? @"captions" : nil;
+    case BarFull: return !cl_info(_media)->video ? nil : ([[self window] styleMask] & NSFullScreenWindowMask) ? @"minimize-2" : @"maximize-2";
+    }
+    return nil;
 }
 
 - (void)slider:(NSRect)r at:(double)v
 {
     CGFloat y = NSMidY(r), x = NSMinX(r) + 6 + (NSWidth(r) - 12) * MAX(0, MIN(1, v));
 
-    pill(NSMakeRect(NSMinX(r), y - 2, NSWidth(r), 4), [NSColor colorWithCalibratedWhite:1 alpha:.26 * _alpha]);
-    pill(NSMakeRect(NSMinX(r), y - 2, x - NSMinX(r), 4), [NSColor colorWithCalibratedWhite:1 alpha:.92 * _alpha]);
-    pill(NSMakeRect(x - 6, y - 6, 12, 12), [NSColor colorWithCalibratedWhite:1 alpha:_alpha]);
+    CLPill(NSMakeRect(NSMinX(r), y - 2, NSWidth(r), 4), [NSColor colorWithCalibratedWhite:1 alpha:.26 * _alpha]);
+    CLPill(NSMakeRect(NSMinX(r), y - 2, x - NSMinX(r), 4), [NSColor colorWithCalibratedWhite:1 alpha:.92 * _alpha]);
+    CLPill(NSMakeRect(x - 6, y - 6, 12, 12), [NSColor colorWithCalibratedWhite:1 alpha:_alpha]);
+}
+
+- (void)drawTime:(NSRect)b
+{
+    NSColor *soft = [NSColor colorWithCalibratedWhite:1 alpha:.75 * _alpha];
+    double total = cl_info(_media)->duration, t = cl_time(_media);
+    BOOL hours = total >= 3600;
+
+    [self slider:[self part:BarTime] at:total > 0 ? t / total : 0];
+    CLSay(CLClock(t, hours), NSMakeRect(NSMinX(b) + 8, NSMinY(b) + 12, 48, 15), 10.5, 500, soft, NSTextAlignmentRight);
+    if (total > 0)
+        CLSay([@"-" stringByAppendingString:CLClock(MAX(0, total - t), hours)], NSMakeRect(NSMaxX(b) - 56, NSMinY(b) + 12, 48, 15), 10.5, 500, soft, NSTextAlignmentLeft);
 }
 
 - (void)drawBar
 {
     NSRect b = [self bar];
-    NSColor *ink = [NSColor colorWithCalibratedWhite:1 alpha:.95 * _alpha], *soft = [NSColor colorWithCalibratedWhite:1 alpha:.75 * _alpha];
-    double total = cl_info(_media)->duration, t = cl_time(_media);
-    BOOL hours = total >= 3600;
-    struct cl_track one[2];
+    NSColor *ink = [NSColor colorWithCalibratedWhite:1 alpha:.95 * _alpha];
 
     CLFloatGlass(b, 22, YES, _alpha);
-    CLDrawSymbol([self isPlaying] ? @"pause" : @"play", [self part:Play], ink, CLSymbolFill, 0);
-    CLDrawSymbol(@"rotate-ccw", [self part:Back], ink, CLSymbolLine, 1.7);
-    CLDrawSymbol(@"rotate-cw", [self part:Forward], ink, CLSymbolLine, 1.7);
-    say(@"10", NSOffsetRect([self part:Back], 0, -8.500), 8, 700, ink, NSTextAlignmentCenter);
-    say(@"10", NSOffsetRect([self part:Forward], 0, -8.500), 8, 700, ink, NSTextAlignmentCenter);
-    if (cl_info(_media)->audio) {
-        CLDrawSymbol(_muted || _volume == 0 ? @"volume-x" : _volume < .5 ? @"volume-1" : @"volume-2", [self part:Mute], ink, CLSymbolLine, 0);
-        [self slider:[self part:Volume] at:_muted ? 0 : _volume];
+    for (int i = BarPlay; i < BarParts; i++) {
+        NSString *symbol = [self symbolFor:i];
+
+        if (symbol == nil)
+            continue;
+        CLDrawSymbol(symbol, [self part:i], ink, i == BarPlay ? CLSymbolFill : CLSymbolLine, i == BarBack || i == BarForward ? 1.7 : 0);
+        if ([symbol hasPrefix:@"rotate"])
+            CLSay(@"10", NSOffsetRect([self part:i], 0, -8.500), 8, 700, ink, NSTextAlignmentCenter);
     }
-    if (cl_tracks(_media, CL_SUBTITLE, one, 2) > 0 || cl_tracks(_media, CL_AUDIO, one, 2) > 1)
-        CLDrawSymbol(@"captions", [self part:Tracks], ink, CLSymbolLine, 0);
-    if (cl_info(_media)->video)
-        CLDrawSymbol(([[self window] styleMask] & NSFullScreenWindowMask) ? @"minimize-2" : @"maximize-2", [self part:Full], ink, CLSymbolLine, 0);
-    [self slider:[self part:Time] at:total > 0 ? t / total : 0];
-    say(clockText(t, hours), NSMakeRect(NSMinX(b) + 8, NSMinY(b) + 12, 48, 15), 10.5, 500, soft, NSTextAlignmentRight);
-    if (total > 0)
-        say([@"-" stringByAppendingString:clockText(MAX(0, total - t), hours)], NSMakeRect(NSMaxX(b) - 56, NSMinY(b) + 12, 48, 15), 10.5, 500, soft, NSTextAlignmentLeft);
+    if ([self symbolFor:BarMute])
+        [self slider:[self part:BarVolume] at:_muted ? 0 : _volume];
+    [self drawTime:b];
 }
 
 - (void)drawMusic
@@ -447,8 +487,8 @@ static NSString *trackName(const char *name)
         CLDrawSymbol(@"music", NSInsetRect(c, side * .3, side * .3), [NSColor colorWithCalibratedWhite:1 alpha:.5], CLSymbolLine, 1.4);
     }
     [NSGraphicsContext restoreGraphicsState];
-    say([self title], NSMakeRect(24, low - 34, NSWidth(b) - 48, 22), 16, 600, [NSColor colorWithCalibratedWhite:1 alpha:.96], NSTextAlignmentCenter);
-    say(who, NSMakeRect(24, low - 53, NSWidth(b) - 48, 17), 12, 500, [NSColor colorWithCalibratedWhite:1 alpha:.66], NSTextAlignmentCenter);
+    CLSay([self title], NSMakeRect(24, low - 34, NSWidth(b) - 48, 22), 16, 600, [NSColor colorWithCalibratedWhite:1 alpha:.96], NSTextAlignmentCenter);
+    CLSay(who, NSMakeRect(24, low - 53, NSWidth(b) - 48, 17), 12, 500, [NSColor colorWithCalibratedWhite:1 alpha:.66], NSTextAlignmentCenter);
 }
 
 // Ein HDR-Film leuchtet auf einem HDR-Bildschirm heller als das Weiß der Fenster. Der Compositor muss dafür wissen, wo im Fenster er
@@ -501,23 +541,32 @@ static NSString *trackName(const char *name)
     }
 }
 
-- (void)drawRect:(NSRect)dirty
+- (NSRect)filmRect
 {
     NSRect b = [self bounds];
     NSSize s = [self pictureSize];
+    CGFloat k = s.width > 0 ? MIN(NSWidth(b) / s.width, NSHeight(b) / s.height) : 0;
+
+    return NSMakeRect(floor(NSMidX(b) - s.width * k / 2), floor(NSMidY(b) - s.height * k / 2), round(s.width * k), round(s.height * k));
+}
+- (NSSize)box { return [self filmRect].size; }
+
+- (void)drawRect:(NSRect)dirty
+{
+    NSRect b = [self bounds];
 
     if (_media == NULL) {
         [[NSColor blackColor] setFill];
         [NSBezierPath fillRect:b];
         return;
     }
-    if (s.width <= 0) {
+    if ([self pictureSize].width <= 0) {
         [self drawMusic];
     } else {
-        CGFloat k = MIN(NSWidth(b) / s.width, NSHeight(b) / s.height), scale = [[self window] backingScaleFactor] ?: 1;
-        NSRect r = NSMakeRect(floor(NSMidX(b) - s.width * k / 2), floor(NSMidY(b) - s.height * k / 2), round(s.width * k), round(s.height * k));
+        CGFloat scale = [[self window] backingScaleFactor] ?: 1;
+        NSRect r = [self filmRect];
 
-        cl_size(_media, (int)(NSWidth(r) * scale), (int)(NSHeight(r) * scale));
+        cl_size(_media, (int)([self box].width * scale), (int)([self box].height * scale));
         [self tellPlace:r];
         if (!NSContainsRect(r, dirty)) {
             [[NSColor blackColor] setFill];
@@ -544,8 +593,8 @@ static NSString *trackName(const char *name)
             NSRect t = NSMakeRect(NSMinX(r) + 20, floor(y), NSWidth(r) - 40, h + 4);
 
             for (int i = 0; i < 8; i++)
-                say(_caption, NSOffsetRect(t, 1.4 * cos(i * M_PI / 4), 1.4 * sin(i * M_PI / 4)), size, 600, [NSColor colorWithCalibratedWhite:0 alpha:.75], NSTextAlignmentCenter);
-            say(_caption, t, size, 600, [NSColor whiteColor], NSTextAlignmentCenter);
+                CLSay(_caption, NSOffsetRect(t, 1.4 * cos(i * M_PI / 4), 1.4 * sin(i * M_PI / 4)), size, 600, [NSColor colorWithCalibratedWhite:0 alpha:.75], NSTextAlignmentCenter);
+            CLSay(_caption, t, size, 600, [NSColor whiteColor], NSTextAlignmentCenter);
         }
     }
     if (_alpha > 0)
@@ -556,10 +605,10 @@ static NSString *trackName(const char *name)
 
 - (int)partAt:(NSPoint)p
 {
-    for (int i = Play; i < Parts; i++)
-        if (NSPointInRect(p, NSInsetRect([self part:i], -5, -5)) && (_alpha > .5))
+    for (int i = BarPlay; i < BarParts && _alpha > .5; i++)
+        if (([self symbolFor:i] || i == BarTime || (i == BarVolume && [self symbolFor:BarMute])) && NSPointInRect(p, NSInsetRect([self part:i], -5, -5)))
             return i;
-    return None;
+    return BarNone;
 }
 
 - (void)slide:(NSPoint)p
@@ -567,25 +616,25 @@ static NSString *trackName(const char *name)
     NSRect r = [self part:_held];
     double v = MAX(0, MIN(1, (p.x - NSMinX(r) - 6) / (NSWidth(r) - 12)));
 
-    if (_held == Volume)
+    if (_held == BarVolume)
         [self setLoud:v];
-    else if (_held == Time && cl_info(_media)->duration > 0)
+    else if (_held == BarTime && cl_info(_media)->duration > 0)
         [self jump:v * cl_info(_media)->duration];
 }
 
 - (void)mouseDown:(NSEvent *)event
 {
     NSPoint p = [self convertPoint:[event locationInWindow] fromView:nil];
-    int part = _media ? [self partAt:p] : None;
+    int part = _media ? [self partAt:p] : BarNone;
     NSMenu *menu;
 
     switch (part) {
-    case Play: [self togglePlay:nil]; return;
-    case Back: [self skipBack:nil]; return;
-    case Forward: [self skipForward:nil]; return;
-    case Mute: [self toggleMute:nil]; return;
-    case Full: [self toggleFullScreen:nil]; return;
-    case Tracks:
+    case BarPlay: [self togglePlay:nil]; return;
+    case BarBack: [self skipBack:nil]; return;
+    case BarForward: [self skipForward:nil]; return;
+    case BarMute: [self toggleMute:nil]; return;
+    case BarFull: [self toggleFullScreen:nil]; return;
+    case BarTracks:
         menu = [[[NSMenu alloc] initWithTitle:@""] autorelease];
         [self addTracksTo:menu];
         [self top].held = YES;
@@ -593,7 +642,7 @@ static NSString *trackName(const char *name)
             [NSMenu popUpContextMenu:menu withEvent:event forView:self];
         [self top].held = NO;
         return;
-    case Volume: case Time:
+    case BarVolume: case BarTime:
         _held = part;
         [self top].held = YES;
         [self slide:p];
@@ -609,7 +658,7 @@ static NSString *trackName(const char *name)
 
 - (void)mouseDragged:(NSEvent *)event
 {
-    if (_held != None)
+    if (_held != BarNone)
         [self slide:[self convertPoint:[event locationInWindow] fromView:nil]];
     else
         [super mouseDragged:event];
@@ -617,9 +666,9 @@ static NSString *trackName(const char *name)
 
 - (void)mouseUp:(NSEvent *)event
 {
-    if (_held != None)
+    if (_held != BarNone)
         [self top].held = NO;
-    _held = None;
+    _held = BarNone;
     [super mouseUp:event];
 }
 

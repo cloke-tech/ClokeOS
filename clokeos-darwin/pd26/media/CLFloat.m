@@ -122,6 +122,12 @@ void CLFloatGlass(NSRect r, CGFloat radius, BOOL film, CGFloat alpha)
         _in = YES;
         _at = w;
         return;
+    } else if ([[[self window] contentView] respondsToSelector:@selector(takesMouse:)] && [[[self window] contentView] takesMouse:w]) {
+        _at = w;
+        _over = _hover = NO;
+        _last = 0;
+        if (_shown > 0 && _timer == nil)
+            [self step:nil];
     } else {
         if (_shown == 0 && hypot(w.x - _at.x, w.y - _at.y) < 2)
             return;

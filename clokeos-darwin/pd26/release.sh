@@ -29,7 +29,8 @@ python3 "$here/scrub.py" "$img"
 echo "Packen"
 xz -T0 -6 -k -f "$img"
 # FFmpeg steht unter der LGPL, MuPDF unter der AGPL: die Quelltexte liegen neben dem Abbild, eigene Änderungen stehen im Repository
-dl="${CLOKEOS_DOWNLOAD:-$HOME/ClokeOS-work/download}"; src=(ffmpeg-9/ffmpeg-9.0.2.tar.xz dav1d/dav1d-1.5.4.tar.xz dav2d/dav2d-0.0.1.tar.bz2 mupdf/mupdf-1.28.1-source.tar.gz)
+dl="${CLOKEOS_DOWNLOAD:-$HOME/ClokeOS-work/download}"; src=(ffmpeg-9/ffmpeg-9.0.2.tar.xz dav1d/dav1d-1.5.4.tar.xz dav2d/dav2d-0.0.1.tar.bz2 mupdf/mupdf-1.28.1-source.tar.gz
+  libdvdread/libdvdread-7.1.1.tar.xz libdvdnav/libdvdnav-7.0.0.tar.xz libudfread/libudfread-1.2.0.tar.xz libbluray/libbluray-1.5.0.tar.xz)
 for f in "${src[@]}"; do cp "$dl/$f" "$out/"; done
 (cd "$out" && shasum -a 256 "$(basename "$img").xz" "$(basename "$upd")" "${src[@]##*/}" > SHA256SUMS)
 # Manifest für Softwareupdate (Schlüssel update= = Datei-Update des Systembaums). clokeos-<arch>.txt gehört ClokeOS 3.0: dessen

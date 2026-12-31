@@ -126,6 +126,8 @@
 "Always" = "Her zaman";
 "America" = "Amerika";
 "An account name uses letters, digits, '.', '_' and '-' only." = "Hesap adı yalnızca harf, rakam, “.”, “_” ve “-” içerir.";
+"Angle %d" = "Açı %d";
+"Angles" = "Açılar";
 "Antarctica" = "Antarktika";
 "App" = "Uygulama";
 "App Memory" = "Uygulama Belleği";
@@ -156,6 +158,8 @@
 "Atlantic" = "Atlantik";
 "Audio" = "Ses";
 "Audio and Subtitles" = "Ses ve altyazılar";
+"Audio CD" = "Ses CD’si";
+"Audio CD · %d tracks" = "Ses CD’si · %d parça";
 "Audio device" = "Ses aygıtı";
 "Audio playback" = "Ses çalma";
 "Audio Track" = "Ses parçası";
@@ -223,6 +227,8 @@
 "Change…" = "Değiştir…";
 "Changing…" = "Değiştiriliyor…";
 "Channel" = "Kanal";
+"Chapter %d" = "Bölüm %d";
+"Chapters" = "Bölümler";
 "Charge cycles" = "Döngü sayısı";
 "Charging" = "Şarj ediliyor";
 "Charging, full in %@" = "Şarj ediliyor, %@ sonra dolu";
@@ -261,6 +267,7 @@
 "Cloke HD" = "Cloke HD";
 "ClokeOS %@" = "ClokeOS %@";
 "ClokeOS comes as is, without warranty of any kind. Back up anything you care about before installing." = "ClokeOS hiçbir garanti olmadan olduğu gibi sunulur. Yüklemeden önce sizin için önemli olan her şeyi yedekleyin.";
+"ClokeOS does not come with software that unlocks protected discs. It would need “%@”, which you would have to install yourself." = "ClokeOS, korumalı disklerin kilidini açan bir yazılım içermez. Bunun için “%@” gerekir ve onu kendin yüklemen gerekir.";
 "ClokeOS is free software. Read how you can use and share it." = "ClokeOS özgür yazılımdır. Nasıl kullanabileceğinizi ve paylaşabileceğinizi okuyun.";
 "ClokeOS is installed" = "ClokeOS Yüklendi";
 "ClokeOS is running from this drive" = "ClokeOS bu diskten çalışıyor";
@@ -370,6 +377,8 @@
 "Devices" = "Aygıtlar";
 "Dimensions" = "Boyutlar";
 "Disagree" = "Kabul Etmiyorum";
+"Disc" = "Disk";
+"Disc Menu" = "Disk Menüsü";
 "Discard" = "Vazgeç";
 "Disconnect" = "Bağlantıyı Kes";
 "Discover" = "Keşfet";
@@ -413,6 +422,7 @@
 "Edit Text" = "Metni Düzenle";
 "Edited" = "Düzenlendi";
 "Eject" = "Çıkar";
+"Eject Disc" = "Diski Çıkar";
 "Empty" = "Boş";
 "Empty Trash" = "Çöp Sepeti’ni Boşalt";
 "Empty Trash…" = "Çöp Sepeti’ni Boşalt…";
@@ -624,6 +634,7 @@
 "IPv6 address" = "IPv6 adresi";
 "ISO 8601" = "ISO 8601";
 "It is part of the system. Restart instead from the ClokeOS menu." = "Sistemin bir parçasıdır. Bunun yerine ClokeOS menüsünden yeniden başlatın.";
+"It may be dirty or scratched. Clean it from the center outward and insert it again." = "Kirli veya çizik olabilir. Ortadan dışa doğru silip yeniden tak.";
 "It may be waiting for an answer, for example whether to save a document. Unsaved changes are lost if you continue." = "Bir yanıt bekliyor olabilir; örneğin bir belgenin kaydedilip kaydedilmeyeceği. Devam ederseniz kaydedilmemiş değişiklikler kaybolur.";
 "It shows on the login screen. Pictures in your Pictures and Desktop folders are listed after the system's own." = "Giriş penceresinde gösterilir. Resimler ve Masaüstü klasörlerinizdeki resimler, sistem resimlerinden sonra listelenir.";
 "Its format is not supported." = "Biçimi desteklenmiyor.";
@@ -784,8 +795,10 @@
 "New Terminal Window" = "Yeni Terminal Penceresi";
 "New Window" = "Yeni Pencere";
 "Next" = "Sonraki";
+"Next Chapter" = "Sonraki Bölüm";
 "Next Image" = "Sonraki Görüntü";
 "Next keyboard, if there are several" = "Birden fazlaysa sonraki klavye";
+"Next Track" = "Sonraki Parça";
 "No" = "Hayır";
 "No accounts yet" = "Henüz hesap yok";
 "No action" = "İşlem Yok";
@@ -844,6 +857,7 @@
 "Nothing found." = "Hiçbir şey bulunamadı.";
 "Nothing from this window is kept after it closes" = "Bu pencere kapatıldıktan sonra ondan hiçbir şey saklanmaz";
 "Nothing installed from the App Store yet." = "App Store’dan henüz bir şey yüklenmedi.";
+"Nothing to play here" = "Burada oynatılacak bir şey yok";
 "nouveau (experimental)" = "nouveau (deneysel)";
 "nouveau (open source)" = "nouveau (açık kaynak)";
 "NT mode · Off" = "NT modu · Kapalı";
@@ -956,7 +970,9 @@
 "Preview" = "Önizleme";
 "Preview|Back" = "Arka";
 "Previous" = "Önceki";
+"Previous Chapter" = "Önceki Bölüm";
 "Previous Image" = "Önceki Görüntü";
+"Previous Track" = "Önceki Parça";
 "Primary button" = "Birincil düğme";
 "Privacy" = "Gizlilik";
 "Private" = "Özel";
@@ -993,6 +1009,7 @@
 "read and write" = "okuma ve yazma";
 "Read License…" = "Lisansı Oku…";
 "Read the documentation and release notes on GitHub" = "Belgeleri ve sürüm notlarını GitHub’da okuyun";
+"Reading the disc…" = "Disk okunuyor…";
 "Recommended" = "Önerilen";
 "recommended" = "önerilen";
 "Recovery mode" = "Kurtarma Modu";
@@ -1257,6 +1274,8 @@
 "The content follows the movement of your finger." = "İçerik parmağınızın hareketini izler.";
 "The data of all sites has been removed." = "Tüm web sitelerinin verileri kaldırıldı.";
 "The device no longer knows this computer. Remove it and connect again." = "Aygıt artık bu bilgisayarı tanımıyor. Aygıtı kaldırıp yeniden bağlayın.";
+"The disc cannot be read" = "Disk okunamıyor";
+"The disc image seems to be damaged or incomplete." = "Disk görüntüsü hasarlı veya eksik görünüyor.";
 "The display did not accept HDR." = "Ekran HDR’yi kabul etmedi.";
 "The display is calibrated." = "Ekran kalibre edildi.";
 "The display runs at %1$d × %2$d, its own resolution is %3$d × %4$d. Tones can only be measured at its own resolution. You can still match the white." = "Ekran %1$d × %2$d çözünürlükte çalışıyor, kendi çözünürlüğü %3$d × %4$d. Tonlar yalnızca kendi çözünürlüğünde ölçülebilir. Beyazı yine de eşleştirebilirsiniz.";
@@ -1346,10 +1365,12 @@
 "This connection is not private" = "Bu bağlantı gizli değil";
 "This could not be changed. Settings for all users can only be changed by an administrator." = "Bu değiştirilemedi. Tüm kullanıcıların ayarlarını yalnızca bir yönetici değiştirebilir.";
 "This device is not paired with the computer any more." = "Bu aygıt artık bilgisayarla eşlenmiş değil.";
+"This disc is copy-protected" = "Bu disk kopya korumalı";
 "This document is protected by a password. Open it to read it." = "Bu belge parolayla korunuyor. Okumak için açın.";
 "This document is protected. Enter its password." = "Bu belge korunuyor. Parolasını girin.";
 "This file cannot be read as a photo." = "Bu dosya fotoğraf olarak okunamıyor.";
 "This folder is empty" = "Bu klasör boş";
+"This is neither an audio CD nor a DVD, Blu-ray or HD DVD with a film." = "Bu ne bir ses CD’si ne de film içeren bir DVD, Blu-ray veya HD DVD.";
 "This kind of encryption is not supported." = "Bu şifreleme türü desteklenmiyor.";
 "This model uses a compression that cannot be read yet." = "Bu model henüz okunamayan bir sıkıştırma kullanıyor.";
 "This Page" = "Bu Sayfa";
@@ -1366,6 +1387,8 @@
 "Tint" = "Ton";
 "Tinted" = "Renkli";
 "Title" = "Başlık";
+"Title %d" = "Başlık %d";
+"Titles" = "Başlıklar";
 "To continue, agree to the terms of the license." = "Sürdürmek için lisans koşullarını kabul edin.";
 "To log in, type" = "Giriş yapmak için yazın:";
 "To use the device again, it has to be connected anew." = "Aygıtı yeniden kullanmak için baştan bağlamanız gerekir.";
@@ -1376,8 +1399,10 @@
 "Tools" = "Araçlar";
 "Top" = "Üst";
 "Top Hit" = "En İyi Sonuç";
+"Top Menu" = "Ana Menü";
 "Total Number of Cores" = "Toplam çekirdek sayısı";
 "Touch the sensor." = "Algılayıcıya dokunun.";
+"Track %d" = "Parça %d";
 "Transparency" = "Saydamlık";
 "Trash" = "Çöp Sepeti";
 "Triangles" = "Üçgenler";

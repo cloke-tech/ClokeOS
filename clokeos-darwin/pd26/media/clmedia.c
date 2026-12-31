@@ -5,10 +5,17 @@
 // des Ausgangs, bei Bluetooth über 100 ms), ohne Ton die Uhr des Rechners. Jeder Sprung erhöht "serial"; was älter ist, wird verworfen.
 //
 // Die Grafikkarte decodiert nur, was "cmedia hardware" auf diesem Rechner geprüft hat (hardware.c); sonst rechnet die CPU.
+//
+// Discs (disc/disc.h): Der Lesefaden führt statt av_read_frame den Navigator der Disc, der Rest ist derselbe. Weil dort mitten im
+// Strom das Format wechselt, der Ton aussetzt oder ein Standbild wartet, stehen in den Schlangen neben Daten auch Marken dafür.
 #include "clmedia.h"
 #include <AudioToolbox/AudioToolbox.h>
 #include <CoreAudio/CoreAudio.h>
+#include <dlfcn.h>
 #include <libavcodec/avcodec.h>
+#include <libavfilter/avfilter.h>
+#include <libavfilter/buffersink.h>
+#include <libavfilter/buffersrc.h>
 #include <libavformat/avformat.h>
 #include <libavutil/display.h>
 #include <libavutil/hwcontext.h>
@@ -20,7 +27,10 @@
 #include <libswscale/swscale.h>
 #include <math.h>
 #include <pthread.h>
+#include <stdarg.h>
+#include <sys/stat.h>
 #include <time.h>
+#include "disc/disc.h"
 #include "hardware.h"
 #include "tone.h"
 
@@ -28,12 +38,19 @@
 #define RING RATE           // eine Sekunde
 #define SHOWN 4             // fertige Bilder auf Vorrat
 #define FULL (32 << 20)     // so viele Bytes werden höchstens vorausgelesen
+#define AHEAD 2.5           // Disc: so viele Sekunden
+#define PLACES 64
 
-typedef struct node { AVPacket *p; int serial; struct node *next; } node;
+// was in einer Schlange steht: Daten; hier ist (erst einmal) Schluss; ab hier ein anderes Format; bis "at" gibt es keinen Ton
+enum { DATA, LAST, CHANGE, QUIET };
+typedef struct node { int what, serial; AVPacket *p; AVCodecParameters *par; double at; struct node *next; } node;
 typedef struct { node *head, *tail; int count; int64_t bytes; } queue;
-typedef struct { uint8_t *data; int w, h, stride; double at; int serial; bool glow; } picture;
+typedef struct { uint8_t *data; int w, h, stride, wide, high; double at; int serial; bool glow; } picture;     // wide, high: so ist es gemeint
 typedef struct { double from, to; char *text; } caption;
 typedef struct { int a, b, c, d; } turn;    // wie das Bild gedreht wird: Quelle x = a X + b Y, y = c X + d Y
+enum { SEEK, KEY, POINT, PLAY, SELECT, ANGLE };
+typedef struct { int what, a, b; double x, y; } order;          // was der Nutzer von der Disc will
+typedef struct { uint8_t *data; size_t room; int x, y, w, h, pw, ph; uint64_t id; } sheet;      // was darüber liegt, auf die Größe des Bildes gebracht
 
 struct cl_media {
 	AVFormatContext *f;
@@ -44,6 +61,7 @@ struct cl_media {
 	pthread_cond_t wake;
 	pthread_t readT, videoT, audioT;
 	bool threads, stop, eof, vdone, adone, playing, ended, seeking, first;
+	bool sound;             // der Ton gibt die Zeit vor
 	int serial;
 	double seekTo, exact;   // exact: Bilder und Ton davor werden nicht gezeigt
 	queue vq, aq;
@@ -63,14 +81,40 @@ struct cl_media {
 	int captionCount;
 	bool external;          // Untertitel aus einer eigenen Datei, sie bleiben beim Springen
 	char captionNow[1024];
+
+	// nur bei einer Disc
+	bool disc, ready;       // ready: der Navigator steht, geschützt durch gate, solange ein anderer Faden ihn benutzt
+	const struct disc_class *k;
+	void *d;
+	struct disc_host host;
+	pthread_mutex_t gate;
+	char *path, error[160];
+	order orders[32];
+	int orderCount;
+	struct disc_place places[PLACES];       // die nächsten Sekunden, der erste gilt bis zum zweiten
+	int placeCount;
+	bool moved;             // gerade gesprungen: der nächste Ort löst alle ab
+	bool stale;             // Spuren, Titel und Kapitel neu holen
+	int posted, vmark, amark;               // Marken LAST: hineingelegt, vom Bild und vom Ton erreicht
+	double readTo, heardTo; // so weit ist gelesen, so weit gibt es Ton
+	AVRational sar;
+	AVCodecParameters *vpar;
+	struct disc_track tracks[2][40];
+	struct disc_title titles[100];
+	double starts[200];
+	int trackCount[2], titleCount, startCount;
+	bool hot;
+	picture mix;            // das Bild von jetzt mit dem, was darüber liegt
+	sheet sheet;
 };
 
 static double now(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e9; }
 
-static void put(cl_media *m, queue *q, AVPacket *p)
+static node *add(cl_media *m, queue *q, int what, AVPacket *p)
 {
 	node *n = calloc(1, sizeof(*n));
 
+	n->what = what;
 	n->p = p;
 	n->serial = m->serial;
 	if (q->tail)
@@ -81,31 +125,33 @@ static void put(cl_media *m, queue *q, AVPacket *p)
 	q->count++;
 	q->bytes += p ? p->size : 0;
 	pthread_cond_broadcast(&m->wake);
+	return n;
 }
 
-static bool get(queue *q, AVPacket **p, int *serial)
+static node *get(queue *q)
 {
 	node *n = q->head;
 
 	if (!n)
-		return false;
+		return NULL;
 	if (!(q->head = n->next))
 		q->tail = NULL;
 	q->count--;
 	q->bytes -= n->p ? n->p->size : 0;
-	*p = n->p;
-	*serial = n->serial;
+	return n;
+}
+
+static void done(node *n)
+{
+	av_packet_free(&n->p);
+	avcodec_parameters_free(&n->par);
 	free(n);
-	return true;
 }
 
 static void clear(queue *q)
 {
-	AVPacket *p;
-	int s;
-
-	while (get(q, &p, &s))
-		av_packet_free(&p);
+	for (node *n; (n = get(q));)
+		done(n);
 }
 
 // mit gehaltenem lock
@@ -113,9 +159,9 @@ static double timeNow(cl_media *m)
 {
 	double t = now();
 
-	if (m->seeking)
+	if (m->seeking && !m->disc)
 		return m->seekTo;
-	if (m->a && !m->adone) {
+	if (m->sound && !m->adone) {
 		if (!m->clockAt)
 			return m->clockPts;
 		// höchstens bis zum Ende dessen, was das Tonsystem schon hat: stockt es, steht auch das Bild
@@ -127,7 +173,7 @@ static double timeNow(cl_media *m)
 static void setClock(cl_media *m, double pts)
 {
 	m->clockPts = pts;
-	m->clockAt = m->a && !m->adone ? 0 : now();
+	m->clockAt = m->sound && !m->adone ? 0 : now();
 	m->clockLen = 0;
 }
 
@@ -234,13 +280,13 @@ static void *readFile(void *arg)
 			av_packet_free(&p);
 			m->eof = true;
 			if (m->v)
-				put(m, &m->vq, NULL);
+				add(m, &m->vq, LAST, NULL);
 			if (m->a)
-				put(m, &m->aq, NULL);
+				add(m, &m->aq, LAST, NULL);
 		} else if (m->seeking || (p->stream_index != m->vi && p->stream_index != m->ai)) {
 			av_packet_free(&p);
 		} else {
-			put(m, p->stream_index == m->vi ? &m->vq : &m->aq, p);
+			add(m, p->stream_index == m->vi ? &m->vq : &m->aq, DATA, p);
 		}
 	}
 	pthread_mutex_unlock(&m->lock);
@@ -475,12 +521,84 @@ static bool convert(mill *k, AVFrame *f, picture *p, int w, int h, turn t)
 	return true;
 }
 
-static AVCodecContext *decoder(AVFormatContext *f, int i, int threads, int way, int small);
+// ---- Halbbilder ----
 
-// Die Grafikkarte kann diesen Film nicht oder nicht mehr: an derselben Stelle auf der CPU weiter
+// Ein Film ist oft als Halbbilder gekennzeichnet und trotzdem ganz: Entflechten machte ihn nur unscharf. Nachgemessen wird deshalb, ob sich
+// benachbarte Zeilen irgendwo stärker unterscheiden als die desselben Halbbilds, wie bei einem Kamm
+static bool combed(const AVFrame *f)
+{
+	const AVPixFmtDescriptor *d = av_pix_fmt_desc_get(f->format);
+	int blocks = 0, hits = 0, deep = d ? d->comp[0].depth - 8 : 0;
+	ptrdiff_t line = f->linesize[0];
+
+	if (!d || d->comp[0].step != (deep > 0 ? 2 : 1))
+		return true;
+	for (int top = 8; top + 24 <= f->height; top += 16)
+		for (int left = 0; left + 16 <= f->width; left += 16) {
+			int a = 0, b = 0;
+
+			for (int y = top; y < top + 16; y++) {
+				const uint8_t *p = f->data[0] + y * line + left * (deep > 0 ? 2 : 1);
+
+				for (int x = 0; x < 16; x += 4) {
+#define AT(n) (deep > 0 ? ((const uint16_t *)(p + (n) * line))[x] >> deep : p[(n) * line + x])
+					a += abs(AT(-1) + AT(1) - 2 * AT(0));
+					b += abs(AT(-2) + AT(2) - 2 * AT(0));
+#undef AT
+				}
+			}
+			blocks++;
+			hits += a > b + b / 2 + 64 * 5;
+		}
+	return hits * 400 > blocks;
+}
+
+typedef struct {
+	mill mill;
+	AVFrame *f, *field;
+	AVFilterGraph *graph;   // der Entflechter: aus 25 Bildern mit je zwei Halbbildern werden 50
+	AVFilterContext *in, *out;
+	int w, h, format, calm;
+	AVRational base;
+	double start, at, len;  // wann das letzte Bild kam und wie lange es steht: danach richten sich Bilder ohne eigene Zeit
+	int serial, skipped;
+	bool dry;               // der Decoder hat alles hergegeben und nimmt erst nach einem Neubeginn wieder etwas an
+} reel;
+
+static void smooth(reel *r) { avfilter_graph_free(&r->graph); }
+
+static bool comb(reel *r, const AVFrame *f)
+{
+	char args[256];
+	AVFilterContext *x = NULL;
+
+	if (r->graph && r->w == f->width && r->h == f->height && r->format == f->format)
+		return true;
+	smooth(r);
+	r->w = f->width;
+	r->h = f->height;
+	r->format = f->format;
+	r->calm = 0;
+	snprintf(args, sizeof(args), "video_size=%dx%d:pix_fmt=%d:time_base=1/1000000:pixel_aspect=1/1:colorspace=%d:range=%d", f->width, f->height, f->format, f->colorspace, f->color_range);
+	if (!(r->graph = avfilter_graph_alloc()))
+		return false;
+	if (avfilter_graph_create_filter(&r->in, avfilter_get_by_name("buffer"), "in", args, NULL, r->graph) >= 0
+	    && avfilter_graph_create_filter(&x, avfilter_get_by_name("bwdif"), "x", "mode=send_field:deint=interlaced", NULL, r->graph) >= 0
+	    && avfilter_graph_create_filter(&r->out, avfilter_get_by_name("buffersink"), "out", NULL, NULL, r->graph) >= 0
+	    && avfilter_link(r->in, 0, x, 0) >= 0 && avfilter_link(x, 0, r->out, 0) >= 0 && avfilter_graph_config(r->graph, NULL) >= 0)
+		return true;
+	smooth(r);
+	return false;
+}
+
+static AVCodecContext *decoder(AVFormatContext *f, int i, int threads, int way, int small);
+static AVCodecContext *decoderFor(const AVCodecParameters *par, AVRational base, int threads, int way, int small);
+static const AVRational micro = { 1, 1000000 };
+
+// Die Grafikkarte kann diesen Film nicht oder nicht mehr: an derselben Stelle auf der CPU weiter, bei einer Disc mit dem nächsten ganzen Bild
 static void withoutCard(cl_media *m)
 {
-	AVCodecContext *c = decoder(m->f, m->vi, 0, CL_CPU, 0);
+	AVCodecContext *c = m->disc ? decoderFor(m->vpar, micro, 0, CL_CPU, 0) : decoder(m->f, m->vi, 0, CL_CPU, 0);
 
 	pthread_mutex_lock(&m->lock);
 	m->way = CL_CPU;
@@ -488,7 +606,7 @@ static void withoutCard(cl_media *m)
 	if (c) {
 		avcodec_free_context(&m->v);
 		m->v = c;
-		if (!m->seeking) {
+		if (!m->seeking && !m->disc) {
 			m->seekTo = timeNow(m);
 			m->seeking = true;
 		}
@@ -497,78 +615,188 @@ static void withoutCard(cl_media *m)
 	pthread_mutex_unlock(&m->lock);
 }
 
+// so groß wird ein Bild gezeichnet, das w mal h Punkte haben soll: so, dass es in den Kasten von cl_size passt
+static void fit(int boxW, int boxH, int *w, int *h)
+{
+	double k = boxW && boxH && *w && *h ? fmin(boxW / (double)*w, boxH / (double)*h) : 1;
+
+	*w = FFMAX(1, (int)lrint(*w * k));
+	*h = FFMAX(1, (int)lrint(*h * k));
+}
+
+// ein fertiges Bild: warten, bis Platz ist, umrechnen und hinstellen. false: umrechnen ging nicht
+static bool show(cl_media *m, reel *r, AVFrame *f, double at)
+{
+	int slot, w, h, wide = m->info.width, high = m->info.height;
+	bool drop, good = true;
+
+	if (m->disc) {
+		AVRational a = m->sar.num > 0 ? m->sar : f->sample_aspect_ratio;
+
+		wide = a.num > 0 && a.den > 0 ? (int)lrint(f->width * av_q2d(a)) : f->width;
+		high = f->height;
+	}
+	pthread_mutex_lock(&m->lock);
+	while (!m->stop && r->serial == m->serial && !m->seeking && m->count == SHOWN)
+		pthread_cond_wait(&m->wake, &m->lock);
+	// ohne Ton läuft die Uhr weiter, auch wenn das Laufwerk stockt: dann wartet sie auf das Bild
+	if (m->disc && !m->sound && !m->first && m->playing && r->serial == m->serial && at < timeNow(m) - 0.5)
+		setClock(m, at);
+	// vor dem Ziel eines Sprungs oder längst vorbei: nicht erst umrechnen, aber jedes achte doch zeigen
+	drop = m->stop || r->serial != m->serial || m->seeking || at < m->exact - 0.5 / fmax(m->info.fps, 1)
+	    || (m->playing && !m->first && at < timeNow(m) - 0.08 && ++r->skipped % 8);
+	slot = (m->head + m->count) % SHOWN;
+	w = wide;
+	h = high;
+	fit(m->wantW, m->wantH, &w, &h);
+	r->mill.bright = m->room;
+	pthread_mutex_unlock(&m->lock);
+	if (!drop && (good = convert(&r->mill, f, &m->shown[slot], w, h, m->turn))) {
+		pthread_mutex_lock(&m->lock);
+		if (r->serial == m->serial && !m->seeking) {
+			m->shown[slot].at = at;
+			m->shown[slot].serial = r->serial;
+			m->shown[slot].wide = wide;
+			m->shown[slot].high = high;
+			m->count++;
+		}
+		pthread_mutex_unlock(&m->lock);
+	}
+	return good;
+}
+
+static void pull(cl_media *m, reel *r)
+{
+	while (r->graph && av_buffersink_get_frame(r->out, r->field) >= 0) {
+		show(m, r, r->field, r->field->pts / 2000000.0);
+		av_frame_unref(r->field);
+	}
+}
+
+// p ist NULL, wenn alles heraus soll, was noch im Decoder steckt
+static void decode(cl_media *m, reel *r, AVPacket *p)
+{
+	int error;
+	bool failed;
+
+	if (!m->v)
+		return;
+	if (r->dry) {
+		avcodec_flush_buffers(m->v);
+		r->dry = false;
+	}
+	error = avcodec_send_packet(m->v, p);
+	failed = error < 0 && error != AVERROR(EAGAIN) && error != AVERROR_EOF;
+	while (error >= 0 || error == AVERROR(EAGAIN) || !p) {
+		AVFrame *f = r->f;
+		double at, fps = m->v->framerate.num > 0 ? av_q2d(m->v->framerate) : fmax(m->info.fps, 1);
+
+		if ((error = avcodec_receive_frame(m->v, f)) < 0) {
+			failed |= error != AVERROR(EAGAIN) && error != AVERROR_EOF;
+			break;
+		}
+		if (m->way && (failed |= f->format != cl_way_format(m->way) || (f->flags & AV_FRAME_FLAG_INTERLACED)))  // Halbbilder entflechtet die CPU
+			break;
+		at = f->best_effort_timestamp == AV_NOPTS_VALUE ? r->at + r->len : f->best_effort_timestamp * av_q2d(r->base) - r->start;
+		r->at = at;
+		r->len = (1 + f->repeat_pict / 2.0) / fps;
+		if (f->flags & AV_FRAME_FLAG_INTERLACED) {
+			r->calm = combed(f) ? 0 : r->calm + 1;
+			if (r->calm > 12 || (r->calm && !r->graph))
+				f->flags &= ~AV_FRAME_FLAG_INTERLACED;
+			else if (!comb(r, f))
+				failed = true;
+		}
+		if (r->graph) {
+			f->pts = llrint(at * 1000000);
+			if (av_buffersrc_add_frame(r->in, f) < 0)
+				smooth(r);
+			pull(m, r);
+		} else if (!show(m, r, f, at))
+			failed = true;
+		av_frame_unref(f);
+	}
+	av_frame_unref(r->f);
+	if (!p) {
+		r->dry = true;
+		if (r->graph && av_buffersrc_add_frame(r->in, NULL) >= 0)
+			pull(m, r);
+		smooth(r);
+	}
+	if (failed && m->way)
+		withoutCard(m);
+}
+
+// ab hier kommt ein anderes Format; was vom alten noch im Decoder ist, gehört davor
+static void change(cl_media *m, reel *r, node *n)
+{
+	int way;
+	AVCodecContext *c;
+
+	decode(m, r, NULL);
+	r->dry = false;
+	way = cl_way_for(n->par);
+	c = decoderFor(n->par, micro, 0, way, 0);
+	avcodec_parameters_free(&m->vpar);
+	m->vpar = n->par;
+	n->par = NULL;
+	pthread_mutex_lock(&m->lock);
+	avcodec_free_context(&m->v);
+	m->v = c;
+	m->way = way;
+	m->sar = m->vpar->sample_aspect_ratio;
+	m->info.fps = n->at > 0 ? n->at : 25;
+	m->info.hdr = m->vpar->color_trc == AVCOL_TRC_SMPTE2084 || m->vpar->color_trc == AVCOL_TRC_ARIB_STD_B67;
+	snprintf(m->info.hardware, sizeof(m->info.hardware), "%s", cl_way_name(way));
+	snprintf(m->info.vcodec, sizeof(m->info.vcodec), "%s", avcodec_get_name(m->vpar->codec_id));
+	pthread_mutex_unlock(&m->lock);
+}
+
 static void *decodeVideo(void *arg)
 {
 	cl_media *m = arg;
-	AVStream *st = m->f->streams[m->vi];
-	AVFrame *f = av_frame_alloc();
-	mill mill = { 0 };
-	double start = m->f->start_time == AV_NOPTS_VALUE ? 0 : m->f->start_time / (double)AV_TIME_BASE;
-	int serial = 0, skipped = 0;
+	reel r = { .f = av_frame_alloc(), .field = av_frame_alloc(), .base = micro };
 
+	if (!m->disc) {
+		r.base = m->f->streams[m->vi]->time_base;
+		r.start = m->f->start_time == AV_NOPTS_VALUE ? 0 : m->f->start_time / (double)AV_TIME_BASE;
+	}
 	pthread_mutex_lock(&m->lock);
 	while (!m->stop) {
-		AVPacket *p;
-		int s;
+		node *n = get(&m->vq);
 
-		if (!get(&m->vq, &p, &s)) {
+		if (!n) {
 			pthread_cond_wait(&m->wake, &m->lock);
 			continue;
 		}
 		pthread_cond_broadcast(&m->wake);
 		pthread_mutex_unlock(&m->lock);
-		if (s != serial) {
-			avcodec_flush_buffers(m->v);
-			serial = s;
+		if (n->serial != r.serial) {
+			if (m->v)
+				avcodec_flush_buffers(m->v);
+			smooth(&r);
+			r.dry = false;
+			r.at = r.len = 0;
+			r.serial = n->serial;
 		}
-		int r = avcodec_send_packet(m->v, p);
-		bool last = !p, failed = r < 0 && r != AVERROR(EAGAIN) && r != AVERROR_EOF;
-
-		av_packet_free(&p);
-		while (r >= 0 || r == AVERROR(EAGAIN) || last) {
-			if ((r = avcodec_receive_frame(m->v, f)) < 0) {
-				failed |= r != AVERROR(EAGAIN) && r != AVERROR_EOF;
-				break;
-			}
-			if (m->way && (failed |= f->format != cl_way_format(m->way)))
-				break;
-			double at = (f->best_effort_timestamp == AV_NOPTS_VALUE ? 0 : f->best_effort_timestamp * av_q2d(st->time_base)) - start;
-
-			pthread_mutex_lock(&m->lock);
-			while (!m->stop && serial == m->serial && !m->seeking && m->count == SHOWN)
-				pthread_cond_wait(&m->wake, &m->lock);
-			// vor dem Ziel eines Sprungs oder längst vorbei: nicht erst umrechnen, aber jedes achte doch zeigen
-			bool drop = m->stop || serial != m->serial || m->seeking || at < m->exact - 0.5 / fmax(m->info.fps, 1)
-			         || (m->playing && !m->first && at < timeNow(m) - 0.08 && ++skipped % 8);
-			int slot = (m->head + m->count) % SHOWN, w = m->wantW ? m->wantW : m->info.width, h = m->wantH ? m->wantH : m->info.height;
-
-			mill.bright = m->room;
-			pthread_mutex_unlock(&m->lock);
-			if (drop)
-				;
-			else if (!convert(&mill, f, &m->shown[slot], w, h, m->turn))
-				failed = true;
-			else {
-				pthread_mutex_lock(&m->lock);
-				if (serial == m->serial && !m->seeking) {
-					m->shown[slot].at = at;
-					m->shown[slot].serial = serial;
-					m->count++;
-				}
-				pthread_mutex_unlock(&m->lock);
-			}
-			av_frame_unref(f);
-		}
-		av_frame_unref(f);
-		if (failed && m->way)
-			withoutCard(m);
+		if (n->what == CHANGE)
+			change(m, &r, n);
+		else
+			decode(m, &r, n->p);
 		pthread_mutex_lock(&m->lock);
-		if (last && serial == m->serial && !m->seeking)
-			m->vdone = true;
+		if (n->serial == m->serial && !m->seeking) {
+			m->vdone = n->what == LAST;
+			if (n->what == LAST)
+				m->vmark = (int)n->at;
+			pthread_cond_broadcast(&m->wake);
+		}
+		done(n);
 	}
 	pthread_mutex_unlock(&m->lock);
-	millFree(&mill);
-	av_frame_free(&f);
+	smooth(&r);
+	millFree(&r.mill);
+	av_frame_free(&r.f);
+	av_frame_free(&r.field);
 	return NULL;
 }
 
@@ -642,6 +870,26 @@ static bool openOutput(cl_media *m)
 	    && AudioUnitInitialize(m->unit) == noErr;
 }
 
+// Ton in den Ring, der Reihe nach; data NULL: Stille. Mit gehaltenem lock, wartet auf Platz
+static void pour(cl_media *m, int serial, const float *data, int n)
+{
+	for (int i = 0; i < n && !m->stop && serial == m->serial && !m->seeking;) {
+		int space = (int)(RING - (m->written - m->taken)), at = (int)(m->written % RING), k = FFMIN3(n - i, space, RING - at);
+
+		if (!space) {
+			pthread_cond_wait(&m->wake, &m->lock);
+			continue;
+		}
+		if (data)
+			memcpy(m->ring + 2 * at, data + 2 * i, k * 2 * sizeof(float));
+		else
+			memset(m->ring + 2 * at, 0, k * 2 * sizeof(float));
+		m->written += k;
+		m->writtenAt += k / (double)RATE;
+		i += k;
+	}
+}
+
 static void *decodeAudio(void *arg)
 {
 	cl_media *m = arg;
@@ -650,32 +898,50 @@ static void *decodeAudio(void *arg)
 	AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO, layout = { 0 };
 	int serial = 0, rate = 0, format = -1, room = 0;
 	float *buffer = NULL;
-	double start = m->f->start_time == AV_NOPTS_VALUE ? 0 : m->f->start_time / (double)AV_TIME_BASE;
+	double start = m->disc || m->f->start_time == AV_NOPTS_VALUE ? 0 : m->f->start_time / (double)AV_TIME_BASE;
+	bool dry = false;
 
 	pthread_mutex_lock(&m->lock);
 	while (!m->stop) {
-		AVPacket *p;
-		int s;
+		node *x = get(&m->aq);
 
-		if (!get(&m->aq, &p, &s)) {
+		if (!x) {
 			pthread_cond_wait(&m->wake, &m->lock);
 			continue;
 		}
 		pthread_cond_broadcast(&m->wake);
-		pthread_mutex_unlock(&m->lock);
-		if (s != serial) {
-			avcodec_flush_buffers(m->a);
-			swr_free(&swr);
-			serial = s;
-		}
-		AVRational base = p ? m->f->streams[p->stream_index]->time_base : (AVRational){ 1, 1 };
-		int r = avcodec_send_packet(m->a, p);
-		bool last = !p;
+		if (m->disc && m->adone && x->what != LAST && x->serial == m->serial) {         // die Disc hatte gewartet, jetzt gibt wieder der Ton die Zeit vor
+			double t = timeNow(m);
 
-		if (p)
-			m->a->pkt_timebase = base;
-		av_packet_free(&p);
-		while (r >= 0 || r == AVERROR(EAGAIN) || last) {
+			m->adone = false;
+			m->writtenAt = t;
+			setClock(m, t);
+		}
+		// eine Lücke im Ton: Stille, sonst bliebe die Uhr stehen und mit ihr das Bild. Auch dann, wenn sich der Ton nicht decodieren lässt
+		if (m->disc && x->serial == m->serial && (x->what == QUIET || (x->what == DATA && x->p->pts != AV_NOPTS_VALUE))) {
+			double gap = (x->what == QUIET ? x->at : x->p->pts / 1e6 - .1) - m->writtenAt;
+
+			if (gap > (x->what == QUIET ? 0 : .2) && gap < 8)
+				pour(m, x->serial, NULL, (int)(gap * RATE));
+		}
+		pthread_mutex_unlock(&m->lock);
+		if (x->serial != serial || (dry && x->what == DATA)) {
+			if (m->a)
+				avcodec_flush_buffers(m->a);
+			swr_free(&swr);
+			serial = x->serial;
+			dry = false;
+		}
+		bool last = x->what == LAST || x->what == CHANGE;
+		int r = AVERROR_EOF;
+
+		if (m->a && x->what != QUIET) {
+			if (x->p && !m->disc)
+				m->a->pkt_timebase = m->f->streams[x->p->stream_index]->time_base;
+			r = avcodec_send_packet(m->a, x->p);
+			dry |= last;
+		}
+		while (m->a && (r >= 0 || r == AVERROR(EAGAIN) || last)) {
 			if ((r = avcodec_receive_frame(m->a, f)) < 0)
 				break;
 			if (!swr || f->sample_rate != rate || f->format != format || av_channel_layout_compare(&f->ch_layout, &layout)) {
@@ -694,34 +960,47 @@ static void *decodeAudio(void *arg)
 
 			n = swr_convert(swr, (uint8_t *[]){ (uint8_t *)buffer }, room, (const uint8_t **)f->extended_data, f->nb_samples);
 			pthread_mutex_lock(&m->lock);
-			if (at < 0)
+			if (at < 0 || (m->disc && fabs(at - m->writtenAt) > 8))
 				at = m->writtenAt;
+			if (m->disc && at > m->writtenAt + .03)         // zwei Abschnitte, die nicht genau aneinander passen: Lücke füllen, Überlappung weg
+				pour(m, serial, NULL, (int)((at - m->writtenAt) * RATE));
+			else if (m->disc && at < m->writtenAt - .03)
+				off = fmin(n, (m->writtenAt - at) * RATE);
 			if (at < m->exact)       // der Sprung zielt mitten hinein
 				off = fmin(n, (m->exact - at) * RATE);
-			while (off < n && !m->stop && serial == m->serial && !m->seeking) {
-				uint64_t space = RING - (m->written - m->taken);
-
-				if (!space) {
-					pthread_cond_wait(&m->wake, &m->lock);
-					continue;
-				}
-				m->ring[m->written % RING * 2] = buffer[2 * off];
-				m->ring[m->written % RING * 2 + 1] = buffer[2 * off + 1];
-				m->written++;
-				m->writtenAt = at + ++off / (double)RATE;
+			if (serial == m->serial && !m->seeking) {
+				m->writtenAt = at + off / (double)RATE;
+				pour(m, serial, buffer + 2 * off, n - off);
 			}
 			pthread_mutex_unlock(&m->lock);
 			av_frame_unref(f);
 		}
+		if (x->what == CHANGE) {
+			AVCodecContext *c = decoderFor(x->par, micro, 1, 0, 0);
+
+			pthread_mutex_lock(&m->lock);
+			avcodec_free_context(&m->a);
+			m->a = c;
+			dry = false;
+			m->info.rate = x->par->sample_rate;
+			m->info.channels = x->par->ch_layout.nb_channels;
+			snprintf(m->info.acodec, sizeof(m->info.acodec), "%s", avcodec_get_name(x->par->codec_id));
+			pthread_mutex_unlock(&m->lock);
+		}
 		pthread_mutex_lock(&m->lock);
+		int mark = (int)x->at;
+
+		last = x->what == LAST;
+		done(x);
 		while (last && !m->stop && serial == m->serial && !m->seeking && m->written != m->taken)
 			pthread_cond_wait(&m->wake, &m->lock);
 		if (last && !m->stop && serial == m->serial && !m->seeking) {
-			// der Ton ist zu Ende, das Bild geht vielleicht weiter: ab hier läuft die Uhr des Rechners
-			double t = m->writtenAt;
-
-			m->adone = true;
-			setClock(m, t);
+			if (!m->adone) {        // der Ton ist zu Ende, das Bild geht vielleicht weiter: ab hier läuft die Uhr des Rechners
+				m->adone = true;
+				setClock(m, m->writtenAt - m->latency);
+			}
+			m->amark = mark;
+			pthread_cond_broadcast(&m->wake);
 		}
 	}
 	pthread_mutex_unlock(&m->lock);
@@ -729,6 +1008,444 @@ static void *decodeAudio(void *arg)
 	free(buffer);
 	av_frame_free(&f);
 	return NULL;
+}
+
+// ---- Disc ----
+
+// mit gehaltenem lock: der Ort, der gerade zu sehen ist, die Zeit im Titel bis jetzt weitergezählt
+static struct disc_place placeNow(cl_media *m)
+{
+	double t = timeNow(m);
+	struct disc_place p = { 0 };
+
+	for (int i = 0; i < m->placeCount; i++)
+		if (!i || m->places[i].at <= t + .001)
+			p = m->places[i];
+	if (!p.menu && !p.still && t > p.at)
+		p.time += t - p.at;
+	if (p.duration > 0)
+		p.time = fmin(p.time, p.duration);
+	return p;
+}
+
+static bool drained(cl_media *m)
+{
+	if (m->vmark != m->posted || m->count)
+		return false;
+	return m->sound ? m->amark == m->posted : m->info.video || timeNow(m) >= m->readTo;       // Audio-CD ohne Tonausgang: nur die Uhr läuft
+}
+
+static double hostNow(void *arg)
+{
+	cl_media *m = arg;
+	double t;
+
+	pthread_mutex_lock(&m->lock);
+	t = timeNow(m);
+	pthread_mutex_unlock(&m->lock);
+	return t;
+}
+
+static struct disc_place hostShown(void *arg)
+{
+	cl_media *m = arg;
+	struct disc_place p;
+
+	pthread_mutex_lock(&m->lock);
+	p = placeNow(m);
+	pthread_mutex_unlock(&m->lock);
+	return p;
+}
+
+static void hostPlace(void *arg, struct disc_place p)
+{
+	cl_media *m = arg;
+
+	pthread_mutex_lock(&m->lock);
+	if (m->moved)
+		m->placeCount = 0;
+	m->moved = false;
+	while (m->placeCount == PLACES || (m->placeCount > 1 && m->places[1].at <= timeNow(m)))
+		memmove(m->places, m->places + 1, --m->placeCount * sizeof(p));
+	m->places[m->placeCount++] = p;
+	m->readTo = fmax(m->readTo, p.at);
+	m->seeking = false;     // die Disc hat den Sprung nicht erlaubt
+	m->stale = true;
+	pthread_cond_broadcast(&m->wake);
+	pthread_mutex_unlock(&m->lock);
+}
+
+static double hostJump(void *arg)
+{
+	cl_media *m = arg;
+	struct disc_place p;
+	double t;
+
+	pthread_mutex_lock(&m->lock);
+	p = placeNow(m);
+	p.at = t = timeNow(m);
+	m->places[0] = p;
+	m->placeCount = 1;
+	m->moved = true;
+	clear(&m->vq);
+	clear(&m->aq);
+	m->serial++;
+	m->eof = m->vdone = m->adone = m->ended = m->seeking = false;
+	m->posted = m->vmark = m->amark = m->count = 0;
+	m->exact = 0;
+	m->taken = m->written;
+	m->writtenAt = m->readTo = m->heardTo = t;
+	m->first = true;
+	setClock(m, t);
+	pthread_cond_broadcast(&m->wake);
+	pthread_mutex_unlock(&m->lock);
+	return t;
+}
+
+static void hostStream(void *arg, int flow, const AVCodecParameters *par, double fps)
+{
+	cl_media *m = arg;
+
+	pthread_mutex_lock(&m->lock);
+	if (flow == DISC_VIDEO || m->sound) {
+		node *n = add(m, flow == DISC_VIDEO ? &m->vq : &m->aq, CHANGE, NULL);
+
+		n->at = fps;
+		n->par = avcodec_parameters_alloc();
+		avcodec_parameters_copy(n->par, par);
+	}
+	pthread_mutex_unlock(&m->lock);
+}
+
+static void hostPacket(void *arg, int flow, AVPacket *p)
+{
+	cl_media *m = arg;
+	int64_t t = p->dts == AV_NOPTS_VALUE ? p->pts : p->dts;
+	double at = t == AV_NOPTS_VALUE ? -1 : t / 1e6;
+
+	pthread_mutex_lock(&m->lock);
+	m->eof = false;
+	if (flow == DISC_VIDEO || m->sound)
+		add(m, flow == DISC_VIDEO ? &m->vq : &m->aq, DATA, p);
+	else
+		av_packet_free(&p);
+	m->readTo = fmax(m->readTo, at);
+	if (flow == DISC_AUDIO)
+		m->heardTo = fmax(m->heardTo, at);
+	else if (m->sound && at - m->heardTo > 1.2)     // so weit liegt der Ton nie zurück: hier hat die Disc keinen
+		add(m, &m->aq, QUIET, NULL)->at = m->heardTo = at - 1;
+	pthread_mutex_unlock(&m->lock);
+}
+
+static void hostLog(void *arg, const char *fmt, ...)
+{
+	cl_media *m = arg;
+	va_list v;
+
+	pthread_mutex_lock(&m->lock);
+	va_start(v, fmt);
+	vsnprintf(m->error, sizeof(m->error), fmt, v);
+	va_end(v);
+	pthread_mutex_unlock(&m->lock);
+	if (getenv("CLDISC_LOG"))
+		fprintf(stderr, "disc: %s\n", m->error);
+}
+
+// Spuren, Titel und Kapitel für die Menüs des Programms; der Navigator verträgt nur den Lesefaden
+static void lists(cl_media *m)
+{
+	struct disc_track t[2][40];
+	struct disc_title title[100];
+	double starts[200];
+	int n[2], titles = m->k->titles(m->d, title, 100), marks, now;
+
+	pthread_mutex_lock(&m->lock);
+	now = placeNow(m).title;
+	m->stale = false;
+	pthread_mutex_unlock(&m->lock);
+	for (int i = 0; i < 2; i++)
+		n[i] = m->k->tracks(m->d, i ? DISC_TEXT : DISC_AUDIO, t[i], 40);
+	marks = m->k->chapters(m->d, now, starts, 200);
+	pthread_mutex_lock(&m->lock);
+	for (int i = 0; i < 2; i++)
+		memcpy(m->tracks[i], t[i], (m->trackCount[i] = n[i]) * sizeof(t[i][0]));
+	memcpy(m->titles, title, (m->titleCount = titles) * sizeof(title[0]));
+	memcpy(m->starts, starts, (m->startCount = marks) * sizeof(starts[0]));
+	pthread_mutex_unlock(&m->lock);
+}
+
+// Was es ist und wie man es liest, steht in einer eigenen Bibliothek: nur wer eine Disc öffnet, lädt sie
+static bool beginDisc(cl_media *m)
+{
+	static const char *const names[] = { "", "Audio CD", "DVD", "Blu-ray", "HD DVD" };
+	void *lib = dlopen("/Library/ClokeOS/Media/libcldisc.dylib", RTLD_LAZY);
+	int (*kind)(char *, char *, int) = lib ? (int (*)(char *, char *, int))dlsym(lib, "disc_kind") : NULL;
+	const struct disc_class *(*class)(int) = lib ? (const struct disc_class *(*)(int))dlsym(lib, "disc_class") : NULL;
+	int what = kind && class ? kind(m->path, m->info.title, sizeof(m->info.title)) : DISC_NONE;
+	char error[sizeof(m->error)] = "";
+
+	m->host = (struct disc_host){ m, hostStream, hostPacket, hostPlace, hostNow, hostJump, hostShown, hostLog };
+	m->k = what ? class(what) : NULL;
+	m->d = m->k ? m->k->open(m->path, &m->host, error, sizeof(error)) : NULL;
+	pthread_mutex_lock(&m->lock);
+	if (!m->d) {
+		if (error[0] || !m->error[0])
+			snprintf(m->error, sizeof(m->error), "%s", !lib ? "libcldisc.dylib is missing" : !m->k ? "no disc" : error);
+	} else {
+		if (m->k->name(m->d)[0])
+			snprintf(m->info.title, sizeof(m->info.title), "%s", m->k->name(m->d));
+		snprintf(m->info.container, sizeof(m->info.container), "%s", names[what]);
+		m->info.video = what != DISC_CD;
+		m->info.audio = true;
+	}
+	pthread_mutex_unlock(&m->lock);
+	pthread_mutex_lock(&m->gate);
+	m->ready = m->d != NULL;
+	pthread_mutex_unlock(&m->gate);
+	return m->d != NULL;
+}
+
+static void carry(cl_media *m, const order *o)
+{
+	bool hot;
+
+	switch (o->what) {
+	case SEEK:
+		if (!m->k->seek(m->d, o->x)) {
+			pthread_mutex_lock(&m->lock);
+			m->seeking = false;
+			pthread_cond_broadcast(&m->wake);
+			pthread_mutex_unlock(&m->lock);
+		}
+		break;
+	case KEY: m->k->key(m->d, o->a); break;
+	case PLAY: m->k->play(m->d, o->a, o->b); break;
+	case SELECT: m->k->select(m->d, o->a, o->b); break;
+	case ANGLE: m->k->angle(m->d, o->a); break;
+	case POINT:
+		hot = m->k->point(m->d, o->x, o->y, o->a);
+		pthread_mutex_lock(&m->lock);
+		m->hot = hot;
+		pthread_mutex_unlock(&m->lock);
+	}
+}
+
+static void *readDisc(void *arg)
+{
+	cl_media *m = arg;
+	bool open = beginDisc(m), rest = true;
+	int state = open ? DISC_MORE : DISC_FAIL;
+	double until = 0, hold;
+
+	pthread_mutex_lock(&m->lock);
+	while (!m->stop) {
+		if (open && m->orderCount) {
+			order o = m->orders[0];
+
+			memmove(m->orders, m->orders + 1, --m->orderCount * sizeof(o));
+			pthread_mutex_unlock(&m->lock);
+			carry(m, &o);
+			lists(m);
+			pthread_mutex_lock(&m->lock);
+			state = DISC_MORE;
+			hold = 0;
+		} else if (state == DISC_FAIL || state == DISC_END) {
+			m->eof = true;
+			m->seeking = false;
+			pthread_cond_wait(&m->wake, &m->lock);
+			continue;
+		} else if (state == DISC_DRAIN || state == DISC_WAIT) {
+			if (state == DISC_DRAIN ? !drained(m) : until < 0 || timeNow(m) < until) {
+				pthread_cond_timedwait_relative_np(&m->wake, &m->lock, &(struct timespec){ 0, 30000000 });
+				continue;
+			}
+			hold = 1;
+		} else if (m->readTo - timeNow(m) > AHEAD || m->vq.bytes + m->aq.bytes > 2 * FULL) {
+			if (rest) {
+				pthread_mutex_unlock(&m->lock);
+				rest = m->k->idle && m->k->idle(m->d);
+				lists(m);
+				pthread_mutex_lock(&m->lock);
+			} else if (m->playing)
+				pthread_cond_timedwait_relative_np(&m->wake, &m->lock, &(struct timespec){ 0, 300000000 });
+			else
+				pthread_cond_wait(&m->wake, &m->lock);
+			continue;
+		} else
+			hold = 0;
+		pthread_mutex_unlock(&m->lock);
+		state = m->k->read(m->d, &hold);
+		if (m->stale) {
+			lists(m);
+			rest = true;
+		}
+		pthread_mutex_lock(&m->lock);
+		if (state == DISC_WAIT)
+			until = hold < 0 ? -1 : timeNow(m) + hold;
+		else if (state != DISC_MORE) {
+			m->posted++;
+			add(m, &m->vq, LAST, NULL)->at = m->posted;
+			if (m->sound)
+				add(m, &m->aq, LAST, NULL)->at = m->posted;
+		}
+	}
+	pthread_mutex_unlock(&m->lock);
+	return NULL;
+}
+
+static void post(cl_media *m, order o)
+{
+	pthread_mutex_lock(&m->lock);
+	order *last = m->orderCount ? &m->orders[m->orderCount - 1] : NULL;
+
+	if (last && last->what == o.what && (o.what == SEEK || (o.what == POINT && !last->a)))
+		*last = o;      // nur der letzte zählt
+	else if (m->orderCount < 32)
+		m->orders[m->orderCount++] = o;
+	pthread_cond_broadcast(&m->wake);
+	pthread_mutex_unlock(&m->lock);
+}
+
+// ---- was über dem Bild liegt ----
+
+// Gewichte für w Zielpunkte aus from Quellpunkten: ein Dreieck, beim Verkleinern so breit, dass jeder Quellpunkt zählt
+static int weights(int from, int w, int **first, int16_t **weight)
+{
+	double k = from / (double)w, half = fmax(1, k);
+	int n = (int)ceil(half * 2) + 1;
+
+	*first = malloc(w * sizeof(int));
+	*weight = calloc((size_t)w * n, sizeof(int16_t));
+	for (int i = 0; i < w; i++) {
+		double mid = (i + .5) * k - .5, sum = 0, v[64 + 8];
+		int a = (int)ceil(mid - half), left = 16384;
+
+		if (n > 64)
+			return 0;
+		for (int j = 0; j < n; j++)
+			sum += v[j] = fmax(0, 1 - fabs(a + j - mid) / half);
+		(*first)[i] = a;
+		for (int j = 0; j < n; j++)
+			left -= (*weight)[i * n + j] = (int16_t)lrint(v[j] / sum * 16384);
+		(*weight)[i * n + n / 2] += left;
+	}
+	return n;
+}
+
+static void resize(const uint8_t *from, int fw, int fh, int stride, uint8_t *to, int w, int h)
+{
+	int *fx, *fy;
+	int16_t *wx, *wy;
+	int nx = weights(fw, w, &fx, &wx), ny = weights(fh, h, &fy, &wy);
+	int16_t *rows = malloc((size_t)FFMAX(ny, 1) * w * 4 * sizeof(int16_t));
+	int *have = malloc(FFMAX(ny, 1) * sizeof(int));
+
+	for (int i = 0; i < ny; i++)
+		have[i] = -1;
+	for (int y = 0; nx && ny && y < h; y++, to += w * 4) {
+		const int16_t *line[64];
+
+		for (int j = 0; j < ny; j++) {          // die Quellzeilen, waagrecht schon auf Maß
+			int sy = av_clip(fy[y] + j, 0, fh - 1), at = sy % ny;
+			int16_t *r = rows + (size_t)at * w * 4;
+
+			line[j] = r;
+			if (have[at] == sy)
+				continue;
+			have[at] = sy;
+			for (int x = 0; x < w; x++) {
+				int sum[4] = { 0 };
+
+				for (int i = 0; i < nx; i++) {
+					const uint8_t *s = from + (ptrdiff_t)sy * stride + av_clip(fx[x] + i, 0, fw - 1) * 4;
+
+					for (int c = 0; c < 4; c++)
+						sum[c] += s[c] * wx[x * nx + i];
+				}
+				for (int c = 0; c < 4; c++)
+					r[4 * x + c] = (int16_t)(sum[c] >> 7);
+			}
+		}
+		for (int x = 0; x < w * 4; x++) {
+			int sum = 1 << 20;
+
+			for (int j = 0; j < ny; j++)
+				sum += line[j][x] * wy[y * ny + j];
+			to[x] = av_clip_uint8(sum >> 21);
+		}
+	}
+	free(fx);
+	free(fy);
+	free(wx);
+	free(wy);
+	free(rows);
+	free(have);
+}
+
+static bool copyInto(picture *to, const picture *from)
+{
+	if (to->w != from->w || to->h != from->h || !to->data) {
+		free(to->data);
+		to->data = NULL;
+		if (posix_memalign((void **)&to->data, 64, (size_t)from->stride * from->h + 64))
+			return false;
+	}
+	uint8_t *data = to->data;
+
+	memcpy(data, from->data, (size_t)from->stride * from->h);
+	*to = *from;
+	to->data = data;
+	return true;
+}
+
+// Knöpfe und Untertitel der Disc auf das Bild von jetzt; true, wenn sich daran etwas geändert hat
+static bool cover(cl_media *m, double t, bool fresh)
+{
+	struct disc_sheet s = { 0 };
+	sheet *z = &m->sheet;
+	uint64_t was = z->id;
+
+	pthread_mutex_lock(&m->gate);
+	if (m->ready && m->k->overlay && m->k->overlay(m->d, t, &s) && s.w > 0 && s.h > 0 && s.pw > 0 && s.ph > 0) {
+		if (!m->now.data) {     // ein Menü ganz ohne Film darunter: auf Schwarz
+			int w = 1920, h = 1080;
+
+			fit(m->wantW, m->wantH, &w, &h);
+			m->now = (picture){ .w = w, .h = h, .stride = (w * 4 + 63) & ~63, .wide = 1920, .high = 1080 };
+			if (posix_memalign((void **)&m->now.data, 64, (size_t)m->now.stride * h + 64) == 0)
+				memset_pattern4(m->now.data, &(uint32_t){ 0xff000000 }, (size_t)m->now.stride * h);
+			else
+				m->now.data = NULL;
+		}
+		if (m->now.data && (s.id != z->id || z->pw != m->now.w || z->ph != m->now.h)) {
+			double kx = m->now.w / (double)s.pw, ky = m->now.h / (double)s.ph;
+			int x = (int)lrint(s.x * kx), y = (int)lrint(s.y * ky), w = FFMAX(1, (int)lrint((s.x + s.w) * kx) - x), h = FFMAX(1, (int)lrint((s.y + s.h) * ky) - y);
+
+			if (z->room < (size_t)w * h * 4)
+				z->data = realloc(z->data, z->room = (size_t)w * h * 4);
+			*z = (sheet){ z->data, z->room, x, y, w, h, m->now.w, m->now.h, s.id };
+			resize(s.data, s.w, s.h, s.stride, z->data, w, h);
+			fresh = true;
+		}
+	} else
+		z->id = 0;
+	pthread_mutex_unlock(&m->gate);
+	if (z->id && fresh && copyInto(&m->mix, &m->now))
+		for (int y = FFMAX(0, -z->y); y < z->h && y + z->y < m->mix.h; y++) {
+			const uint8_t *a = z->data + (size_t)y * z->w * 4;
+			uint8_t *b = m->mix.data + (size_t)(y + z->y) * m->mix.stride + z->x * 4;
+
+			for (int x = 0; x < z->w && x + z->x < m->mix.w; x++, a += 4, b += 4) {
+				int n = 255 - a[3];
+
+				if (n == 255 || x + z->x < 0)
+					continue;
+				for (int c = 0; c < 3; c++)
+					b[c] = (uint8_t)FFMIN(255, a[c] + (b[c] * n + 127) / 255);
+				b[3] = (uint8_t)(255 - ((255 - b[3]) * n + 127) / 255);        // HDR: wo etwas darüber liegt, leuchtet es nicht
+			}
+		}
+	return fresh || was != z->id;
 }
 
 // ---- öffnen ----
@@ -744,15 +1461,14 @@ static enum AVPixelFormat pick(AVCodecContext *c, const enum AVPixelFormat *list
 }
 
 // way: 0 oder die Grafikkarte; small: ein Bild darf schon beim Decodieren bis auf diese Breite schrumpfen (JPEG)
-static AVCodecContext *decoder(AVFormatContext *f, int i, int threads, int way, int small)
+static AVCodecContext *decoderFor(const AVCodecParameters *par, AVRational base, int threads, int way, int small)
 {
-	const AVCodecParameters *par = i < 0 ? NULL : f->streams[i]->codecpar;
 	const AVCodec *c = par ? cl_way_decoder(way, par->codec_id) : NULL;
 	AVCodecContext *x = c ? avcodec_alloc_context3(c) : NULL;
 
 	if (!x)
 		return NULL;
-	x->pkt_timebase = f->streams[i]->time_base;
+	x->pkt_timebase = base;
 	if (avcodec_parameters_to_context(x, par) < 0)
 		goto bad;
 	x->thread_count = way ? 1 : threads;
@@ -770,6 +1486,11 @@ static AVCodecContext *decoder(AVFormatContext *f, int i, int threads, int way, 
 bad:
 	avcodec_free_context(&x);
 	return NULL;
+}
+
+static AVCodecContext *decoder(AVFormatContext *f, int i, int threads, int way, int small)
+{
+	return i < 0 ? NULL : decoderFor(f->streams[i]->codecpar, f->streams[i]->time_base, threads, way, small);
 }
 
 static void text(AVFormatContext *f, int i, const char *key, char *to, int size)
@@ -799,6 +1520,21 @@ static void shape(const AVStream *st, int w, int h, turn t, int *outW, int *outH
 	*outH = t.a ? h : w;
 }
 
+// ein Laufwerk, ein Ordner oder ein Abbild; ob wirklich eine Disc daraus wird, zeigt sich beim Lesen
+static bool discLike(const char *path)
+{
+	static const char *const ends[] = { ".iso", ".img", ".cue", ".ifo", ".bdmv", ".mpls" };
+	const char *e = strrchr(path, '.');
+	struct stat st;
+
+	if (!strncmp(path, "/dev/", 5) || (stat(path, &st) == 0 && S_ISDIR(st.st_mode)))
+		return true;
+	for (int i = 0; e && i < 6; i++)
+		if (!strcasecmp(e, ends[i]))
+			return true;
+	return false;
+}
+
 cl_media *cl_open(const char *path, char *error, int size)
 {
 	cl_media *m = calloc(1, sizeof(*m));
@@ -806,6 +1542,19 @@ cl_media *cl_open(const char *path, char *error, int size)
 	char buf[24];
 
 	av_log_set_level(AV_LOG_FATAL);
+	if (discLike(path)) {           // ein Laufwerk braucht Sekunden, bis es liest: das macht der Lesefaden
+		pthread_mutex_init(&m->lock, NULL);
+		pthread_mutex_init(&m->gate, NULL);
+		pthread_cond_init(&m->wake, NULL);
+		m->path = calloc(1, PATH_MAX);
+		snprintf(m->path, PATH_MAX, "%s", path);
+		m->disc = m->first = true;
+		m->vi = m->ai = m->si = -1;
+		m->turn = upright;
+		m->volume = 1;
+		m->ring = calloc(RING * 2, sizeof(float));
+		return m;
+	}
 	if ((r = avformat_open_input(&m->f, path, NULL, NULL)) < 0 || (r = avformat_find_stream_info(m->f, NULL)) < 0) {
 		if (error)
 			av_strerror(r, error, size);
@@ -876,17 +1625,51 @@ static void start(cl_media *m)
 	if (m->threads)
 		return;
 	m->threads = true;
-	if (m->a && !openOutput(m)) {   // kein Tonausgang: das Bild läuft trotzdem
+	m->sound = (m->a || m->disc) && openOutput(m);
+	if (!m->sound) {                // kein Tonausgang: das Bild läuft trotzdem
 		avcodec_free_context(&m->a);
 		m->ai = -1;
 	}
 	setClock(m, 0);
 	m->clockAt = 0;
-	pthread_create(&m->readT, NULL, readFile, m);
-	if (m->v)
+	pthread_create(&m->readT, NULL, m->disc ? readDisc : readFile, m);
+	if (m->v || m->disc)
 		pthread_create(&m->videoT, NULL, decodeVideo, m);
-	if (m->a)
+	if (m->sound)
 		pthread_create(&m->audioT, NULL, decodeAudio, m);
+}
+
+static void *bury(void *arg)
+{
+	cl_media *m = arg;
+
+	if (m->threads) {
+		pthread_join(m->readT, NULL);
+		if (m->videoT)
+			pthread_join(m->videoT, NULL);
+		if (m->audioT)
+			pthread_join(m->audioT, NULL);
+	}
+	if (m->d)
+		m->k->close(m->d);
+	clear(&m->vq);
+	clear(&m->aq);
+	dropCaptions(m);
+	free(m->captions);
+	for (int i = 0; i < SHOWN; i++)
+		free(m->shown[i].data);
+	free(m->now.data);
+	free(m->mix.data);
+	free(m->sheet.data);
+	free(m->ring);
+	free(m->path);
+	avcodec_free_context(&m->v);
+	avcodec_free_context(&m->a);
+	avcodec_free_context(&m->s);
+	avcodec_parameters_free(&m->vpar);
+	avformat_close_input(&m->f);
+	free(m);
+	return NULL;
 }
 
 void cl_close(cl_media *m)
@@ -903,26 +1686,15 @@ void cl_close(cl_media *m)
 	m->stop = true;
 	pthread_cond_broadcast(&m->wake);
 	pthread_mutex_unlock(&m->lock);
-	if (m->threads) {
-		pthread_join(m->readT, NULL);
-		if (m->videoT)
-			pthread_join(m->videoT, NULL);
-		if (m->audioT)
-			pthread_join(m->audioT, NULL);
+	if (m->disc) {          // ein Laufwerk antwortet manchmal erst nach Sekunden, so lange soll das Fenster nicht stehen
+		pthread_t t;
+
+		if (pthread_create(&t, NULL, bury, m) == 0) {
+			pthread_detach(t);
+			return;
+		}
 	}
-	clear(&m->vq);
-	clear(&m->aq);
-	dropCaptions(m);
-	free(m->captions);
-	for (int i = 0; i < SHOWN; i++)
-		free(m->shown[i].data);
-	free(m->now.data);
-	free(m->ring);
-	avcodec_free_context(&m->v);
-	avcodec_free_context(&m->a);
-	avcodec_free_context(&m->s);
-	avformat_close_input(&m->f);
-	free(m);
+	bury(m);
 }
 
 void cl_play(cl_media *m)
@@ -930,15 +1702,18 @@ void cl_play(cl_media *m)
 	double at;
 
 	start(m);
-	if (m->ended || (m->info.duration > 0 && cl_time(m) >= m->info.duration - 0.05))
+	if (m->disc && m->ended)
+		post(m, (order){ PLAY, -1, 0, 0, 0 });
+	else if (!m->disc && (m->ended || (m->info.duration > 0 && cl_time(m) >= m->info.duration - 0.05)))
 		cl_seek(m, 0);
-	if (m->a)
+	if (m->sound)
 		at = outputLatency();
 	pthread_mutex_lock(&m->lock);
-	if (m->a)
+	if (m->sound)
 		m->latency = at;
 	m->playing = true;
-	m->clockAt = m->a && !m->adone ? 0 : now();
+	m->ended = false;
+	m->clockAt = m->sound && !m->adone ? 0 : now();
 	pthread_cond_broadcast(&m->wake);
 	pthread_mutex_unlock(&m->lock);
 	if (m->unit && !m->running)
@@ -952,7 +1727,7 @@ void cl_pause(cl_media *m)
 		double t = timeNow(m);
 
 		m->playing = false;
-		m->clockPts = m->a && !m->adone ? t + m->latency : t;
+		m->clockPts = m->sound && !m->adone ? t + m->latency : t;
 		m->clockAt = m->clockLen = 0;
 	}
 	pthread_mutex_unlock(&m->lock);
@@ -969,7 +1744,9 @@ bool cl_ended(cl_media *m)
 	bool end;
 
 	pthread_mutex_lock(&m->lock);
-	if (m->v || m->a)
+	if (m->disc)
+		end = m->eof && drained(m);
+	else if (m->v || m->a)
 		end = m->threads && m->eof && !m->seeking && (!m->v || (m->vdone && !m->count)) && (!m->a || m->adone);
 	else            // Musik ohne Tonausgang: nur die Uhr läuft
 		end = m->threads && !m->seeking && timeNow(m) >= m->info.duration;
@@ -984,6 +1761,8 @@ bool cl_ended(cl_media *m)
 void cl_seek(cl_media *m, double t)
 {
 	start(m);
+	if (m->disc)
+		post(m, (order){ SEEK, 0, 0, fmax(0, t), 0 });
 	pthread_mutex_lock(&m->lock);
 	m->seekTo = fmax(0, m->info.duration > 0 ? fmin(t, m->info.duration - 0.05) : t);
 	m->seeking = true;
@@ -997,7 +1776,10 @@ double cl_time(cl_media *m)
 	double t;
 
 	pthread_mutex_lock(&m->lock);
-	t = m->ended ? m->info.duration : timeNow(m);
+	if (m->disc)
+		t = m->seeking ? m->seekTo : placeNow(m).time;
+	else
+		t = m->ended ? m->info.duration : timeNow(m);
 	pthread_mutex_unlock(&m->lock);
 	return fmax(0, m->info.duration > 0 ? fmin(t, m->info.duration) : t);
 }
@@ -1042,18 +1824,136 @@ bool cl_picture(cl_media *m, const uint8_t **pixels, int *w, int *h, int *stride
 	}
 	if (fresh)
 		pthread_cond_broadcast(&m->wake);
+	struct disc_place p = m->disc ? placeNow(m) : (struct disc_place){ 0 };
 	pthread_mutex_unlock(&m->lock);
-	*pixels = m->now.data;
-	*w = m->now.w;
-	*h = m->now.h;
-	*stride = m->now.stride;
+	if (m->disc) {
+		fresh = cover(m, t, fresh);
+		m->info.duration = p.duration;
+		if (m->now.data) {
+			m->info.width = m->now.wide;
+			m->info.height = m->now.high;
+		}
+	}
+	const picture *now = m->disc && m->sheet.id && m->mix.data ? &m->mix : &m->now;
+
+	*pixels = now->data;
+	*w = now->w;
+	*h = now->h;
+	*stride = now->stride;
 	return fresh;
+}
+
+// ---- Disc: was der Nutzer davon hat ----
+
+bool cl_disc(cl_media *m, struct cl_disc *out)
+{
+	struct disc_place p;
+
+	memset(out, 0, sizeof(*out));
+	if (!m->disc)
+		return false;
+	pthread_mutex_lock(&m->lock);
+	p = placeNow(m);
+	out->kind = m->ready ? m->k->kind : CL_NO_DISC;
+	out->reading = m->threads && !m->error[0] && (!m->ready || (m->info.video && !m->now.data));
+	snprintf(out->name, sizeof(out->name), "%s", m->info.title);
+	if (m->eof)
+		snprintf(out->error, sizeof(out->error), "%s", m->error);
+	out->hot = m->hot && p.menu;
+	pthread_mutex_unlock(&m->lock);
+	m->info.duration = p.duration;
+	out->title = p.title;
+	out->titles = p.titles;
+	out->chapter = p.chapter;
+	out->chapters = p.chapters;
+	out->angle = p.angle;
+	out->angles = p.angles;
+	out->menu = p.menu;
+	out->still = p.still;
+	out->popup = p.popup;
+	return true;
+}
+
+void cl_key(cl_media *m, int key)
+{
+	if (!m->disc)
+		return;
+	post(m, (order){ KEY, key, 0, 0, 0 });
+	if (!m->playing && key >= CL_ENTER)     // was die Disc daraufhin zeigt, soll auch laufen
+		cl_play(m);
+}
+
+void cl_point(cl_media *m, double x, double y, bool click)
+{
+	if (!m->disc)
+		return;
+	post(m, (order){ POINT, click, 0, x, y });
+	if (click && !m->playing && m->hot)
+		cl_play(m);
+}
+
+void cl_go(cl_media *m, int title, int chapter)
+{
+	if (!m->disc)
+		return;
+	post(m, (order){ PLAY, title, chapter, 0, 0 });
+	m->ended = false;
+	if (!m->playing)
+		cl_play(m);
+}
+
+void cl_angle(cl_media *m, int angle)
+{
+	if (m->disc)
+		post(m, (order){ ANGLE, angle, 0, 0, 0 });
+}
+
+int cl_titles(cl_media *m, struct cl_title *out, int max)
+{
+	int n;
+
+	pthread_mutex_lock(&m->lock);
+	n = FFMIN(max, m->titleCount);
+	for (int i = 0; i < n; i++) {
+		const struct disc_title *t = &m->titles[i];
+
+		out[i] = (struct cl_title){ t->id, t->chapters, t->duration, t->main, "", "" };
+		snprintf(out[i].name, sizeof(out[i].name), "%s", t->name);
+		snprintf(out[i].artist, sizeof(out[i].artist), "%s", t->artist);
+	}
+	pthread_mutex_unlock(&m->lock);
+	return n;
+}
+
+int cl_chapters(cl_media *m, double *starts, int max)
+{
+	int n;
+
+	pthread_mutex_lock(&m->lock);
+	n = FFMIN(max, m->startCount);
+	memcpy(starts, m->starts, n * sizeof(double));
+	pthread_mutex_unlock(&m->lock);
+	return n;
 }
 
 int cl_tracks(cl_media *m, int kind, struct cl_track *out, int max)
 {
 	int n = 0;
 
+	if (m->disc) {
+		pthread_mutex_lock(&m->lock);
+		for (; n < max && n < m->trackCount[kind]; n++) {
+			const struct disc_track *t = &m->tracks[kind][n];
+
+			out[n].id = t->id;
+			out[n].on = t->on;
+			snprintf(out[n].name, sizeof(out[n].name), "%s%s%s", t->lang, t->lang[0] && t->name[0] ? " · " : "", t->name);
+			if (!out[n].name[0])
+				snprintf(out[n].name, sizeof(out[n].name), "%d", n + 1);
+		}
+		pthread_mutex_unlock(&m->lock);
+		return n;
+	}
 	for (unsigned i = 0; i < m->f->nb_streams && n < max; i++) {
 		AVStream *st = m->f->streams[i];
 		AVDictionaryEntry *l = av_dict_get(st->metadata, "language", NULL, 0), *t = av_dict_get(st->metadata, "title", NULL, 0);
@@ -1074,6 +1974,11 @@ void cl_select(cl_media *m, int kind, int id)
 {
 	double t = cl_time(m);
 	bool played = m->playing;
+
+	if (m->disc) {
+		post(m, (order){ SELECT, kind == CL_AUDIO ? DISC_AUDIO : DISC_TEXT, id, 0, 0 });
+		return;
+	}
 	AVCodecContext *c = id < 0 ? NULL : decoder(m->f, id, 1, 0, 0);
 
 	if (kind == CL_AUDIO && !c)
@@ -1088,7 +1993,7 @@ void cl_select(cl_media *m, int kind, int id)
 		pthread_join(m->readT, NULL);
 		if (m->v)
 			pthread_join(m->videoT, NULL);
-		if (m->a)
+		if (m->sound)
 			pthread_join(m->audioT, NULL);
 		clear(&m->vq);
 		clear(&m->aq);
@@ -1111,7 +2016,7 @@ void cl_select(cl_media *m, int kind, int id)
 		pthread_create(&m->readT, NULL, readFile, m);
 		if (m->v)
 			pthread_create(&m->videoT, NULL, decodeVideo, m);
-		if (m->a)
+		if (m->sound)
 			pthread_create(&m->audioT, NULL, decodeAudio, m);
 		if (played)
 			cl_play(m);

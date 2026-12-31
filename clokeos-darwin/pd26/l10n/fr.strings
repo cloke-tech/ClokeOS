@@ -126,6 +126,8 @@
 "Always" = "Toujours";
 "America" = "Amérique";
 "An account name uses letters, digits, '.', '_' and '-' only." = "Un nom de compte ne contient que des lettres, des chiffres, « . », « _ » et « - ».";
+"Angle %d" = "Angle %d";
+"Angles" = "Angles";
 "Antarctica" = "Antarctique";
 "App" = "App";
 "App Memory" = "Mémoire des apps";
@@ -156,6 +158,8 @@
 "Atlantic" = "Atlantique";
 "Audio" = "Audio";
 "Audio and Subtitles" = "Audio et sous-titres";
+"Audio CD" = "CD audio";
+"Audio CD · %d tracks" = "CD audio · %d pistes";
 "Audio device" = "Périphérique audio";
 "Audio playback" = "Lecture audio";
 "Audio Track" = "Piste audio";
@@ -223,6 +227,8 @@
 "Change…" = "Modifier…";
 "Changing…" = "Modification…";
 "Channel" = "Canal";
+"Chapter %d" = "Chapitre %d";
+"Chapters" = "Chapitres";
 "Charge cycles" = "Cycles de charge";
 "Charging" = "En charge";
 "Charging, full in %@" = "En charge, pleine dans %@";
@@ -261,6 +267,7 @@
 "Cloke HD" = "Cloke HD";
 "ClokeOS %@" = "ClokeOS %@";
 "ClokeOS comes as is, without warranty of any kind. Back up anything you care about before installing." = "ClokeOS est fourni tel quel, sans aucune garantie. Sauvegardez tout ce qui compte pour vous avant l’installation.";
+"ClokeOS does not come with software that unlocks protected discs. It would need “%@”, which you would have to install yourself." = "ClokeOS n’inclut aucun logiciel pour déverrouiller les disques protégés. Il faudrait « %@ », que vous devriez installer vous-même.";
 "ClokeOS is free software. Read how you can use and share it." = "ClokeOS est un logiciel libre. Lisez comment vous pouvez l’utiliser et le partager.";
 "ClokeOS is installed" = "ClokeOS est installé";
 "ClokeOS is running from this drive" = "ClokeOS fonctionne depuis ce disque";
@@ -370,6 +377,8 @@
 "Devices" = "Appareils";
 "Dimensions" = "Dimensions";
 "Disagree" = "Je refuse";
+"Disc" = "Disque";
+"Disc Menu" = "Menu du disque";
 "Discard" = "Abandonner";
 "Disconnect" = "Se déconnecter";
 "Discover" = "Découvrir";
@@ -413,6 +422,7 @@
 "Edit Text" = "Modifier le texte";
 "Edited" = "Modifié";
 "Eject" = "Éjecter";
+"Eject Disc" = "Éjecter le disque";
 "Empty" = "Vide";
 "Empty Trash" = "Vider la corbeille";
 "Empty Trash…" = "Vider la corbeille…";
@@ -624,6 +634,7 @@
 "IPv6 address" = "Adresse IPv6";
 "ISO 8601" = "ISO 8601";
 "It is part of the system. Restart instead from the ClokeOS menu." = "Cet élément fait partie du système. Redémarrez plutôt depuis le menu ClokeOS.";
+"It may be dirty or scratched. Clean it from the center outward and insert it again." = "Il est peut-être sale ou rayé. Essuyez-le du centre vers l’extérieur et réinsérez-le.";
 "It may be waiting for an answer, for example whether to save a document. Unsaved changes are lost if you continue." = "L’app attend peut-être une réponse, par exemple pour enregistrer un document. Les modifications non enregistrées seront perdues si vous continuez.";
 "It shows on the login screen. Pictures in your Pictures and Desktop folders are listed after the system's own." = "Elle s’affiche sur l’écran de connexion. Les images de vos dossiers Images et Bureau apparaissent après celles du système.";
 "Its format is not supported." = "Son format n’est pas pris en charge.";
@@ -784,8 +795,10 @@
 "New Terminal Window" = "Nouvelle fenêtre Terminal";
 "New Window" = "Nouvelle fenêtre";
 "Next" = "Suivant";
+"Next Chapter" = "Chapitre suivant";
 "Next Image" = "Image suivante";
 "Next keyboard, if there are several" = "Clavier suivant, s’il y en a plusieurs";
+"Next Track" = "Piste suivante";
 "No" = "Non";
 "No accounts yet" = "Aucun compte pour l’instant";
 "No action" = "Aucune action";
@@ -844,6 +857,7 @@
 "Nothing found." = "Rien trouvé.";
 "Nothing from this window is kept after it closes" = "Rien de cette fenêtre n’est conservé après sa fermeture";
 "Nothing installed from the App Store yet." = "Rien n’a encore été installé depuis l’App Store.";
+"Nothing to play here" = "Rien à lire ici";
 "nouveau (experimental)" = "nouveau (expérimental)";
 "nouveau (open source)" = "nouveau (open source)";
 "NT mode · Off" = "Mode NT · Désactivé";
@@ -956,7 +970,9 @@
 "Preview" = "Aperçu";
 "Preview|Back" = "Arrière";
 "Previous" = "Précédent";
+"Previous Chapter" = "Chapitre précédent";
 "Previous Image" = "Image précédente";
+"Previous Track" = "Piste précédente";
 "Primary button" = "Bouton principal";
 "Privacy" = "Confidentialité";
 "Private" = "Privée";
@@ -993,6 +1009,7 @@
 "read and write" = "lecture et écriture";
 "Read License…" = "Lire la licence…";
 "Read the documentation and release notes on GitHub" = "Lire la documentation et les notes de version sur GitHub";
+"Reading the disc…" = "Lecture du disque…";
 "Recommended" = "Recommandé";
 "recommended" = "recommandé";
 "Recovery mode" = "Mode Récupération";
@@ -1257,6 +1274,8 @@
 "The content follows the movement of your finger." = "Le contenu suit le mouvement de votre doigt.";
 "The data of all sites has been removed." = "Les données de tous les sites ont été supprimées.";
 "The device no longer knows this computer. Remove it and connect again." = "L’appareil ne connaît plus cet ordinateur. Supprimez-le et reconnectez-le.";
+"The disc cannot be read" = "Impossible de lire le disque";
+"The disc image seems to be damaged or incomplete." = "L’image disque semble endommagée ou incomplète.";
 "The display did not accept HDR." = "L’écran n’a pas accepté le HDR.";
 "The display is calibrated." = "L’écran est étalonné.";
 "The display runs at %1$d × %2$d, its own resolution is %3$d × %4$d. Tones can only be measured at its own resolution. You can still match the white." = "L’écran fonctionne en %1$d × %2$d, sa propre résolution est %3$d × %4$d. Les tons ne peuvent être mesurés qu’à sa propre résolution. Vous pouvez tout de même accorder le blanc.";
@@ -1346,10 +1365,12 @@
 "This connection is not private" = "Cette connexion n’est pas privée";
 "This could not be changed. Settings for all users can only be changed by an administrator." = "Modification impossible. Seul un administrateur peut modifier les réglages de tous les utilisateurs.";
 "This device is not paired with the computer any more." = "Cet appareil n’est plus jumelé à l’ordinateur.";
+"This disc is copy-protected" = "Ce disque est protégé contre la copie";
 "This document is protected by a password. Open it to read it." = "Ce document est protégé par un mot de passe. Ouvrez-le pour le lire.";
 "This document is protected. Enter its password." = "Ce document est protégé. Saisissez son mot de passe.";
 "This file cannot be read as a photo." = "Ce fichier ne peut pas être lu comme une photo.";
 "This folder is empty" = "Ce dossier est vide";
+"This is neither an audio CD nor a DVD, Blu-ray or HD DVD with a film." = "Ce n’est ni un CD audio, ni un DVD, Blu-ray ou HD DVD contenant un film.";
 "This kind of encryption is not supported." = "Ce type de chiffrement n’est pas pris en charge.";
 "This model uses a compression that cannot be read yet." = "Ce modèle utilise une compression qui ne peut pas encore être lue.";
 "This Page" = "Cette page";
@@ -1366,6 +1387,8 @@
 "Tint" = "Teinte";
 "Tinted" = "Teinté";
 "Title" = "Titre";
+"Title %d" = "Titre %d";
+"Titles" = "Titres";
 "To continue, agree to the terms of the license." = "Pour continuer, acceptez les conditions de la licence.";
 "To log in, type" = "Pour vous connecter, tapez";
 "To use the device again, it has to be connected anew." = "Pour réutiliser l’appareil, il faudra le connecter à nouveau.";
@@ -1376,8 +1399,10 @@
 "Tools" = "Outils";
 "Top" = "Dessus";
 "Top Hit" = "Meilleur résultat";
+"Top Menu" = "Menu principal";
 "Total Number of Cores" = "Nombre total de cœurs";
 "Touch the sensor." = "Touchez le capteur.";
+"Track %d" = "Piste %d";
 "Transparency" = "Transparence";
 "Trash" = "Corbeille";
 "Triangles" = "Triangles";

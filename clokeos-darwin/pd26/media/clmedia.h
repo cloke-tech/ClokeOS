@@ -45,6 +45,27 @@ bool cl_picture(cl_media *m, const uint8_t **pixels, int *width, int *height, in
 void cl_room(cl_media *m, float room);                          // so viel heller als das Weiß der Fenster wird der Bildschirm, 1 ohne HDR
 bool cl_glows(cl_media *m);                                     // im Bild von jetzt steht in der Deckkraft, wie viel heller (clokecolor.h)
 
+// ---- Discs ----
+// Audio-CD, DVD, Blu-ray und HD DVD: ein Laufwerk (/dev/rdisk4), ein Abbild oder ein Ordner. cl_open merkt das selbst und kehrt gleich
+// zurück; gelesen wird erst nach cl_play. Zeit und Dauer gelten für den Titel, Spuren wie bei Dateien. cl_size nennt nur den Kasten, in
+// den das Bild passen soll: Seitenverhältnis und Größe können sich von einem Bild zum nächsten ändern (cl_info).
+enum { CL_NO_DISC, CL_CD, CL_DVD, CL_BLURAY, CL_HDDVD };
+enum { CL_UP, CL_DOWN, CL_LEFT, CL_RIGHT, CL_ENTER, CL_MENU, CL_POPUP, CL_BACK, CL_NEXT, CL_PREVIOUS, CL_RED, CL_GREEN, CL_YELLOW, CL_BLUE, CL_DIGIT };
+struct cl_disc {
+	int kind, title, titles, chapter, chapters, angle, angles;      // ab 1, 0 = gibt es nicht
+	bool reading;                       // das Laufwerk liest noch, es gibt noch nichts zu sehen
+	bool menu, still, popup, hot;       // ein Menü ist zu sehen, ein Standbild wartet, es gibt ein Menü über dem Film, die Maus ist auf einem Knopf
+	char name[256], error[160];         // error: warum es nicht weitergeht; "encrypted:<Bibliothek>", wenn sie der Nutzer nachinstallieren muss
+};
+struct cl_title { int id, chapters; double duration; bool main; char name[128], artist[128]; };
+bool cl_disc(cl_media *m, struct cl_disc *out);                 // false: keine Disc
+void cl_key(cl_media *m, int key);                              // CL_DIGIT + 0…9 für die Zifferntasten
+void cl_point(cl_media *m, double x, double y, bool click);     // die Maus, 0…1 im Bild
+void cl_go(cl_media *m, int title, int chapter);                // title 0: der jetzige
+void cl_angle(cl_media *m, int angle);
+int cl_titles(cl_media *m, struct cl_title *out, int max);      // wird in den ersten Sekunden erst vollständig
+int cl_chapters(cl_media *m, double *starts, int max);          // Anfänge im jetzigen Titel, Sekunden
+
 // ein Standbild, höchstens max Punkte breit und hoch: Titelbild, Bild aus dem Film oder das Bild selbst. free() gibt es frei.
 uint8_t *cl_still(const char *path, int max, int *width, int *height);
 uint8_t *cl_still_data(const void *data, size_t size, int max, int *width, int *height);
