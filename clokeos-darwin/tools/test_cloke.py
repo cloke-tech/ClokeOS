@@ -225,6 +225,71 @@ class Repo(unittest.TestCase):
                 cloke.elevate(["apk"], "Installing Linux packages")
         self.assertIn("no sudo", str(cm.exception))
 
+    def ios_module(self, tmp):
+        """cloke_ios mit eigenem Ordner; das Netz ist ein Wörterbuch Adresse -> Inhalt."""
+        spec = importlib.util.spec_from_file_location("cloke_ios", os.path.join(os.path.dirname(__file__), "..", "ios", "store", "cloke_ios.py"))
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        m.C, m.BUILTIN, self.net = cloke, [("Eins", "https://eins.example/a.json")], {}
+        for x in (mock.patch.object(cloke, "DATA", tmp + "/d"), mock.patch.object(cloke, "CACHE", tmp + "/c"), mock.patch.object(cloke, "_IOS", m),
+                  mock.patch.object(cloke, "STATE", tmp + "/d/installed.json"), mock.patch.object(cloke, "SYSTEM_STATE", tmp + "/none"),
+                  mock.patch.object(cloke, "fetch_url", lambda u, timeout=0: json.dumps(self.net[u]).encode())):
+            x.start()
+            self.addCleanup(x.stop)
+        return m
+
+    @staticmethod
+    def ios_app(pid, name, url="https://eins.example/x.ipa", **k):
+        return {"name": name, "bundleIdentifier": pid, "versions": [{"version": "1.2", "downloadURL": url, **k}]}
+
+    def test_ios_source_rows(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            m = self.ios_module(tmp)
+            self.net["https://eins.example/a.json"] = {"name": "Eins", "apps": [
+                self.ios_app("org.a", "Alpha\x1b[31m"), self.ios_app("org.b", "Bezahlt", "https://www.patreon.com/file?h=1"),
+                self.ios_app("org.c", "Unsicher", "http://eins.example/c.ipa"), self.ios_app("../böse", "Pfad"), "kein Objekt"]}
+            self.assertEqual([(a["id"], a["name"], a["version"]) for a in m.apps()], [("org.a", "Alpha [31m", "1.2")])
+
+    def test_ios_sources_add_and_remove(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            m = self.ios_module(tmp)
+            self.net = {"https://eins.example/a.json": {"name": "Eins", "apps": []}, "https://zwei.example/b": {"name": "Zwei", "apps": []},
+                        "https://falsch.example/": ["nein"]}
+            self.assertEqual(m.add("zwei.example/b"), ("Zwei", 0))
+            for bad in ("http://zwei.example/c", "https://zwei.example/b", "https://falsch.example/", "https://fehlt.example/"):
+                with self.assertRaises(RuntimeError):
+                    m.add(bad)
+            m.remove("Eins")
+            self.assertEqual([s["name"] for s in m.sources()], ["Zwei"])
+            m.add("https://eins.example/a.json")
+            m.remove("https://zwei.example/b")
+            self.assertEqual([s["name"] for s in m.sources()], ["Eins"])
+
+    def test_ios_install_checks_what_was_announced(self):
+        import plistlib
+        import zipfile
+        with tempfile.TemporaryDirectory() as tmp:
+            m = self.ios_module(tmp)
+            self.net["https://eins.example/a.json"] = {"name": "Eins", "apps": [self.ios_app("org.a", "Alpha"), self.ios_app("org.falsch", "Falsch")]}
+
+            def download(url, sha, label):
+                with zipfile.ZipFile(tmp + "/x.ipa", "w") as z:
+                    z.writestr("Payload/A.app/Info.plist", plistlib.dumps({"CFBundleIdentifier": "org.a"}))
+                return tmp + "/x.ipa"
+            tool = mock.Mock(return_value=("/Applications/Alpha.app", {"CFBundleName": "Alpha", "CFBundleShortVersionString": "1.2"}))
+            with mock.patch.object(cloke, "download", download), mock.patch.object(cloke, "run_ipa_tool", tool):
+                self.assertEqual(cloke.do_install(cloke.Pkg("altstore", "org.falsch", "Falsch"))[0], 1)
+                tool.assert_not_called()
+                self.assertEqual(cloke.do_install(cloke.Pkg("altstore", "org.a", "Alpha")), (0, "1.2", "/Applications/Alpha.app"))
+            self.assertFalse(os.path.exists(tmp + "/x.ipa"))
+            row = cloke.load_state()[0]
+            self.assertEqual((row["backend"], row["os"], row["source"]), ("altstore", "ios", "https://eins.example/a.json"))
+            self.assertIsNone(m.newer(row))
+            self.net["https://eins.example/a.json"]["apps"][0]["versions"][0]["version"] = "1.10"
+            with mock.patch.object(m, "TTL", 0):
+                m._load.__defaults__ = (0,)
+                self.assertEqual(m.newer(row)["version"], "1.10")
+
     def test_version_order(self):
         self.assertGreater(cloke.vkey("2.10"), cloke.vkey("2.9"))
 

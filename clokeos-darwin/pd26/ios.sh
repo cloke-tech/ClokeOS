@@ -13,6 +13,8 @@ export CLOKEOS_ARCH="${CLOKEOS_ARCH:-x86_64}" CLOKEOS_FLAVOR=desktop
 source "$top/config.sh" >/dev/null
 rm -rf "$st"; mkdir -p "$st"
 echo "$top/ios/install/clokeos-ipa=/usr/libexec/clokeos-ipa" > "$st/inject.args"
+mkdir -p "$st/store"; cp "$top/ios/store/cloke_ios.py" "$st/store/"
+echo "@$st/store=/usr/libexec/clokeos-ios" >> "$st/inject.args"
 "$top/ios/build.sh" > "$st/build.log" 2>&1 || { tail -30 "$st/build.log" >&2; exit 1; }
 cp -R "$WORK/out/ios-$CLOKE_ARCH/IOSFrameworks" "$WORK/out/ios-$CLOKE_ARCH/IOSLibs" "$st/"
 [ -n "${CLOKEOS_IOS_SYMBOLS:-}" ] || strip -x "$st"/IOSFrameworks/*.framework/{UIKit,QuartzCore,UIKitHost} "$st"/IOSLibs/*.dylib 2>/dev/null || true

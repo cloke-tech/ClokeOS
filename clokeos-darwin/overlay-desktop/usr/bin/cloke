@@ -8,6 +8,7 @@
   cloke list                packages installed through cloke
   cloke update              upgrade everything cloke installed
   cloke backends            which backends and compatibility layers this system has
+  cloke source [list | add <address> | remove <name>]   where iPhone and iPad apps come from (AltStore format)
 
 Backends (used when present on this system): brew | dnf, apt, pacman, flatpak, AppImage |
 winget, choco. Software for another OS is offered too and installed through a compatibility
@@ -15,9 +16,11 @@ layer: Windows programs through Raven (the installer comes from the winget-pkgs 
 Linux programs through the layer named in CLOKE_LINUX_LAYER (a command that runs its arguments
 inside a Linux environment, for example "cloke-linux --"). Android apps come from F-Droid
 (--from fdroid) or from a file (cloke install some.apk) and run in the Android Translation Layer.
+iPhone and iPad apps come from sources in the AltStore format (--from altstore) or from a file;
+apps from Apple's App Store are encrypted and do not run here.
 
 Options: -y/--yes takes the recommended version without asking, --from <backend> picks a backend,
---os macos|linux|windows|android limits the list to one OS, --json (search) prints machine-readable output.
+--os macos|linux|windows|android|ios limits the list to one OS, --json (search) prints machine-readable output.
 """
 import argparse
 import glob
@@ -72,7 +75,7 @@ ARCH = platform.machine().lower()
 OS_LABEL = {"macos": "macOS", "linux": "Linux", "windows": "Windows", "android": "Android", "ios": "iOS"}
 # Native first, then the order in which the OSes make sense as a fallback.
 OS_ORDER = {
-    "macos": ["macos", "linux", "windows", "android"],
+    "macos": ["macos", "ios", "linux", "windows", "android"],
     "linux": ["linux", "windows", "macos", "android"],
     "windows": ["windows", "linux", "macos", "android"],
 }[HOST]
@@ -91,6 +94,7 @@ BACKENDS = {
     "choco": ("windows", "choco", 1),
     "fdroid": ("android", None, 0),
     "android": ("android", None, 1),     # APK-Dateien, keine Suche
+    "altstore": ("ios", None, 0),        # Quellen im AltStore-Format (ios/store/cloke_ios.py)
 }
 
 # Popular programs with their ids per backend, so other OSes' versions can be listed even where
@@ -157,7 +161,7 @@ class Pkg:
 
     def layer(self):
         """Compatibility layer this package needs on this system, or '' when it runs natively."""
-        if self.os == HOST:
+        if self.os in (HOST, "ios"):
             return ""
         return {"windows": "raven", "linux": "linux", "android": "android"}.get(self.os, "macos")
 
@@ -242,6 +246,8 @@ def have(backend):
         return tux_root() is not None
     if backend in ("fdroid", "android"):
         return android() is not None
+    if backend == "altstore":
+        return ios() is not None
     cmd = BACKENDS[backend][1]
     return True if cmd is None else shutil.which(cmd) is not None
 
@@ -346,7 +352,8 @@ def search_appimage(q):
 
 
 SEARCHERS = {"apps": lambda q: search_apps(q), "apk": lambda q: search_apk(q), "brew": search_brew, "dnf": search_dnf, "apt": search_apt, "pacman": search_pacman, "flatpak": search_flatpak,
-             "appimage": search_appimage, "winget": search_winget, "choco": search_choco, "fdroid": lambda q: search_fdroid(q), "android": lambda q: []}
+             "appimage": search_appimage, "winget": search_winget, "choco": search_choco, "fdroid": lambda q: search_fdroid(q), "android": lambda q: [],
+             "altstore": lambda q: [Pkg("altstore", *x) for x in ios().search(q)]}
 
 
 def catalog_entry(q):
@@ -362,7 +369,7 @@ def find(q, only_os=None, only_backend=None):
     cat_name, cat = catalog_entry(q)
     wanted = [b for b in BACKENDS if (not only_backend or b == only_backend) and (not only_os or BACKENDS[b][0] == only_os)]
     if HOST != "macos":
-        wanted = [b for b in wanted if b not in ("apps", "apk", "fdroid", "android")]
+        wanted = [b for b in wanted if b not in ("apps", "apk", "fdroid", "android", "altstore")]
     elif not only_backend and only_os != "android" and "fdroid" in wanted and not (have("fdroid") and caps().get("android", {}).get("ok")):
         wanted = [b for b in wanted if BACKENDS[b][0] != "android"]   # nur anbieten, was hier auch läuft
     if HOST != "linux":
@@ -391,6 +398,8 @@ def find(q, only_os=None, only_backend=None):
         cands = [p for p in cands if p.score >= (3 if b == "appimage" else 2)]
         if cands:
             picks.append(cands[0])
+            if b == "altstore":     # "UTM" und "UTM SE" sind zwei Apps
+                picks.extend(cands[1:4])
             if b == "fdroid":       # viele kleine Apps heißen ähnlich ("Currency", "Currency Converter"): nicht nur eine zeigen
                 picks.extend(cands[1:8 if ANDROID_ASKED else 3])
             if b == "brew" and cands[0].kind != "cask":
@@ -422,7 +431,7 @@ def recommended(picks):
             cls = 0
         elif p.os == "linux":
             cls = 1
-        elif p.os == HOST:
+        elif p.os == HOST or p.os == "ios":
             cls = 2
         else:
             cls = 3
@@ -714,6 +723,8 @@ def needs(p):
         return ["linux"] + (["linux-userns"] if p.backend == "flatpak" else [])
     if p.os == "android":
         return ["android"]
+    if p.os == "ios":
+        return []
     return ["windows"]
 
 
@@ -1059,7 +1070,7 @@ NET_BACKENDS = {"appimage", "winget", "choco", "flatpak"}
 def cached_search(b, q):
     """Suche eines Backends mit Offline-Cache. Lokale Datenbanken (brew, apk, dnf, apt) werden direkt
     gefragt; wenn der Befehl scheitert oder offline gearbeitet wird, gilt die letzte Antwort."""
-    if b in ("apps", "fdroid", "android"):    # haben ihren Katalog selbst im Cache
+    if b in ("apps", "fdroid", "android", "altstore"):    # haben ihren Katalog selbst im Cache
         return SEARCHERS[b](q)
     key = f"search-{b}-{norm(q)}"
     old, ts = cache_read(key)
@@ -1400,6 +1411,23 @@ def android():
     return _ANDROID or None
 
 
+IOS_DIR = os.environ.get("CLOKE_IOS_LIB", "/usr/libexec/clokeos-ios")
+_IOS = None
+
+
+def ios():
+    """Das Modul cloke_ios oder None, wenn dieses System keine iOS-Apps ausführt."""
+    global _IOS
+    if _IOS is None:
+        _IOS = False
+        if HOST == "macos" and os.path.exists(IOS_DIR + "/cloke_ios.py") and os.access(IPA_TOOL, os.X_OK):
+            sys.path.insert(0, IOS_DIR)
+            import cloke_ios
+            cloke_ios.C = sys.modules[__name__]
+            _IOS = cloke_ios
+    return _IOS or None
+
+
 def search_fdroid(q):
     try:
         return [Pkg("fdroid", pid, name, desc if fits else f"no version for this processor. {desc}", ver, score)
@@ -1535,6 +1563,11 @@ def do_install(p):
         if p.backend == "fdroid":
             v, path, p.name, _ = android().install_fdroid(p.id)
             return 0, v, path
+        if p.backend == "altstore":
+            res = ios().install(p.id)
+            forget({"backend": "apps", "id": p.id})
+            record(ios().record_of(res, p.id, SCOPE))
+            return 0, res[0], res[1]
         if layer:
             lc = layer_command(layer)
             if lc is None:
@@ -1681,16 +1714,26 @@ def install_ipa(path):
     if not os.access(IPA_TOOL, os.X_OK):
         err("this system cannot run iOS apps (" + IPA_TOOL + " is missing)")
         return 1
+    try:
+        app, d = run_ipa_tool(path)
+    except RuntimeError as e:
+        err(str(e))
+        return 1
+    forget({"backend": "altstore", "id": d["CFBundleIdentifier"]})
+    record({"name": d["CFBundleName"], "backend": "apps", "id": d["CFBundleIdentifier"], "os": "ios",
+            "version": str(d.get("CFBundleShortVersionString") or ""), "scope": SCOPE, "path": app, "time": int(time.time())})
+    return 0
+
+
+def run_ipa_tool(path):
+    """Installiert eine .ipa und liefert (Pfad der App, ihre Info.plist)."""
     r = subprocess.run([IPA_TOOL, "install", path], stdout=subprocess.PIPE, text=True)
     print(r.stdout.strip())
     app = next((l[10:] for l in r.stdout.splitlines() if l.startswith("Installed ")), "")
     if r.returncode or not app:
-        return r.returncode or 1
+        raise RuntimeError("the iOS app was not installed")
     with open(os.path.join(app, "Contents", "Info.plist"), "rb") as f:
-        d = plistlib.load(f)
-    record({"name": d["CFBundleName"], "backend": "apps", "id": d["CFBundleIdentifier"], "os": "ios",
-            "version": str(d.get("CFBundleShortVersionString") or ""), "scope": SCOPE, "path": app, "time": int(time.time())})
-    return 0
+        return app, plistlib.load(f)
 
 
 def stay_awake(why):
@@ -1734,7 +1777,7 @@ def cmd_install(a):
     rc, ver, path = do_install(p)
     if rc == 0 and p.backend == "fdroid":
         android_record((ver, path, p.name, p.id), "fdroid")
-    elif rc == 0:
+    elif rc == 0 and p.backend != "altstore":       # do_install hat sie schon mit ihrer Quelle eingetragen
         record({"name": a.name, "backend": p.backend, "id": p.id, "os": p.os, "version": ver or p.version, "scope": SCOPE,
                 "path": path, "time": int(time.time())})
     return rc
@@ -1758,7 +1801,7 @@ def cmd_remove(a):
     for r in hit:
         p = Pkg(r["backend"], r["id"], r["name"])
         try:
-            if p.backend == "apps":
+            if p.backend in ("apps", "altstore"):
                 rc1 = apps_remove(r)
                 if r["id"] == "webkit":
                     err("package 'webkit' stays in /opt/webkit; remove it with: rm -rf /opt/webkit")
@@ -1807,6 +1850,10 @@ def cmd_list(a):
 
 def cmd_catalog(a):
     """Alle Programme des ClokeOS-App-Index (für den App Store), --json maschinenlesbar."""
+    if a.os == "ios":
+        rows = ios().catalog() if ios() else []
+        print(json.dumps(rows, indent=1) if a.json else "\n".join(f"{r['name']:28s} {r['version']:10s} {r['description']}" for r in rows))
+        return 0
     idx = load_index() or {}
     rows = [{"backend": "apps", "id": x["id"], "name": x.get("name", x["id"]), "os": HOST, "version": x.get("version", ""),
              "description": x.get("category", ""), "kind": "app", "layer": "", "recommended": False,
@@ -1924,6 +1971,8 @@ def cmd_info(a):
                     print(f"   recommends: {', '.join(ent['recommends'])}")
         elif p.backend == "fdroid":
             print("   installs:  /Applications (the first Android app also loads the Android runtime)")
+        elif p.backend == "altstore":
+            print("   installs:  /Applications")
         elif p.backend in ("brew", "apk"):
             print("   installs:  " + ("for your user (Homebrew prefix)" if p.backend == "brew" else "into /TUX (needs root or sudo)"))
         inst = [r for r in all_state() if r["backend"] == p.backend and r["id"] == p.id]
@@ -1973,7 +2022,18 @@ def cmd_update(a):
         except (NeedRoot, RuntimeError, OSError) as e:
             err(str(e))
             rc = 1
-    for b in sorted({r["backend"] for r in rows} - {"apps", "fdroid", "android"}):
+    for r in [r for r in rows if r["backend"] == "altstore"] if ios() else []:
+        try:
+            v = ios().newer(r)
+            if v:
+                print(f"Updating {r['name']} {r.get('version') or '?'} -> {v['version']}")
+                record(ios().record_of(ios().install(r["id"], r.get("source")), r["id"], r.get("scope", "user")))
+            else:
+                print(f"{r['name']} {r.get('version') or ''} is up to date")
+        except (RuntimeError, OSError) as e:
+            err(str(e))
+            rc = 1
+    for b in sorted({r["backend"] for r in rows} - {"apps", "fdroid", "android", "altstore"}):
         if not have(b) and b != "appimage":
             err(f"{b}: backend not available on this system, skipped")
             continue
@@ -2035,10 +2095,35 @@ def cmd_cache(a):
     return 0
 
 
+def cmd_source(a):
+    """Quellen für iPhone- und iPad-Apps (AltStore-Format) zeigen, hinzufügen, entfernen."""
+    if not ios():
+        err("this system cannot run iOS apps")
+        return 2
+    if a.action != "list" and not a.name:
+        err(f"cloke source {a.action} needs " + ("an address" if a.action == "add" else "a name or an address"))
+        return 2
+    try:
+        if a.action == "add":
+            name, n = ios().add(a.name)
+            print(f"Added {name}: {n} app{'s' if n != 1 else ''}")
+        elif a.action == "remove":
+            print(f"Removed {ios().remove(a.name)}. Installed apps stay.")
+        elif a.json:
+            print(json.dumps(ios().sources()))
+        else:
+            for x in ios().sources():
+                print(f"{x['name']:24s} {x['url']}{'' if x['builtin'] else '  (added by you)'}")
+    except (RuntimeError, OSError) as e:
+        err(str(e))
+        return 1
+    return 0
+
+
 def cmd_backends(a):
     print(f"cloke {VERSION} on {OS_LABEL[HOST]} ({ARCH}), default scope: {SCOPE}\n")
     for b, (osn, _, _) in BACKENDS.items():
-        if HOST != "macos" and b in ("apps", "apk", "fdroid", "android"):
+        if HOST != "macos" and b in ("apps", "apk", "fdroid", "android", "altstore"):
             continue
         print(f"  {b:9s} {OS_LABEL[osn]:8s} {'yes' if have(b) else 'no'}")
     print("\nCompatibility layers:")
@@ -2067,7 +2152,7 @@ def main(argv=None):
         sp.add_argument("name", nargs="+" if name == "meta" else None)
         sp.add_argument("-y", "--yes", action="store_true")
         sp.add_argument("--from", dest="from_", choices=list(BACKENDS))
-        sp.add_argument("--os", choices=["macos", "linux", "windows", "android"])
+        sp.add_argument("--os", choices=["macos", "linux", "windows", "android", "ios"])
         sp.add_argument("--json", action="store_true")
     for name in ("bootstrap", "cache"):
         sp = sub.add_parser(name, parents=[common])
@@ -2076,6 +2161,12 @@ def main(argv=None):
         sp = sub.add_parser(name, parents=[common])
         if name in ("list", "catalog", "doctor"):
             sp.add_argument("--json", action="store_true")
+        if name == "catalog":
+            sp.add_argument("--os", choices=["macos", "ios"])
+    sp = sub.add_parser("source", parents=[common])
+    sp.add_argument("action", nargs="?", choices=["list", "add", "remove"], default="list")
+    sp.add_argument("name", nargs="?", default="")
+    sp.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
     for x in ("system", "user", "offline"):
         if not hasattr(a, x):
@@ -2087,7 +2178,7 @@ def main(argv=None):
     OFFLINE = OFFLINE or a.offline
     SCOPE = "system" if (a.system or (os.geteuid() == 0 and not a.user)) else "user"
     fn = {"install": cmd_install, "search": cmd_search, "remove": cmd_remove, "list": cmd_list, "info": cmd_info,
-          "update": cmd_update, "backends": cmd_backends, "catalog": cmd_catalog, "meta": cmd_meta, "doctor": cmd_doctor, "bootstrap": cmd_bootstrap, "cache": cmd_cache}.get(a.cmd)
+          "update": cmd_update, "backends": cmd_backends, "catalog": cmd_catalog, "meta": cmd_meta, "doctor": cmd_doctor, "source": cmd_source, "bootstrap": cmd_bootstrap, "cache": cmd_cache}.get(a.cmd)
     if not fn:
         print(__doc__)
         return 2

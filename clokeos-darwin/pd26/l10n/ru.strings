@@ -1279,3 +1279,16 @@
 "‹  Back" = "‹  Назад";
 "▸ Show Details" = "▸ Показать подробности";
 "▾ Hide Details" = "▾ Скрыть подробности";
+"iPhone & iPad" = "iPhone & iPad";
+"Sources" = "Источники";
+"Add Source…" = "Добавить источник…";
+"Remove “%@”…" = "Удалить «%@»…";
+"Add a source" = "Добавить источник";
+"Address of a list in the AltStore format. Only add sources you trust: ClokeOS does not check their apps." = "Адрес списка в формате AltStore. Добавляйте только надёжные источники: ClokeOS не проверяет их приложения.";
+"Add" = "Добавить";
+"Its apps no longer appear here. Installed apps stay." = "Его приложения больше не будут показаны. Установленные приложения останутся.";
+"The source could not be changed" = "Не удалось изменить источник";
+"For details run in Terminal:\ncloke source %@ %@" = "Подробности в Терминале:\ncloke source %@ %@";
+"No apps. Add a source or check the network connection." = "Нет приложений. Добавьте источник или проверьте подключение к сети.";
+"%@ may not work" = "%@ может не работать";
+"The app is installed, but it uses parts of iOS that ClokeOS does not have yet: %@" = "Приложение установлено, но использует части iOS, которых в ClokeOS пока нет: %@";
