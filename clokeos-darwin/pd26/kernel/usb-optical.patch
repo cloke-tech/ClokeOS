@@ -311,17 +311,17 @@ index a9c822e..70fd3fd 100644
  )
  
 diff --git a/src/Kernel/Extensions/USB/RavynXHCIPort/RavynXHCIPort.cpp b/src/Kernel/Extensions/USB/RavynXHCIPort/RavynXHCIPort.cpp
-index 3b66874..a5f8995 100644
+index 3b66874..f691ff2 100644
 --- a/src/Kernel/Extensions/USB/RavynXHCIPort/RavynXHCIPort.cpp
 +++ b/src/Kernel/Extensions/USB/RavynXHCIPort/RavynXHCIPort.cpp
-@@ -34,6 +34,7 @@
+@@ -33,6 +33,7 @@
+ #include <kern/clock.h>
  #include <IOKit/IODeviceTreeSupport.h>
  #include "RavynXHCIPort.h"
- #include "RavynXHCIMassStorageDisk.h"
 +#include "RavynXHCIOptical.h"
+ #include "RavynXHCIMassStorageDisk.h"
  #include "RavynXHCIUSBBus.h"
  #include <IOKit/usb/IOUSBDevice.h>
- 
 @@ -1744,7 +1745,7 @@ void RavynXHCIPort::disconnectUSBDevices(UInt32 rootPort, UInt32 route, UInt32 m
          bool matched = fUSBDeviceNubs[slot] || fHubs[slot].valid;
          // mass storage has no IOUSBDevice nub: retire its fMSC entry under the BOT lock,
