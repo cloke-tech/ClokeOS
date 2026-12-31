@@ -926,8 +926,9 @@ static int wl_event(uint64_t id, uint8_t *e, uint32_t self) {
 	if (!y) { y = calloc(1, sizeof *y); y->ident = ident; y->next = w->sync; w->sync = y; }
 	if (ff & WL_WAKE) { y->woken = 1; if (y->waiting) pthread_cond_broadcast(&wq_cv); }
 	else if ((ff & WL_WAIT) && !y->woken) {
-		pthread_mutex_unlock(&wq_mx); wl_fire(id); pthread_mutex_lock(&wq_mx);  // der Eintrag y bleibt: nur SYNC_END löscht ihn, und dann gibt ihn der Wartende frei
-		y->waiting = 1; while (!y->woken) pthread_cond_wait(&wq_cv, &wq_mx);
+		y->waiting = 1;  // vor dem Entsperren: löscht SYNC_END den Eintrag inzwischen, gibt ihn erst der Wartende frei
+		pthread_mutex_unlock(&wq_mx); wl_fire(id); pthread_mutex_lock(&wq_mx);
+		while (!y->woken) pthread_cond_wait(&wq_cv, &wq_mx);
 		y->waiting = 0; if (y->gone) free(y);
 		pthread_mutex_unlock(&wq_mx); return 0;
 	}
