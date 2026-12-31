@@ -10,6 +10,7 @@
 #include <pthread.h>
 #import "CLRegion.h"
 #include "cl_keyboards.h"
+#include "clokespawn.h"
 #import "CLGlass.h"
 #import <AppKit/AppKit.h>
 #import "PDMenuServer.h"
@@ -81,13 +82,15 @@ uint32_t notify_cancel(int token);
 static void photographScreen(void)
 {
     char *argv[] = { "/Applications/Utilities/Screenshot.app/Contents/MacOS/Screenshot", "-screen", NULL };
+    posix_spawn_file_actions_t files;
     posix_spawnattr_t attr;
     pid_t pid;
 
-    posix_spawnattr_init(&attr);
-    posix_spawnattr_setflags(&attr, POSIX_SPAWN_CLOEXEC_DEFAULT);
-    if (posix_spawn(&pid, argv[0], NULL, &attr, argv, *_NSGetEnviron()) == 0)
+    ClokeSpawnFiles(&files);
+    ClokeSpawnAttr(&attr, POSIX_SPAWN_CLOEXEC_DEFAULT);
+    if (posix_spawn(&pid, argv[0], &files, &attr, argv, *_NSGetEnviron()) == 0)
         dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{ waitpid(pid, NULL, 0); });
+    posix_spawn_file_actions_destroy(&files);
     posix_spawnattr_destroy(&attr);
 }
 
