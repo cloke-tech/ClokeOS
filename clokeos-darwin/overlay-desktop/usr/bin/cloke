@@ -617,10 +617,16 @@ def _probe_linux():
                 for k in ("linux-dbus", "linux-audio", "linux-x11", "linux-gamepad"):
                     res[k] = (False, "tux-session is not installed")
             if os.path.exists(root + "/usr/bin/bwrap"):
-                res["linux-userns"] = _probe(lc + ["bwrap", "--ro-bind", "/", "/", "/bin/true"])
-                # tux-app ersetzt bwrap durch ein Skript ohne Isolation: gilt als "läuft", aber ehrlich so beschrieben
-                if res["linux-userns"][0] and b"clokeos-tux bwrap shim" in open(root + "/usr/bin/bwrap", "rb").read(512):
-                    res["linux-userns"] = (True, "bwrap runs programs WITHOUT isolation (tux has no namespaces; shim by tux-app)")
+                # tux-app ersetzt bwrap durch ein Skript ohne Isolation: gilt als "läuft", aber ehrlich so beschrieben. Das echte bwrap nicht
+                # ausprobieren: unter tux wartet es ohne Ende, kostet 20 Sekunden und lässt einen Prozess zurück
+                with open(root + "/usr/bin/bwrap", "rb") as f:
+                    shim = b"clokeos-tux bwrap shim" in f.read(512)
+                if not shim:
+                    res["linux-userns"] = (False, "bwrap needs namespaces, which tux does not have (tux-app replaces it with the next Linux app)")
+                else:
+                    res["linux-userns"] = _probe(lc + ["bwrap", "--ro-bind", "/", "/", "/bin/true"])
+                    if res["linux-userns"][0]:
+                        res["linux-userns"] = (True, "bwrap runs programs WITHOUT isolation (tux has no namespaces; shim by tux-app)")
             else:
                 res["linux-userns"] = (False, "no bubblewrap in the Linux root (apk add bubblewrap), user namespaces untested")
     return res
@@ -669,7 +675,7 @@ class Caps(dict):
 def _layer_stamp():
     parts = []
     for path in (shutil.which("raven"), shutil.which("tux"), shutil.which("tux-low"), ANDROID_DIR + "/cloke_android.py",
-                 os.environ.get("CLOKE_ANDROID_ROOT", "/TUX-android") + "/etc/clokeos-android.json", (tux_root() or "") + "/sbin/apk", os.environ.get("CLOKE_LINUX_LAYER", ""),
+                 os.environ.get("CLOKE_ANDROID_ROOT", "/TUX-android") + "/etc/clokeos-android.json", (tux_root() or "") + "/sbin/apk", (tux_root() or "") + "/usr/bin/bwrap", os.environ.get("CLOKE_LINUX_LAYER", ""),
                  "/System/Library/Frameworks/Metal.framework"):
         try:
             parts.append(f"{path}:{os.stat(path).st_mtime_ns}" if path else "-")
