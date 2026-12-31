@@ -31,7 +31,7 @@
 
 #define COLOR_DIR "/var/db/clokeos-color"
 #define DISPLAYS 8
-#define TALKERS 8
+#define TALKERS 24
 #define LEVELS 65536
 
 static struct shown {
@@ -42,6 +42,7 @@ static struct shown {
 	struct cloke_color kept, tried;    // version 0: keine
 	int trier;                         // wessen Versuch gerade gilt
 	bool hdr;                          // der Bildschirm bekommt gerade HDR10
+	bool refused;                      // der Treiber wollte kein HDR, bis jemand es neu verlangt
 	bool on;                           // die Stufe wirkt
 	struct wld_color_stage stage;
 	uint16_t curve[3][256];
@@ -76,8 +77,9 @@ work_out(struct shown *d)
 	bool stage = c->version && (c->flags & CLOKE_COLOR_STAGE);
 	int slot = (int)(d - shown);
 
-	// 709 → 2020, damit die Farben der Fenster in HDR nicht aufleuchten
-	static const float wide[9] = { .6274f, .3293f, .0433f, .0691f, .9195f, .0114f, .0164f, .0880f, .8956f };
+	// 709 → 2020, damit die Farben der Fenster in HDR nicht aufleuchten, und P3 → 2020 für die Filme
+	static const float narrow[9] = { .6274f, .3293f, .0433f, .0691f, .9195f, .0114f, .0164f, .0880f, .8956f };
+	static const float wide[9] = { .75383f, .19860f, .04757f, .04575f, .94178f, .01248f, -.00121f, .01760f, .98361f };
 
 	d->on = stage || d->hdr;
 	free(d->out);
@@ -88,16 +90,17 @@ work_out(struct shown *d)
 	d->stage.serial = ++serial;
 	d->stage.slot = slot;
 	d->stage.pq = d->hdr;
-	d->stage.white = c->white >= 40 && c->white <= 1000 ? c->white : 203;
+	d->stage.deep = d->hdr && !fb_hdr_test();
+	d->stage.white = ClokeColorWhite(c);
+	d->stage.room = log2f(ClokeColorRoom(c));
 	for (int i = 0; i < 9; i++) {
 		d->stage.matrix[i] = stage && !d->hdr ? c->matrix[i] : i % 4 == 0;
 		if (d->hdr) {
-			d->stage.matrix[i] = 0;
 			// der Weißpunkt gilt auch in HDR, die Grundfarben gibt dort die Norm vor
-			for (int k = 0; k < 3; k++)
-				d->stage.matrix[i] += (i / 3 == k ? 1 : 0) * wide[k * 3 + i % 3];
-			if (stage)
-				d->stage.matrix[i] *= c->matrix[i / 3 * 3] + c->matrix[i / 3 * 3 + 1] + c->matrix[i / 3 * 3 + 2];
+			float k = stage ? c->matrix[i / 3 * 3] + c->matrix[i / 3 * 3 + 1] + c->matrix[i / 3 * 3 + 2] : 1;
+
+			d->stage.matrix[i] = narrow[i] * k;
+			d->stage.wide[i] = wide[i] * k;
 		}
 		if (fabsf(d->stage.matrix[i] - (i % 4 == 0)) > .0005f)
 			d->stage.mixing = true;
@@ -120,7 +123,7 @@ work_out(struct shown *d)
 	}
 }
 
-// Bildpunkt nach der Farbstufe, je Kanal 65280 = voll (HDR: 65472, das sind 1023 zu je 64)
+// Bildpunkt nach der Farbstufe, je Kanal 65280 = voll (HDR, dort nur für den Zeiger: 65472)
 static inline void
 through(const struct shown *d, uint32_t pixel, uint32_t to[3])
 {
@@ -147,7 +150,8 @@ color_row(int display, uint32_t *pixels, int count, int x, int y)
 	const struct shown *d;
 	uint32_t last = 0, v[3];
 
-	if (display < 0 || display >= DISPLAYS || !(d = &shown[display])->on)
+	// HDR rechnet nur die Grafikkarte (fb_hdr_able)
+	if (display < 0 || display >= DISPLAYS || !(d = &shown[display])->on || d->hdr)
 		return;
 	through(d, last, v);
 	for (int i = 0; i < count; i++) {
@@ -155,12 +159,7 @@ color_row(int display, uint32_t *pixels, int count, int x, int y)
 
 		if (p != last)
 			through(d, last = p, v);
-		if (d->hdr) {
-			g >>= 2;
-			pixels[i] = (v[0] + g) >> 6 << 20 | (v[1] + g) >> 6 << 10 | (v[2] + g) >> 6;
-		} else {
-			pixels[i] = 0xff000000u | (v[0] + g) >> 8 << 16 | (v[1] + g) >> 8 << 8 | (v[2] + g) >> 8;
-		}
+		pixels[i] = 0xff000000u | (v[0] + g) >> 8 << 16 | (v[1] + g) >> 8 << 8 | (v[2] + g) >> 8;
 	}
 }
 
@@ -169,7 +168,7 @@ color_cursor(int display, uint32_t *pixels, size_t count)
 {
 	const struct shown *d = &shown[display];
 
-	if (!d->on || d->hdr)
+	if (!d->on)
 		return;
 	for (size_t i = 0; i < count; i++) {
 		uint32_t a = pixels[i] >> 24, p = 0, v[3];
@@ -283,13 +282,12 @@ settle(struct shown *d)
 {
 	const struct cloke_color *c = d->tried.version ? &d->tried : &d->kept;
 	int display = (int)(d - shown);
-	bool want = c->version && (c->flags & CLOKE_COLOR_HDR) && framebuffer_hdr_able(display);
+	bool want = c->version && (c->flags & CLOKE_COLOR_HDR) && !d->refused && fb_hdr_able(display);
 
 	if (want != d->hdr) {
-		if (framebuffer_set_hdr(display, want, c->peak, c->frame, c->black)) {
-			d->hdr = want;
-			fprintf(stderr, "neuswc: Bildschirm %d: HDR %s\n", display, want ? "ein" : "aus");
-		}
+		d->hdr = fb_set_hdr(display, want, c->peak, c->frame, c->black) && want;
+		d->refused = want && !d->hdr;
+		fprintf(stderr, "neuswc: Bildschirm %d: HDR %s\n", display, d->hdr ? "ein" : d->refused ? "abgelehnt" : "aus");
 	}
 	work_out(d);
 	if (display == 0 && swc.seat && swc.seat->pointer)
@@ -313,7 +311,7 @@ look(int display)
 	if (d->known && !strcmp(key, d->key))
 		return;
 	d->known = true;
-	d->hdr = false;
+	d->refused = false;
 	strlcpy(d->key, key, sizeof(d->key));
 	memcpy(d->edid, edid, length);
 	d->edid_length = length;
@@ -329,9 +327,31 @@ color_displays_changed(void)
 		look(i);
 }
 
+// Die Bildspeicher sind neu (Anzeige neu verbunden, andere Auflösung, erstes Bild): HDR ist aus und muss wieder eingeschaltet
+// werden. Gerufen mitten in einem Bild, deshalb erst danach
+static void
+look_again(void *data)
+{
+	(void)data;
+	if (shown[0].known)
+		settle(&shown[0]);
+}
+
+void
+color_pictures_changed(void)
+{
+	const struct shown *d = &shown[0];
+	const struct cloke_color *c = d->tried.version ? &d->tried : &d->kept;
+
+	if (d->hdr || (d->known && (c->flags & CLOKE_COLOR_HDR) && !d->refused))
+		wl_event_loop_add_idle(swc.event_loop, &look_again, NULL);
+	shown[0].hdr = shown[0].stage.pq = false;
+}
+
 static void
 hang_up(struct talker *t)
 {
+	compositor_end_glow((int)(t - talkers));
 	wl_event_source_remove(t->source);
 	close(t->fd);
 	t->fd = -1;
@@ -340,6 +360,21 @@ hang_up(struct talker *t)
 			memset(&shown[i].tried, 0, sizeof(shown[i].tried));
 			settle(&shown[i]);
 		}
+}
+
+// ein Programm sagt, wo in einem seiner Fenster ein HDR-Film läuft: auf welchem Bildschirm das ist, -1 das Fenster gibt es nicht
+static int
+show_glow(struct talker *t)
+{
+	struct cloke_glow *g = &t->ask.glow;
+	struct swc_rectangle r = { g->x, g->y, (uint32_t)g->width, (uint32_t)g->height };
+	pid_t pid = 0;
+
+	g->title[sizeof(g->title) - 1] = 0;
+	if (abs(g->x) > INT16_MAX || abs(g->y) > INT16_MAX || r.width > INT16_MAX || r.height > INT16_MAX || !r.height ||
+	    getsockopt(t->fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &(socklen_t){ sizeof(pid) }) != 0 || pid <= 0)
+		return -1;
+	return compositor_set_glow((int)(t - talkers), pid, g->title, (uint32_t)g->window_width, (uint32_t)g->window_height, &r);
 }
 
 static void
@@ -355,6 +390,16 @@ answer(struct talker *t, struct cloke_color_screen *s)
 	s->result = EINVAL;
 	for (int i = 0; i < DISPLAYS; i++)
 		s->count += shown[i].known;
+	if (a->magic == CLOKE_COLOR_MAGIC && a->what == CLOKE_COLOR_GLOW) {
+		s->display = show_glow(t);
+		s->result = s->display < 0 ? ENOENT : 0;
+		if (s->display >= 0 && s->display < DISPLAYS && shown[s->display].hdr) {
+			d = &shown[s->display];
+			s->able = CLOKE_HDR_NOW;
+			s->kept = d->tried.version ? d->tried : d->kept;
+		}
+		return;
+	}
 	if (a->magic != CLOKE_COLOR_MAGIC || a->display < 0 || a->display >= DISPLAYS || !shown[a->display].known)
 		return;
 	d = &shown[a->display];
@@ -376,12 +421,13 @@ answer(struct talker *t, struct cloke_color_screen *s)
 			d->kept = a->color;
 			memset(&d->tried, 0, sizeof(d->tried));
 		}
+		d->refused = false;
 		settle(d);
 	} else if (a->what != CLOKE_COLOR_GET) {
 		return;
 	}
 	s->result = 0;
-	s->able = CLOKE_CAN_STAGE | (framebuffer_hdr_able(a->display) ? CLOKE_CAN_HDR : 0) | (d->hdr ? CLOKE_HDR_NOW : 0);
+	s->able = CLOKE_CAN_STAGE | (fb_hdr_able(a->display) ? CLOKE_CAN_HDR : 0) | (d->hdr ? CLOKE_HDR_NOW : 0);
 	wl_list_for_each (screen, &swc.screens, link)
 		if (screen->id == a->display) {
 			s->x = screen->base.geometry.x;

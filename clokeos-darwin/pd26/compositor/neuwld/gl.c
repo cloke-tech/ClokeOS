@@ -224,7 +224,7 @@ struct gl_renderer {
 	// the a8 mask in texture unit 1 while masked draws run, and which mask generation it holds
 	GLuint mask_texture;
 	unsigned mask_generation;
-	bool mask_active;
+	int mask_active; // 2: nur die Deckkraft
 	// blur: a gaussian program and two half-size ping-pong textures
 	GLuint blur_program, blur_tex[2], blur_fbo[2];
 	GLint blur_dir;
@@ -235,7 +235,8 @@ struct gl_renderer {
 	const struct wld_color_stage *stage;
 	GLuint color_program;
 	bool color_tried;
-	GLint c_m[3], c_mixing, c_over, c_white, c_steps;
+	GLint c_m[3], c_w[3], c_mixing, c_over, c_white, c_steps, c_room;
+	bool glow; // die nächsten Kopien behalten ihre Deckkraft, siehe wld_gl_set_glow
 	struct { GLuint texture; uint32_t serial; } color_curve[WLD_GL_MAX_OUTPUTS];
 	int blur_w, blur_h;
 	struct gl_target targets[4];
@@ -272,7 +273,8 @@ static const char fragment_source[] =
     "uniform int masked; uniform vec4 mask_rect; uniform float target_height;\n"
     "void main(){ pixel=textured!=0 ? texture(image,uv)*tint : tint;"
     " if(force_opaque!=0) pixel.a=1.0;"
-    " if(masked!=0) pixel*=texture(mask,(vec2(gl_FragCoord.x,target_height-gl_FragCoord.y)-mask_rect.xy)/mask_rect.zw).r; }\n";
+    " if(masked!=0){ float m=texture(mask,(vec2(gl_FragCoord.x,target_height-gl_FragCoord.y)-mask_rect.xy)/mask_rect.zw).r;"
+    " if(masked==2) pixel=vec4(0.0,0.0,0.0,1.0-(1.0-pixel.a)*m); else pixel*=m; } }\n";
 
 // 9 taps along dir, the weights of a gaussian with sigma about 2 texels
 static const char blur_source[] =
@@ -313,18 +315,23 @@ static const char glass_source[] =
     " col.rgb=mix(col.rgb,vec3(1.0),clamp(glow+spec,0.0,0.92));"
     // dunkler Gegenschatten knapp innerhalb des Saums gibt dem Glas Dicke
     " col.rgb*=1.0-0.07*exp(-max(d-4.0,0.0)/10.0)*clamp(d/4.0,0.0,1.0)*(1.0-0.7*lobe);"
-    " pixel=vec4(clamp(col.rgb*1.02,0.0,1.0),col.a); }\n";
+    " pixel=vec4(clamp(col.rgb*1.02,0.0,1.0),1.0); }\n";
 
 // ClokeOS Farbstufe: Matrix im linearen Licht, je Kanal eine Kurve, bei white > 0 HDR10 (PQ). Ein 8×8-Raster verteilt den Rest unter
 // einer Stufe, damit Verläufe keine Streifen bekommen; Werte genau auf einer Stufe lässt es, wie sie sind. over: Zeiger mit Deckkraft
+// In HDR sagt die Deckkraft des fertigen Bildes, was ein Punkt ist: 1 ein gewöhnlicher in sRGB, darunter einer aus einem HDR-Film in
+// P3, von 254 (so hell wie gewöhnlich) bis 1 (room Blenden heller), siehe include/clokecolor.h. Was darüber gemischt wurde, dämpft es
 static const char color_source[] =
     "#version 150\n"
     "in vec2 uv; out vec4 pixel; uniform sampler2D image; uniform sampler2D curves;"
-    " uniform vec4 m0; uniform vec4 m1; uniform vec4 m2; uniform int mixing; uniform int over; uniform float white; uniform float steps;\n"
+    " uniform vec4 m0; uniform vec4 m1; uniform vec4 m2; uniform int mixing; uniform int over; uniform float white; uniform float steps;"
+    " uniform vec4 w0; uniform vec4 w1; uniform vec4 w2; uniform float room;\n"
     "float b2(vec2 a){ a=floor(a); return fract(a.x*0.5+a.y*a.y*0.75); }\n"
     "void main(){ vec4 c=texture(image,uv); float a=over!=0 ? c.a : 1.0; vec3 p=over!=0 ? (a>0.0 ? c.rgb/a : vec3(0.0)) : c.rgb;"
     " vec3 q;"
-    " if(mixing!=0){ vec3 l=pow(max(p,vec3(0.0)),vec3(2.2)); l=max(vec3(dot(m0.rgb,l),dot(m1.rgb,l),dot(m2.rgb,l)),vec3(0.0));"
+    " if(mixing!=0){ vec3 l=pow(max(p,vec3(0.0)),vec3(2.2)); float s=(1.0-c.a)*255.0;"
+    " if(white>0.0 && over==0 && s>0.5) l=vec3(dot(w0.rgb,l),dot(w1.rgb,l),dot(w2.rgb,l))*exp2(min((s-1.0)/253.0,1.0)*room);"
+    " else l=vec3(dot(m0.rgb,l),dot(m1.rgb,l),dot(m2.rgb,l)); l=max(l,vec3(0.0));"
     " p=white>0.0 ? l : pow(l,vec3(1.0/2.2)); }"
     " if(white>0.0){ vec3 g=pow(p*white/10000.0,vec3(0.1593017578)); q=pow((vec3(0.8359375)+18.8515625*g)/(vec3(1.0)+18.6875*g),vec3(78.84375)); }"
     " else { vec3 t=min(p,vec3(1.0))*(255.0/256.0)+vec3(0.5/256.0);"
@@ -839,7 +846,7 @@ static bool upload_buffer(struct gl_renderer *r, struct wld_buffer *src, const p
 }
 
 static void copy_box(struct gl_renderer *r, struct wld_buffer *src,
-                     int32_t dx, int32_t dy, pixman_box32_t b, bool blend)
+                     int32_t dx, int32_t dy, pixman_box32_t b, bool blend, bool opaque)
 {
 	int w = b.x2-b.x1, h = b.y2-b.y1;
 	if (w <= 0 || h <= 0) return;
@@ -853,7 +860,7 @@ static void copy_box(struct gl_renderer *r, struct wld_buffer *src,
 	glScissor(sx, th-ey, ex-sx, ey-sy);
 	draw(r, x0,y0,w,h, (float)b.x1/src->width, (float)b.y1/src->height,
 	     (float)b.x2/src->width, (float)b.y2/src->height,
-	     r->active_upload, 0xffffffffu, src->format==WLD_FORMAT_XRGB8888, blend);
+	     r->active_upload, 0xffffffffu, opaque || src->format==WLD_FORMAT_XRGB8888, blend);
 	glDisable(GL_SCISSOR_TEST);
 }
 
@@ -922,7 +929,7 @@ static void fill_rectangle(struct wld_renderer *base, uint32_t color,
                            int32_t x,int32_t y,uint32_t w,uint32_t h)
 {
 	if(gl_trace()>1) fprintf(stderr,"ARGON-GL fill\n");
-	draw(gl_renderer(base),x,y,w,h,0,0,0,0,0,color,false,false);
+	draw(gl_renderer(base),x,y,w,h,0,0,0,0,0,color,true,false);
 }
 
 static void fill_region(struct wld_renderer *base,uint32_t color,pixman_region32_t *region)
@@ -939,7 +946,7 @@ static void copy_rectangle(struct wld_renderer *base,struct buffer *buffer,
 	struct gl_renderer *r=gl_renderer(base);
 	pixman_box32_t box={sx,sy,sx+(int32_t)w,sy+(int32_t)h};
 	if (!r->target || !upload(r,&buffer->base,&box,1)) return;
-	copy_box(r,&buffer->base,dx-sx,dy-sy,box,false);
+	copy_box(r,&buffer->base,dx-sx,dy-sy,box,false,!r->glow);
 }
 
 static void copy_region(struct wld_renderer *base,struct buffer *buffer,
@@ -949,7 +956,7 @@ static void copy_region(struct wld_renderer *base,struct buffer *buffer,
 	int count;
 	pixman_box32_t *boxes=pixman_region32_rectangles(region,&count);
 	if (!r->target || !upload(r,&buffer->base,boxes,count)) return;
-	for(int i=0;i<count;i++) copy_box(r,&buffer->base,dx,dy,boxes[i],false);
+	for(int i=0;i<count;i++) copy_box(r,&buffer->base,dx,dy,boxes[i],false,!r->glow);
 }
 
 static void blend_region(struct wld_renderer *base,struct buffer *buffer,
@@ -959,7 +966,7 @@ static void blend_region(struct wld_renderer *base,struct buffer *buffer,
 	int count;
 	pixman_box32_t *boxes=pixman_region32_rectangles(region,&count);
 	if (!r->target || !upload(r,&buffer->base,boxes,count)) return;
-	for(int i=0;i<count;i++) copy_box(r,&buffer->base,dx,dy,boxes[i],true);
+	for(int i=0;i<count;i++) copy_box(r,&buffer->base,dx,dy,boxes[i],true,false);
 }
 
 // draws a textured quad with the bound program into an fbo of the given size, top-left pixel coordinates
@@ -1162,7 +1169,14 @@ static void blend_region_mask(struct wld_renderer *base, struct buffer *buffer, 
 		r->mask_active=false;
 		return;
 	}
-	for(int i=0;i<count;i++) copy_box(r,&buffer->base,dst_x,dst_y,boxes[i],true);
+	for(int i=0;i<count;i++) copy_box(r,&buffer->base,dst_x,dst_y,boxes[i],true,r->glow);
+	// ein HDR-Film reicht bis in die runde Ecke: erst seine Farbe, dann, wie hell er dort ist
+	if(r->glow) {
+		r->mask_active=2;
+		glColorMask(GL_FALSE,GL_FALSE,GL_FALSE,GL_TRUE);
+		for(int i=0;i<count;i++) copy_box(r,&buffer->base,dst_x,dst_y,boxes[i],false,false);
+		glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
+	}
 	r->mask_active=false;
 }
 
@@ -1271,6 +1285,12 @@ EXPORT struct wld_renderer *wld_gl_create_renderer_on(const char *gpu)
 	return &r->base;
 }
 
+EXPORT void wld_gl_set_glow(struct wld_renderer *base, bool on)
+{
+	extern bool wld_nvgl_is(struct wld_renderer *base);
+	if (!wld_nvgl_is(base)) gl_renderer(base)->glow = on;
+}
+
 EXPORT void wld_gl_set_color_stage(struct wld_renderer *base, const struct wld_color_stage *stage)
 {
 	// pdnvgl zeichnet in einem eigenen Prozess und kennt die Stufe nicht
@@ -1306,6 +1326,10 @@ static bool color_ready(struct gl_renderer *r)
 				r->c_over = glGetUniformLocation(p, "over");
 				r->c_white = glGetUniformLocation(p, "white");
 				r->c_steps = glGetUniformLocation(p, "steps");
+				r->c_w[0] = glGetUniformLocation(p, "w0");
+				r->c_w[1] = glGetUniformLocation(p, "w1");
+				r->c_w[2] = glGetUniformLocation(p, "w2");
+				r->c_room = glGetUniformLocation(p, "room");
 				glUseProgram(p);
 				glUniform1i(glGetUniformLocation(p, "image"), 0);
 				glUniform1i(glGetUniformLocation(p, "curves"), 1);
@@ -1348,12 +1372,15 @@ static void color_quad(struct gl_renderer *r, GLuint dst, int w, int h, int x, i
 	glBindFramebuffer(GL_FRAMEBUFFER, dst);
 	glViewport(0, 0, w, h);
 	glUseProgram(r->color_program);
-	for (int i = 0; i < 3; i++)
+	for (int i = 0; i < 3; i++) {
 		glUniform4f(r->c_m[i], c->matrix[i * 3], c->matrix[i * 3 + 1], c->matrix[i * 3 + 2], 0);
+		glUniform4f(r->c_w[i], c->wide[i * 3], c->wide[i * 3 + 1], c->wide[i * 3 + 2], 0);
+	}
+	glUniform1f(r->c_room, c->room);
 	glUniform1i(r->c_mixing, c->mixing || c->pq);
 	glUniform1i(r->c_over, over);
 	glUniform1f(r->c_white, c->pq ? c->white : 0.f);
-	glUniform1f(r->c_steps, c->pq ? 1023.f : 255.f);
+	glUniform1f(r->c_steps, c->deep ? 1023.f : 255.f);
 	glActiveTexture(GL_TEXTURE1);
 	glBindTexture(GL_TEXTURE_2D, r->color_curve[c->slot].texture);
 	glActiveTexture(GL_TEXTURE0);
@@ -1594,13 +1621,13 @@ static void drop_scanout(struct gl_renderer *r)
 		drop_output(r,i);
 }
 
-// the display's XRGB8888 linear buffers as render targets, count 0 drops them again
+// the display's linear buffers as render targets, count 0 drops them again. ClokeOS: XRGB8888, or XRGB2101010 when deep
 // output names the display, 0 the first one
 EXPORT bool wld_gl_set_output_dmabufs(struct wld_renderer *base, int output, const int *fds, int count,
-                                      uint32_t width, uint32_t height, uint32_t pitch)
+                                      uint32_t width, uint32_t height, uint32_t pitch, bool deep)
 {
 	if (wld_nvgl_is(base))
-		return output==0 && wld_nvgl_set_scanout_dmabufs(base, fds, count, width, height, pitch);
+		return output==0 && !deep && wld_nvgl_set_scanout_dmabufs(base, fds, count, width, height, pitch);
 	if (output<0 || output>=WLD_GL_MAX_OUTPUTS) return false;
 	struct gl_renderer *r=gl_renderer(base);
 	struct gl_scanout *o=&r->scanout[output];
@@ -1615,7 +1642,7 @@ EXPORT bool wld_gl_set_output_dmabufs(struct wld_renderer *base, int output, con
 	if(count>2 || (count && (!create_image || !target_storage))) ok=false;
 	for(int i=0;i<count && ok;i++) {
 		const EGLint attr[]={ EGL_WIDTH,(EGLint)width, EGL_HEIGHT,(EGLint)height,
-			EGL_LINUX_DRM_FOURCC_EXT,0x34325258, // XR24
+			EGL_LINUX_DRM_FOURCC_EXT,deep ? 0x30335258 : 0x34325258, // XR30, XR24
 			EGL_DMA_BUF_PLANE0_FD_EXT,fds[i], EGL_DMA_BUF_PLANE0_OFFSET_EXT,0,
 			EGL_DMA_BUF_PLANE0_PITCH_EXT,(EGLint)pitch,
 			EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT,0, EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT,0, EGL_NONE };
@@ -1650,9 +1677,9 @@ EXPORT bool wld_gl_set_output_dmabufs(struct wld_renderer *base, int output, con
 }
 
 EXPORT bool wld_gl_set_scanout_dmabufs(struct wld_renderer *base, const int *fds, int count,
-                                       uint32_t width, uint32_t height, uint32_t pitch)
+                                       uint32_t width, uint32_t height, uint32_t pitch, bool deep)
 {
-	return wld_gl_set_output_dmabufs(base,0,fds,count,width,height,pitch);
+	return wld_gl_set_output_dmabufs(base,0,fds,count,width,height,pitch,deep);
 }
 
 // a dma-buf of another process as a buffer drawn from in place. NULL when the driver will not import it (a layout it cannot sample)

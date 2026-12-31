@@ -16,6 +16,8 @@ const struct wld_color_stage *color_stage(int display);
 void color_row(int display, uint32_t *pixels, int count, int x, int y);
 // das Zeigerbild, dessen Farben schon mit der Deckkraft malgenommen sind
 void color_cursor(int display, uint32_t *pixels, size_t count);
+// die Bildspeicher des ersten Bildschirms sind neu, siehe color_stage.c
+void color_pictures_changed(void);
 // hinter den Nummern steckt vielleicht ein anderer Bildschirm
 void color_displays_changed(void);
 

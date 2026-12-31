@@ -31,7 +31,7 @@
 
 typedef struct node { AVPacket *p; int serial; struct node *next; } node;
 typedef struct { node *head, *tail; int count; int64_t bytes; } queue;
-typedef struct { uint8_t *data; int w, h, stride; double at; int serial; } picture;
+typedef struct { uint8_t *data; int w, h, stride; double at; int serial; bool glow; } picture;
 typedef struct { double from, to; char *text; } caption;
 typedef struct { int a, b, c, d; } turn;    // wie das Bild gedreht wird: Quelle x = a X + b Y, y = c X + d Y
 
@@ -56,6 +56,7 @@ struct cl_media {
 	float volume;
 	picture shown[SHOWN], now;
 	int head, count, wantW, wantH;
+	float room;             // cl_room
 	turn turn;
 	int way;                // 0 = die CPU decodiert, sonst cl_way
 	caption *captions;
@@ -250,7 +251,7 @@ static void *readFile(void *arg)
 
 // Größe und Farben eines Bildes. HDR (PQ, HLG) rechnet tone.c auf das um, was der Bildschirm zeigen kann, die großen Farbräume macht
 // swscale klein. Beides kostet je Bildpunkt viel, deshalb wird vorher verkleinert.
-typedef struct { struct SwsContext *size, *tone; AVFrame *soft, *small, *out; uint8_t *flat; size_t room; float top, mean; struct tone *hdr; } mill;
+typedef struct { struct SwsContext *size, *tone; AVFrame *soft, *small, *out; uint8_t *flat; size_t room; float top, mean, bright; struct tone *hdr; } mill;
 
 static void millFree(mill *k)
 {
@@ -428,6 +429,7 @@ static bool convert(mill *k, AVFrame *f, picture *p, int w, int h, turn t)
 	if (d && !(d->flags & AV_PIX_FMT_FLAG_RGB) && (f->colorspace == AVCOL_SPC_UNSPECIFIED || f->colorspace == AVCOL_SPC_RGB))
 		f->colorspace = f->height > 576 ? AVCOL_SPC_BT709 : AVCOL_SPC_SMPTE170M;
 	name(f);
+	p->glow = false;
 	o = k->out;
 	av_frame_unref(o);
 	o->format = AV_PIX_FMT_BGRA;
@@ -457,8 +459,9 @@ static bool convert(mill *k, AVFrame *f, picture *p, int w, int h, turn t)
 
 			if (!k->hdr && !(k->hdr = calloc(1, sizeof(*k->hdr))))
 				return false;
-			tone_set(k->hdr, pq ? TONE_PQ : TONE_HLG, pq ? measure(k, s, peak(s)) : 1000, 1);
+			tone_set(k->hdr, pq ? TONE_PQ : TONE_HLG, pq ? measure(k, s, peak(s)) : 1000, k->bright);
 			tone_run(k->hdr, f->color_primaries == AVCOL_PRI_SMPTE432, s->data[0], s->linesize[0], o->data[0], o->linesize[0], tw, th);
+			p->glow = k->bright > 1;
 		} else if (!scale(&k->tone, o, s, SWS_INTENT_RELATIVE_COLORIMETRIC))
 			return false;
 	} else {
@@ -539,6 +542,7 @@ static void *decodeVideo(void *arg)
 			         || (m->playing && !m->first && at < timeNow(m) - 0.08 && ++skipped % 8);
 			int slot = (m->head + m->count) % SHOWN, w = m->wantW ? m->wantW : m->info.width, h = m->wantH ? m->wantH : m->info.height;
 
+			mill.bright = m->room;
 			pthread_mutex_unlock(&m->lock);
 			if (drop)
 				;
@@ -1006,6 +1010,15 @@ void cl_size(cl_media *m, int w, int h)
 	}
 	pthread_mutex_unlock(&m->lock);
 }
+
+void cl_room(cl_media *m, float room)
+{
+	pthread_mutex_lock(&m->lock);
+	m->room = room;
+	pthread_mutex_unlock(&m->lock);
+}
+
+bool cl_glows(cl_media *m) { return m->now.glow; }
 
 bool cl_picture(cl_media *m, const uint8_t **pixels, int *w, int *h, int *stride)
 {

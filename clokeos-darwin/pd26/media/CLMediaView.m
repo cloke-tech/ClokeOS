@@ -82,6 +82,8 @@ static void pill(NSRect r, NSColor *c)
 
     _volume = v ? [v floatValue] : 1;
     _alpha = 1;
+    _color = -1;
+    _room = 1;
     [self setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
     [CLMediaView listen];
     return self;
@@ -124,6 +126,11 @@ CL_COVERED
     cloke_awake_release(_awake);
     _awake[0] = 0;
     _pixels = NULL;
+    if (_color >= 0)
+        close(_color);
+    _color = -1;
+    _room = 1;
+    memset(&_told, 0, sizeof(_told));
     cl_close(_media);
     _media = NULL;
     [_cover release];
@@ -437,6 +444,45 @@ static NSString *trackName(const char *name)
     say(who, NSMakeRect(24, low - 53, NSWidth(b) - 48, 17), 12, 500, [NSColor colorWithCalibratedWhite:1 alpha:.66], NSTextAlignmentCenter);
 }
 
+// Ein HDR-Film leuchtet auf einem HDR-Bildschirm heller als das Weiß der Fenster. Der Compositor muss dafür wissen, wo im Fenster er
+// liegt, und sagt, wie viel heller es dort geht; einmal in der Sekunde, denn der Schalter in den Einstellungen gilt sofort
+- (void)tellPlace:(NSRect)film
+{
+    NSWindow *w = [self window];
+    CGFloat k = [w backingScaleFactor] ?: 1;
+    NSRect r = [self convertRect:film toView:nil];
+    NSSize s = [w frame].size;
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    struct cloke_glow g;
+    float room;
+
+    if (w == nil || !cl_info(_media)->hdr)
+        return;
+    memset(&g, 0, sizeof(g));
+    g.x = lrint(NSMinX(r) * k);
+    g.y = lrint((s.height - NSMaxY(r)) * k);
+    g.width = lrint(NSWidth(r) * k);
+    g.height = lrint(NSHeight(r) * k);
+    g.window_width = lrint(s.width * k);
+    g.window_height = lrint(s.height * k);
+    strlcpy(g.title, [[w title] UTF8String] ?: "", sizeof(g.title));
+    if (now < _again && memcmp(&g, &_told, sizeof(g)) == 0)
+        return;
+    _told = g;
+    room = ClokeColorGlow(&_color, &g);
+    _again = now + (room == 0 ? .1 : 1);
+    room = MAX(room, 1);
+    if (room == _room)
+        return;
+    _room = room;
+    cl_room(_media, room);
+    if (![self isPlaying]) {     // das stehende Bild neu rechnen
+        cl_seek(_media, cl_time(_media));
+        _waiting = YES;
+        [self pace];
+    }
+}
+
 - (void)drawRect:(NSRect)dirty
 {
     NSRect b = [self bounds];
@@ -454,6 +500,7 @@ static NSString *trackName(const char *name)
         NSRect r = NSMakeRect(floor(NSMidX(b) - s.width * k / 2), floor(NSMidY(b) - s.height * k / 2), round(s.width * k), round(s.height * k));
 
         cl_size(_media, (int)(NSWidth(r) * scale), (int)(NSHeight(r) * scale));
+        [self tellPlace:r];
         if (!NSContainsRect(r, dirty)) {
             [[NSColor blackColor] setFill];
             [NSBezierPath fillRect:b];
@@ -461,9 +508,15 @@ static NSString *trackName(const char *name)
         if (_pixels != NULL) {
             CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
             CGDataProviderRef data = CGDataProviderCreateWithData(NULL, _pixels, (size_t)_stride * _h, NULL);
-            CGImageRef image = CGImageCreate(_w, _h, 8, 32, _stride, rgb, kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little, data, NULL, false, kCGRenderingIntentDefault);
+            BOOL glows = cl_glows(_media);
+            CGImageRef image = CGImageCreate(_w, _h, 8, 32, _stride, rgb, (glows ? kCGImageAlphaPremultipliedFirst : kCGImageAlphaNoneSkipFirst) | kCGBitmapByteOrder32Little, data, NULL, false, kCGRenderingIntentDefault);
+            CGContextRef c = [[NSGraphicsContext currentContext] graphicsPort];
 
-            CGContextDrawImage([[NSGraphicsContext currentContext] graphicsPort], NSRectToCGRect(r), image);
+            CGContextSaveGState(c);
+            if (glows)          // in der Deckkraft steht die Helligkeit, sie muss unverändert ins Fenster
+                CGContextSetBlendMode(c, kCGBlendModeCopy);
+            CGContextDrawImage(c, NSRectToCGRect(r), image);
+            CGContextRestoreGState(c);
             CGImageRelease(image);
             CGDataProviderRelease(data);
             CGColorSpaceRelease(rgb);

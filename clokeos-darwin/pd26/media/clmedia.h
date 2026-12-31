@@ -42,6 +42,8 @@ const char *cl_caption(cl_media *m);                            // der Untertite
 // das Bild von jetzt, 32 Bit BGRA; true, wenn es ein neues ist. Die Bildpunkte gelten bis zum nächsten Aufruf.
 void cl_size(cl_media *m, int width, int height);               // so groß wird es gezeichnet, dann muss niemand mehr skalieren
 bool cl_picture(cl_media *m, const uint8_t **pixels, int *width, int *height, int *stride);
+void cl_room(cl_media *m, float room);                          // so viel heller als das Weiß der Fenster wird der Bildschirm, 1 ohne HDR
+bool cl_glows(cl_media *m);                                     // im Bild von jetzt steht in der Deckkraft, wie viel heller (clokecolor.h)
 
 // ein Standbild, höchstens max Punkte breit und hoch: Titelbild, Bild aus dem Film oder das Bild selbst. free() gibt es frei.
 uint8_t *cl_still(const char *path, int max, int *width, int *height);

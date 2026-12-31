@@ -76,8 +76,13 @@ bool framebuffer_careful(void);
 // ClokeOS: woran ein Bildschirm wiederzuerkennen ist (0 der erste) und seine EDID, soweit der Treiber sie weitergibt
 bool framebuffer_identity(int display, char *key, size_t size, uint8_t *edid, size_t room, size_t *length);
 // ClokeOS: HDR10 mit 10 Bit je Farbe, wenn Bildschirm und Treiber es können; Helligkeiten in cd/m², 0 unbekannt
-bool framebuffer_hdr_able(int display);
-bool framebuffer_set_hdr(int display, bool on, float peak, float frame, float black);
+bool framebuffer_hdr_able(void);
+bool framebuffer_set_hdr(float peak, float frame, float black);
+// nur der erste Bildschirm und nur, wenn die Grafikkarte selbst in seine Bildspeicher zeichnet
+bool fb_hdr_able(int display);
+bool fb_set_hdr(int display, bool on, float peak, float frame, float black);
+bool fb_hdr_test(void);
+bool fb_gpu_active(void);
 // the displays past the first, each its own framebuffer, frames copied in on the cpu
 int framebuffer_extra_count(void);
 // the presenter's hardware cursor on the first display (fb_darwin.c)

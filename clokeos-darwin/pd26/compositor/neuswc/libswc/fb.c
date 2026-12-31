@@ -299,6 +299,7 @@ static struct {
 	pixman_region32_t pending[2];
 	struct wl_event_source *flip_retry;
 } gpu;
+static bool hdr_on; // ClokeOS: die Bildspeicher haben 10 Bit je Farbe und die Anzeige ist in HDR10
 
 static int
 gpu_mode(void)
@@ -497,6 +498,16 @@ gpu_publish_render_node(const char *node)
 
 static void extra_drop_flip_pairs(void);
 
+static void
+gpu_drop_flip_pair(void)
+{
+	if (!gpu.flip)
+		return;
+	pixman_region32_fini(&gpu.pending[0]);
+	pixman_region32_fini(&gpu.pending[1]);
+	gpu.flip = false;
+}
+
 // the GPU path failed: back to pixman, the scanout back to the framebuffer, and one whole frame
 static void
 gpu_fall_back(const char *why)
@@ -509,15 +520,17 @@ gpu_fall_back(const char *why)
 		return;
 	if (gpu.direct)
 		framebuffer_set_scanout_resource(0, 0, 0);
-	if (gpu.flip) {
-		pixman_region32_fini(&gpu.pending[0]);
-		pixman_region32_fini(&gpu.pending[1]);
+	gpu_drop_flip_pair();
+	// ClokeOS: the CPU draws 8 bits, so the display has to leave HDR
+	if (hdr_on) {
+		hdr_on = false;
+		framebuffer_reattach(&swc_fb);
 	}
-	gpu.flip = false;
 	extra_drop_flip_pairs();
 	wld_destroy_renderer(swc_fb.backend.renderer);
 	swc_fb.backend.renderer = pixman;
 	gpu.active = gpu.direct = false;
+	color_pictures_changed();
 	compositor_damage_all();
 }
 #endif
@@ -833,6 +846,7 @@ fb_set_mode(uint32_t mode_id)
 {
 	uint32_t *pixels;
 
+	hdr_on = false; // ClokeOS
 	if (!framebuffer_set_mode(&swc_fb, mode_id))
 		return false;
 #ifdef __PUREDARWIN__
@@ -985,7 +999,7 @@ gpu_try_flip_pair(void)
 		return;
 	}
 	gpu.flip = width == swc_fb.width && height == swc_fb.height &&
-	           wld_gl_set_scanout_dmabufs(swc_fb.backend.renderer, fds, count, width, height, pitch);
+	           wld_gl_set_scanout_dmabufs(swc_fb.backend.renderer, fds, count, width, height, pitch, hdr_on);
 	close(fds[0]);
 	close(fds[1]);
 	if (!gpu.flip) {
@@ -997,6 +1011,8 @@ gpu_try_flip_pair(void)
 	pixman_region32_init_rect(&gpu.pending[0], 0, 0, swc_fb.width, swc_fb.height);
 	pixman_region32_init_rect(&gpu.pending[1], 0, 0, swc_fb.width, swc_fb.height);
 	fprintf(stderr, "neuswc: compositing straight into the display's flip pair\n");
+	if (!hdr_on)
+		color_pictures_changed();
 }
 
 // the driver relit the display by itself (a hotplug) with new scanout buffers, so map and import those
@@ -1006,6 +1022,7 @@ gpu_reattach_flip_pair(void)
 	uint32_t width = swc_fb.width, height = swc_fb.height;
 	uint32_t *pixels;
 
+	hdr_on = false; // ClokeOS: with the presenter closed the display is back to 8 bits
 	if (!framebuffer_reattach(&swc_fb))
 		return false;
 	if (swc_fb.width != width || swc_fb.height != height) {
@@ -1020,11 +1037,52 @@ gpu_reattach_flip_pair(void)
 		        swc_fb.width, swc_fb.height, width, height);
 		return false;
 	}
-	pixman_region32_fini(&gpu.pending[0]);
-	pixman_region32_fini(&gpu.pending[1]);
-	gpu.flip = false;
+	gpu_drop_flip_pair();
 	gpu_try_flip_pair();
 	return gpu.flip;
+}
+
+// ClokeOS: HDR10 mit 10 Bit je Farbe. CLOKE_HDR_TEST=1 rechnet nur das Bild um und lässt die Anzeige, wie sie ist: auf einem
+// gewöhnlichen Bildschirm sieht das grau aus, ein Bildschirmabzug der VM lässt sich aber nachmessen
+bool
+fb_hdr_test(void)
+{
+	return getenv("CLOKE_HDR_TEST") != NULL;
+}
+
+bool
+fb_gpu_active(void)
+{
+	return gpu.active;
+}
+
+bool
+fb_hdr_able(int display)
+{
+	extern bool wld_nvgl_is(struct wld_renderer *base);
+
+	return display == 0 && gpu.active && !wld_nvgl_is(swc_fb.backend.renderer) &&
+	       (fb_hdr_test() || (gpu.flip && framebuffer_hdr_able()));
+}
+
+bool
+fb_set_hdr(int display, bool on, float peak, float frame, float black)
+{
+	if (display != 0 || (on && !fb_hdr_able(0)))
+		return false;
+	if (fb_hdr_test() || (!on && !hdr_on))
+		return true;
+	if (on && framebuffer_set_hdr(peak, frame, black)) {
+		hdr_on = true;
+		gpu_drop_flip_pair();
+		gpu_try_flip_pair();
+		if (gpu.flip)
+			return true;
+	}
+	// aus, oder die Grafikkarte kann in die 10-Bit-Speicher nicht zeichnen: der Treiber stellt beim Schließen alles zurück
+	if (hdr_on)
+		gpu_reattach_flip_pair();
+	return !on;
 }
 
 static int
@@ -1222,7 +1280,7 @@ extra_try_flip_pair(int i)
 		return;
 	}
 	extra[i].flip = width == extra[i].width && height == extra[i].height &&
-	                wld_gl_set_output_dmabufs(swc_fb.backend.renderer, i + 1, fds, 2, width, height, pitch);
+	                wld_gl_set_output_dmabufs(swc_fb.backend.renderer, i + 1, fds, 2, width, height, pitch, false);
 	close(fds[0]);
 	close(fds[1]);
 	if (!extra[i].flip) {
@@ -1243,7 +1301,7 @@ extra_drop_flip_pair(int i)
 	extra[i].flip = false;
 	pixman_region32_fini(&extra[i].pending[0]);
 	pixman_region32_fini(&extra[i].pending[1]);
-	wld_gl_set_output_dmabufs(swc_fb.backend.renderer, i + 1, NULL, 0, 0, 0, 0);
+	wld_gl_set_output_dmabufs(swc_fb.backend.renderer, i + 1, NULL, 0, 0, 0, 0, false);
 	// the cpu path writes buffer 0, so that one goes back on screen
 	framebuffer_extra_flip(i, 0);
 }

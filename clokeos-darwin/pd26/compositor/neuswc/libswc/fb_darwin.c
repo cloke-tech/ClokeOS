@@ -106,7 +106,7 @@ enum {
 	// PDDRMFramebuffer's hardware cursor: an image (width, height, pixels) and a position
 	kPresenterCursorImage = 6,
 	kPresenterCursorMove = 7,
-	// ClokeOS (pd26/kernel/pddrm-hdr.patch): HDR10 on or off with the brightest and darkest the picture will hold
+	// ClokeOS (pd26/kernel/pddrm-hdr.patch): HDR10 until the presenter closes, with the brightest and darkest the picture will hold
 	kPresenterHDR = 16,
 };
 
@@ -1220,11 +1220,12 @@ framebuffer_present(struct swc_fb *fb)
 
 // every mode the IOFramebuffer offers, sized from each mode's pixel information
 // ClokeOS: PDDRMFramebuffer says in PDDisplayHDR what the display takes (pd26/kernel/pddrm-hdr.patch), its presenter switches
-// both flip buffers to 10 bits and tells the display. The buffers are new afterwards, the next present maps them again.
+// both flip buffers to 10 bits and tells the display. The buffers are new afterwards (fb_set_hdr imports them), a presenter that is
+// closed goes back to 8 bits and an ordinary picture.
 bool
-framebuffer_hdr_able(int display)
+framebuffer_hdr_able(void)
 {
-	io_service_t service = display_service(display);
+	io_service_t service = display_service(0);
 	CFTypeRef value;
 	bool able;
 
@@ -1238,14 +1239,12 @@ framebuffer_hdr_able(int display)
 }
 
 bool
-framebuffer_set_hdr(int display, bool on, float peak, float frame, float black)
+framebuffer_set_hdr(float peak, float frame, float black)
 {
 	// brightness in cd/m2, the darkest in 1/10000
-	uint64_t in[4] = { on, (uint64_t)(peak > 0 ? peak : 0), (uint64_t)(frame > 0 ? frame : 0), (uint64_t)(black > 0 ? black * 10000 : 0) };
-	io_connect_t presenter = display == 0 ? darwin_fb.presenter : display <= extra_count ? extra_fb[display - 1].presenter : IO_OBJECT_NULL;
+	uint64_t in[3] = { (uint64_t)(peak > 0 ? peak : 0), (uint64_t)(frame > 0 ? frame : 0), (uint64_t)(black > 0 ? black * 10000 : 0) };
 
-	return presenter != IO_OBJECT_NULL &&
-	       IOConnectCallScalarMethod(presenter, kPresenterHDR, in, 4, NULL, NULL) == KERN_SUCCESS;
+	return darwin_fb.presenter && IOConnectCallScalarMethod(darwin_fb.presenter, kPresenterHDR, in, 3, NULL, NULL) == KERN_SUCCESS;
 }
 
 int

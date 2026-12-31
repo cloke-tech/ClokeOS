@@ -11,10 +11,16 @@
 //   ClokeColorAsk(s, CLOKE_COLOR_TRY, 0, &neu, &bild);    // gilt, bis die Verbindung endet
 //   ClokeColorAsk(s, CLOKE_COLOR_KEEP, 0, &neu, &bild);   // wird aufgehoben, eine leere Farbe (version 0) löscht
 //   close(s);
+//
+// HDR-Filme: Ein Programm sagt dem Compositor, in welchem Rechteck seines Fensters einer läuft (ClokeColorGlow). Dort steht in der
+// Deckkraft keine Deckkraft, sondern, was der Punkt ist: 255 ein gewöhnlicher in sRGB; 254 bis 1 einer in P3 mit Gamma 2,2, der 0 bis
+// log2(room) Blenden heller leuchtet, als er gezeichnet ist. room kommt als Antwort: die Spitze des Bildschirms geteilt durch das Weiß
+// der Fenster, 1 ohne HDR. Das Rechteck gilt ab dem nächsten Bild des Fensters und nur, solange die Verbindung steht.
 #ifndef CLOKECOLOR_H
 #define CLOKECOLOR_H
 
 #include <errno.h>
+#include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
@@ -28,7 +34,7 @@
 #define CLOKE_COLOR_VERSION 1
 
 enum { CLOKE_COLOR_STAGE = 1, CLOKE_COLOR_HDR = 2 };                                // cloke_color.flags
-enum { CLOKE_COLOR_GET, CLOKE_COLOR_TRY, CLOKE_COLOR_KEEP };
+enum { CLOKE_COLOR_GET, CLOKE_COLOR_TRY, CLOKE_COLOR_KEEP, CLOKE_COLOR_GLOW };
 enum { CLOKE_CAN_STAGE = 1, CLOKE_CAN_HDR = 2, CLOKE_HDR_NOW = 4 };                 // cloke_color_screen.able
 
 struct cloke_color {
@@ -42,11 +48,20 @@ struct cloke_color {
     char note[128];             // für das Programm: wann und wie gemessen
 };
 
+struct cloke_glow {
+    int32_t x, y, width, height;            // im Fenster, von oben links; ohne Breite: kein Film mehr
+    int32_t window_width, window_height;    // daran und am Titel erkennt der Compositor das Fenster
+    char title[128];
+};
+
 struct cloke_color_ask {
     uint32_t magic, what;
     int32_t display;
     uint32_t spare;
-    struct cloke_color color;
+    union {
+        struct cloke_color color;           // TRY, KEEP
+        struct cloke_glow glow;             // GLOW
+    };
 };
 
 struct cloke_color_screen {
@@ -58,7 +73,7 @@ struct cloke_color_screen {
     char key[64];               // daran erkennt der Compositor den Bildschirm wieder
     uint32_t edid_length;       // 0: der Treiber gibt keine Bildschirmdaten weiter
     uint8_t edid[512];
-    struct cloke_color kept;    // das Aufgehobene
+    struct cloke_color kept;    // das Aufgehobene, auf GLOW das, was gerade gilt
 };
 
 static inline int ClokeColorOpen(void)
@@ -108,6 +123,65 @@ static inline bool ClokeColorAsk(int s, int what, int display, const struct clok
     screen->key[sizeof(screen->key) - 1] = 0;
     screen->kept.note[sizeof(screen->kept.note) - 1] = 0;
     return screen->magic == CLOKE_COLOR_MAGIC && screen->result == 0 && screen->edid_length <= sizeof(screen->edid);
+}
+
+// so hell ist in HDR das Weiß der Fenster, und so viel heller wird der Bildschirm
+static inline float ClokeColorWhite(const struct cloke_color *c)
+{
+    return c->white >= 40 && c->white <= 1000 ? c->white : 203;
+}
+
+static inline float ClokeColorRoom(const struct cloke_color *c)
+{
+    float room = (c->peak >= 100 && c->peak <= 10000 ? c->peak : 800) / ClokeColorWhite(c);
+
+    return room < 1.1f ? 1 : room > 32 ? 32 : room;
+}
+
+// was der Bildschirm in seinen Daten über HDR sagt (CTA-861.3), in cd/m²; 0: nicht angegeben, false: er versteht kein HDR10
+static inline bool ClokeColorHDR(const uint8_t *edid, size_t length, float *peak, float *frame, float *black)
+{
+    *peak = *frame = *black = 0;
+    for (size_t at = 128; at + 128 <= length; at += 128) {
+        const uint8_t *b = edid + at;
+
+        for (int i = 4; b[0] == 2 && i < b[2] && i < 127; i += 1 + (b[i] & 31)) {
+            int n = b[i] & 31;
+
+            if (b[i] >> 5 != 7 || n < 3 || i + n > 126 || b[i + 1] != 6)
+                continue;
+            if (!(b[i + 2] & 4))
+                return false;
+            if (n >= 4 && b[i + 4])
+                *peak = 50 * exp2f(b[i + 4] / 32.f);
+            if (n >= 5 && b[i + 5])
+                *frame = 50 * exp2f(b[i + 5] / 32.f);
+            if (n >= 6 && b[i + 6])
+                *black = *peak * (b[i + 6] / 255.f) * (b[i + 6] / 255.f) / 100;
+            return true;
+        }
+    }
+    return false;
+}
+
+// *s ist zu Beginn -1 und bleibt für die nächste Frage offen. 0: das Fenster ist dem Compositor noch nicht bekannt, sonst room
+static inline float ClokeColorGlow(int *s, const struct cloke_glow *glow)
+{
+    struct cloke_color_ask ask;
+    struct cloke_color_screen screen;
+
+    if (*s < 0 && (*s = ClokeColorOpen()) < 0)
+        return 1;
+    memset(&ask, 0, sizeof(ask));
+    ask.magic = CLOKE_COLOR_MAGIC;
+    ask.what = CLOKE_COLOR_GLOW;
+    ask.glow = *glow;
+    if (!ClokeColorMove(*s, &ask, sizeof(ask), true) || !ClokeColorMove(*s, &screen, sizeof(screen), false) || screen.magic != CLOKE_COLOR_MAGIC) {
+        close(*s);
+        *s = -1;
+        return 1;
+    }
+    return screen.result == ENOENT ? 0 : screen.result == 0 && (screen.able & CLOKE_HDR_NOW) ? ClokeColorRoom(&screen.kept) : 1;
 }
 
 #endif

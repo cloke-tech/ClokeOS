@@ -321,14 +321,14 @@ uint32_t wld_gl_scanout_resource(struct wld_renderer *renderer);
 #define WLD_GL_MAX_OUTPUTS 8
 // the display's own flip pair imported as render targets, output 0 is the first display
 bool wld_gl_set_output_dmabufs(struct wld_renderer *renderer, int output, const int *fds, int count,
-                               uint32_t width, uint32_t height, uint32_t pitch);
+                               uint32_t width, uint32_t height, uint32_t pitch, bool deep);
 enum wld_gl_present_result wld_gl_present_output(struct wld_renderer *renderer, int output, struct wld_buffer *buffer,
                                                  struct wld_buffer *cursor, int32_t cursor_x, int32_t cursor_y,
                                                  const pixman_region32_t *damage, int index);
 // the render node of a PCI device, by vvvv:dddd, false when it has none
 bool wld_gl_pci_render_node(const char *pci, char *path, size_t size);
 bool wld_gl_set_scanout_dmabufs(struct wld_renderer *renderer, const int *fds, int count,
-                                uint32_t width, uint32_t height, uint32_t pitch);
+                                uint32_t width, uint32_t height, uint32_t pitch, bool deep);
 enum wld_gl_present_result wld_gl_present_scanout(struct wld_renderer *renderer, struct wld_buffer *buffer,
                                                   struct wld_buffer *cursor, int32_t cursor_x, int32_t cursor_y,
                                                   const pixman_region32_t *damage, int index);
@@ -337,13 +337,18 @@ struct wld_color_stage {
 	uint32_t serial;              // changes with the content
 	int slot;                     // which display, below WLD_GL_MAX_OUTPUTS
 	bool mixing;                  // the matrix does something, else only the curves
-	bool pq;                      // the display takes HDR10: BT.2020 in PQ, 10 bits
+	bool pq;                      // the display takes HDR10: BT.2020 in PQ
+	bool deep;                    // 10 bits a channel
 	float matrix[9];              // rows, linear light
 	float white;                  // HDR10: cd/m2 of a window's white
+	float wide[9];                // HDR10: the matrix for a film's pixels, which are P3
+	float room;                   // HDR10: how many stops brighter than that the display gets
 	const uint16_t (*curve)[256]; // three of them, by i/255 as the 2.2 root of the light
 };
 // what the next presents go through, NULL for nothing
 void wld_gl_set_color_stage(struct wld_renderer *renderer, const struct wld_color_stage *stage);
+// while on, a copy keeps its alpha, which says how bright an HDR film's pixels are (include/clokecolor.h); other copies are opaque
+void wld_gl_set_glow(struct wld_renderer *renderer, bool on);
 const char *wld_gl_renderer_name(struct wld_renderer *renderer);
 // the render node the GL renderer draws on, NULL when it has none or it is not known
 const char *wld_gl_renderer_render_node(struct wld_renderer *renderer);

@@ -129,6 +129,10 @@ struct compositor_view {
 	 * surface. */
 	pixman_region32_t clip;
 
+	// ClokeOS: Rechteck im Fenster, in dem die Deckkraft sagt, wie hell ein HDR-Film ist (color_stage.c), ohne Breite keines
+	struct swc_rectangle glow, glow_next; // next: ab dem nächsten Bild des Fensters
+	int glow_owner;
+
 	struct {
 		uint32_t outwidth;
 		uint32_t outcolor;
@@ -207,6 +211,12 @@ compositor_get_buffer(struct screen *screen);
  */
 struct wld_buffer *
 compositor_render_to_shm(struct screen *screen);
+
+// ClokeOS: in welchem Fenster des Programms pid der Film läuft, sein Bildschirm oder -1. Ohne Breite vergisst es das Rechteck
+int
+compositor_set_glow(int owner, pid_t pid, const char *title, uint32_t width, uint32_t height, const struct swc_rectangle *glow);
+void
+compositor_end_glow(int owner);
 
 void
 raise_window(struct compositor_view *view);

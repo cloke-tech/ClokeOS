@@ -82,6 +82,8 @@ uint32_t notify_cancel(int token);
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #ifdef ENABLE_DRM
 #include <wld/drm.h>
 #endif
@@ -455,6 +457,76 @@ open_glass_corners(struct compositor_view *view, pixman_region32_t *interior)
 	pixman_region32_fini(&glass);
 }
 
+// ClokeOS: der Teil von region (auf dem Bildschirm), in dem der HDR-Film liegt, oder der übrige; false: nichts, dann gibt es nichts freizugeben
+static bool
+glow_part(struct compositor_view *view, pixman_region32_t *region, bool inside, pixman_region32_t *part)
+{
+	const struct swc_rectangle *geom = &view->base.geometry, *glow = &view->glow;
+
+	if (inside && !glow->width)
+		return false;
+	pixman_region32_init_rect(part, geom->x + glow->x, geom->y + glow->y, glow->width, glow->height);
+	pixman_region32_intersect_rect(part, part, geom->x, geom->y, geom->width, geom->height);
+	if (inside)
+		pixman_region32_intersect(part, region, part);
+	else
+		pixman_region32_subtract(part, region, part);
+	if (pixman_region32_not_empty(part))
+		return true;
+	pixman_region32_fini(part);
+	return false;
+}
+
+static void
+set_glow(bool on)
+{
+	if (fb_gpu_active())
+		wld_gl_set_glow(swc.backend->renderer, on);
+}
+
+int
+compositor_set_glow(int owner, pid_t pid, const char *title, uint32_t width, uint32_t height, const struct swc_rectangle *glow)
+{
+	struct compositor_view *view, *found = NULL;
+	struct screen *screen;
+	int best = 0;
+
+	wl_list_for_each(view, &compositor.views, link) {
+		const struct swc_rectangle *g = &view->base.geometry;
+		pid_t whose = 0;
+		int fits;
+
+		if (!view->window || !view->surface || !view->surface->resource ||
+		    getsockopt(wl_client_get_fd(wl_resource_get_client(view->surface->resource)), SOL_LOCAL, LOCAL_PEERPID, &whose,
+		               &(socklen_t){ sizeof(whose) }) != 0 || whose != pid)
+			continue;
+		// mehrere Fenster desselben Programms: der Titel zählt mehr als die Größe, die beim Ziehen am Rand nachläuft
+		fits = 1 + (g->width == width && g->height == height) + 2 * (view->window->base.title && !strcmp(view->window->base.title, title));
+		if (fits > best)
+			best = fits, found = view;
+	}
+	if (!found || (best < 2 && glow->width))
+		return -1;
+	compositor_end_glow(owner);
+	found->glow_next = *glow;
+	found->glow_owner = owner;
+	wl_list_for_each(screen, &swc.screens, link)
+		if (rectangle_contains_point(&screen->base.geometry, found->base.geometry.x + (int32_t)found->base.geometry.width / 2,
+		                                 found->base.geometry.y + (int32_t)found->base.geometry.height / 2))
+			return screen->id;
+	return 0;
+}
+
+void
+compositor_end_glow(int owner)
+{
+	struct compositor_view *view;
+
+	wl_list_for_each(view, &compositor.views, link)
+		if (view->glow_owner == owner)
+			memset(&view->glow_next, 0, sizeof(view->glow_next)), view->glow_owner = -1;
+}
+
 static void
 repaint_view(struct target *target, struct compositor_view *view,
              pixman_region32_t *damage)
@@ -570,15 +642,36 @@ repaint_view(struct target *target, struct compositor_view *view,
 		corner_region(view, &corners);
 		pixman_region32_intersect(&corners, &corners, &buffer_damage);
 		pixman_region32_subtract(&buffer_damage, &buffer_damage, &corners);
-		if (pixman_region32_not_empty(&corners)) {
-			pixman_region32_translate(&corners, -buf_x, -buf_y);
+		for (int glow = 0; glow < 2; glow++) {
+			pixman_region32_t part;
+
+			if (!glow_part(view, &corners, glow, &part))
+				continue;
+			pixman_region32_translate(&part, -buf_x, -buf_y);
+			set_glow(glow);
 			wld_blend_region_rounded(swc.backend->renderer, view->buffer, buf_x - target_geom->x,
-			                         buf_y - target_geom->y, &corners,
+			                         buf_y - target_geom->y, &part,
 			                         // das Fenster ohne den durchsichtigen Rand, den GTK ringsum mitliefert
 			                         (uint32_t)MAX(view->buffer_offset_x, 0), (uint32_t)MAX(view->buffer_offset_y, 0),
 			                         geom->width, geom->height, view->corner_radius);
+			set_glow(false);
+			pixman_region32_fini(&part);
 		}
 		pixman_region32_fini(&corners);
+	}
+
+	// ein HDR-Film wird nie gemischt, seine Deckkraft ist keine
+	if (view->glow.width) {
+		pixman_region32_t film;
+
+		if (glow_part(view, &buffer_damage, true, &film)) {
+			pixman_region32_subtract(&buffer_damage, &buffer_damage, &film);
+			pixman_region32_translate(&film, -buf_x, -buf_y);
+			set_glow(true);
+			wld_copy_region(swc.backend->renderer, view->buffer, buf_x - target_geom->x, buf_y - target_geom->y, &film);
+			set_glow(false);
+			pixman_region32_fini(&film);
+		}
 	}
 
 	if (pixman_region32_not_empty(&buffer_damage)) {
@@ -814,6 +907,7 @@ renderer_attach(struct compositor_view *view, struct wld_buffer *client_buffer)
 
 	view->buffer = buffer;
 	view->buffer_opaque_valid = false;
+	view->glow = view->glow_next;
 
 	return 0;
 }
@@ -1338,7 +1432,7 @@ render_zoomed_to_shm(struct screen *screen, float zoom)
 		}
 
 		pixman_image_t *src_img = pixman_image_create_bits(
-		    wld_to_pixman_format(src->format), src->width, src->height,
+		    wld_to_pixman_format(view->glow.width ? WLD_FORMAT_XRGB8888 : src->format), src->width, src->height,
 		    src->map, src->pitch);
 
 		if (src_img) {
@@ -1888,6 +1982,9 @@ compositor_create_view(struct surface *surface)
 	view->buffer = NULL;
 	view->buffer_opaque_valid = false;
 	view->buffer_opaque = false;
+	memset(&view->glow, 0, sizeof(view->glow));
+	memset(&view->glow_next, 0, sizeof(view->glow_next));
+	view->glow_owner = -1;
 	view->window = NULL;
 	view->parent = NULL;
 	view->buffer_offset_x = 0;
@@ -2748,6 +2845,7 @@ compositor_render_to_shm(struct screen *screen)
 	pixman_region32_t region;
 	pixman_region32_t damage;
 	uint32_t caps;
+	bool films = false;
 
 	/* create shm buf */
 	buffer = wld_create_buffer(swc.shm->context, width, height,
@@ -2797,6 +2895,17 @@ compositor_render_to_shm(struct screen *screen)
 			                          geom->height);
 			pixman_region32_intersect_rect(&source_region, &source_region, 0, 0,
 			                               src->width, src->height);
+			if (view->glow.width) {
+				// ClokeOS: die Deckkraft eines HDR-Films ist keine
+				pixman_region32_t film;
+
+				pixman_region32_init_rect(&film, src_x + view->glow.x, src_y + view->glow.y, view->glow.width, view->glow.height);
+				pixman_region32_intersect(&film, &film, &source_region);
+				pixman_region32_subtract(&source_region, &source_region, &film);
+				wld_copy_region(swc.shm->renderer, src, dst_x, dst_y, &film);
+				pixman_region32_fini(&film);
+				films = true;
+			}
 			if (src->format == WLD_FORMAT_ARGB8888) {
 				wld_blend_region(swc.shm->renderer, src, dst_x, dst_y,
 				                 &source_region);
@@ -2876,6 +2985,13 @@ compositor_render_to_shm(struct screen *screen)
 	wld_flush(swc.shm->renderer);
 	pixman_region32_fini(&region);
 	pixman_region32_fini(&damage);
+
+	if (films && wld_map(buffer)) {
+		for (uint32_t y = 0; y < height; y++)
+			for (uint32_t x = 0; x < width; x++)
+				((uint32_t *)(void *)((char *)buffer->map + (size_t)y * buffer->pitch))[x] |= 0xff000000u;
+		wld_unmap(buffer);
+	}
 
 	return buffer;
 }

@@ -1,6 +1,7 @@
 // CLMediaView.h - ClokeOS: ein Film oder ein Musikstück mit Bedienfeld, für den Player und die Vorschau (ohne ARC)
 #import <AppKit/AppKit.h>
 #include "clmedia.h"
+#include "clokecolor.h"
 
 extern NSString *const CLMediaChanged;     // Zustand oder Titel haben sich geändert
 
@@ -18,6 +19,10 @@ extern NSString *const CLMediaChanged;     // Zustand oder Titel haben sich geä
     float _volume;
     char _awake[128];
     NSString *_caption;
+    int _color;                 // HDR: Verbindung zum Compositor, was er zuletzt gesagt bekam, wann er wieder gefragt wird, seine Antwort
+    struct cloke_glow _told;
+    NSTimeInterval _again;
+    float _room;
 }
 + (BOOL)canPlay:(NSString *)path;          // nach der Endung
 - (BOOL)openPath:(NSString *)path error:(NSString **)why;
