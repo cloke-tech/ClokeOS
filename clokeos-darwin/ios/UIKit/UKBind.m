@@ -79,7 +79,9 @@ static void image(const struct mach_header_64 *mh, intptr_t slide, const char *p
     }
     munmap((void *)f, (size_t)st.st_size);
 }
+extern void clk_own_restore(void);   // ios/QuartzCore/CLKOwn.m
 __attribute__((constructor(101))) static void uk_bind(void) { @autoreleasepool {
+    clk_own_restore();
     g_done = [NSMutableDictionary dictionary]; const char *me = _dyld_get_image_name(0); if (!me) return; const char *sl = strrchr(me, '/'); size_t n = sl ? (size_t)(sl - me) + 1 : 0;
     for (uint32_t i = 0; i < _dyld_image_count(); i++) { const char *p = _dyld_get_image_name(i); if (p && !strncmp(p, me, n)) image((const void *)_dyld_get_image_header(i), _dyld_get_image_vmaddr_slide(i), p); }
     g_funcs = nil; } }
