@@ -30,7 +30,7 @@
 - (CGFloat)scale;
 - (BOOL)fits;
 - (NSRect)place;                                        // wo das Bild in der Ansicht liegt
-- (void)showImage:(CGImageRef)image;                    // ein bearbeiteter Stand statt der Datei; gleiche Größe: gleicher Ausschnitt
+- (void)showImage:(CGImageRef)image as:(NSSize)size;     // ein bearbeiteter Stand statt der Datei, auch verkleinert; gleiche Größe: gleicher Ausschnitt
 - (int)turn;                                            // 0 bis 3 Vierteldrehungen nach rechts
 - (void)turnBy:(int)quarters;
 - (IBAction)zoomIn:(id)sender;
@@ -43,3 +43,5 @@
 // ein Bild in der Datei: BGRA, dicht; für SVG in der gewünschten Größe
 uint8_t *CLReadPicture(NSString *path, int most, int *w, int *h);
 CGImageRef CLImageFromPixels(uint8_t *bgra, int w, int h);       // übernimmt den Speicher
+CGImageRef CLImageFromReady(uint8_t *bgra, int w, int h);        // … Farben schon mit der Deckkraft malgenommen
+void CLPremultiply(uint8_t *bgra, int w, int h);

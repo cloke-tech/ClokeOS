@@ -8,7 +8,7 @@
 //   select I x0 y0 x1 y1 0|1|2         Text von Punkt zu Punkt (Zeichen, Wörter, Zeilen): "quads N", N Zeilen "x0 y0 x1 y1", "text TEXT"
 //   search TEXT                        "hits N", N Zeilen "SEITE x0 y0 x1 y1"
 //   links I                            "links N", N Zeilen "x0 y0 x1 y1 page|uri ZIEL"
-//   outline                            "outline N", N Zeilen "EBENE SEITE TITEL"
+//   outline                            "outline N", N Zeilen "EBENE SEITE Y TITEL"
 //   objects I                          "objects N", N Zeilen "NUMMER ART x0 y0 x1 y1 FARBE BREITE MERKMALE TEXT"
 //   info / text I                      "info N", N Zeilen "NAME WERT" / "text TEXT"
 // Nur in PDF, Antwort "ok …" oder "error GRUND":
@@ -25,6 +25,7 @@
 //   convert DATEI                      jedes Dokument als PDF sichern
 #include "clpdf.h"
 #include <errno.h>
+#include <math.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -364,7 +365,7 @@ static int headings(fz_outline *o, int level, bool print)
 	for (; o && n < 20000; o = o->next) {
 		n++;
 		if (print) {
-			printf("%d\t%d\t", level, fz_page_number_from_location(ctx, doc, o->page));
+			printf("%d\t%d\t%g\t", level, fz_page_number_from_location(ctx, doc, o->page), isfinite(o->y) && o->y > 0 ? o->y : 0);
 			say(o->title ? o->title : "");
 			putchar('\n');
 		}

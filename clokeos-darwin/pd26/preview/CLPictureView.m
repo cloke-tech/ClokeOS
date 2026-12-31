@@ -6,7 +6,19 @@
 
 static void drop(void *info, const void *data, size_t size) { free((void *)data); }
 
-CGImageRef CLImageFromPixels(uint8_t *px, int w, int h)
+void CLPremultiply(uint8_t *px, int w, int h)
+{
+    for (uint8_t *p = px, *end = px + (size_t)w * (size_t)h * 4; p < end; p += 4) {
+        unsigned a = p[3];
+
+        if (a == 255)
+            continue;
+        p[0] = (uint8_t)((p[0] * a + 127) / 255);
+        p[1] = (uint8_t)((p[1] * a + 127) / 255);
+        p[2] = (uint8_t)((p[2] * a + 127) / 255);
+    }
+}
+CGImageRef CLImageFromReady(uint8_t *px, int w, int h)
 {
     CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
     CGDataProviderRef data;
@@ -15,19 +27,16 @@ CGImageRef CLImageFromPixels(uint8_t *px, int w, int h)
 
     for (size_t i = 3; i < n && !clear; i += 4)
         clear = px[i] != 255;
-    if (clear)                          // CoreGraphics rechnet mit vormultiplizierten Farben am schnellsten
-        for (uint8_t *p = px, *end = px + n; p < end; p += 4) {
-            unsigned a = p[3];
-
-            p[0] = (uint8_t)((p[0] * a + 127) / 255);
-            p[1] = (uint8_t)((p[1] * a + 127) / 255);
-            p[2] = (uint8_t)((p[2] * a + 127) / 255);
-        }
     data = CGDataProviderCreateWithData(NULL, px, n, drop);
     CGImageRef i = CGImageCreate(w, h, 8, 32, (size_t)w * 4, rgb, (clear ? kCGImageAlphaPremultipliedFirst : kCGImageAlphaNoneSkipFirst) | kCGBitmapByteOrder32Little, data, NULL, true, kCGRenderingIntentDefault);
     CGDataProviderRelease(data);
     CGColorSpaceRelease(rgb);
     return i;
+}
+CGImageRef CLImageFromPixels(uint8_t *px, int w, int h)
+{
+    CLPremultiply(px, w, h);            // CoreGraphics rechnet mit vormultiplizierten Farben am schnellsten
+    return CLImageFromReady(px, w, h);
 }
 
 static uint8_t *readVector(NSString *path, int most, int *w, int *h)
@@ -181,10 +190,8 @@ static CGFloat round_(CGFloat v) { return MAX(1, floor(v + .5)); }
     }
     [self setNeedsDisplay:YES];
 }
-- (void)showImage:(CGImageRef)image
+- (void)showImage:(CGImageRef)image as:(NSSize)s
 {
-    NSSize s = NSMakeSize(CGImageGetWidth(image), CGImageGetHeight(image));
-
     _round++;                           // was noch gelesen wird, gilt nicht mehr
     [_timer invalidate];
     _timer = nil;

@@ -32,6 +32,13 @@ ALIAS = {'home': 'house', 'help': 'circle-question-mark', 'fingerprint': 'finger
 
 # eigene Zeichen, gleiche Strichart
 OWN = {
+    # Vorschau: Werkzeuge zum Beschriften (strikethrough nach Lucide)
+    'strikethrough': ['o:M16 4H9a3 3 0 0 0-2.830 4', 'o:M14 12a4 4 0 0 1 0 8H6', 'o:M4 12h16'],
+    'signature': ['o:M3 16.500c2.400-5.500 4.800-11 6.700-11 2.300 0 .400 7.200-1.500 10.500 1.700-3.300 3-4.900 4.200-4.900 1.500 0-.200 3.900.900 3.900.900 0 1.500-1.800 2.500-1.800 1 0 .8 1.800 1.800 1.800.8 0 1.300-.500 1.900-1.200', 'o:M3 20.500h18'],
+    'redact': ['s:M3.500 8.500h17a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-17a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1z', 'o:M4 4.500h11', 'o:M4 19.500h14'],
+    'line': ['o:M5 19 19 5'],
+    'arrow-line': ['o:M5 19 19 5', 'o:M10 5h9v9'],
+    'flip': ['f:M9 5v14H3z', 's:M15 5v14h6z', 'o:M12 3v18'],
     # Neustart/Neu laden und Ausschalten: gleicher Kreis (Mitte 12/13,2, Radius 8), der Pfeil sitzt gerade am oberen Ende
     'rotate-cw': ['o:M20 13.200a8 8 0 1 1-8-8h2.800', 'o:M11.400 1.700l3.500 3.500-3.500 3.500'],
     'rotate-ccw': ['o:M4 13.200a8 8 0 1 0 8-8h-2.800', 'o:M12.600 1.700l-3.500 3.500 3.500 3.500'],

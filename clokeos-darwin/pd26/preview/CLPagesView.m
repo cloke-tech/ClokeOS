@@ -1045,7 +1045,8 @@ static NSRect gripRect(NSRect r, int g)         // 1 bis 8, von links oben im Uh
     BOOL many = _edited == nil || !([_edited->kind hasPrefix:@"field"] || [_edited->kind isEqualToString:@"line"]) || _edited->flags & 2;
 
     if (sel == @selector(cancelOperation:)) {
-        [_editor setString:_edited ? _edited->text : @""];
+        if (_edited)                    // zurück zum alten Wortlaut; ein neuer Text bleibt stehen
+            [_editor setString:_edited->text];
         [self endEditing];
         return YES;
     }
