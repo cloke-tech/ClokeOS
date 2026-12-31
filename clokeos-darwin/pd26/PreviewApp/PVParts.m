@@ -221,11 +221,19 @@ NSArray *PVRunPanel(NSDictionary *options)
 }
 @end
 
+static CGFloat buttonWidth(NSString *title) { return MAX(76, CLButtonWidth(title, 30)); }
+
 @implementation PVPanel
 @synthesize body, done, able;
 
 + (PVPanel *)showIn:(NSView *)host right:(BOOL)right title:(NSString *)title message:(NSString *)message size:(NSSize)size buttons:(NSArray *)buttons done:(BOOL (^)(NSInteger))done
 {
+    CGFloat row = -8;
+
+    // Überschrift und Knöpfe sind je nach Sprache verschieden lang: die Karte wird mindestens so breit wie sie
+    for (NSString *t in buttons)
+        row += buttonWidth(t) + 8;
+    size.width = ceil(MAX(size.width, MAX(row, PVTextWidth(title, 14, YES) + 2)));
     PVPanel *p = [[[PVPanel alloc] initWithFrame:[host bounds]] autorelease];
     PVFlipped *b = [[[PVFlipped alloc] initWithFrame:NSMakeRect(0, 0, size.width + 2 * RIM, size.height + 2 * RIM)] autorelease];
 
@@ -344,7 +352,7 @@ NSArray *PVRunPanel(NSDictionary *options)
     }
     [_rects removeAllObjects];
     for (NSInteger i = [_buttons count] - 1; i >= 0; i--) {
-        CGFloat w = MAX(76, CLButtonWidth(_buttons[i], 30));
+        CGFloat w = buttonWidth(_buttons[i]);
         BOOL last = i == (NSInteger)[_buttons count] - 1;
         NSRect r = NSMakeRect(x - w, NSMaxY(c) - EDGE - 28, w, 30);
 

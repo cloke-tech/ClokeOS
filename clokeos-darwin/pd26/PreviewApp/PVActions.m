@@ -751,7 +751,7 @@ NSString *PVClipboardPicture(void)
             __block PVSlider *s = nil;
             int at = v[i].at;
 
-            s = [PVSlider sliderIn:panel.body at:NSMakeRect(0, 74 + i * 42, 246, 36) label:NSLocalizedString([NSString stringWithUTF8String:v[i].name], @"") from:v[i].low to:1 rest:0 value:0 changed:^(BOOL done) {
+            s = [PVSlider sliderIn:panel.body at:NSMakeRect(0, 74 + i * 42, [panel inner].width, 36) label:NSLocalizedString([NSString stringWithUTF8String:v[i].name], @"") from:v[i].low to:1 rest:0 value:0 changed:^(BOOL done) {
                 (&look.light)[at] = (float)s.value;
                 show();
             }];

@@ -183,6 +183,8 @@ static NSArray *twoLines(NSString *s, CGFloat w, NSDictionary *at) {
 		unichar c = [s characterAtIndex:i - 1];
 		if (c == ' ' || c == '-' || c == '_' || c == 0x2013 || c == ',' || c == ')') cut = i;
 	}
+	NSUInteger dot = [s rangeOfString:@"." options:NSBackwardsSearch].location;
+	if (!cut && dot != NSNotFound && dot > 0 && dot <= k && [s length] - dot <= 6) cut = dot;      // sonst stünde etwa das „f“ von „.pdf“ allein da
 	if (!cut) cut = [s rangeOfComposedCharacterSequenceAtIndex:k].location ?: k;
 	return @[ [s substringToIndex:cut], fitted([s substringFromIndex:cut], w, at) ];
 }
