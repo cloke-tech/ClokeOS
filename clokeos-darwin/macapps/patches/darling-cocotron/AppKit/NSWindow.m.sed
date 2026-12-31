@@ -104,3 +104,45 @@ s/^        \[self interpretKeyEvents: .*$/&\
 s/return 0;/return [objc_getAssociatedObject(self, @selector(collectionBehavior)) unsignedIntegerValue];/
 }
 /^- \(void\) setCollectionBehavior: /,/^\}$/s/NSUnimplementedMethod\(\);/objc_setAssociatedObject(self, @selector(collectionBehavior), @(behavior), OBJC_ASSOCIATION_RETAIN);/
+
+# ClokeOS: Lage auf dem Schirm wie am Mac gemessen (compat-Tests cfr, cfs): begrenzt wird erst beim Einblenden, nicht beim Anlegen; Fenster mit
+# Titelleiste rücken in den sichtbaren Bereich, veränderbare schrumpfen auf ihn (Logic Pros Projektfenster lag sonst unter dem Dock), randlose rücken nur unter die Menüleiste.
+s/^    _frame = \[self constrainFrameRect: _frame toScreen: \[NSScreen mainScreen\]\];$/    if ((styleMask \& NSTitledWindowMask) \&\& NSMinY(_frame) < 0)\
+        _frame.origin.y += NSMinY([[NSScreen mainScreen] visibleFrame]);/
+/^- \(NSRect\) constrainFrameRect: \(NSRect\) rect toScreen: \(NSScreen \*\) screen \{$/,/^\}$/c\
+- (NSRect) constrainFrameRect: (NSRect) rect toScreen: (NSScreen *) screen {\
+    if (!screen || ([self styleMask] & (1 << 14)))\
+        return rect;\
+    NSRect vis = [screen visibleFrame];\
+    if (!([self styleMask] & NSTitledWindowMask)) {\
+        if ([self level] == NSNormalWindowLevel && NSMaxY(rect) > NSMaxY(vis) && NSHeight(rect) <= NSHeight(vis) && NSIntersectsRect(rect, [screen frame]))\
+            rect.origin.y = NSMaxY(vis) - NSHeight(rect);\
+        return rect;\
+    }\
+    if ([self styleMask] & NSResizableWindowMask) {\
+        rect.size.width = MIN(NSWidth(rect), NSWidth(vis));\
+        rect.size.height = MIN(NSHeight(rect), NSHeight(vis));\
+    }\
+    rect.origin.x = MAX(NSMinX(vis), MIN(NSMinX(rect), NSMaxX(vis) - NSWidth(rect)));\
+    rect.origin.y = MIN(MAX(NSMinY(rect), NSMinY(vis)), NSMaxY(vis) - NSHeight(rect));\
+    return rect;\
+}
+/^- \(void\) orderWindow: /,/^\}$/s/^    \[self postNotificationName: NSWindowWillMoveNotification\];$/    if (place != NSWindowOut \&\& !_isVisible \&\& ![self isSheet]) {\
+        NSRect want = [self constrainFrameRect: _frame toScreen: [self screen] ? [self screen] : [NSScreen mainScreen]];\
+        if (!NSEqualRects(want, _frame))\
+            [self setFrame: want display: NO];\
+    }\
+&/
+# Sichtbare Fenster begrenzt der Mac nur, wenn die Oberkante über den sichtbaren Bereich ragt (compat-Test cfv; Logic Pro vergrößert seines auf kleinen Schirmen)
+/^          animate: \(BOOL\) animate$/,/^\}$/s/^    BOOL didSize = !NSEqualSizes\(newFrame\.size, _frame\.size\);$/    if (_isVisible \&\& ![self isSheet] \&\& ![self isMiniaturized]) {\
+        NSScreen *on = nil;\
+        CGFloat most = 0;\
+        for (NSScreen *each in [NSScreen screens]) {\
+            NSRect part = NSIntersectionRect([each frame], newFrame);\
+            if (NSWidth(part) * NSHeight(part) > most)\
+                most = NSWidth(part) * NSHeight(part), on = each;\
+        }\
+        if (on != nil \&\& NSMaxY(newFrame) > NSMaxY([on visibleFrame]))\
+            newFrame = [self constrainFrameRect: newFrame toScreen: on];\
+    }\
+&/

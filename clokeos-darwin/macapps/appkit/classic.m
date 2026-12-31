@@ -148,6 +148,14 @@ static void fit_view(NSView *self) {
 }
 @end
 
+/* ohne gesetzte Schrift gilt am Mac 13 (compat-Test csf) */
+@implementation NSSegmentedCell (ClkFont)
+- (NSFont *) font { return [super font] ?: [NSFont systemFontOfSize: 13]; }
+@end
+@implementation NSDatePickerCell (ClkFont)
+- (NSFont *) font { return [super font] ?: [NSFont systemFontOfSize: 13]; }
+@end
+
 /* text: Cocotrons Maß mit 6 Rand; mehrzeilige Felder bleiben höher */
 NSSize ClkFieldSize(NSTextFieldCell *c, NSSize text) {
     static const short modern[] = {24, 22, 19, 24};
