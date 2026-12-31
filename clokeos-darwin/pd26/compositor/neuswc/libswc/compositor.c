@@ -2783,6 +2783,11 @@ compositor_render_to_shm(struct screen *screen)
 			src = view->base.buffer;
 		}
 
+		/* ClokeOS: Puffer von der Grafikkarte für dieses Bild neu lesen, sonst käme der Stand vom letzten Bildschirmfoto */
+		if (src && wld_map(src)) {
+			wld_unmap(src);
+		}
+
 		if (src &&
 		    (wld_capabilities(swc.shm->renderer, src) & WLD_CAPABILITY_READ)) {
 			const struct swc_rectangle *geom = &view->base.geometry;

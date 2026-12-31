@@ -19,6 +19,7 @@
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
 #include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
@@ -200,6 +201,45 @@ static void unpublish(int n)
 	unlink(path("sys/dev/char/13:%d", TUX_INPUT_MINOR + n));
 	unlink(path("udev/data/c13:%d", TUX_INPUT_MINOR + n)); unlink(path("udev/data/+input:input%d", n));
 	rmtree(path("sys/devices/virtual/input/input%d", n));
+}
+
+// --- Grafikkarten ----------------------------------------------------------------------------
+// libdrm und Mesa finden zu /dev/dri/* über /sys/dev/char/226:<n> das PCI-Gerät und damit den Treiber. PureDarwins Kern nennt alles in
+// kern.pd_dri.devices, je Zeile "Nummer pci:DDDD:BB:DD.F Hersteller Gerät Unterhersteller Untergerät Revision"; ab 128 sind es renderD<n>
+static void gpus(void)
+{
+	size_t n = 0;
+	if (sysctlbyname("kern.pd_dri.devices", NULL, &n, NULL, 0) || !n) return;
+	char *t = calloc(1, n + 1);
+	if (!t || sysctlbyname("kern.pd_dri.devices", t, &n, NULL, 0)) { free(t); return; }
+	for (char *next = NULL, *l = strtok_r(t, "\n", &next); l; l = strtok_r(NULL, "\n", &next)) {
+		unsigned m, dom, bus, dev, fn, v, d, sv, sd, rev;
+		if (sscanf(l, "%u pci:%x:%x:%x.%x %x %x %x %x %x", &m, &dom, &bus, &dev, &fn, &v, &d, &sv, &sd, &rev) != 10) continue;
+		char slot[32], pd[128], node[32], g[256], s[512];
+		snprintf(slot, sizeof slot, "%04x:%02x:%02x.%x", dom, bus, dev, fn);
+		snprintf(pd, sizeof pd, "sys/devices/pci%04x:%02x/%s", dom, bus, slot);
+		snprintf(node, sizeof node, m < 128 ? "card%u" : "renderD%u", m);
+		snprintf(g, sizeof g, "%s/drm/%s", pd, node);
+		mkdirs(path("%s", g)); mkdirs(path("sys/bus/pci/devices")); mkdirs(path("sys/class/drm"));
+		put(path("%s/vendor", pd), "0x%04x\n", v); put(path("%s/device", pd), "0x%04x\n", d);
+		put(path("%s/subsystem_vendor", pd), "0x%04x\n", sv); put(path("%s/subsystem_device", pd), "0x%04x\n", sd);
+		put(path("%s/revision", pd), "0x%02x\n", rev); put(path("%s/class", pd), "0x030000\n");
+		put(path("%s/uevent", pd), "PCI_CLASS=30000\nPCI_ID=%04X:%04X\nPCI_SUBSYS_ID=%04X:%04X\nPCI_SLOT_NAME=%s\n", v, d, sv, sd, slot);
+		uint8_t cfg[64] = {(uint8_t)v, (uint8_t)(v >> 8), (uint8_t)d, (uint8_t)(d >> 8), [8] = (uint8_t)rev, [11] = 3,
+			[44] = (uint8_t)sv, (uint8_t)(sv >> 8), (uint8_t)sd, (uint8_t)(sd >> 8)};
+		FILE *f = fopen(path("%s/config", pd), "w");   // der Kopf des PCI-Konfigurationsbereichs
+		if (f) { fwrite(cfg, 1, sizeof cfg, f); fclose(f); }
+		symlink("../../../bus/pci", path("%s/subsystem", pd));
+		snprintf(s, sizeof s, "../../../%s", pd + 4); symlink(s, path("sys/bus/pci/devices/%s", slot));
+		put(path("%s/dev", g), "226:%u\n", m);
+		put(path("%s/uevent", g), "MAJOR=226\nMINOR=%u\nDEVNAME=dri/%s\nDEVTYPE=drm_minor\n", m, node);
+		symlink("../..", path("%s/device", g)); symlink("../../../../../class/drm", path("%s/subsystem", g));
+		snprintf(s, sizeof s, "../../%s", g + 4);
+		symlink(s, path("sys/class/drm/%s", node)); symlink(s, path("sys/dev/char/226:%u", m));
+		put(path("udev/data/c226:%u", m), "I:1\nE:ID_PATH=pci-%s\nE:ID_FOR_SEAT=drm-pci-%s\nG:seat\nG:uaccess\n", slot, slot);
+		LOG("Grafikkarte %s: %s %04x:%04x", node, slot, v, d);
+	}
+	free(t);
 }
 
 // --- Zuordnung der HID-Felder (hid-input.c, hid-playstation.c) ----------------------------------
@@ -556,6 +596,7 @@ int main(int argc, char **argv)
 	for (int i = 0; i < 5; i++) rmtree(path("%s", old[i]));   // mon/ bleibt: schon laufende Programme warten dort
 	static const char *const dirs[] = {"dev", "caps", "mon", "sys/class/input", "sys/bus", "sys/dev/char", "sys/dev/block", "sys/devices/virtual/input", "udev/data"};
 	for (size_t i = 0; i < sizeof dirs / sizeof *dirs; i++) mkdirs(path("%s", dirs[i]));
+	gpus();
 	put(path("udev/control"), "%s", "");   // libudev horcht nur, wenn es das gibt
 	udevd = socket(AF_UNIX, SOCK_DGRAM, 0);
 	struct sockaddr_un a = {.sun_family = AF_UNIX};

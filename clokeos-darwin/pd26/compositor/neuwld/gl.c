@@ -730,9 +730,37 @@ struct gl_dmabuf {
 	struct gl_renderer *renderer;
 	EGLImageKHR image;
 	GLuint texture;
+	void *pixels;
 };
 
-static bool dmabuf_map(struct buffer *buffer) { return false; }
+// ClokeOS: Bildschirmfotos setzt der Prozessor zusammen (compositor_render_to_shm). Ohne lesbaren Inhalt fehlten darauf alle Fenster, deren
+// Programm auf der Grafikkarte zeichnet. Jedes map liest das jetzige Bild in denselben Speicher: pixman merkt sich dessen Adresse
+static bool dmabuf_map(struct buffer *buffer)
+{
+	struct gl_dmabuf *d=(struct gl_dmabuf *)buffer;
+	const uint32_t w=buffer->base.width, h=buffer->base.height;
+	GLuint fbo;
+	bool ok;
+
+	if((buffer->base.pitch&3) || buffer->base.pitch<w*4) return false;
+	if(!d->pixels && !(d->pixels=calloc(h,buffer->base.pitch))) return false;
+	if(!make_current(d->renderer)) return false;
+	glGenFramebuffers(1,&fbo);
+	glBindFramebuffer(GL_FRAMEBUFFER,fbo);
+	glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,d->texture,0);
+	ok=glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
+	if(ok) {
+		glPixelStorei(GL_PACK_ROW_LENGTH,(GLint)(buffer->base.pitch/4));
+		glReadPixels(0,0,(GLsizei)w,(GLsizei)h,GL_BGRA,GL_UNSIGNED_BYTE,d->pixels);
+		glPixelStorei(GL_PACK_ROW_LENGTH,0);
+		ok=glGetError()==GL_NO_ERROR;
+	}
+	glBindFramebuffer(GL_FRAMEBUFFER,0);
+	glDeleteFramebuffers(1,&fbo);
+	eglMakeCurrent(d->renderer->display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
+	if(ok) buffer->base.map=d->pixels;
+	return ok;
+}
 static bool dmabuf_unmap(struct buffer *buffer) { return true; }
 
 static void dmabuf_destroy(struct buffer *buffer)
@@ -745,6 +773,7 @@ static void dmabuf_destroy(struct buffer *buffer)
 		eglMakeCurrent(d->renderer->display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
 	}
 	if(d->image!=EGL_NO_IMAGE_KHR && destroy_image) destroy_image(d->renderer->display,d->image);
+	free(d->pixels);
 	free(d);
 }
 

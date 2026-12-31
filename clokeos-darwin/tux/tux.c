@@ -923,9 +923,10 @@ static void bundle_mode(int *argcp, char ***argvp)
 		snprintf(mod, sizeof mod, "%s/usr/lib/gtk-3.0/modules/libappmenu-gtk-module.so", tux_root);
 		if (!access(mod, F_OK)) setenv("GTK_MODULES", "appmenu-gtk-module", 0);
 	}
-	// Grafik: es gibt kein /dev/dri, Mesa soll gleich die Software-Wege (llvmpipe, lavapipe) nehmen statt erst GBM/Zink zu probieren
-	// (das kostet Zeit und gibt Warnungen aus). Wer eine andere Wahl trifft, behält sie.
-	setenv("LIBGL_ALWAYS_SOFTWARE", "1", 0);
+	// Grafik: zeichnet der Compositor auf einer Karte, nimmt Mesa dieselbe (gpu.c). Sonst soll sie gleich die Software-Wege (llvmpipe,
+	// lavapipe) gehen statt erst GBM/Zink zu probieren (das kostet Zeit und gibt Warnungen aus). Wer eine andere Wahl trifft, behält sie.
+	const char *gr = getenv("XDG_RUNTIME_DIR");
+	if (!tux_gpu_usable(gr ? gr : "/var/run/user/0") && !tux_gpu_usable("/var/run/user/0")) setenv("LIBGL_ALWAYS_SOFTWARE", "1", 0);
 	setenv("__GLX_VENDOR_LIBRARY_NAME", "mesa", 0);
 	*argcp = n;
 	*argvp = nv;
