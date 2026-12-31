@@ -570,6 +570,7 @@
 "Icons" = "Значки";
 "Icons in the Dock don't bounce, and the Dock appears without sliding." = "Значки в Dock не подпрыгивают, а Dock появляется без скольжения.";
 "Idle" = "Бездействие";
+"If you do nothing, HDR switches off again in %d seconds." = "Если ничего не делать, HDR снова выключится через %d с.";
 "If you do nothing, the computer will restart automatically in %d seconds." = "Если ничего не делать, компьютер автоматически перезагрузится через %d с.";
 "If you do nothing, the computer will shut down automatically in %d seconds." = "Если ничего не делать, компьютер автоматически выключится через %d с.";
 "If you do nothing, you will be logged out automatically in %d seconds." = "Если ничего не делать, вы автоматически выйдете из системы через %d с.";
@@ -631,6 +632,8 @@
 "Joining %@…" = "Подключение к %@…";
 "Joining…" = "Подключение…";
 "journaled, 64bit, extents" = "с журналом, 64 бита, extents";
+"Keep" = "Оставить";
+"Keep HDR on?" = "Оставить HDR включённым?";
 "Keep in Dock" = "Оставить в Dock";
 "Keep lamps and windows from reflecting in the display." = "Следите, чтобы в экране не отражались лампы и окна.";
 "Keep the home folder" = "Сохранить папку пользователя";
@@ -1196,6 +1199,7 @@
 "Swap Used" = "Использовано подкачки";
 "Switch between before and after." = "Переключайтесь между «до» и «после».";
 "Switch between before and after. Measured gamma: red %1$@, green %2$@, blue %3$@. Now it is %4$@ for all three." = "Переключайтесь между «до» и «после». Измеренная гамма: красный %1$@, зелёный %2$@, синий %3$@. Теперь она равна %4$@ для всех трёх.";
+"Switch Off" = "Выключить";
 "System" = "Система";
 "System Information" = "Сведения о системе";
 "System peripheral" = "Системное устройство";

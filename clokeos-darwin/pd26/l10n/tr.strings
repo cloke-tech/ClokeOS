@@ -570,6 +570,7 @@
 "Icons" = "Simgeler";
 "Icons in the Dock don't bounce, and the Dock appears without sliding." = "Dock’taki simgeler zıplamaz ve Dock kaymadan görünür.";
 "Idle" = "Boşta";
+"If you do nothing, HDR switches off again in %d seconds." = "Hiçbir şey yapmazsanız HDR %d saniye içinde yeniden kapanır.";
 "If you do nothing, the computer will restart automatically in %d seconds." = "Hiçbir şey yapmazsanız bilgisayar %d saniye içinde otomatik olarak yeniden başlatılır.";
 "If you do nothing, the computer will shut down automatically in %d seconds." = "Hiçbir şey yapmazsanız bilgisayar %d saniye içinde otomatik olarak kapatılır.";
 "If you do nothing, you will be logged out automatically in %d seconds." = "Hiçbir şey yapmazsanız oturumunuz %d saniye içinde otomatik olarak kapatılır.";
@@ -631,6 +632,8 @@
 "Joining %@…" = "%@ ağına bağlanıyor…";
 "Joining…" = "Bağlanıyor…";
 "journaled, 64bit, extents" = "günlüklü, 64 bit, extents";
+"Keep" = "Koru";
+"Keep HDR on?" = "HDR açık kalsın mı?";
 "Keep in Dock" = "Dock’ta Tut";
 "Keep lamps and windows from reflecting in the display." = "Lambaların ve pencerelerin ekrana yansımamasına dikkat edin.";
 "Keep the home folder" = "Ana klasörü tut";
@@ -1196,6 +1199,7 @@
 "Swap Used" = "Kullanılan Takas";
 "Switch between before and after." = "Öncesi ile sonrası arasında geçiş yapın.";
 "Switch between before and after. Measured gamma: red %1$@, green %2$@, blue %3$@. Now it is %4$@ for all three." = "Öncesi ile sonrası arasında geçiş yapın. Ölçülen gama: kırmızı %1$@, yeşil %2$@, mavi %3$@. Şimdi üçü için de %4$@.";
+"Switch Off" = "Kapat";
 "System" = "Sistem";
 "System Information" = "Sistem Bilgisi";
 "System peripheral" = "Sistem çevre birimi";

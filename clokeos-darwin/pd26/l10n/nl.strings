@@ -570,6 +570,7 @@
 "Icons" = "Symbolen";
 "Icons in the Dock don't bounce, and the Dock appears without sliding." = "Symbolen in het Dock springen niet en het Dock verschijnt zonder te schuiven.";
 "Idle" = "Inactief";
+"If you do nothing, HDR switches off again in %d seconds." = "Als je niets doet, wordt HDR over %d seconden weer uitgeschakeld.";
 "If you do nothing, the computer will restart automatically in %d seconds." = "Als je niets doet, wordt de computer over %d seconden automatisch opnieuw opgestart.";
 "If you do nothing, the computer will shut down automatically in %d seconds." = "Als je niets doet, wordt de computer over %d seconden automatisch uitgeschakeld.";
 "If you do nothing, you will be logged out automatically in %d seconds." = "Als je niets doet, word je over %d seconden automatisch uitgelogd.";
@@ -631,6 +632,8 @@
 "Joining %@…" = "Verbinden met %@…";
 "Joining…" = "Verbinden…";
 "journaled, 64bit, extents" = "met journaling, 64-bits, extents";
+"Keep" = "Behoud";
+"Keep HDR on?" = "HDR aan laten?";
 "Keep in Dock" = "Bewaar in Dock";
 "Keep lamps and windows from reflecting in the display." = "Zorg dat lampen en ramen niet in het beeldscherm weerspiegelen.";
 "Keep the home folder" = "Bewaar de thuismap";
@@ -1196,6 +1199,7 @@
 "Swap Used" = "Gebruikte swap";
 "Switch between before and after." = "Wissel tussen voor en na.";
 "Switch between before and after. Measured gamma: red %1$@, green %2$@, blue %3$@. Now it is %4$@ for all three." = "Wissel tussen voor en na. Gemeten gamma: rood %1$@, groen %2$@, blauw %3$@. Nu is het %4$@ voor alle drie.";
+"Switch Off" = "Schakel uit";
 "System" = "Systeem";
 "System Information" = "Systeeminformatie";
 "System peripheral" = "Systeemrandapparaat";

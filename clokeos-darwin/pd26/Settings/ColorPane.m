@@ -8,6 +8,9 @@ static NSString *const tool = @"/System/Library/CoreServices/Calibration.app/Con
 static struct cloke_color_screen screens[8];
 static int screenCount;
 static BOOL running;
+static int trial = -1;             // Verbindung, solange HDR nur versucht ist: Endet sie, stellt der Compositor es zurück
+static CLAsk *question;
+static int left;
 
 static BOOL keep(int display, const struct cloke_color *color)
 {
@@ -109,6 +112,60 @@ static NSString *state(const struct cloke_color *c)
     }];
 }
 
+- (void)endTrial
+{
+    if (trial >= 0)
+        close(trial);
+    trial = -1;
+    [question release];
+    question = nil;
+    [self loadColor];
+    [self setNeedsDisplay:YES];
+}
+
+- (void)trialTick:(NSTimer *)t
+{
+    if (question != nil && --left > 0) {
+        [question setMessage:[NSString stringWithFormat:T(@"If you do nothing, HDR switches off again in %d seconds."), left]];
+        return;
+    }
+    [t invalidate];
+    if (question == nil)
+        return;
+    [question dismiss];
+    [self endTrial];
+}
+
+// Bleibt der Bildschirm in HDR schwarz, kann niemand mehr etwas anklicken. Aufgehoben wird es deshalb erst nach einem Ja
+- (void)tryHDR:(int)display
+{
+    struct cloke_color c = screens[display].kept;
+    struct cloke_color_screen got = { 0 };
+
+    if (trial >= 0)
+        return;
+    c.version = CLOKE_COLOR_VERSION;
+    c.flags |= CLOKE_COLOR_HDR;
+    ClokeColorHDR(screens[display].edid, screens[display].edid_length, &c.peak, &c.frame, &c.black);
+    trial = ClokeColorOpen();
+    if (!ClokeColorAsk(trial, CLOKE_COLOR_TRY, display, &c, &got) || !(got.able & CLOKE_HDR_NOW)) {
+        [self setMessage:T(@"The display did not accept HDR.")];
+        [self endTrial];
+        return;
+    }
+    [self setMessage:nil];
+    left = 15;
+    question = [[CLAsk ask:T(@"Keep HDR on?") message:[NSString stringWithFormat:T(@"If you do nothing, HDR switches off again in %d seconds."), left]
+        symbol:@"display" color:@"blue" go:T(@"Keep") destructive:NO cancel:T(@"Switch Off") done:^(BOOL yes) {
+            struct cloke_color_screen now = { 0 };
+
+            if (yes && !ClokeColorAsk(trial, CLOKE_COLOR_KEEP, display, &c, &now))
+                [self setMessage:T(@"The display did not accept HDR.")];
+            [self endTrial];
+        }] retain];
+    [[NSRunLoop currentRunLoop] addTimer:[NSTimer timerWithTimeInterval:1 target:self selector:@selector(trialTick:) userInfo:nil repeats:YES] forMode:NSRunLoopCommonModes];
+}
+
 - (CGFloat)drawColorAt:(CGFloat)y
 {
     NSMutableArray *rows = [NSMutableArray array];
@@ -133,15 +190,32 @@ static NSString *state(const struct cloke_color *c)
             [rows addObject:[self switchRow:T(@"High Dynamic Range (HDR)") sub:T(@"Brighter highlights and more colors for films and pictures made for it.") on:on toggle:^(BOOL to) {
                 struct cloke_color c = now;
 
-                c.version = CLOKE_COLOR_VERSION;
-                c.flags = to ? c.flags | CLOKE_COLOR_HDR : c.flags & ~(uint32_t)CLOKE_COLOR_HDR;
+                if (to) {
+                    [self tryHDR:i];
+                    return;
+                }
+                c.flags &= ~(uint32_t)CLOKE_COLOR_HDR;
                 if (c.flags == 0)
                     memset(&c, 0, sizeof(c));
-                if (!keep(i, &c))
-                    [self setMessage:T(@"The display did not accept HDR.")];
+                keep(i, &c);
                 [self loadColor];
                 [self setNeedsDisplay:YES];
             }]];
+            if (on)
+                [rows addObject:[self sliderRow:T(@"Brightness of windows in HDR") value:(ClokeColorWhite(&now) - 80) / 400 change:^(CGFloat v, BOOL dragging) {
+                    struct cloke_color_screen got = { 0 };
+                    struct cloke_color c = now;
+
+                    c.white = 80 + 400 * MAX(0, MIN(1, v));
+                    if (trial < 0)
+                        trial = ClokeColorOpen();
+                    ClokeColorAsk(trial, dragging ? CLOKE_COLOR_TRY : CLOKE_COLOR_KEEP, i, &c, &got);
+                    if (dragging)
+                        return;
+                    close(trial);
+                    trial = -1;
+                    [self loadColor];
+                }]];
         }
     }
     return [rows count] ? [self card:rows at:y] : y;

@@ -570,6 +570,7 @@
 "Icons" = "Iconos";
 "Icons in the Dock don't bounce, and the Dock appears without sliding." = "Los iconos del Dock no rebotan y el Dock aparece sin deslizarse.";
 "Idle" = "Inactivo";
+"If you do nothing, HDR switches off again in %d seconds." = "Si no haces nada, el HDR se desactivará de nuevo en %d segundos.";
 "If you do nothing, the computer will restart automatically in %d seconds." = "Si no haces nada, el ordenador se reiniciará automáticamente en %d segundos.";
 "If you do nothing, the computer will shut down automatically in %d seconds." = "Si no haces nada, el ordenador se apagará automáticamente en %d segundos.";
 "If you do nothing, you will be logged out automatically in %d seconds." = "Si no haces nada, tu sesión se cerrará automáticamente en %d segundos.";
@@ -631,6 +632,8 @@
 "Joining %@…" = "Conectando con %@…";
 "Joining…" = "Conectando…";
 "journaled, 64bit, extents" = "con registro, 64 bits, extents";
+"Keep" = "Mantener";
+"Keep HDR on?" = "¿Mantener activado el HDR?";
 "Keep in Dock" = "Mantener en el Dock";
 "Keep lamps and windows from reflecting in the display." = "Evita que se reflejen lámparas y ventanas en la pantalla.";
 "Keep the home folder" = "Conservar la carpeta de inicio";
@@ -1196,6 +1199,7 @@
 "Swap Used" = "Intercambio usado";
 "Switch between before and after." = "Alterna entre antes y después.";
 "Switch between before and after. Measured gamma: red %1$@, green %2$@, blue %3$@. Now it is %4$@ for all three." = "Alterna entre antes y después. Gamma medida: rojo %1$@, verde %2$@, azul %3$@. Ahora es %4$@ en los tres.";
+"Switch Off" = "Desactivar";
 "System" = "Sistema";
 "System Information" = "Información del sistema";
 "System peripheral" = "Periférico del sistema";
