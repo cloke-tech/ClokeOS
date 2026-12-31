@@ -77,6 +77,12 @@ static id f_sys_weight(Class c, SEL s, CGFloat size, CGFloat weight) {
     NSFont *f = [NSFont fontWithName: [NSString stringWithFormat: @"San Francisco %s", cut[best].name] size: size];
     return f ? f : best > 3 ? [NSFont boldSystemFontOfSize:size] : [NSFont systemFontOfSize:size];
 }
+/* Ziffern gleicher Breite: der Name trägt "Monodigit", Onyx2D gibt dann allen Ziffern Apples Tabellenbreite (sysfontmetrics.m) */
+static id f_digit_weight(Class c, SEL s, CGFloat size, CGFloat weight) {
+    NSFont *f = f_sys_weight(c, s, size, weight);
+    NSFont *d = [NSFont fontWithName: [[f fontName] stringByAppendingString: @" Monodigit"] size: [f pointSize]];
+    return d ? d : f;
+}
 static id f_mono_weight(Class c, SEL s, CGFloat size, CGFloat weight) {
     id f = [NSFont userFixedPitchFontOfSize:size];
     return f ? f : f_sys_weight(c, s, size, weight);
@@ -857,7 +863,7 @@ __attribute__((constructor)) static void clk_modern_appkit(void) {
     class_addMethod([NSDateFormatter class], @selector(stringForObjectValue:), (IMP)fmt_date, "@@:@");
     Class fm = object_getClass([NSFont class]), cm = object_getClass([NSColor class]);
     class_addMethod(fm, sel_registerName("systemFontOfSize:weight:"), (IMP)f_sys_weight, "@@:dd");
-    class_addMethod(fm, sel_registerName("monospacedDigitSystemFontOfSize:weight:"), (IMP)f_sys_weight, "@@:dd");
+    class_addMethod(fm, sel_registerName("monospacedDigitSystemFontOfSize:weight:"), (IMP)f_digit_weight, "@@:dd");
     class_addMethod(fm, sel_registerName("monospacedSystemFontOfSize:weight:"), (IMP)f_mono_weight, "@@:dd");
     class_addMethod(fm, sel_registerName("preferredFontForTextStyle:options:"), (IMP)f_text_style, "@@:@@");
     for (size_t i = 0; i < sizeof colors / sizeof *colors; i++)

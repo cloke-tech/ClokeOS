@@ -39,12 +39,12 @@ static NSString *clkSystemFontPattern(NSString *name) {\
 
 s/^    FcPattern \*pat = FcNameParse\(\(unsigned char \*\) \[pattern UTF8String\]\);$/    pattern = clkSystemFontPattern(pattern);\
 &/
-# ClokeOS: Inter mit den Zeilenmaßen von Apples SF (hhea 1950/-494 bei 2048 Einheiten): Beschriftungen aus Nibs sind genau so hoch, mit Inters
+# ClokeOS: Inter mit den Zeilenmaßen von Apples SF (NSFont ascender/descender am Mac: 0,9668/-0,2109 em): Beschriftungen aus Nibs sind genau so hoch, mit Inters
 # eigenen Maßen (0,969/-0,241 em) war z. B. das "g" in Logic Pros Startfenster unten abgeschnitten.
 /^    _leading = 0;$/a\
     if (face->family_name \&\& strncmp(face->family_name, "Inter", 5) == 0) {\
-        _ascent = face->units_per_EM * 0.9521;\
-        _descent = -face->units_per_EM * 0.2412;\
+        _ascent = face->units_per_EM * 0.9668;\
+        _descent = -face->units_per_EM * 0.2109;\
     }
 # Schrifttabellen (CGFontCopyTableForTag): die Methode gab es nur als abstrakte
 /^- \(FT_Face\) face \{$/i\
@@ -94,3 +94,16 @@ s/(#include FT_TRUETYPE_TABLES_H)$/\1\
     }\
     free(clk_adv);\
 
+# ClokeOS: Systemschrift (San Francisco -> Inter) an der FreeType-Schrift vermerken, damit sie Apples Breiten bekommt (appkit/sysfontmetrics.m)
+/^- \(instancetype\) initWithFontName: \(NSString \*\) name \{$/,/^\}$/s/^    return \[self initWithFace: face\];$/    if (name != nil \&\& [clkSystemFontPattern(name) hasPrefix: @"Inter"] \&\& ![name hasPrefix: @"Inter"])\
+        ClkFaceSetSystem(face, [name UTF8String]);\
+    return [self initWithFace: face];/
+s/^@implementation O2Font_freetype$/extern double ClkFaceScale(FT_Face face);\
+extern void ClkFaceSetSystem(FT_Face face, const char *requested);\
+&/
+# Versal- und x-Höhe der Systemschrift wie bei SF (Inter wird dazu passend verkleinert gezeichnet, ClkFaceScale)
+s/^    _italicAngle = 0;$/    if (ClkFaceScale(face) != 1) {\
+        _capHeight = face->units_per_EM * 0.7046;\
+        _xHeight = face->units_per_EM * 0.5262;\
+    }\
+&/

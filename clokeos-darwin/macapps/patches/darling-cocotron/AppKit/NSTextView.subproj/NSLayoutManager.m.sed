@@ -41,3 +41,15 @@ s/^- \(NSRange\) validateGlyphsAndLayoutForGlyphRange: \(NSRange\) glyphRange \{
         }\
         return clk_line;\
     }/
+# ClokeOS: Unterschneidung auch beim Zeichnen und beim Treffen von Zeichen: der Setzer rechnet sie über positionOfGlyph:precededByGlyph: schon ein
+s/^    \[font getAdvancements: advances forGlyphs: nsglyphs count: cgGlyphsLength\];$/&\
+    for (NSInteger i = 1; i < cgGlyphsLength; i++) {\
+        BOOL ignore;\
+        advances[i - 1].width += [font positionOfGlyph: nsglyphs[i] precededByGlyph: nsglyphs[i - 1] isNominal: \&ignore].x - advances[i].width;\
+    }/
+s/^                        NSSize advancement = \[font advancementForGlyph: glyph\];$/&\
+                        if (i + 1 < length \&\& glyphs[i + 1] != NSControlGlyph) {\
+                            BOOL ignore;\
+                            advancement.width += [font positionOfGlyph: glyphs[i + 1] precededByGlyph: glyph isNominal: \&ignore].x -\
+                                                 [font advancementForGlyph: glyphs[i + 1]].width;\
+                        }/

@@ -255,7 +255,7 @@ fwlib() { echo "$obj/$1"; }   # frisch gelinktes Framework zum Linken der nächs
 # Ohne GIF (giflib fehlt in PureDarwin), TIFF mit Cocotrons eigenem Decoder statt libtiff.
 echo "Baue Onyx2D"
 sources Onyx2D Onyx2D_sources O2ImageSource_GIF.m > "$obj/o2.list"
-printf '%s\n' "$M/appkit/shadows.m" "$M/appkit/blending.m" "$M/appkit/tiffpixels.m" >> "$obj/o2.list"
+printf '%s\n' "$M/appkit/shadows.m" "$M/appkit/blending.m" "$M/appkit/tiffpixels.m" "$M/appkit/sysfontmetrics.m" >> "$obj/o2.list"
 compile_all "$obj/o2" "$src/Onyx2D" "$obj/o2.list" -I"$src/Onyx2D" -I"$src/CoreText"
 framework Onyx2D A 1 1 "$obj/o2" "$cf" "$fnd" "${sys[@]}" "$pd/usr/lib/libz.1.dylib" "$pd/lib/libpng16.a" "$pd/lib/libjpeg.a" \
   "$pd/lib/libfreetype.6.20.6.dylib" "$pd/lib/libfontconfig.1.dylib"

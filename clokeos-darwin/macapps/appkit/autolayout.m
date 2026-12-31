@@ -334,6 +334,7 @@ static NSFont *ctl_font(NSView *v) {
 /* Zeilenhöhe wie bei Apple aufgerundet (Cocotrons defaultLineHeightForFont rundet: 15 statt 16 bei 13 pt) */
 static CGFloat line_height(NSFont *f) {
     if (!f) return 16;
+    if ([f respondsToSelector: @selector(clkTextLineHeight)]) return ((CGFloat (*)(id, SEL)) objc_msgSend)(f, @selector(clkTextLineHeight));
     CGFloat h = [f ascender] - [f descender] + [f leading];
     return h > 0 ? ceil(h - 0.001) : 16;
 }

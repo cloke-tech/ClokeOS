@@ -15,3 +15,11 @@ s/^    _alignment = \[_currentParagraphStyle alignment\];$/    if (characterInde
         }\
     }\
 &/
+# ClokeOS: Grundlinie und Zeilenhöhe wie am Mac gemessen (Test swh)
+s/^        _fontAscender = ceilf\(\[_font ascender\]\);$/        _fontAscender = roundf([_font ascender]);/
+s/^        _fontDefaultLineHeight = ceilf\(\[_font defaultLineHeightForFont\]\);$/        _fontDefaultLineHeight = [_font clkTextLineHeight];/
+s/^@implementation NSTypesetter_concrete$/@interface NSFont (ClkLineHeight)\
+- (CGFloat) clkTextLineHeight;\
+@end\
+\
+&/
