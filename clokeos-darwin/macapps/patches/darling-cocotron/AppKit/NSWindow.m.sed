@@ -45,13 +45,23 @@ s/(^|\n)( *)_(delegate|dataSource|target|windowController) = ([^;]+);/\1\2ClkWea
 /^- \(BOOL\) canBecomeKeyWindow \{$/,/^\}$/s/\(NSTitledWindowMask \| NSResizableWindowMask\)/(NSTitledWindowMask | NSResizableWindowMask | NSDocModalWindowMask)/
 # ClokeOS: nach der öffentlichen Benachrichtigung die Fenstersteuerung (NSWindowController.m.sed); beim zweiten Schließen aus dem Dokument heraus
 # kommt windowWillClose: nicht noch einmal
-s/^    \[self postNotificationName: NSWindowWillCloseNotification\];$/    static char closing;\
-    if (objc_getAssociatedObject(self, \&closing)) return;\
-    objc_setAssociatedObject(self, \&closing, (id) kCFBooleanTrue, OBJC_ASSOCIATION_ASSIGN);\
+# Reihenfolge wie am Mac (compat-Test clo): erst willClose bei noch sichtbarem Fenster, dann ausblenden. Logic Pro speichert dabei, ob ein
+# Plug-in-Fenster sichtbar war, und blendete es beim nächsten Öffnen sofort wieder aus.
+/^- \(void\) close \{$/,/^\}$/c\
+- (void) close {\
+    static char closing;\
+    if (objc_getAssociatedObject(self, &closing)) return;\
+    objc_setAssociatedObject(self, &closing, (id) kCFBooleanTrue, OBJC_ASSOCIATION_ASSIGN);\
     [[self retain] autorelease];\
-&\
+    [self postNotificationName: NSWindowWillCloseNotification];\
+    [self orderOut: nil];\
+    [_childWindows makeObjectsPerformSelector: @selector(_parentWindowDidClose:) withObject: self];\
+    [_drawers makeObjectsPerformSelector: @selector(parentWindowDidClose:) withObject: self];\
     [self postNotificationName: @"_ClkWindowClosed"];\
-    objc_setAssociatedObject(self, \&closing, nil, OBJC_ASSOCIATION_ASSIGN);/
+    objc_setAssociatedObject(self, &closing, nil, OBJC_ASSOCIATION_ASSIGN);\
+    if (_releaseWhenClosed)\
+        [self autorelease];\
+}
 # ClokeOS: neue Größe heißt neuer Bildpuffer (WSWindow, X11Window): auch mit display: NO ganz neu zeichnen, sonst bleibt der Rest durchsichtig
 /^- \(void\) setFrame: \(NSRect\) newFrame$/,/^\}$/s/^    if \(display\) \{$/    if (display || didSize) {/
 # defaultButtonCell: ohne gesetzten Knopf gilt der erste mit Return als Taste
