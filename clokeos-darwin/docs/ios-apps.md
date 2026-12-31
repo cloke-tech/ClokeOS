@@ -1,6 +1,6 @@
 # iOS apps on ClokeOS
 
-Status 2026-12-24: 64-bit iOS apps run natively in their own window on arm64 (see "Status").
+Status 2026-12-31: 64-bit iOS apps run in their own window on arm64 (natively) and on x86_64 (simulator builds natively, arm64 apps through `a64run`), see "Status".
 
 Goal: an `.ipa` opens by double click or `cloke install x.ipa`, lands in `/Applications` with its icon and runs in its
 own window, as iPhone apps do on an Apple-silicon Mac.
@@ -129,7 +129,8 @@ xtool and Swift for Linux need glibc, which Alpine does not have (`gcompat` is n
 therefore runs them under `tux` in a small Ubuntu 24.04 base of their own, `/Library/ClokeOS/xtool`. Nothing of it is in the image.
 
 **It needs `tux` from 2026-12-24 or later.** With an older one `clokeos-swift` still downloads 1.1 GB, and the SDK installation and the build then
-fail. The checks here ran with the first version of these `tux` fixes; the build was not repeated with the version on main (see "`tux`" below).
+fail. Repeated on 2026-12-31 with the version on main: SDK installed, `ios/xtool/demo` built in 180 s, the `.ipa` installed by double click and started.
+If you pack the SDK yourself to move it into ClokeOS, use `tar --format gnutar`: ClokeOS's `tar` stops at pax headers ("bad header").
 
 1. `sudo xtool clokeos-setup` downloads the Ubuntu base and xtool 1.26.0 (about 85 MB, checksums are in the script).
 2. `sudo xtool clokeos-swift` (arm64 only so far) adds the Swift 6.4.4 toolchain from swift.org (1.1 GB), 69 Ubuntu packages (62 MB) and LLVM's
@@ -176,9 +177,10 @@ once AppKit is ready. Start an iOS app after changes to AppKit's layer code.
 | Step | State |
 |---|---|
 | Projects and design | done |
-| UIKit test app from an `.ipa` (`ios/demo`) | runs, checked in the arm64 VM (HVF) |
-| Real open-source app | runs: Puzzles for iOS |
-| touchHLE | runs its own test app from an `.ipa` on arm64; no real game tried yet |
+| UIKit test app from an `.ipa` (`ios/demo`) | runs, checked in the arm64 VM (HVF) and on x86_64 (native simulator build, and the arm64 build through `a64run`) |
+| Real open-source app | runs on arm64: Puzzles for iOS; on x86_64 the list appears, opening a game ends it (see "Known gaps") |
+| touchHLE | runs its own test app from an `.ipa` on arm64 and x86_64; no real game tried yet |
+| App Store page "iPhone & iPad" | list, icons, add and remove a source, install and remove an app checked on arm64; Clip (AltStore) installs, but needs SwiftUI and stops at start. None of the listed apps is known to run yet |
 | Swift apps with UIKit | run on arm64 if the image has the Swift Foundation overlay; UIKit's Swift value types are missing |
 | xtool | builds a UIKit project (`ios/xtool/demo`) into an `.ipa` on ClokeOS arm64, and that app runs (needs `tux` from 2026-12-24 or later) |
 
@@ -201,11 +203,11 @@ storyboards load and were used as a test.
 
 ## Known gaps
 
-* touchHLE: no commercial game tested (none is free), sound not tested, no graphics acceleration; the x86_64 build
-  compiles but was not started. Its window opens in the top left corner; there the compositor does not react to the traffic lights until the window is moved away from the screen edge.
+* touchHLE: no commercial game tested (none is free), sound not tested, no graphics acceleration. Its window opens in the top left corner; there the compositor does not react to the traffic lights until the window is moved away from the screen edge.
 * No WebKit, NSURLSession, CoreLocation, CoreData, AVFoundation, Metal, OpenGL ES, GameKit, StoreKit, SwiftUI.
 * UIKit: no on-screen keyboard (the Mac keyboard types), no printing, no drag and drop between apps, no `UIDynamicAnimator`,
   curl pages scroll instead. Classes that exist only as empty shells are logged when used.
 * Symbols (`systemImageNamed:`): own drawings for common names only; others show a circle and are logged.
-* x86_64: needs `a64run` (`xlat/`) to start a program whose frameworks come from `IOSFrameworks`/`IOSLibs` in its arm64
-  guest root (`/Library/ClokeOS/arm64`), including `DYLD_FRAMEWORK_PATH`, and to reach the Wayland socket. Not started.
+* x86_64, arm64 apps: `a64run` aborts inside libdispatch when `dispatch_sync` meets a busy queue on a workloop
+  (`_dispatch_event_loop_wait_for_ownership`, then `_dispatch_lane_class_barrier_complete`). Puzzles hits it each time a game is opened, through
+  `-[NSUserDefaults setObject:forKey:]`. The fix belongs into `xlat/a64run.c` (`kevent_id`, `sync_wait_ev`). xtool was not tried on x86_64.
