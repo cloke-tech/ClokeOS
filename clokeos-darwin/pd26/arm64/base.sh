@@ -47,8 +47,8 @@ with open(virt, 'rb') as a, open(root, 'rb') as r, open(out, 'wb') as b:
 PY
 mcopy -o -i "$out@@1048576" "$kernel" ::/EFI/BOOT/kernel
 # slto_us/tlto_us: Hält der Wirt eine virtuelle CPU an, während sie eine Sperre hat, gibt der Kernel sonst nach 125 ms mit einer Panik auf
-# (Mac unter Last). Ohne serial_video_mirror und vgpu_debug, sie bremsen nur (jede Protokollzeile auf den Bildschirm, jeder Bildwechsel ins Protokoll)
-printf '%s' "debug=0x218 -nogzalloc_mode keepsyms=1 serial=3 gopconsole=1 -noprogress slto_us=10000000 tlto_us=10000000" > "$tmp/boot-args.txt"
+# (Mac unter Last); ml-timeout-lock-panic-scale verlängert dieselbe Frist der Mutexe von 0,5 auf 20 s. Ohne serial_video_mirror und vgpu_debug, sie bremsen nur (jede Protokollzeile auf den Bildschirm, jeder Bildwechsel ins Protokoll)
+printf '%s' "debug=0x218 -nogzalloc_mode keepsyms=1 serial=3 gopconsole=1 -noprogress slto_us=10000000 tlto_us=10000000 ml-timeout-lock-panic-scale=40" > "$tmp/boot-args.txt"
 mcopy -o -i "$out@@1048576" "$tmp/boot-args.txt" ::/EFI/BOOT/boot-args.txt
 
 echo "Mesa mit virgl"
