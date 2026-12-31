@@ -14,6 +14,26 @@ s/^#import <Onyx2D\/O2Font_freetype.h>$/#import <Onyx2D\/O2Font_freetype.h>\
 # DejaVu Sans (rund 15 % breiter: Beschriftungen in Mac-Programmen waren abgeschnitten). Jetzt Inter, die Oberflächenschrift von ClokeOS
 # (/System/Library/Fonts/Inter), mit fast denselben Maßen wie SF; Strichstärke und Kursiv aus dem Namen. Ohne Inter wie bisher.
 /^\+ \(NSString \*\) filenameForPattern: \(NSString \*\) pattern \{$/i\
+/* Datei und Nummer der Schrift mit genau diesem PostScript-Namen (auch vom Programm angemeldete); "Name-Schnitt" versteht FcNameParse falsch */\
+static NSString *clkFileForPostscript(NSString *name, int *index) {\
+    if ([name length] == 0 || [name rangeOfString: @":"].location != NSNotFound) return nil;\
+    FcPattern *p = FcPatternBuild(NULL, "postscriptname", FcTypeString, [name UTF8String], NULL);\
+    FcObjectSet *o = FcObjectSetBuild(FC_FILE, FC_INDEX, NULL);\
+    FcFontSet *s = FcFontList(O2FontSharedFontConfig(), p, o);\
+    NSString *r = nil;\
+    FcChar8 *file = NULL;\
+    int i = 0;\
+    /* dieselbe Schrift kann aus mehreren Ordnern angemeldet sein; über 0xffff: Ausprägung einer variablen Schrift */\
+    for (int k = 0; s != NULL && r == nil && k < s->nfont; k++) {\
+        if (FcPatternGetInteger(s->fonts[k], FC_INDEX, 0, &i) != FcResultMatch) i = 0;\
+        if (i <= 0xffff && FcPatternGetString(s->fonts[k], FC_FILE, 0, &file) == FcResultMatch) { *index = i; r = [NSString stringWithUTF8String: (char *) file]; }\
+    }\
+    if (s != NULL) FcFontSetDestroy(s);\
+    FcObjectSetDestroy(o);\
+    FcPatternDestroy(p);\
+    return r;\
+}\
+\
 static NSString *clkSystemFontPattern(NSString *name) {\
     NSString *n = [[[name lowercaseString] stringByReplacingOccurrencesOfString: @" " withString: @""]\
             stringByReplacingOccurrencesOfString: @"-" withString: @""];\
@@ -107,3 +127,9 @@ s/^    _italicAngle = 0;$/    if (ClkFaceScale(face) != 1) {\
         _xHeight = face->units_per_EM * 0.5262;\
     }\
 &/
+
+# PostScript-Name zuerst, mit der richtigen Schrift aus einer Sammlung (.ttc)
+s/^    NSString \*filename = \[\[self class\] filenameForPattern: name\];$/    int clkIndex = 0;\
+    NSString *filename = clkFileForPostscript(name, \&clkIndex);\
+    if (filename == nil) filename = [[self class] filenameForPattern: name];/
+s/^                                 \[filename fileSystemRepresentation\], 0, &face\);$/                                 [filename fileSystemRepresentation], clkIndex, \&face);/

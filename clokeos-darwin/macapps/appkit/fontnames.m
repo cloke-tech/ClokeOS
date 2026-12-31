@@ -43,10 +43,11 @@ static const char k_mac[] = " "
     "superclarendon symbol tahoma tamilmn tamilsangammn telugumn telugusangammn thonburi times timesnewroman trattatello trebuchet "
     "trebuchetms verdana waseem webdings wingdings wingdings2 wingdings3 zapfdingbats zapfino ";
 
+FcConfig *O2FontSharedFontConfig(void);   /* dieselbe Konfiguration, in die CTFontManager die Schriften der Programme einträgt */
 static BOOL installed(const char *key, const char *name) {
     FcPattern *p = FcPatternBuild(NULL, key, FcTypeString, name, NULL);
     FcObjectSet *o = FcObjectSetBuild(FC_FAMILY, NULL);
-    FcFontSet *s = p && o ? FcFontList(NULL, p, o) : NULL;
+    FcFontSet *s = p && o ? FcFontList(O2FontSharedFontConfig(), p, o) : NULL;
     BOOL yes = s && s->nfont > 0;
     if (s) FcFontSetDestroy(s);
     if (o) FcObjectSetDestroy(o);

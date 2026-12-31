@@ -564,9 +564,32 @@ void CTRunGetBaseAdvancesAndOrigins(CTRunRef run, CFRange range, CGSize *adv, CG
     if (origins) for (CFIndex i = 0; i < range.length; i++) origins[i] = CGPointZero;
 }
 
-/* Schriftregistrierung gibt es hier nicht: die Platzhalter aus usr/lib/sov (Trap-Marken, nicht ausführbar) ließen Logic Pro beim ersten
- * Menütext (WsGLEasyMenuItem) abstürzen. Eigene Funktionen im CoreText selbst gehen den Re-Exporten vor; sie bejahen still. */
-bool clk_ct_regurls(CFArrayRef urls, int scope, bool enabled, void *handler) __asm("_CTFontManagerRegisterFontURLs");
-bool clk_ct_regurls(CFArrayRef urls, int scope, bool enabled, void *handler) { return true; }
+/* Mehrere Schriftdateien anmelden; die Einzelanmeldung (CTFontManager.m.sed) trägt sie in fontconfig ein. Die Platzhalter aus usr/lib/sov
+ * (Trap-Marken, nicht ausführbar) ließen Logic Pro abstürzen; eigene Funktionen im CoreText selbst gehen den Re-Exporten vor. Logic meldet so
+ * die Symbolschrift seiner Plug-in-Fenster an. Der Block bekommt am Mac ein leeres Feld und "fertig" (compat-Test sfr). */
+bool CTFontManagerRegisterFontsForURL(CFURLRef url, uint32_t scope, CFErrorRef *error);
+static CFArrayRef register_all(CFArrayRef urls, int scope) {
+    CFMutableArrayRef bad = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+    for (CFIndex i = 0, n = urls ? CFArrayGetCount(urls) : 0; i < n; i++) {
+        CFErrorRef e = NULL;
+        if (CTFontManagerRegisterFontsForURL((CFURLRef) CFArrayGetValueAtIndex(urls, i), scope, &e) || e == NULL) continue;
+        CFArrayAppendValue(bad, e);
+        CFRelease(e);
+    }
+    return bad;
+}
+bool clk_ct_regurls(CFArrayRef urls, int scope, bool enabled, bool (^handler)(CFArrayRef, bool)) __asm("_CTFontManagerRegisterFontURLs");
+bool clk_ct_regurls(CFArrayRef urls, int scope, bool enabled, bool (^handler)(CFArrayRef, bool)) {
+    CFArrayRef bad = register_all(urls, scope);
+    if (handler) handler(bad, true);
+    CFRelease(bad);
+    return true;
+}
 bool clk_ct_regforurls(CFArrayRef urls, int scope, CFArrayRef *errors) __asm("_CTFontManagerRegisterFontsForURLs");
-bool clk_ct_regforurls(CFArrayRef urls, int scope, CFArrayRef *errors) { if (errors) *errors = NULL; return true; }
+bool clk_ct_regforurls(CFArrayRef urls, int scope, CFArrayRef *errors) {
+    CFArrayRef bad = register_all(urls, scope);
+    BOOL ok = CFArrayGetCount(bad) == 0;
+    if (errors) *errors = ok ? NULL : (CFArrayRef) CFRetain(bad);
+    CFRelease(bad);
+    return ok;
+}
