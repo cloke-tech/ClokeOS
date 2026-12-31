@@ -332,6 +332,18 @@ bool wld_gl_set_scanout_dmabufs(struct wld_renderer *renderer, const int *fds, i
 enum wld_gl_present_result wld_gl_present_scanout(struct wld_renderer *renderer, struct wld_buffer *buffer,
                                                   struct wld_buffer *cursor, int32_t cursor_x, int32_t cursor_y,
                                                   const pixman_region32_t *damage, int index);
+// ClokeOS: the last step before a display, its primaries, white point and tone curves (neuswc/libswc/color_stage.c)
+struct wld_color_stage {
+	uint32_t serial;              // changes with the content
+	int slot;                     // which display, below WLD_GL_MAX_OUTPUTS
+	bool mixing;                  // the matrix does something, else only the curves
+	bool pq;                      // the display takes HDR10: BT.2020 in PQ, 10 bits
+	float matrix[9];              // rows, linear light
+	float white;                  // HDR10: cd/m2 of a window's white
+	const uint16_t (*curve)[256]; // three of them, by i/255 as the 2.2 root of the light
+};
+// what the next presents go through, NULL for nothing
+void wld_gl_set_color_stage(struct wld_renderer *renderer, const struct wld_color_stage *stage);
 const char *wld_gl_renderer_name(struct wld_renderer *renderer);
 // the render node the GL renderer draws on, NULL when it has none or it is not known
 const char *wld_gl_renderer_render_node(struct wld_renderer *renderer);

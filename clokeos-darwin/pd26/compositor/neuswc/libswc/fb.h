@@ -73,6 +73,11 @@ bool framebuffer_reattach(struct swc_fb *fb);
 int framebuffer_takeover(struct swc_fb *fb);
 // ClokeOS: der letzte Start mit dem Grafiktreiber kam nicht durch, also ohne GL
 bool framebuffer_careful(void);
+// ClokeOS: woran ein Bildschirm wiederzuerkennen ist (0 der erste) und seine EDID, soweit der Treiber sie weitergibt
+bool framebuffer_identity(int display, char *key, size_t size, uint8_t *edid, size_t room, size_t *length);
+// ClokeOS: HDR10 mit 10 Bit je Farbe, wenn Bildschirm und Treiber es können; Helligkeiten in cd/m², 0 unbekannt
+bool framebuffer_hdr_able(int display);
+bool framebuffer_set_hdr(int display, bool on, float peak, float frame, float black);
 // the displays past the first, each its own framebuffer, frames copied in on the cpu
 int framebuffer_extra_count(void);
 // the presenter's hardware cursor on the first display (fb_darwin.c)

@@ -36,6 +36,7 @@
 #include "keyboard.h"
 #include "launch.h"
 #include "layer_shell.h"
+#include "color_stage.h"
 #include "lost.h"
 #include "output_management.h"
 #include "background_effect.h"
@@ -279,6 +280,8 @@ swc_initialize(struct wl_display *display, struct wl_event_loop *event_loop,
 		ERROR("Could not initialize layer shell\n");
 		goto error13;
 	}
+
+	color_initialize();
 
 	// display modes for clients, optional like the other extras
 	if (!output_management_create(display))

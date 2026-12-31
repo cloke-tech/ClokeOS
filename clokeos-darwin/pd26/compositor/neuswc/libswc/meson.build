@@ -3,6 +3,7 @@ install_headers('swc.h')
 libswc_src = files(
   'bindings.c',
   'clipboard.c',
+  'color_stage.c',
   'compositor.c',
   'data.c',
   'data_device.c',

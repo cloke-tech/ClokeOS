@@ -415,6 +415,13 @@ pointer_show_cursor(struct pointer *pointer, bool show)
 #endif
 }
 
+void
+pointer_refresh_cursor(struct pointer *pointer)
+{
+	if (!shield_dark())
+		pointer_show_cursor(pointer, true);
+}
+
 static const struct view_impl view_impl = {
     .update = update,
     .attach = attach,

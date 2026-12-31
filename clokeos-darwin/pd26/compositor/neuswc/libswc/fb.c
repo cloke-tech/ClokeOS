@@ -5,6 +5,7 @@
 #include "internal.h"
 #include "output.h"
 #include "pointer.h"
+#include "color_stage.h"
 #include "shield.h"
 #include "screen.h"
 #include "seat.h"
@@ -99,6 +100,7 @@ fb_set_hardware_cursor(struct wld_buffer *buffer, int32_t hotspot_x,
 		memcpy(fb_cursor_image + (size_t)y * 64 * 4,
 		       (uint8_t *)cursor->map + (size_t)y * cursor->pitch,
 		       (size_t)cursor->width * 4);
+		color_cursor(0, (uint32_t *)(void *)(fb_cursor_image + (size_t)y * 64 * 4), cursor->width); // ClokeOS
 	}
 	wld_unmap(cursor);
 
@@ -229,6 +231,7 @@ fb_set_hardware_cursor(struct wld_buffer *buffer, int32_t hotspot_x,
 		       (uint8_t *)buffer->map + (size_t)y * buffer->pitch,
 		       (size_t)buffer->width * 4);
 	wld_unmap(buffer);
+	color_cursor(0, fb_cursor_pixels, (size_t)buffer->width * buffer->height); // ClokeOS
 	if (!framebuffer_cursor_image(fb_cursor_pixels, buffer->width, buffer->height)) {
 		fb_cursor_give_up();
 		return false;
@@ -723,6 +726,7 @@ fb_move_screen(void)
 #endif
 	fb_damage.valid = false;
 	fb_damage.last_width = 0;
+	color_displays_changed(); // ClokeOS: am neuen Treiber hat der Bildschirm vielleicht einen Namen
 	count = fb_collect_modes(modes, &current);
 	wl_list_for_each(screen, &swc.screens, link)
 	{
@@ -791,6 +795,7 @@ adopt_mode(void *data)
 	struct mode *mode;
 
 	(void)data;
+	color_displays_changed(); // ClokeOS: nach einem Umstecken kann ein anderer Bildschirm dran sein
 	wl_list_for_each(screen, &swc.screens, link)
 	{
 		if (screen->id != 0)
@@ -1137,6 +1142,7 @@ gpu_present(struct wld_buffer *buffer, struct wld_buffer *cursor, int32_t cursor
 		        e->x1, e->y1, e->x2, e->y2, whole ? " whole" : "");
 	}
 
+	wld_gl_set_color_stage(swc_fb.backend.renderer, color_stage(0)); // ClokeOS
 	if (!gpu.direct_tried && !gpu_read_back_only())
 		gpu_try_flip_pair();
 	if (gpu.flip) {
@@ -1335,6 +1341,7 @@ fb_present_extra(int i, struct wld_buffer *buffer, int32_t origin_x, int32_t ori
 		pixman_region32_t damage;
 		bool whole = extra_damage(i, buffer, cursor, cursor_x, cursor_y, &damage);
 
+		wld_gl_set_color_stage(swc_fb.backend.renderer, color_stage(i + 1)); // ClokeOS
 		if (!extra[i].flip_tried)
 			extra_try_flip_pair(i);
 		if (extra[i].flip) {
@@ -1373,6 +1380,7 @@ fb_present_extra(int i, struct wld_buffer *buffer, int32_t origin_x, int32_t ori
 				                                   (size_t)cx * 4));
 			destination[x] = pixel;
 		}
+		color_row(i + 1, destination, (int)width, 0, (int)y); // ClokeOS
 	}
 	if (cursor_mapped)
 		wld_unmap(cursor);
@@ -1488,6 +1496,7 @@ fb_present(struct wld_buffer *buffer, int32_t origin_x, int32_t origin_y)
 			}
 			destination[x] = pixel;
 		}
+		color_row(0, destination + boxes[i].x1, boxes[i].x2 - boxes[i].x1, boxes[i].x1, (int)y); // ClokeOS
 	}
 	unsigned long long copied = 0;
 	for (int i = 0; i < nboxes; i++)

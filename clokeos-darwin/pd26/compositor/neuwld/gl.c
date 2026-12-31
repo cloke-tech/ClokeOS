@@ -231,6 +231,12 @@ struct gl_renderer {
 	// ClokeOS: Liquid-Glass-Programm, 0 wenn es nicht übersetzt werden konnte
 	GLuint glass_program;
 	GLint g_rect, g_map, g_target, g_radius, g_edge, g_sat, g_tone;
+	// ClokeOS: Farbstufe je Bildschirm; tried: das Programm ist übersetzt oder geht nicht
+	const struct wld_color_stage *stage;
+	GLuint color_program;
+	bool color_tried;
+	GLint c_m[3], c_mixing, c_over, c_white, c_steps;
+	struct { GLuint texture; uint32_t serial; } color_curve[WLD_GL_MAX_OUTPUTS];
 	int blur_w, blur_h;
 	struct gl_target targets[4];
 	struct gl_target *target;
@@ -309,6 +315,23 @@ static const char glass_source[] =
     " col.rgb*=1.0-0.07*exp(-max(d-4.0,0.0)/10.0)*clamp(d/4.0,0.0,1.0)*(1.0-0.7*lobe);"
     " pixel=vec4(clamp(col.rgb*1.02,0.0,1.0),col.a); }\n";
 
+// ClokeOS Farbstufe: Matrix im linearen Licht, je Kanal eine Kurve, bei white > 0 HDR10 (PQ). Ein 8×8-Raster verteilt den Rest unter
+// einer Stufe, damit Verläufe keine Streifen bekommen; Werte genau auf einer Stufe lässt es, wie sie sind. over: Zeiger mit Deckkraft
+static const char color_source[] =
+    "#version 150\n"
+    "in vec2 uv; out vec4 pixel; uniform sampler2D image; uniform sampler2D curves;"
+    " uniform vec4 m0; uniform vec4 m1; uniform vec4 m2; uniform int mixing; uniform int over; uniform float white; uniform float steps;\n"
+    "float b2(vec2 a){ a=floor(a); return fract(a.x*0.5+a.y*a.y*0.75); }\n"
+    "void main(){ vec4 c=texture(image,uv); float a=over!=0 ? c.a : 1.0; vec3 p=over!=0 ? (a>0.0 ? c.rgb/a : vec3(0.0)) : c.rgb;"
+    " vec3 q;"
+    " if(mixing!=0){ vec3 l=pow(max(p,vec3(0.0)),vec3(2.2)); l=max(vec3(dot(m0.rgb,l),dot(m1.rgb,l),dot(m2.rgb,l)),vec3(0.0));"
+    " p=white>0.0 ? l : pow(l,vec3(1.0/2.2)); }"
+    " if(white>0.0){ vec3 g=pow(p*white/10000.0,vec3(0.1593017578)); q=pow((vec3(0.8359375)+18.8515625*g)/(vec3(1.0)+18.6875*g),vec3(78.84375)); }"
+    " else { vec3 t=min(p,vec3(1.0))*(255.0/256.0)+vec3(0.5/256.0);"
+    " q=vec3(texture(curves,vec2(t.r,0.5)).r,texture(curves,vec2(t.g,0.5)).g,texture(curves,vec2(t.b,0.5)).b); }"
+    " vec2 f=gl_FragCoord.xy; float n=b2(f)+b2(f*0.5)*0.25+b2(f*0.25)*0.0625;"
+    " q=floor(q*steps+vec3(n*0.98+0.01))/steps; pixel=vec4(q*a,a); }\n";
+
 // CLOKE_GLASS=0: nur die Unschärfe („Transparenz reduzieren“)
 static int glass_enabled(void)
 {
@@ -361,7 +384,7 @@ static void replace_all(char *out, size_t size, const char *src, const char *fro
 // the 1.50 sources as glsl 1.20: attribute and varying, gl_FragColor and texture2D
 static void glsl_120_source(GLenum kind, const char *source, char *out, size_t size)
 {
-	char a[2048], b[2048];
+	char a[6144], b[6144]; // ClokeOS: 2048 schnitt die längeren Schattierer ab
 	const char *body = source + sizeof("#version 150\n") - 1;
 
 	if (kind == GL_VERTEX_SHADER) {
@@ -380,7 +403,7 @@ static GLuint compile(GLenum kind, const char *source)
 	GLuint shader = glCreateShader(kind);
 	GLint ok = 0;
 	const char *sources[2] = { "#version 140\n", source + sizeof("#version 150\n") - 1 };
-	char rewritten[4096];
+	char rewritten[6400];
 	const char *source_120 = rewritten;
 
 	if (glsl_120) {
@@ -1195,6 +1218,9 @@ static void destroy(struct wld_renderer *base)
 		}
 		if(r->blur_program) glDeleteProgram(r->blur_program);
 		if(r->glass_program) glDeleteProgram(r->glass_program);
+		if(r->color_program) glDeleteProgram(r->color_program);
+		for (unsigned i=0;i<ARRAY_LENGTH(r->color_curve);i++)
+			if(r->color_curve[i].texture) glDeleteTextures(1,&r->color_curve[i].texture);
 		glDeleteBuffers(1,&r->vbo);
 		glDeleteVertexArrays(1,&r->vao); glDeleteProgram(r->program);
 		eglMakeCurrent(r->display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
@@ -1243,6 +1269,105 @@ EXPORT struct wld_renderer *wld_gl_create_renderer_on(const char *gpu)
 	renderer_initialize(&r->base,&gl_impl);
 	eglMakeCurrent(r->display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
 	return &r->base;
+}
+
+EXPORT void wld_gl_set_color_stage(struct wld_renderer *base, const struct wld_color_stage *stage)
+{
+	// pdnvgl zeichnet in einem eigenen Prozess und kennt die Stufe nicht
+	extern bool wld_nvgl_is(struct wld_renderer *base);
+	if (!wld_nvgl_is(base)) gl_renderer(base)->stage = stage;
+}
+
+// das Programm der Farbstufe und die Kurven des Bildschirms bereitlegen, false: ohne Farbstufe weiter
+static bool color_ready(struct gl_renderer *r)
+{
+	const struct wld_color_stage *c = r->stage;
+	GLint linked = 0;
+
+	if (!c || c->slot < 0 || c->slot >= WLD_GL_MAX_OUTPUTS) return false;
+	if (!r->color_tried) {
+		GLuint vs = compile(GL_VERTEX_SHADER, vertex_source), fs = compile(GL_FRAGMENT_SHADER, color_source);
+
+		r->color_tried = true;
+		if (vs && fs) {
+			GLuint p = glCreateProgram();
+			glAttachShader(p, vs);
+			glAttachShader(p, fs);
+			glBindAttribLocation(p, 0, "position");
+			glBindAttribLocation(p, 1, "texcoord");
+			glLinkProgram(p);
+			glGetProgramiv(p, GL_LINK_STATUS, &linked);
+			if (linked) {
+				r->color_program = p;
+				r->c_m[0] = glGetUniformLocation(p, "m0");
+				r->c_m[1] = glGetUniformLocation(p, "m1");
+				r->c_m[2] = glGetUniformLocation(p, "m2");
+				r->c_mixing = glGetUniformLocation(p, "mixing");
+				r->c_over = glGetUniformLocation(p, "over");
+				r->c_white = glGetUniformLocation(p, "white");
+				r->c_steps = glGetUniformLocation(p, "steps");
+				glUseProgram(p);
+				glUniform1i(glGetUniformLocation(p, "image"), 0);
+				glUniform1i(glGetUniformLocation(p, "curves"), 1);
+			} else
+				glDeleteProgram(p);
+		}
+		if (vs) glDeleteShader(vs);
+		if (fs) glDeleteShader(fs);
+		if (!r->color_program) fprintf(stderr, "neuwld: die Farbstufe lässt sich nicht übersetzen, Bildschirme bleiben unkorrigiert\n");
+	}
+	if (!r->color_program) return false;
+	if (!r->color_curve[c->slot].texture || r->color_curve[c->slot].serial != c->serial) {
+		uint16_t row[256][4];
+
+		for (int i = 0; i < 256; i++) {
+			for (int k = 0; k < 3; k++) row[i][k] = c->curve[k][i];
+			row[i][3] = 65535;
+		}
+		glActiveTexture(GL_TEXTURE1);
+		if (!r->color_curve[c->slot].texture) glGenTextures(1, &r->color_curve[c->slot].texture);
+		glBindTexture(GL_TEXTURE_2D, r->color_curve[c->slot].texture);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16, 256, 1, 0, GL_RGBA, GL_UNSIGNED_SHORT, row);
+		glActiveTexture(GL_TEXTURE0);
+		r->color_curve[c->slot].serial = c->serial;
+	}
+	return glGetError() == GL_NO_ERROR;
+}
+
+// ein Rechteck in Speicherzeilen (oben beginnend) durch die Farbstufe nach dst, v0 und v1 sind die Texturzeilen oben und unten
+static void color_quad(struct gl_renderer *r, GLuint dst, int w, int h, int x, int y, int cw, int ch, float v0, float v1, GLuint texture, bool over)
+{
+	const struct wld_color_stage *c = r->stage;
+	float x0 = 2.f * x / w - 1, x1 = 2.f * (x + cw) / w - 1, y0 = 2.f * y / h - 1, y1 = 2.f * (y + ch) / h - 1;
+	float vertices[] = { x0, y0, 0, v0, x0, y1, 0, v1, x1, y0, 1, v0, x1, y1, 1, v1 };
+
+	glBindFramebuffer(GL_FRAMEBUFFER, dst);
+	glViewport(0, 0, w, h);
+	glUseProgram(r->color_program);
+	for (int i = 0; i < 3; i++)
+		glUniform4f(r->c_m[i], c->matrix[i * 3], c->matrix[i * 3 + 1], c->matrix[i * 3 + 2], 0);
+	glUniform1i(r->c_mixing, c->mixing || c->pq);
+	glUniform1i(r->c_over, over);
+	glUniform1f(r->c_white, c->pq ? c->white : 0.f);
+	glUniform1f(r->c_steps, c->pq ? 1023.f : 255.f);
+	glActiveTexture(GL_TEXTURE1);
+	glBindTexture(GL_TEXTURE_2D, r->color_curve[c->slot].texture);
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, texture);
+	glBindVertexArray(r->vao);
+	glBindBuffer(GL_ARRAY_BUFFER, r->vbo);
+	glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STREAM_DRAW);
+	if (over) { glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); }
+	else glDisable(GL_BLEND);
+	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+	// Einheit 1 hält sonst die Maske für runde Ecken und Schatten
+	glActiveTexture(GL_TEXTURE1);
+	glBindTexture(GL_TEXTURE_2D, r->mask_texture);
+	glActiveTexture(GL_TEXTURE0);
 }
 
 // composite one screen and its cursor into the scanout copy, inside damage only (NULL for all)
@@ -1321,9 +1446,18 @@ static enum wld_gl_present_result present_to_scanout(struct wld_renderer *base, 
 			// the composite's rows run bottom up like any GL framebuffer, the scanout copy's top down
 			// as the display reads memory, so the blit flips them
 			if(gl_trace()>1) fprintf(stderr,"ARGON-GL blit %d,%d-%d,%d from fbo %u to %u\n",x1,y1,x2,y2,t->fbo,dst);
+			bool color=top_down && color_ready(r);
+			if(color) {
+				glEnable(GL_SCISSOR_TEST);
+				glScissor(x1,y1,x2-x1,y2-y1);
+				color_quad(r,dst,w,h,0,0,w,h,1,0,t->texture,false);
+				glDisable(GL_SCISSOR_TEST);
+			}
 			glBindFramebuffer(GL_READ_FRAMEBUFFER,t->fbo);
 			glBindFramebuffer(GL_DRAW_FRAMEBUFFER,dst);
-			if(top_down)
+			if(color)
+				;
+			else if(top_down)
 				glBlitFramebuffer(x1,h-y2,x2,h-y1, x1,y2,x2,y1, GL_COLOR_BUFFER_BIT,GL_NEAREST);
 			else
 				glBlitFramebuffer(x1,h-y2,x2,h-y1, x1,h-y2,x2,h-y1, GL_COLOR_BUFFER_BIT,GL_NEAREST);
@@ -1338,7 +1472,9 @@ static enum wld_gl_present_result present_to_scanout(struct wld_renderer *base, 
 				struct gl_target *saved=r->target;
 				r->target=&overlay;
 				// draw() places top-left coordinates for a bottom-up target, so mirror the cursor too
-				if(top_down)
+				if(color)
+					color_quad(r,dst,w,h,cursor_x,cursor_y,(int)cursor->width,(int)cursor->height,0,1,r->active_upload,true);
+				else if(top_down)
 					draw(r,cursor_x,h-cursor_y-(int)cursor->height,cursor->width,cursor->height,
 					     0,1,1,0,r->active_upload,0xffffffffu,false,true);
 				else

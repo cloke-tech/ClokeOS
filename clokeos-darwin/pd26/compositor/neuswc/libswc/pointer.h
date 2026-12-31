@@ -130,6 +130,8 @@ pointer_hold_motion(struct pointer *pointer);
 void
 pointer_send_held_motion(struct pointer *pointer);
 void pointer_show_cursor(struct pointer *pointer, bool show);
+// das Bild des Zeigers noch einmal hinausschicken, nach einer anderen Farbe des Bildschirms
+void pointer_refresh_cursor(struct pointer *pointer);
 // Zeigergröße aus den Einstellungen geändert (input_conf.c)
 void pointer_size_changed(struct pointer *pointer);
 

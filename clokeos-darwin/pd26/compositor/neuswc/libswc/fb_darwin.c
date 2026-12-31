@@ -106,6 +106,8 @@ enum {
 	// PDDRMFramebuffer's hardware cursor: an image (width, height, pixels) and a position
 	kPresenterCursorImage = 6,
 	kPresenterCursorMove = 7,
+	// ClokeOS (pd26/kernel/pddrm-hdr.patch): HDR10 on or off with the brightest and darkest the picture will hold
+	kPresenterHDR = 16,
 };
 
 static void close_presenter(void);
@@ -836,6 +838,41 @@ saved_mode_key(io_service_t service, char *out, size_t len)
 	}
 }
 
+// ClokeOS: display 0 is the first one, the others follow in the order they were opened
+static io_service_t
+display_service(int display)
+{
+	if (display == 0)
+		return darwin_fb.service;
+	return display > 0 && display <= extra_count ? extra_fb[display - 1].service : IO_OBJECT_NULL;
+}
+
+bool
+framebuffer_identity(int display, char *key, size_t size, uint8_t *edid, size_t room, size_t *length)
+{
+	io_service_t service = display_service(display);
+	CFTypeRef data;
+
+	*length = 0;
+	if (service == IO_OBJECT_NULL)
+		return false;
+	saved_mode_key(service, key, size);
+	data = IORegistryEntryCreateCFProperty(service, CFSTR("IODisplayEDID"), kCFAllocatorDefault, 0);
+	if (data && CFGetTypeID(data) == CFDataGetTypeID()) {
+		size_t n = (size_t)CFDataGetLength(data);
+
+		*length = n > room ? room : n;
+		memcpy(edid, CFDataGetBytePtr(data), *length);
+	} else if (display > 0) {
+		// without an EDID two displays of one driver would share a name
+		size_t n = strlen(key);
+		snprintf(key + n, size - n, "-%d", display);
+	}
+	if (data)
+		CFRelease(data);
+	return true;
+}
+
 static CFDictionaryRef
 copy_saved_modes(void)
 {
@@ -1182,6 +1219,35 @@ framebuffer_present(struct swc_fb *fb)
 }
 
 // every mode the IOFramebuffer offers, sized from each mode's pixel information
+// ClokeOS: PDDRMFramebuffer says in PDDisplayHDR what the display takes (pd26/kernel/pddrm-hdr.patch), its presenter switches
+// both flip buffers to 10 bits and tells the display. The buffers are new afterwards, the next present maps them again.
+bool
+framebuffer_hdr_able(int display)
+{
+	io_service_t service = display_service(display);
+	CFTypeRef value;
+	bool able;
+
+	if (service == IO_OBJECT_NULL)
+		return false;
+	value = IORegistryEntryCreateCFProperty(service, CFSTR("PDDisplayHDR"), kCFAllocatorDefault, 0);
+	able = value && CFGetTypeID(value) == CFDictionaryGetTypeID();
+	if (value)
+		CFRelease(value);
+	return able;
+}
+
+bool
+framebuffer_set_hdr(int display, bool on, float peak, float frame, float black)
+{
+	// brightness in cd/m2, the darkest in 1/10000
+	uint64_t in[4] = { on, (uint64_t)(peak > 0 ? peak : 0), (uint64_t)(frame > 0 ? frame : 0), (uint64_t)(black > 0 ? black * 10000 : 0) };
+	io_connect_t presenter = display == 0 ? darwin_fb.presenter : display <= extra_count ? extra_fb[display - 1].presenter : IO_OBJECT_NULL;
+
+	return presenter != IO_OBJECT_NULL &&
+	       IOConnectCallScalarMethod(presenter, kPresenterHDR, in, 4, NULL, NULL) == KERN_SUCCESS;
+}
+
 int
 framebuffer_modes(struct fb_mode *modes, int max)
 {

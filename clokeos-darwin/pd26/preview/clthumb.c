@@ -59,7 +59,7 @@ cl_show cl_show_kind(const char *path)
 		return CL_SHOW_FONT;
 	if (listed(dot, "pages numbers key odt ods odp odg logicx band"))
 		return CL_SHOW_BUNDLE;
-	if (listed(dot, "stl obj ply 3mf glb gltf dae amf off"))
+	if (listed(dot, "stl obj ply 3mf glb gltf amf off"))
 		return CL_SHOW_MODEL;
 	return CL_SHOW_NONE;
 }
