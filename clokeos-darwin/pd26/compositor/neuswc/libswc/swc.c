@@ -36,6 +36,7 @@
 #include "keyboard.h"
 #include "launch.h"
 #include "layer_shell.h"
+#include "lost.h"
 #include "output_management.h"
 #include "background_effect.h"
 #include "window_position.h"
@@ -169,6 +170,9 @@ handle_client_created(struct wl_listener *listener, void *data)
 
 	(void)listener;
 	fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+#ifdef __APPLE__
+	lost_watch(data);
+#endif
 }
 
 static struct wl_listener client_created;
@@ -183,6 +187,9 @@ swc_initialize(struct wl_display *display, struct wl_event_loop *event_loop,
 	swc.manager = manager;
 	client_created.notify = handle_client_created;
 	wl_display_add_client_created_listener(display, &client_created);
+#ifdef __APPLE__
+	lost_initialize();
+#endif
 	// what a client that stopped reading may be owed before it is cut off, the default 4 KiB is gone in seconds
 	wl_display_set_default_max_buffer_size(display, 1 << 20);
 	const char *default_seat = "seat0";
