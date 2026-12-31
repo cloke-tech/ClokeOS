@@ -21,7 +21,7 @@ cp -R "$WORK/out/ios-$CLOKE_ARCH/IOSFrameworks" "$WORK/out/ios-$CLOKE_ARCH/IOSLi
 printf '@%s=/Library/ClokeOS/%s\n' "$st/IOSFrameworks" IOSFrameworks "$st/IOSLibs" IOSLibs >> "$st/inject.args"
 # xtool (SwiftPM-Projekte zu iOS-Programmen bauen): nur der Starter, der sich auf Wunsch selbst einrichtet; braucht tux
 [ -n "${CLOKEOS_NO_TUX:-}" ] || {
-  mkdir -p "$st/xtool"; cp "$top"/ios/xtool/{undeb.py,llvm-lib,ld64.lld,debs-arm64.txt} "$st/xtool/"; chmod 755 "$st"/xtool/{llvm-lib,ld64.lld}
+  mkdir -p "$st/xtool"; cp "$top"/ios/xtool/{undeb.py,llvm-lib,ld64.lld,debs-arm64.txt,debs-amd64.txt} "$st/xtool/"; chmod 755 "$st"/xtool/{llvm-lib,ld64.lld}
   printf '%s\n' "$top/ios/xtool/xtool=/usr/bin/xtool" "@$st/xtool=/usr/libexec/clokeos-xtool" >> "$st/inject.args"
 }
 # 32-Bit-iOS-Programme: touchHLE als Linux-Programm in /TUX (nur mit tux im Image; CLOKEOS_NO_TOUCHHLE=1 lässt es weg)

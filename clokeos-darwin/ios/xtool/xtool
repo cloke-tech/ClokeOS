@@ -8,9 +8,11 @@ R=/Library/ClokeOS/xtool
 L=/usr/libexec/clokeos-xtool
 VER=1.26.0 UB=24.04.5 SW=6.4.4
 case "$(uname -m)" in
-  arm64|aarch64) a=arm64 xa=aarch64
+  arm64|aarch64) a=arm64 xa=aarch64 su=ubuntu2404-aarch64 sf=ubuntu24.04-aarch64
+    ss=7c3c966b31d94e26f526cf47d930b2915f7c1019e1090a84051b02eae689c211
     us=a91d5a93010193712d346d761372b7c9db6dfcf093893161c64ca107f05914f2 xs=81075219339d1dc766dee6f1317bfd2713db6c2ea1642bf6e26943491a0f7616 ;;
-  *) a=amd64 xa=x86_64
+  *) a=amd64 xa=x86_64 su=ubuntu2404 sf=ubuntu24.04
+    ss=d43c5cd756284117b617ffc7a2bfa262073c2777eb13c26ef5f2fc68b6e28ef6   # Signatur von swift.org geprüft
     us=e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86 xs=1db531d39dcc96e18d7365b990f4803b896b20bbb5c2b4c9aac4da860460f26d ;;
 esac
 hol() { # <adresse> <summe> <datei>
@@ -34,7 +36,6 @@ fi
 [ -x "$R/opt/xtool/usr/bin/xtool" ] || { echo "xtool is not set up yet. An administrator runs: sudo xtool clokeos-setup" >&2; exit 1; }
 if [ "$1" = clokeos-swift ]; then
   [ "$(id -u)" = 0 ] || { echo "xtool: run sudo xtool clokeos-swift" >&2; exit 1; }
-  [ $a = arm64 ] || { echo "xtool: Swift is only set up on arm64 so far" >&2; exit 1; }
   t="$R/opt/neu"; rm -rf "$t"; mkdir -p "$t/debs" "$t/swift" "$t/lld"
   # undeb.py entpackt .deb-Dateien mit zstd aus Alpine; ein frisches /TUX hat es nicht
   [ -e /TUX/usr/bin/zstd ] || tux -r /TUX -C / /sbin/apk add --no-interactive zstd
@@ -49,17 +50,18 @@ if [ "$1" = clokeos-swift ]; then
   tux -r /TUX -C / /sbin/apk --root "$m" --initdb --arch $xa --keys-dir /etc/apk/keys --repositories-file /dev/null \
     -X https://dl-cdn.alpinelinux.org/alpine/edge/main --no-scripts add lld23
   (cd "$m" && tar cf - lib usr/bin usr/lib) | (cd "$t/lld" && tar xpf -); rm -rf "$m"
-  hol "https://download.swift.org/swift-$SW-release/ubuntu2404-$xa/swift-$SW-RELEASE/swift-$SW-RELEASE-ubuntu24.04-$xa.tar.gz" \
-    7c3c966b31d94e26f526cf47d930b2915f7c1019e1090a84051b02eae689c211 "$t/swift.tgz"
+  hol "https://download.swift.org/swift-$SW-release/$su/swift-$SW-RELEASE/swift-$SW-RELEASE-$sf.tar.gz" \
+    $ss "$t/swift.tgz"
   tar xzpf "$t/swift.tgz" -C "$t/swift" --strip-components 1; rm "$t/swift.tgz"
   for d in swift lld; do rm -rf "$R/opt/$d"; mv "$t/$d" "$R/opt/$d"; done
   rm -rf "$t"
   PATH=/opt/swift/usr/bin:/usr/bin:/bin tux -r "$R" -C / /opt/swift/usr/bin/swift --version
   exit
 fi
-# Zwei Werkzeuge aus xtools SDK liegen fest unter 4 GiB: auf arm64 durch laufende ersetzen (nach jedem "xtool sdk install" neu)
+# Zwei Werkzeuge aus xtools SDK ersetzen (nach jedem "xtool sdk install" neu): sie liegen fest unter 4 GiB, was auf arm64 nicht geht,
+# und der Linker soll auf beiden Architekturen derselbe sein (Fassung 23, kennt arm64e.x1)
 T="$HOME/.swiftpm/swift-sdks/darwin.artifactbundle/toolset/bin"
-if [ $a = arm64 ] && [ -d "$T/orig" ]; then
+if [ -d "$T/orig" ] && [ -d "$R/opt/lld" ]; then
   for f in llvm-lib orig/ld64.lld; do
     cmp -s "$L/${f##*/}" "$T/$f" || { rm -f "$T/$f"; cp "$L/${f##*/}" "$T/$f"; chmod 755 "$T/$f"; }
   done

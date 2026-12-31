@@ -1,5 +1,5 @@
 #!/bin/sh
-# Ersatz für xtools llvm-lib (Apples libtool -static) auf arm64: xtools Fassung ist fest auf Adresse 0x400000 gebunden, und Darwin lässt
+# Ersatz für xtools llvm-lib (Apples libtool -static): xtools Fassung ist fest auf Adresse 0x400000 gebunden, und Darwin lässt
 # auf arm64 Programme erst ab 4 GiB zu. Baut dasselbe Archiv mit llvm-ar aus dem Swift-Paket.
 set -eu
 out= dep= l=$(mktemp); trap 'rm -f "$l"' EXIT
