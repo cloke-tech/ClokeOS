@@ -36,6 +36,34 @@ bool is_font(const char *path) { return ends(path, (const char *const[]){ "ttf",
 // Bücher haben keine festen Seiten; alles andere fließt auf ein Blatt A4
 static bool is_book(const char *path) { return ends(path, (const char *const[]){ "epub", "mobi", "fb2", NULL }); }
 
+// Pakete anderer Programme (Pages, OpenDocument, Logic-Projekte) bringen ihre Vorschau mit, ältere von Apple sogar als PDF
+static bool is_bundle(const char *path) { return ends(path, (const char *const[]){ "pages", "numbers", "key", "odt", "ods", "odp", "odg", "logicx", "band", NULL }); }
+static fz_buffer *bundle_part(const char *path, const char **name)     // name: auch PDF ist recht
+{
+	static const char *const names[] = { "QuickLook/Preview.pdf", "QuickLook/Preview.jpg", "preview.jpg", "QuickLook/Thumbnail.jpg", "QuickLook/Thumbnail.png",
+		"Thumbnails/thumbnail.png", "Alternatives/000/WindowImage.jpg", "WindowImage.jpg", "projectData/WindowImage.jpg", NULL };
+	struct stat st;
+	fz_archive *a = stat(path, &st) == 0 && S_ISDIR(st.st_mode) ? fz_open_directory(ctx, path) : fz_open_archive(ctx, path);
+	fz_buffer *b = NULL;
+
+	fz_var(b);
+	fz_try(ctx) {
+		for (int i = name ? 0 : 1; names[i] && !b; i++)
+			if (fz_has_archive_entry(ctx, a, names[i])) {
+				b = fz_read_archive_entry(ctx, a, names[i]);
+				if (name)
+					*name = names[i];
+			}
+		if (!b)
+			fz_throw(ctx, FZ_ERROR_FORMAT, "no preview");
+	}
+	fz_always(ctx)
+		fz_drop_archive(ctx, a);
+	fz_catch(ctx)
+		fz_rethrow(ctx);
+	return b;
+}
+
 fz_document *open_file(const char *path, const char *password)
 {
 	fz_document *doc = NULL;
@@ -54,6 +82,16 @@ fz_document *open_file(const char *path, const char *password)
 			fz_drop_buffer(ctx, b);
 			free(html);
 		}
+		fz_catch(ctx)
+			fz_rethrow(ctx);
+	} else if (is_bundle(path)) {
+		const char *name = NULL;
+
+		b = bundle_part(path, &name);
+		fz_try(ctx)
+			doc = fz_open_document_with_buffer(ctx, name, b);
+		fz_always(ctx)
+			fz_drop_buffer(ctx, b);
 		fz_catch(ctx)
 			fz_rethrow(ctx);
 	} else
@@ -110,32 +148,19 @@ static fz_pixmap *draw_page(fz_document *doc, int number, float w, float h, fz_c
 	return pix;
 }
 
-// Pakete anderer Programme (Pages, OpenDocument, Logic-Projekte) bringen ihr Vorschaubild mit
-static bool is_bundle(const char *path) { return ends(path, (const char *const[]){ "pages", "numbers", "key", "odt", "ods", "odp", "odg", "logicx", "band", NULL }); }
-
 static fz_pixmap *draw_bundle(const char *path, float w, float h, fz_colorspace *cs)
 {
-	static const char *const names[] = { "QuickLook/Preview.jpg", "preview.jpg", "QuickLook/Thumbnail.jpg", "QuickLook/Thumbnail.png",
-		"Thumbnails/thumbnail.png", "Alternatives/000/WindowImage.jpg", "WindowImage.jpg", "projectData/WindowImage.jpg", NULL };
-	struct stat st;
-	fz_archive *a = NULL;
 	fz_buffer *b = NULL;
 	fz_image *image = NULL;
 	fz_device *dev = NULL;
 	fz_pixmap *pix = NULL;
 
-	fz_var(a);
 	fz_var(b);
 	fz_var(image);
 	fz_var(dev);
 	fz_var(pix);
 	fz_try(ctx) {
-		a = stat(path, &st) == 0 && S_ISDIR(st.st_mode) ? fz_open_directory(ctx, path) : fz_open_archive(ctx, path);
-		for (int i = 0; names[i] && !b; i++)
-			if (fz_has_archive_entry(ctx, a, names[i]))
-				b = fz_read_archive_entry(ctx, a, names[i]);
-		if (!b)
-			fz_throw(ctx, FZ_ERROR_FORMAT, "no preview");
+		b = bundle_part(path, NULL);
 		image = fz_new_image_from_buffer(ctx, b);
 		float k = fz_min(1, fz_min(w / image->w, h / image->h));
 		int iw = fz_maxi(1, (int)(image->w * k + .5f)), ih = fz_maxi(1, (int)(image->h * k + .5f));
@@ -150,7 +175,6 @@ static fz_pixmap *draw_bundle(const char *path, float w, float h, fz_colorspace 
 		fz_drop_device(ctx, dev);
 		fz_drop_image(ctx, image);
 		fz_drop_buffer(ctx, b);
-		fz_drop_archive(ctx, a);
 	}
 	fz_catch(ctx) {
 		fz_ignore_error(ctx);

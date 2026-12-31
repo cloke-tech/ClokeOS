@@ -545,6 +545,47 @@ static void ink(pdf_annot *a, char *s, fz_rect r)
 		}
 	}
 }
+// ein Textfeld ist immer groß genug für seinen Text: breiter bis zum Rand der Seite (nur mit wide), danach mehr Zeilen
+static void roomy(pdf_annot *a, fz_rect page, bool wide)
+{
+	const char *text = pdf_annot_contents(ctx, a), *name;
+	float size, c[4], widest = 0, w = 0, word = 0, limit;
+	int n, rows = 1;
+	fz_rect at = pdf_annot_rect(ctx, a);
+	fz_font *f = fz_new_base14_font(ctx, "Helvetica");
+
+	pdf_annot_default_appearance(ctx, a, &name, &size, &n, c);
+	for (int pass = 0; pass < 2; pass++) {
+		limit = at.x1 - at.x0;
+		w = word = 0;
+		for (const char *p = text; *p;) {
+			fz_font *g = NULL;
+			int rune, glyph;
+			float step;
+
+			p += fz_chartorune(&rune, p);
+			if (rune == '\r')
+				continue;
+			if (rune == '\n') {
+				rows += pass;
+				w = word = 0;
+				continue;
+			}
+			glyph = fz_encode_character_with_fallback(ctx, f, rune, 0, 0, &g);
+			step = fz_advance_glyph(ctx, g ? g : f, glyph, 0) * size;
+			w += step;
+			word = rune == ' ' ? 0 : word + step;
+			widest = fz_max(widest, w);
+			if (pass && w > limit && rune != ' ')
+				rows++, w = word < limit ? word : step;
+		}
+		if (!pass && wide)
+			at.x1 = fz_min(fz_max(at.x1, at.x0 + widest + size * .2f), fz_max(page.x1 - 6, at.x0 + size));
+	}
+	at.y1 = fz_max(at.y1, at.y0 + (rows * 1.2f + .15f) * size);
+	pdf_set_annot_rect(ctx, a, at);
+	fz_drop_font(ctx, f);
+}
 static int add(char *line)
 {
 	int number = (int)num(&line), k = 0, id = 0;
@@ -600,6 +641,8 @@ static int add(char *line)
 		}
 		if (*words_ && t != PDF_ANNOT_STAMP)
 			pdf_set_annot_contents(ctx, a, words_);
+		if (t == PDF_ANNOT_FREE_TEXT)
+			roomy(a, r, true);
 		if (opacity > 0 && opacity < 1)
 			pdf_set_annot_opacity(ctx, a, opacity);
 		pdf_update_annot(ctx, a);
@@ -688,6 +731,8 @@ static void change(char *line)
 			if (pdf_annot_has_line(ctx, a) && pdf_annot_line_end_style(ctx, a) != PDF_ANNOT_LE_NONE)
 				pdf_set_annot_interior_color(ctx, a, 3, c);
 		}
+		if (pdf_annot_type(ctx, a) == PDF_ANNOT_FREE_TEXT && (!strcmp(key, "rect") || !strcmp(key, "text") || !strcmp(key, "size")))
+			roomy(a, r, *key != 'r');
 		pdf_update_annot(ctx, a);
 		pdf_update_page(ctx, p);
 	}

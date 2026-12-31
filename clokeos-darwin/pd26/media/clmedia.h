@@ -1,8 +1,9 @@
 // clmedia.h - ClokeOS: Filme und Musik öffnen, abspielen, Standbilder daraus. Darunter liegt FFmpeg (ffmpeg.sh), der Ton geht über den
-// normalen Ausgang des Systems. Player, Vorschau und Musik benutzen dasselbe. Alles außer cl_still() darf nur ein Faden aufrufen.
+// normalen Ausgang des Systems. Player, Vorschau und Musik benutzen dasselbe. Alles außer cl_still… darf nur ein Faden aufrufen.
 #ifndef CLMEDIA_H
 #define CLMEDIA_H
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #ifdef __cplusplus
 extern "C" {
@@ -44,6 +45,7 @@ bool cl_picture(cl_media *m, const uint8_t **pixels, int *width, int *height, in
 
 // ein Standbild, höchstens max Punkte breit und hoch: Titelbild, Bild aus dem Film oder das Bild selbst. free() gibt es frei.
 uint8_t *cl_still(const char *path, int max, int *width, int *height);
+uint8_t *cl_still_data(const void *data, size_t size, int max, int *width, int *height);
 #ifdef __cplusplus
 }
 #endif

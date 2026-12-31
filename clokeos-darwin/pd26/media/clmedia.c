@@ -1225,9 +1225,35 @@ static AVFrame *tiled(AVFormatContext *f, const AVStreamGroup *group)
 	return whole;
 }
 
-uint8_t *cl_still(const char *path, int max, int *outW, int *outH)
+// ein Bild, das im Speicher liegt (Texturen in 3D-Dateien)
+typedef struct { const uint8_t *data; size_t size, at; } memory;
+
+static int readMemory(void *arg, uint8_t *to, int n)
+{
+	memory *m = arg;
+	size_t left = m->size - m->at, k = (size_t)n < left ? (size_t)n : left;
+
+	memcpy(to, m->data + m->at, k);
+	m->at += k;
+	return k ? (int)k : AVERROR_EOF;
+}
+static int64_t seekMemory(void *arg, int64_t offset, int whence)
+{
+	memory *m = arg;
+
+	if (whence == AVSEEK_SIZE)
+		return (int64_t)m->size;
+	whence &= ~AVSEEK_FORCE;
+	offset += whence == SEEK_CUR ? (int64_t)m->at : whence == SEEK_END ? (int64_t)m->size : 0;
+	if (offset < 0 || offset > (int64_t)m->size)
+		return AVERROR(EINVAL);
+	return (int64_t)(m->at = (size_t)offset);
+}
+
+static uint8_t *still(const char *path, memory *mem, int max, int *outW, int *outH)
 {
 	AVFormatContext *f = NULL;
+	AVIOContext *io = NULL;
 	AVCodecContext *c = NULL;
 	AVPacket *p = av_packet_alloc();
 	AVFrame *frame = av_frame_alloc();
@@ -1238,6 +1264,15 @@ uint8_t *cl_still(const char *path, int max, int *outW, int *outH)
 	bool got = false;
 
 	av_log_set_level(AV_LOG_FATAL);
+	if (mem) {
+		uint8_t *b = av_malloc(32768);
+
+		if (!b || !(f = avformat_alloc_context()) || !(io = avio_alloc_context(b, 32768, 0, mem, readMemory, NULL, seekMemory))) {
+			av_free(b);
+			goto out;
+		}
+		f->pb = io;
+	}
 	if (avformat_open_input(&f, path, NULL, NULL) < 0 || avformat_find_stream_info(f, NULL) < 0)
 		goto out;
 	for (unsigned n = 0; n < f->nb_streams && i < 0; n++)
@@ -1298,5 +1333,11 @@ out:
 	av_frame_free(&frame);
 	avcodec_free_context(&c);
 	avformat_close_input(&f);
+	if (io) {
+		av_freep(&io->buffer);
+		avio_context_free(&io);
+	}
 	return pic.data;
 }
+uint8_t *cl_still(const char *path, int max, int *w, int *h) { return still(path, NULL, max, w, h); }
+uint8_t *cl_still_data(const void *data, size_t size, int max, int *w, int *h) { return still(NULL, &(memory){ data, size, 0 }, max, w, h); }
