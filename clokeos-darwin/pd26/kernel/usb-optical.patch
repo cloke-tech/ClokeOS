@@ -1,0 +1,430 @@
+diff --git a/src/Kernel/Extensions/USB/IOUSBFamily/IOUSBMassStorage/IOUSBMassStorageClass.cpp b/src/Kernel/Extensions/USB/IOUSBFamily/IOUSBMassStorage/IOUSBMassStorageClass.cpp
+index 42b5c56..28d234c 100644
+--- a/src/Kernel/Extensions/USB/IOUSBFamily/IOUSBMassStorage/IOUSBMassStorageClass.cpp
++++ b/src/Kernel/Extensions/USB/IOUSBFamily/IOUSBMassStorage/IOUSBMassStorageClass.cpp
+@@ -7,6 +7,8 @@
+ #include <IOKit/IOBufferMemoryDescriptor.h>
+ #include <IOKit/IOSubMemoryDescriptor.h>
+ #include <IOKit/usb/USB.h>
++#include <IOKit/usb/IOUSBDevice.h>
++#include <IOKit/storage/IOStorageProtocolCharacteristics.h>
+ #include "IOUSBMassStorageClass.h"
+ #include "IOUSBMassStorageDisk.h"
+ 
+@@ -90,6 +92,10 @@ IOUSBMassStorageClass::start(IOService *provider)
+         return false;
+     }
+ 
++    // ClokeOS: discs need a driver of their own, it takes this object as its connection
++    if (publishOptical())
++        return true;
++
+     fDisk = new IOUSBMassStorageDisk;
+     if (!fDisk || !fDisk->initWithTransport(this, 0)) {
+         MSC_Log("failed to create disk nub");
+@@ -136,6 +142,8 @@ IOUSBMassStorageClass::free()
+     }
+     OSSafeReleaseNULL(fCBWMem);
+     OSSafeReleaseNULL(fCSWMem);
++    OSSafeReleaseNULL(fDataMem);
++    OSSafeReleaseNULL(fFunction);
+     super::free();
+ }
+ 
+@@ -180,13 +188,13 @@ IOUSBMassStorageClass::sendCBW(const void *cb, UInt8 cbLen, UInt32 dataLen, bool
+ }
+ 
+ IOReturn
+-IOUSBMassStorageClass::readCSW(UInt32 *residueOut, UInt8 *statusOut)
++IOUSBMassStorageClass::readCSW(UInt32 *residueOut, UInt8 *statusOut, UInt32 timeoutMs)
+ {
+     IOBufferMemoryDescriptor *cswMem = fCSWMem;
+     bzero(cswMem->getBytesNoCopy(), kCSWLength);
+ 
+     IOByteCount got = 0;
+-    IOReturn ret = fBulkIn->Read(cswMem, kBOTTimeoutMs, kBOTTimeoutMs,
++    IOReturn ret = fBulkIn->Read(cswMem, timeoutMs, timeoutMs,
+                                  kCSWLength, (IOUSBCompletion *)NULL, &got);
+ 
+     /* A stalled bulk-in after the data stage is the specified way a device
+@@ -195,7 +203,7 @@ IOUSBMassStorageClass::readCSW(UInt32 *residueOut, UInt8 *statusOut)
+     if (ret == kIOUSBPipeStalled) {
+         fBulkIn->ClearPipeStall(true);
+         got = 0;
+-        ret = fBulkIn->Read(cswMem, kBOTTimeoutMs, kBOTTimeoutMs,
++        ret = fBulkIn->Read(cswMem, timeoutMs, timeoutMs,
+                             kCSWLength, (IOUSBCompletion *)NULL, &got);
+     }
+ 
+@@ -285,7 +293,7 @@ IOUSBMassStorageClass::botTransferLocked(const void *cb, UInt8 cbLen,
+ 
+     UInt32 residue = 0;
+     UInt8 status = 0;
+-    ret = readCSW(&residue, &status);
++    ret = readCSW(&residue, &status, kBOTTimeoutMs);
+     if (ret != kIOReturnSuccess)
+         return ret;
+ 
+@@ -300,3 +308,150 @@ IOUSBMassStorageClass::botTransferLocked(const void *cb, UInt8 cbLen,
+ 
+     return kIOReturnSuccess;
+ }
++
++/* ---- ClokeOS: optical drives ---- */
++
++#define kLargestRead (128U * 1024U)
++
++/* INQUIRY tells what hangs on the interface. For an optical drive this object is the connection ClokeOptical matches on */
++bool
++IOUSBMassStorageClass::publishOptical()
++{
++    fFunction = OSSymbol::withCStringNoCopy(kClokeSCSICommandFunction);
++    fDataMem = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
++        kernel_task, kIOMemoryPhysicallyContiguous | kIODirectionInOut, kLargestRead, 0xffffffffULL);
++    IOBufferMemoryDescriptor *mem = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task, kIODirectionInOut, 36);
++    bool optical = false;
++    if (fFunction && fDataMem && mem) {
++        ClokeSCSICommand c;
++        bzero(&c, sizeof(c));
++        c.cdb[0] = 0x12;
++        c.cdb[4] = 36;
++        c.cdbLength = 6;
++        c.in = true;
++        c.buffer = mem;
++        c.length = 36;
++        c.timeout = 10000;
++        optical = command(&c) == kIOReturnSuccess && !c.status && c.moved >= 5 &&
++                  (*(UInt8 *)mem->getBytesNoCopy() & 0x1f) == kClokeSCSITypeOptical;
++    }
++    OSSafeReleaseNULL(mem);
++    if (!optical) {
++        OSSafeReleaseNULL(fDataMem);
++        return false;
++    }
++
++    IOUSBDevice *device = fInterface->GetDevice();
++    setProperty(kClokeSCSITypeKey, kClokeSCSITypeOptical, 32);
++    if (device) {
++        setProperty("idVendor", device->GetVendorID(), 32);
++        setProperty("idProduct", device->GetProductID(), 32);
++    }
++    OSDictionary *how = OSDictionary::withCapacity(2);
++    OSString *usb = OSString::withCString(kIOPropertyPhysicalInterconnectTypeUSB);
++    OSString *outside = OSString::withCString(kIOPropertyExternalKey);
++    if (how && usb && outside) {
++        how->setObject(kIOPropertyPhysicalInterconnectTypeKey, usb);
++        how->setObject(kIOPropertyPhysicalInterconnectLocationKey, outside);
++        setProperty(kIOPropertyProtocolCharacteristicsKey, how);
++    }
++    OSSafeReleaseNULL(how);
++    OSSafeReleaseNULL(usb);
++    OSSafeReleaseNULL(outside);
++    registerService();
++    MSC_Log("optical drive");
++    return true;
++}
++
++IOReturn
++IOUSBMassStorageClass::callPlatformFunction(const OSSymbol *name, bool wait, void *command_, void *b, void *c, void *d)
++{
++    if (fFunction && name == fFunction && command_)
++        return command((ClokeSCSICommand *)command_);
++    return super::callPlatformFunction(name, wait, command_, b, c, d);
++}
++
++IOReturn
++IOUSBMassStorageClass::command(ClokeSCSICommand *c)
++{
++    if (!c->cdbLength || c->cdbLength > sizeof(c->cdb) || c->length > kLargestRead || (c->length && !c->buffer))
++        return kIOReturnBadArgument;
++    if (isInactive() || !fDataMem)
++        return kIOReturnNoDevice;
++    IOLockLock(fBOTLock);
++    IOReturn ret = commandLocked(c);
++    IOLockUnlock(fBOTLock);
++    return ret;
++}
++
++/* a refused command is an answer like any other here, an empty drive gives one every second */
++IOReturn
++IOUSBMassStorageClass::commandLocked(ClokeSCSICommand *c)
++{
++    c->moved = 0;
++    c->status = 0;
++    fTag++;
++
++    /* a drive that calls its command set ATAPI expects every command in 12 bytes */
++    bool atapi = fInterface->GetInterfaceSubClass() != 6;
++    IOReturn ret = sendCBW(c->cdb, atapi && c->cdbLength < 12 ? 12 : c->cdbLength, c->length, c->in);
++    if (ret != kIOReturnSuccess) {
++        resetRecovery();
++        return ret == kIOUSBTransactionTimeout ? kIOReturnTimeout : ret;
++    }
++
++    IOByteCount moved = 0;
++    if (c->length) {
++        if (!c->in)
++            c->buffer->readBytes(c->offset, fDataMem->getBytesNoCopy(), c->length);
++        if (c->in)
++            ret = fBulkIn->Read(fDataMem, c->timeout, c->timeout, c->length, (IOUSBCompletion *)NULL, &moved);
++        else {
++            ret = fBulkOut->Write(fDataMem, c->timeout, c->timeout, c->length, NULL);
++            moved = c->length;
++        }
++        if (ret == kIOUSBPipeStalled) {
++            (c->in ? fBulkIn : fBulkOut)->ClearPipeStall(true);
++            moved = 0;
++        } else if (ret != kIOReturnSuccess && ret != kIOReturnUnderrun) {
++            resetRecovery();
++            return ret == kIOUSBTransactionTimeout ? kIOReturnTimeout : ret;
++        }
++    }
++
++    UInt32 residue = 0;
++    UInt8 status = 0;
++    ret = readCSW(&residue, &status, c->timeout);
++    if (ret != kIOReturnSuccess || status > 1) {
++        resetRecovery();
++        return ret == kIOUSBTransactionTimeout ? kIOReturnTimeout : ret != kIOReturnSuccess ? ret : kIOReturnIOError;
++    }
++    if (status) {
++        c->status = 2;
++        return kIOReturnSuccess;
++    }
++    if (residue <= c->length && c->length - residue < moved)
++        moved = c->length - residue;
++    if (c->exact && moved != c->length)
++        return kIOReturnUnderrun;
++    if (c->in && moved)
++        c->buffer->writeBytes(c->offset, fDataMem->getBytesNoCopy(), moved);
++    c->moved = (UInt32)moved;
++    return kIOReturnSuccess;
++}
++
++/* bulk-only transport 5.3.4: reset, then clear both pipes */
++void
++IOUSBMassStorageClass::resetRecovery()
++{
++    IOUSBDevRequest request;
++    if (isInactive())
++        return;
++    bzero(&request, sizeof(request));
++    request.bmRequestType = USBmakebmRequestType(kUSBOut, kUSBClass, kUSBInterface);
++    request.bRequest = 0xff;
++    request.wIndex = fInterface->GetInterfaceNumber();
++    fInterface->DeviceRequest(&request);
++    fBulkIn->ClearPipeStall(true);
++    fBulkOut->ClearPipeStall(true);
++}
+diff --git a/src/Kernel/Extensions/USB/IOUSBFamily/IOUSBMassStorage/IOUSBMassStorageClass.h b/src/Kernel/Extensions/USB/IOUSBFamily/IOUSBMassStorage/IOUSBMassStorageClass.h
+index 559ab9e..8d9fdf9 100644
+--- a/src/Kernel/Extensions/USB/IOUSBFamily/IOUSBMassStorage/IOUSBMassStorageClass.h
++++ b/src/Kernel/Extensions/USB/IOUSBFamily/IOUSBMassStorage/IOUSBMassStorageClass.h
+@@ -16,6 +16,7 @@
+ #include <IOKit/usb/IOUSBInterface.h>
+ #include <IOKit/usb/IOUSBPipe.h>
+ #include "IOUSBBOTTransport.h"
++#include "ClokeSCSICommand.h"
+ 
+ class IOUSBMassStorageDisk;
+ 
+@@ -31,6 +32,8 @@ public:
+     IOReturn botTransfer(const void *cb, UInt8 cbLen,
+                          UInt32 dataLen, bool dataIn,
+                          IOMemoryDescriptor *buffer, UInt64 bufOff) override;
++    // ClokeOS: commands of ClokeOptical for an optical drive, which gets no disk nub
++    IOReturn callPlatformFunction(const OSSymbol *name, bool wait, void *command, void *, void *, void *) override;
+ 
+ private:
+     IOUSBInterface       *fInterface;
+@@ -46,7 +49,14 @@ private:
+     IOReturn botTransferLocked(const void *cb, UInt8 cbLen, UInt32 dataLen, bool dataIn,
+                                IOMemoryDescriptor *buffer, UInt64 bufOff);
+     IOReturn sendCBW(const void *cb, UInt8 cbLen, UInt32 dataLen, bool dataIn);
+-    IOReturn readCSW(UInt32 *residueOut, UInt8 *statusOut);
++    IOReturn readCSW(UInt32 *residueOut, UInt8 *statusOut, UInt32 timeoutMs);
++
++    const OSSymbol *fFunction;
++    IOBufferMemoryDescriptor *fDataMem;     // optical drives read through it
++    bool publishOptical();
++    IOReturn command(ClokeSCSICommand *c);
++    IOReturn commandLocked(ClokeSCSICommand *c);
++    void resetRecovery();
+ };
+ 
+ #endif /* _IOUSB_MASS_STORAGE_CLASS_H */
+diff --git a/src/Kernel/Extensions/USB/IOUSBFamily/Info.plist b/src/Kernel/Extensions/USB/IOUSBFamily/Info.plist
+index acf5fae..f615e06 100644
+--- a/src/Kernel/Extensions/USB/IOUSBFamily/Info.plist
++++ b/src/Kernel/Extensions/USB/IOUSBFamily/Info.plist
+@@ -56,6 +56,40 @@
+ 			<key>IOProbeScore</key>
+ 			<integer>10000</integer>
+ 		</dict>
++		<key>IOUSBMassStorageClassATAPI</key>
++		<dict>
++			<key>CFBundleIdentifier</key>
++			<string>org.puredarwin.iokit.IOUSBFamily</string>
++			<key>IOClass</key>
++			<string>IOUSBMassStorageClass</string>
++			<key>IOProviderClass</key>
++			<string>IOUSBInterface</string>
++			<key>bInterfaceClass</key>
++			<integer>8</integer>
++			<key>bInterfaceSubClass</key>
++			<integer>2</integer>
++			<key>bInterfaceProtocol</key>
++			<integer>80</integer>
++			<key>IOProbeScore</key>
++			<integer>10000</integer>
++		</dict>
++		<key>IOUSBMassStorageClassSFF8070i</key>
++		<dict>
++			<key>CFBundleIdentifier</key>
++			<string>org.puredarwin.iokit.IOUSBFamily</string>
++			<key>IOClass</key>
++			<string>IOUSBMassStorageClass</string>
++			<key>IOProviderClass</key>
++			<string>IOUSBInterface</string>
++			<key>bInterfaceClass</key>
++			<integer>8</integer>
++			<key>bInterfaceSubClass</key>
++			<integer>5</integer>
++			<key>bInterfaceProtocol</key>
++			<integer>80</integer>
++			<key>IOProbeScore</key>
++			<integer>10000</integer>
++		</dict>
+ 	</dict>
+ 	<key>NSHumanReadableCopyright</key>
+ 	<string>Copyright Apple Computer, Inc; PureDarwin reconstruction 2026.</string>
+diff --git a/src/Kernel/Extensions/USB/RavynXHCIPort/CMakeLists.txt b/src/Kernel/Extensions/USB/RavynXHCIPort/CMakeLists.txt
+index a9c822e..70fd3fd 100644
+--- a/src/Kernel/Extensions/USB/RavynXHCIPort/CMakeLists.txt
++++ b/src/Kernel/Extensions/USB/RavynXHCIPort/CMakeLists.txt
+@@ -7,6 +7,7 @@ set_property(TARGET RavynXHCIPort.kext PROPERTY OUTPUT_NAME RavynXHCIPort)
+ target_sources(RavynXHCIPort.kext PRIVATE
+     RavynXHCIPort.cpp
+     RavynXHCIMassStorageDisk.cpp
++    RavynXHCIOptical.cpp
+     RavynXHCIUSBBus.cpp
+ )
+ 
+diff --git a/src/Kernel/Extensions/USB/RavynXHCIPort/RavynXHCIPort.cpp b/src/Kernel/Extensions/USB/RavynXHCIPort/RavynXHCIPort.cpp
+index 3b66874..a5f8995 100644
+--- a/src/Kernel/Extensions/USB/RavynXHCIPort/RavynXHCIPort.cpp
++++ b/src/Kernel/Extensions/USB/RavynXHCIPort/RavynXHCIPort.cpp
+@@ -34,6 +34,7 @@
+ #include <IOKit/IODeviceTreeSupport.h>
+ #include "RavynXHCIPort.h"
+ #include "RavynXHCIMassStorageDisk.h"
++#include "RavynXHCIOptical.h"
+ #include "RavynXHCIUSBBus.h"
+ #include <IOKit/usb/IOUSBDevice.h>
+ 
+@@ -1744,7 +1745,7 @@ void RavynXHCIPort::disconnectUSBDevices(UInt32 rootPort, UInt32 route, UInt32 m
+         bool matched = fUSBDeviceNubs[slot] || fHubs[slot].valid;
+         // mass storage has no IOUSBDevice nub: retire its fMSC entry under the BOT lock,
+         // which waits out a command in flight. later commands fail with no device
+-        RavynXHCIMassStorageDisk *disk = NULL;
++        IOService *disk = NULL;
+         if (fMSCLock) {
+             IOLockLock(fMSCLock);
+             for (int i = 0; i < 16; i++) {
+@@ -1757,6 +1758,8 @@ void RavynXHCIPort::disconnectUSBDevices(UInt32 rootPort, UInt32 route, UInt32 m
+             IOLockUnlock(fMSCLock);
+         }
+         if (disk) {
++            // ClokeOS: an optical drive does not take the BOT lock, wait for its command as well
++            if (RavynXHCIOptical *drive = OSDynamicCast(RavynXHCIOptical, disk)) drive->retire();
+             // not synchronous. the block storage stack above it may still be failing I/O back
+             disk->terminate(kIOServiceRequired);
+             disk->release();
+@@ -2801,6 +2804,7 @@ bool RavynXHCIPort::enumerateSlotDevice(UInt32 slotId, UInt32 rootPort0based, UI
+     // the bulk endpoint a SuperSpeed companion descriptor that follows belongs to, 0 none, 1 in, 2 out
+     int lastBulk = 0;
+     UInt8 mscIface = 0;
++    bool atapi = false;
+     // any interface that is not the disk: then the device is a composite and every interface needs publishing
+     bool otherIface = false;
+ 
+@@ -2814,9 +2818,14 @@ bool RavynXHCIPort::enumerateSlotDevice(UInt32 slotId, UInt32 rootPort0based, UI
+         if (type == 4 /* interface */ && len >= sizeof(USBInterfaceDescriptor)) {
+             USBInterfaceDescriptor *ifd = (USBInterfaceDescriptor *)(cfgBuf + off);
+             inMSCInterface = (ifd->bInterfaceClass == USB_IF_CLASS_MASS_STORAGE &&
+-                              ifd->bInterfaceSubClass == USB_IF_SUBCLASS_SCSI &&
++                              // ClokeOS: optical drives also call their command set ATAPI or SFF-8070i
++                              (ifd->bInterfaceSubClass == USB_IF_SUBCLASS_SCSI ||
++                               ifd->bInterfaceSubClass == 2 || ifd->bInterfaceSubClass == 5) &&
+                               ifd->bInterfaceProtocol == USB_IF_PROTOCOL_BULK_ONLY);
+-            if (inMSCInterface && !foundMSC) mscIface = ifd->bInterfaceNumber;
++            if (inMSCInterface && !foundMSC) {
++                mscIface = ifd->bInterfaceNumber;
++                atapi = ifd->bInterfaceSubClass != USB_IF_SUBCLASS_SCSI;
++            }
+             if (inMSCInterface) foundMSC = true;
+             else if (ifd->bAlternateSetting == 0) otherIface = true;
+         } else if (type == 0x30 /* superspeed endpoint companion */ && len >= 6) {
+@@ -2911,12 +2920,22 @@ bool RavynXHCIPort::enumerateSlotDevice(UInt32 slotId, UInt32 rootPort0based, UI
+     m.bulkInBurst = bulkInBurst;
+     m.bulkOutBurst = bulkOutBurst;
+     m.iface = mscIface;
++    m.atapi = atapi;
+     m.cfgValue = cfgValue;
+     m.bulkOutMaxPacket = bulkOutMaxPkt;
+ 
+-    RavynXHCIMassStorageDisk *disk = new RavynXHCIMassStorageDisk;
+-    if (!disk) return false;
+-    if (!disk->initWithPort(this, idx) || !disk->attach(this)) {
++    // ClokeOS: discs need a driver of their own, here the drive only gets its connection
++    IOService *disk = RavynXHCIOptical::ifOptical(this, idx, devDesc.idVendor, devDesc.idProduct);
++    if (!disk) {
++        RavynXHCIMassStorageDisk *stick = new RavynXHCIMassStorageDisk;
++        if (!stick) return false;
++        if (!stick->initWithPort(this, idx)) {
++            stick->release();
++            return false;
++        }
++        disk = stick;
++    }
++    if (!disk->attach(this)) {
+         disk->release();
+         return false;
+     }
+diff --git a/src/Kernel/Extensions/USB/RavynXHCIPort/RavynXHCIPort.h b/src/Kernel/Extensions/USB/RavynXHCIPort/RavynXHCIPort.h
+index a75255c..47cf1c0 100644
+--- a/src/Kernel/Extensions/USB/RavynXHCIPort/RavynXHCIPort.h
++++ b/src/Kernel/Extensions/USB/RavynXHCIPort/RavynXHCIPort.h
+@@ -43,6 +43,7 @@
+ extern void XHCI_Log(const char *fmt, ...);
+ 
+ class RavynXHCIMassStorageDisk;
++class RavynXHCIOptical;
+ class RavynXHCIUSBBus;
+ class IOUSBDevice;
+ 
+@@ -53,6 +54,7 @@ class RavynXHCIPort : public IOService
+ {
+     OSDeclareDefaultStructors(RavynXHCIPort);
+     friend class RavynXHCIMassStorageDisk;
++    friend class RavynXHCIOptical;
+     friend class RavynXHCIUSBBus;
+ 
+ public:
+@@ -92,6 +94,7 @@ private:
+         char     vendor[9];
+         char     product[17];
+         UInt8    iface;          // bInterfaceNumber, for the bulk-only reset
++        bool     atapi;          // ClokeOS: calls its command set ATAPI, commands are 12 bytes long
+         UInt8    cfgValue;       // bConfigurationValue, set again after a port reset
+         UInt16   bulkOutMaxPacket;
+         UInt8    bulkInBurst;    // SuperSpeed companion bMaxBurst, 0 below SuperSpeed
+@@ -284,7 +287,7 @@ private:
+     HubDevice fHubs[64];
+ 
+     MSCDevice fMSC[16];
+-    RavynXHCIMassStorageDisk * fDiskNubs[16];
++    IOService * fDiskNubs[16];   // ClokeOS: a RavynXHCIMassStorageDisk or a RavynXHCIOptical
+     // one bulk-only command at a time, and unplug takes it to retire an fMSC entry
+     IOLock                   * fMSCLock;
+     // dma buffers every bot command reuses under fMSCLock, three contiguous allocations per command

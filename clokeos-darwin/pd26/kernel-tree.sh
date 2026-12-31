@@ -7,6 +7,8 @@
 #   PDACPIPlatform  kernel/pdacpi-i2c-pci.patch   I2C-Controller als PCI-Geräte (Touchpad des HP 15s)
 #   PDACPIPlatform  kernel/pdacpi-power.patch     Leerlauf mit MWAIT und HWP (sysctl machdep.power.*), Deckel am Notebook
 #   USB, I2C, seriell kernel/wakeups.patch       Weniger Aufwachen im Leerlauf: Reserveabfragen seltener, Touchpad schläft mit
+#   USB             kernel/usb-optical.patch     CD-, DVD- und Blu-ray-Laufwerke bekommen einen eigenen Treiber:
+#                   kernel/optical               ClokeOptical, von optical.py in die Quellen und Listen eingetragen
 #   IOGOPFramebuffer kernel/iogopfb-handover.patch  Übergabe des Bildschirms an den Grafiktreiber
 #   PDDRMFramebuffer kernel/pddrm-hdr.patch    Bildschirmdaten (EDID) und HDR10 für den Compositor: 10 Bit, ST 2084, BT.2020
 #   PDNVLoader      kernel/pdnvloader-rtx.patch   NVIDIA 580 als Option (pdnv=1), RTX-Karten ohne GSP (pdnv=2)
@@ -21,6 +23,7 @@ git clean -qfd src
 git submodule update -q --init external/corecrypto
 shopt -s nullglob
 for p in "$here"/kernel/upstream/*.patch "$here"/kernel/*.patch; do git apply --whitespace=nowarn "$p"; done
+python3 "$here/kernel/optical/optical.py" "$pd"
 python3 "$here/wifi-fixes.py" "$pd" "$debug"
 git add -A src     # der Flake sieht nur Dateien, die git kennt
 echo "PureDarwin $(git rev-parse --short "$ref") mit ClokeOS-Korrekturen (WLAN-Debug $debug): $(git diff --cached --name-only | wc -l | tr -d ' ') Dateien"
