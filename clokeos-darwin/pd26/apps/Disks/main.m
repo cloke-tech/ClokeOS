@@ -626,6 +626,9 @@ static int run(NSArray *args)
         if (NSPointInRect(p, [r[0] rectValue])) {
             _selected = r[1];
             [self setNeedsDisplay:YES];
+            // ClokeOS: the eject mark at the end of the row
+            if (p.x >= SIDE_W - 36 && p.x < SIDE_W && [_selected isKindOfClass:[Disk class]] && !((Disk *)_selected)->internal)
+                [self toggleMount:nil];
             return;
         }
     }
@@ -641,7 +644,9 @@ static int run(NSArray *args)
 {
     if (v->mount == nil || v->boot)
         return;
-    if (run(@[ @"/sbin/umount", v->mount ]) != 0)
+    // ClokeOS: what could be pulled out needs no administrator, a built-in disk does
+    if (run(@[ @"/usr/libexec/clokeos-volume", @"unmount", [@"/dev/" stringByAppendingString:v->bsd] ]) != 0
+        && run(@[ @"/usr/bin/sudo", @"-n", @"/sbin/umount", v->mount ]) != 0)
         [self failed:[NSString stringWithFormat:NSLocalizedString(@"“%@” couldn’t be unmounted.", @""), v->name]];
 }
 
@@ -651,12 +656,13 @@ static int run(NSArray *args)
     NSDictionary *types = @{ @"ext4": @"ext4", @"FAT32": @"msdos", @"APFS": @"apfs", @"HFS+": @"hfs" };
     NSString *type = types[v->fs], *where = [@"/Volumes" stringByAppendingPathComponent:v->name];
 
-    if (v->mount != nil || type == nil)
+    if (v->mount != nil)
         return;
-    mkdir("/Volumes", 0755);
-    mkdir([where fileSystemRepresentation], 0755);
-    if (run(@[ @"/sbin/mount", @"-t", type, [@"/dev/" stringByAppendingString:v->bsd], where ]) != 0) {
-        rmdir([where fileSystemRepresentation]);
+    if (run(@[ @"/usr/libexec/clokeos-volume", @"mount", [@"/dev/" stringByAppendingString:v->bsd] ]) == 0 || type == nil)
+        return;
+    run(@[ @"/usr/bin/sudo", @"-n", @"/bin/mkdir", @"-p", where ]);
+    if (run(@[ @"/usr/bin/sudo", @"-n", @"/sbin/mount", @"-t", type, [@"/dev/" stringByAppendingString:v->bsd], where ]) != 0) {
+        run(@[ @"/usr/bin/sudo", @"-n", @"/bin/rmdir", where ]);
         [self failed:[NSString stringWithFormat:NSLocalizedString(@"“%@” couldn’t be mounted.", @""), v->name]];
     }
 }
@@ -667,8 +673,10 @@ static int run(NSArray *args)
         Volume *v = _selected;
         v->mount != nil ? [self unmount:v] : [self mount:v];
     } else if ([_selected isKindOfClass:[Disk class]]) {
-        for (Volume *v in ((Disk *)_selected)->vols)
-            [self unmount:v];
+        Disk *d = _selected;
+        NSString *dev = [@"/dev/" stringByAppendingString:d->bsd];
+        if (run(d->image ? @[ @"/usr/bin/hdiutil", @"detach", dev ] : @[ @"/usr/libexec/clokeos-volume", @"eject", dev ]) != 0)
+            [self failed:[NSString stringWithFormat:NSLocalizedString(@"“%@” could not be ejected.", @""), d->name]];
     }
     [self reload];
 }

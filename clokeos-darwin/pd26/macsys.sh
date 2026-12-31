@@ -45,6 +45,10 @@ cc -o "$st/flock" "$here/macsys/flock.c"
 cc -fobjc-arc -Wno-deprecated-declarations -Wno-unguarded-availability-new -I"$here/include" -I"$here/glass" -include "$here/include/pdprivate.h" \
   -o "$st/open" "$here"/macsys/{open,OpenPanel}.m -Wl,-force_load,"$(dirname "$st")/CLGlass.a" "$(dirname "$st")/chkstk.o" -framework AppKit -framework Foundation
 cc -std=gnu11 -o "$st/clokeos-dmg" "$top/dmg/dmg.c"
+# Datenträger auswerfen und einhängen, setuid root: liegt in einem eigenen Baum, damit inject.sh das Recht mitnimmt
+mkdir -p "$st/su"
+cc -std=gnu11 -Wall -fno-stack-check -Wl,-sectcreate,__RESTRICT,__restrict,/dev/null -o "$st/su/clokeos-volume" "$here/macsys/volume.c" -framework DiskArbitration -framework CoreFoundation
+chmod 4755 "$st/su/clokeos-volume"
 # Menüs der Mac-Programme in PDs Menüleiste (Gegenstück: macapps/appkit/ws/WSMenu.m)
 cc -fobjc-arc -o "$st/clokemenubridge" "$here/macsys/clokemenubridge.m" -framework Foundation
 # CDs und .iso: der Treiber ist da, diskarbitrationd braucht dazu ein Programm, das sie erkennt
@@ -100,7 +104,7 @@ r="$st/root/usr/lib"
   "$st/git-remote-http=/usr/libexec/git-core/git-remote-http" \
   "$st/flock=/usr/bin/flock" "$here/macsys/codesign=/usr/bin/codesign" \
   "$here/macsys/clokeos-macapp=/usr/libexec/clokeos-macapp" "$st/CoreFoundation=$cf" \
-  "$st/open=/usr/bin/open" "$st/clokeos-dmg=/usr/libexec/clokeos-dmg" "$st/clokeos-pkginstall=/usr/sbin/clokeos-pkginstall" \
+  "$st/open=/usr/bin/open" "$st/clokeos-dmg=/usr/libexec/clokeos-dmg" "@$st/su=/usr/libexec" "$st/clokeos-pkginstall=/usr/sbin/clokeos-pkginstall" \
   "$st/cd9660.fs=/System/Library/Filesystems/cd9660.fs" "$st/clokeos-archive=/usr/libexec/clokeos-archive" "$ar/licenses=/usr/share/doc/clokeos-archive" \
   "$st/clokemenubridge=/usr/libexec/clokemenubridge" | tail -1
 

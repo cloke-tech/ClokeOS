@@ -2,7 +2,7 @@
 //
 //   open [-a <Programm>] [-b <Bundle-ID>] [Datei|Programm ...]
 //   open --compress <Datei> ...   Zip-Archiv daneben anlegen ("Komprimieren" im Fundus)
-//   open --eject <Volume>         Image oder Datenträger auswerfen (Seitenleiste des Fundus)
+//   open --eject <Volume|/dev/diskN>  Image oder Datenträger auswerfen (Seitenleiste des Fundus, Disks)
 //
 // - Mac-Programme (Apples SDK) startet /usr/libexec/clokeos-macapp mit ClokeOS' Mac-Frameworks (pd26/include/clokemacapp.h)
 // - Images (.dmg, .iso, .img, .cdr): hdiutil hängt sie nach /Volumes ein. Was PDs Treiber nicht lesen, packen clokeos-dmg oder
@@ -238,9 +238,15 @@ static BOOL openImage(NSString *path)
 static int eject(NSString *volume)
 {
     NSString *mark = [volume stringByAppendingPathComponent:@".clokeos-dmg"];
-    BOOL unpacked = [NSFileManager.defaultManager fileExistsAtPath:mark];
-    NSArray *argv = unpacked ? asRoot(@[ @"/usr/libexec/clokeos-dmg", @"eject", volume ]) : @[ @"/usr/bin/hdiutil", @"detach", volume ];
-    int rc = run(argv[0], tail(argv), NULL);
+    int rc = 1;
+    if ([NSFileManager.defaultManager fileExistsAtPath:mark]) {
+        NSArray *argv = asRoot(@[ @"/usr/libexec/clokeos-dmg", @"eject", volume ]);
+        rc = run(argv[0], tail(argv), NULL);
+    } else {
+        // hdiutil kennt nur Images; Sticks, Discs und externe Platten wirft clokeos-volume aus
+        if (![volume hasPrefix:@"/dev/"]) rc = run(@"/usr/bin/hdiutil", @[ @"detach", volume ], NULL);
+        if (rc != 0) rc = run(@"/usr/libexec/clokeos-volume", @[ @"eject", volume ], NULL);
+    }
     if (rc != 0) message(T(@"“%@” could not be ejected."), volume, T(@"Check that nothing is using the volume, then try again."), NO);
     return rc != 0;
 }

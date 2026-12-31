@@ -317,8 +317,7 @@
 "Disk Image" = "Image";
 "Disk image" = "Image-Datei";
 "Disk Images" = "Image-Dateien";
-"Disks" = "Festplatten";
-"Disks|Disks" = "Laufwerke";
+"Disks" = "Laufwerke";
 "Disks|None" = "Keine";
 "Disks|Partition" = "Partitionieren";
 "Display" = "Monitor";
