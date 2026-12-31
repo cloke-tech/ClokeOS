@@ -29,6 +29,8 @@
 - (NSSize)pictureSize;                                  // gedreht, 0: noch unbekannt
 - (CGFloat)scale;
 - (BOOL)fits;
+- (NSRect)place;                                        // wo das Bild in der Ansicht liegt
+- (void)showImage:(CGImageRef)image;                    // ein bearbeiteter Stand statt der Datei; gleiche Größe: gleicher Ausschnitt
 - (int)turn;                                            // 0 bis 3 Vierteldrehungen nach rechts
 - (void)turnBy:(int)quarters;
 - (IBAction)zoomIn:(id)sender;

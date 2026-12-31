@@ -5,6 +5,8 @@
 #include <math.h>
 #include <string.h>
 
+bool blackened;
+
 // ---- Text an einer Stelle ----
 
 // zusammenhängende Zeichen einer Zeile in derselben Schrift, Größe und Farbe
@@ -274,8 +276,10 @@ void redact(char *line)                 // SEITE x0,y0,x1,y1;…
 		for (char *one; n < 512 && (one = strsep(&shape, ";"));)
 			if (*one)
 				q[n++] = fz_quad_from_rect(fz_translate_rect(rect(one), r.x0, r.y0));
-		if (n)
+		if (n) {
 			take_out(p, q, n, true);
+			blackened = true;
+		}
 	}
 	fz_always(ctx)
 		fz_drop_page(ctx, &p->super);

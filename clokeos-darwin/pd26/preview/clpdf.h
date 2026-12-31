@@ -14,6 +14,7 @@ int write_picture(char **args);
 
 // clsession.c: gebraucht von cledit.c
 extern pdf_document *pdf;
+extern bool blackened;                  // cledit.c: es wurde etwas geschwärzt
 char *field(char **line);
 float num(char **line);
 char *plain(char *s);

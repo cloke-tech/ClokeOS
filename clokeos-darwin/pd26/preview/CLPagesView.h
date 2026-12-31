@@ -1,7 +1,8 @@
 // CLPagesView.h - ClokeOS: die Seiten eines Dokuments untereinander, mit Auswahl, Suche, Links; in PDF auch bearbeiten (ohne ARC)
 #import "CLDoc.h"
 
-typedef enum { CLToolSelect, CLToolHighlight, CLToolUnderline, CLToolStrikeout, CLToolInk, CLToolRect, CLToolOval, CLToolLine, CLToolArrow, CLToolText, CLToolNote, CLToolPlace } CLTool;
+typedef enum { CLToolSelect, CLToolHighlight, CLToolUnderline, CLToolStrikeout, CLToolInk, CLToolRect, CLToolOval, CLToolLine, CLToolArrow, CLToolText, CLToolNote, CLToolPlace,
+	CLToolWords, CLToolRedact } CLTool;                    // vorhandenen Text ändern, schwärzen
 
 @class CLPagesView;
 @protocol CLPagesDelegate <NSObject>
@@ -14,7 +15,7 @@ typedef enum { CLToolSelect, CLToolHighlight, CLToolUnderline, CLToolStrikeout, 
 @interface CLDocObject : NSObject {             // Markierung, Form, Text oder Formularfeld
 @public
     int page, number, flags;                    // Merkmale: 1 nur lesen, 2 mehrzeilig
-    NSString *kind, *text;
+    NSString *kind, *text, *face;               // face: Schrift einer vorhandenen Textzeile (kind "line")
     NSArray *choices;
     NSRect rect;                                // Punkte auf der Seite, von links oben
     NSColor *color;
@@ -51,6 +52,7 @@ typedef enum { CLToolSelect, CLToolHighlight, CLToolUnderline, CLToolStrikeout, 
     NSString *_placing;                         // Datei des Bildes, das der nächste Klick absetzt
     NSMutableDictionary *_colors;
     NSArray *_ink;                              // Unterschrift: Striche in 0…1
+    NSPoint _wordsAt;
     BOOL _bar;
     CGFloat _barFrom;
 }
@@ -70,6 +72,7 @@ typedef enum { CLToolSelect, CLToolHighlight, CLToolUnderline, CLToolStrikeout, 
 - (CGFloat)scale;
 - (int)fit;                             // 0 von Hand, 1 Breite, 2 ganze Seite
 - (int)currentPage;
+- (NSRect)rectOfPage:(int)page;         // wo sie jetzt in der Ansicht liegt
 - (void)goToPage:(int)page;
 - (void)goToPage:(int)page rect:(NSRect)r;
 - (IBAction)zoomIn:(id)sender;

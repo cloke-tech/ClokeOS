@@ -14,6 +14,7 @@
 {
     [kind release];
     [text release];
+    [face release];
     [choices release];
     [color release];
     [super dealloc];
@@ -71,7 +72,7 @@ static NSString *plain(NSString *s)     // \n, \t und \\ aus der Antwort zurück
     self.lineWidth = 2;
     self.fontSize = 14;
     _colors = [[NSMutableDictionary alloc] init];
-    for (int t = CLToolSelect; t <= CLToolPlace; t++)
+    for (int t = CLToolSelect; t <= CLToolRedact; t++)
         _colors[@(t)] = hexColor(t == CLToolHighlight || t == CLToolNote ? @"ffd60a" : t == CLToolText || t == CLToolPlace ? @"1c1c1e" : @"ff3b30");
     [self setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
     return self;
@@ -247,6 +248,7 @@ static NSString *plain(NSString *s)     // \n, \t und \\ aus der Antwort zurück
 
     return _n ? [self pageNear:NSMinY(r) + NSHeight(r) * .4] : 0;
 }
+- (NSRect)rectOfPage:(int)page { return [self rectOf:page]; }
 - (NSPoint)point:(NSPoint)p on:(int)page
 {
     NSRect r = [self rectOf:page];
@@ -586,6 +588,10 @@ static NSRect gripRect(NSRect r, int g)         // 1 bis 8, von links oben im Uh
         [p setLineWidth:1];
         [p appendBezierPathWithRect:r];
         break;
+    case CLToolRedact:
+        [[NSColor colorWithCalibratedWhite:0 alpha:.72] setFill];
+        [NSBezierPath fillRect:r];
+        return;
     default: return;
     }
     [p stroke];
@@ -932,7 +938,7 @@ static NSRect gripRect(NSRect r, int g)         // 1 bis 8, von links oben im Uh
     [_editor setDelegate:self];
     [_editor setRichText:NO];
     [_editor setAllowsUndo:YES];
-    [_editor setFont:[NSFont fontWithName:@"Helvetica" size:size * _scale] ?: [NSFont systemFontOfSize:size * _scale]];
+    [_editor setFont:[NSFont fontWithName:o && o->face ? o->face : @"Helvetica" size:size * _scale] ?: [NSFont systemFontOfSize:size * _scale]];
     [_editor setTextColor:field || note ? [NSColor blackColor] : o ? o->color : _colors[@(tool)]];
     [_editor setInsertionPointColor:[NSColor blackColor]];
     [_editor setBackgroundColor:[_editScroll backgroundColor]];
@@ -967,6 +973,35 @@ static NSRect gripRect(NSRect r, int g)         // 1 bis 8, von links oben im Uh
     [self placeEditor];
     [_editor setFrameSize:[[_editScroll contentView] bounds].size];
 }
+// eine Textzeile, die schon im Dokument steht: ihr Text kommt in dasselbe Schreibfeld, danach schreibt der Prozess sie neu
+- (void)wordsAt:(NSPoint)at page:(int)page
+{
+    [_doc ask:@[ @"line", @(page), @(at.x), @(at.y) ] done:^(NSArray *lines, NSString *answer) {
+        NSArray *f = [answer componentsSeparatedByString:@" "];
+
+        if (tool != CLToolWords || _editScroll)
+            return;
+        if ([f count] < 10 || ![f[0] isEqualToString:@"line"]) {
+            NSBeep();
+            return;
+        }
+        CLDocObject *o = [[[CLDocObject alloc] init] autorelease];
+        NSString *style = f[8];
+        BOOL bold = [style rangeOfString:@"b"].length, italic = [style rangeOfString:@"i"].length, mono = [style rangeOfString:@"m"].length, serif = [style rangeOfString:@"s"].length;
+        NSString *base = mono ? @"Courier" : serif ? @"Times" : @"Helvetica", *slant = mono || !serif ? @"Oblique" : @"Italic";
+
+        o->page = page;
+        o->kind = @"line";
+        o->rect = span(NSMakePoint([f[1] doubleValue], [f[2] doubleValue]), NSMakePoint([f[3] doubleValue], [f[4] doubleValue]));
+        o->width = [f[6] doubleValue];
+        o->color = [hexColor(f[7]) retain];
+        o->face = [(bold || italic ? [NSString stringWithFormat:@"%@-%@%@", base, bold ? @"Bold" : @"", italic ? slant : @""] : serif && !mono ? @"Times-Roman" : base) copy];
+        o->text = [plain([[f subarrayWithRange:NSMakeRange(9, [f count] - 9)] componentsJoinedByString:@" "]) copy];
+        _wordsAt = at;
+        [self beginEditing:o page:page rect:NSOffsetRect(o->rect, 0, MIN(0, [f[5] doubleValue] - o->width * 1.02 - NSMinY(o->rect)))];
+        [_editor selectAll:nil];
+    }];
+}
 - (void)endEditing
 {
     if (_editScroll == nil)
@@ -987,7 +1022,10 @@ static NSRect gripRect(NSRect r, int g)         // 1 bis 8, von links oben im Uh
     if (had)
         [[self window] makeFirstResponder:self];
     [self setNeedsDisplay:YES];
-    if (o && [o->kind hasPrefix:@"field"]) {
+    if (o && [o->kind isEqualToString:@"line"]) {
+        if (![s isEqualToString:o->text])
+            [self edit:@[ @"retype", @(page), @(_wordsAt.x), @(_wordsAt.y), s ] page:page];
+    } else if (o && [o->kind hasPrefix:@"field"]) {
         if (![s isEqualToString:o->text])
             [self edit:@[ @"field", @(page), @(o->number), s ] page:page];
     } else if (o) {
@@ -1004,7 +1042,7 @@ static NSRect gripRect(NSRect r, int g)         // 1 bis 8, von links oben im Uh
 }
 - (BOOL)textView:(NSTextView *)v doCommandBySelector:(SEL)sel
 {
-    BOOL many = _edited == nil || ![_edited->kind hasPrefix:@"field"] || _edited->flags & 2;
+    BOOL many = _edited == nil || !([_edited->kind hasPrefix:@"field"] || [_edited->kind isEqualToString:@"line"]) || _edited->flags & 2;
 
     if (sel == @selector(cancelOperation:)) {
         [_editor setString:_edited ? _edited->text : @""];
@@ -1115,7 +1153,7 @@ static NSRect gripRect(NSRect r, int g)         // 1 bis 8, von links oben im Uh
         return;
     if (tool == CLToolSelect && [self linkAt:p])
         [[NSCursor pointingHandCursor] set];
-    else if (tool >= CLToolHighlight && tool <= CLToolStrikeout)
+    else if ((tool >= CLToolHighlight && tool <= CLToolStrikeout) || tool == CLToolWords)
         [[NSCursor IBeamCursor] set];
     else if (tool != CLToolSelect)
         [[NSCursor crosshairCursor] set];
@@ -1191,7 +1229,7 @@ static NSRect gripRect(NSRect r, int g)         // 1 bis 8, von links oben im Uh
         }
     }
     switch (tool) {
-    case CLToolInk: case CLToolRect: case CLToolOval: case CLToolLine: case CLToolArrow: case CLToolText:
+    case CLToolInk: case CLToolRect: case CLToolOval: case CLToolLine: case CLToolArrow: case CLToolText: case CLToolRedact:
         [_stroke release];
         _stroke = [[NSMutableArray alloc] initWithObjects:[NSValue valueWithPoint:p], nil];
         return;
@@ -1199,6 +1237,10 @@ static NSRect gripRect(NSRect r, int g)         // 1 bis 8, von links oben im Uh
         [self beginEditing:nil page:page rect:NSMakeRect(_from.x, _from.y, 0, 0)];
         return;
     case CLToolPlace: return;
+    case CLToolWords:
+        _down.x = -1;
+        [self wordsAt:_from page:page];
+        return;
     default: break;
     }
     _mode = [e clickCount] > 2 ? 2 : [e clickCount] == 2 ? 1 : 0;
@@ -1278,6 +1320,10 @@ static NSRect gripRect(NSRect r, int g)         // 1 bis 8, von links oben im Uh
     }
     if (!big)
         return;
+    if (tool == CLToolRedact) {                 // bleibt gewählt, meist ist es mehr als eine Stelle
+        [self edit:@[ @"redact", @(_fromPage), [self geometry:r] ] page:_fromPage];
+        return;
+    }
     if (tool == CLToolInk) {
         NSMutableArray *g = [NSMutableArray array];
         NSPoint was = NSMakePoint(-1e9, 0);

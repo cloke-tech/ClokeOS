@@ -15,13 +15,13 @@
 //   add I ART FARBE BREITE DECKKRAFT GEOMETRIE TEXT      highlight underline strikeout squiggly (Rechtecke x0,y0,x1,y1;…) ink (Striche
 //                                      x,y x,y …;…) rect oval line arrow text note image (Text = Datei): "ok NUMMER"
 //   change I NUMMER rect|color|fill|width|opacity|text|size WERT        delete I NUMMER        field I NUMMER WERT
-//   rotate I GRAD     remove I,J,…     move I J     insert VOR DATEI     blank VOR B H        "ok SEITEN"
+//   rotate I,J,… GRAD     remove I,J,…     move I,J,… VOR     insert VOR DATEI     blank VOR B H        "ok SEITEN"
 //   undo / redo / state                "ok SEITEN" / "state KANN_ZURÜCK KANN_VOR GEÄNDERT"
 //   line I x y                         Text dort: "line x0 y0 x1 y1 GRUNDLINIE GRÖSSE FARBE STIL TEXT" oder "none"
 //   retype I x y TEXT                  diesen Text neu schreiben, möglichst in seiner Schrift; leer: entfernen
 //   redact I x0,y0,x1,y1;…             schwärzen, was darunter liegt, ist weg       crop I x0,y0,x1,y1|all     beschneiden
 //   extract I,J,… DATEI                diese Seiten als eigenes Dokument
-//   save DATEI                         auch über das Original, das bleibt bis zum Schluss heil
+//   save DATEI [keep|none|lock KENNWORT]   auch über das Original, das bleibt bis zum Schluss heil
 //   convert DATEI                      jedes Dokument als PDF sichern
 #include "clpdf.h"
 #include <errno.h>
@@ -55,6 +55,8 @@ char *plain(char *s)
 {
 	char *d = s;
 
+	if (!*s)                        // ein fehlendes Feld liegt im festen Speicher
+		return s;
 	for (char *p = s; *p; p++)
 		*d++ = *p != '\\' || !p[1] ? *p : *++p == 'n' ? '\n' : *p == 't' ? '\t' : *p;
 	*d = 0;
@@ -794,13 +796,35 @@ static void fill(char *line)
 
 // ---- Seiten umbauen ----
 
+static int numbers(char *list, int *to, int most)       // "3,4,7", nur vorhandene Seiten, jede einmal, aufsteigend
+{
+	int all = pdf_count_pages(ctx, pdf), n = 0;
+
+	for (char *one; (one = strsep(&list, ",")) && n < most;) {
+		int v = atoi(one), k = n;
+
+		if (!*one || v < 0 || v >= all)
+			continue;
+		while (k > 0 && to[k - 1] > v)
+			k--;
+		if (k > 0 && to[k - 1] == v)
+			continue;
+		memmove(to + k + 1, to + k, (size_t)(n - k) * sizeof *to);
+		to[k] = v;
+		n++;
+	}
+	return n;
+}
 static void rotate(char *line)
 {
-	int number = (int)num(&line), by = (int)num(&line);
-	pdf_obj *o = pdf_lookup_page_obj(ctx, pdf, number);
+	int v[4096], n = numbers(field(&line), v, 4095), by = (int)num(&line);
 
-	pdf_dict_put_int(ctx, o, PDF_NAME(Rotate), ((pdf_dict_get_inheritable_int(ctx, o, PDF_NAME(Rotate)) + by) % 360 + 360) % 360);
-	forget(number);
+	for (int i = 0; i < n; i++) {
+		pdf_obj *o = pdf_lookup_page_obj(ctx, pdf, v[i]);
+
+		pdf_dict_put_int(ctx, o, PDF_NAME(Rotate), ((pdf_dict_get_inheritable_int(ctx, o, PDF_NAME(Rotate)) + by) % 360 + 360) % 360);
+	}
+	forget(-1);
 }
 static void removed(char *line)
 {
@@ -824,21 +848,27 @@ static void removed(char *line)
 			pdf_delete_page(ctx, pdf, v[i]);
 	forget(-1);
 }
-static void moved(char *line)
+static void moved(char *line)           // I,J,… VOR: diese Seiten zusammen vor die Seite, die jetzt VOR heißt
 {
-	int from = (int)num(&line), to = (int)num(&line), all = pdf_count_pages(ctx, pdf);
-	pdf_obj *o;
+	int v[4096], n = numbers(field(&line), v, 4095), to = (int)num(&line), all = pdf_count_pages(ctx, pdf), before = 0;
+	pdf_obj *o[4096];
 
-	if (from < 0 || from >= all || to < 0 || to >= all)
-		fz_throw(ctx, FZ_ERROR_ARGUMENT, "no such page");
-	o = pdf_keep_obj(ctx, pdf_lookup_page_obj(ctx, pdf, from));
+	to = to < 0 ? 0 : to > all ? all : to;
+	for (int i = 0; i < n; i++) {
+		o[i] = pdf_keep_obj(ctx, pdf_lookup_page_obj(ctx, pdf, v[i]));
+		before += v[i] < to;
+	}
 	fz_try(ctx) {
-		pdf_flatten_inheritable_page_items(ctx, o);
-		pdf_delete_page(ctx, pdf, from);
-		pdf_insert_page(ctx, pdf, to, o);
+		for (int i = n - 1; i >= 0; i--) {
+			pdf_flatten_inheritable_page_items(ctx, o[i]);
+			pdf_delete_page(ctx, pdf, v[i]);
+		}
+		for (int i = 0; i < n; i++)
+			pdf_insert_page(ctx, pdf, to - before + i, o[i]);
 	}
 	fz_always(ctx)
-		pdf_drop_obj(ctx, o);
+		for (int i = 0; i < n; i++)
+			pdf_drop_obj(ctx, o[i]);
 	fz_catch(ctx)
 		fz_rethrow(ctx);
 	forget(-1);
@@ -939,7 +969,7 @@ static void copy(const char *from, const char *to)
 }
 static void save(char *line, bool convert)
 {
-	const char *path = plain(field(&line));
+	const char *path = plain(field(&line)), *way = field(&line), *key = plain(field(&line));
 	char part[4096];
 	struct stat st;
 	int steps;
@@ -952,8 +982,15 @@ static void save(char *line, bool convert)
 		else {
 			pdf_write_options o = pdf_default_write_options;
 
-			o.do_encrypt = PDF_ENCRYPT_KEEP;
-			if (pdf_count_signatures(ctx, pdf) > 0 && pdf_can_be_saved_incrementally(ctx, pdf)) {
+			o.do_encrypt = !strcmp(way, "none") ? PDF_ENCRYPT_NONE : PDF_ENCRYPT_KEEP;
+			if (!strcmp(way, "lock") && *key) {
+				o.do_encrypt = PDF_ENCRYPT_AES_256;
+				o.permissions = ~0;
+				fz_strlcpy(o.upwd_utf8, key, sizeof o.upwd_utf8);
+				fz_strlcpy(o.opwd_utf8, key, sizeof o.opwd_utf8);
+			}
+			// geschwärzt: das Alte darf nicht in der Datei stehen bleiben, auch wenn eine Unterschrift dadurch ungültig wird
+			if (o.do_encrypt == PDF_ENCRYPT_KEEP && !blackened && pdf_count_signatures(ctx, pdf) > 0 && pdf_can_be_saved_incrementally(ctx, pdf)) {
 				copy(file, part);       // Unterschriften gelten nur, wenn das Vorhandene bleibt und Neues angehängt wird
 				o.do_incremental = 1;
 			} else {

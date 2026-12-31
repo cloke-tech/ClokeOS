@@ -7,6 +7,7 @@
 @public
     NSString *line, *kind;
     void (^done)(NSArray *, NSString *);
+    void (^drawn)(uint8_t *);
 }
 @end
 @implementation CLDocAsk
@@ -15,6 +16,7 @@
     [line release];
     [kind release];
     [done release];
+    [drawn release];
     [super dealloc];
 }
 @end
@@ -106,6 +108,10 @@ static void *work(void *arg)
     a->line = [line copy];
     a->kind = [kind copy];
     a->done = [done copy];
+    [self push:a];
+}
+- (void)push:(CLDocAsk *)a
+{
     pthread_mutex_lock(&_lock);
     if (!_closed)
         [_asks addObject:a];
@@ -119,6 +125,15 @@ static void *work(void *arg)
     for (id s in fields)
         [f addObject:escaped([s description])];
     [self push:[f componentsJoinedByString:@"\t"] kind:fields[0] done:done];
+}
+- (void)drawPage:(int)page width:(int)w height:(int)h clear:(BOOL)clear done:(void (^)(uint8_t *px))done
+{
+    CLDocAsk *a = [[[CLDocAsk alloc] init] autorelease];
+
+    a->line = [[NSString alloc] initWithFormat:@"page\t%d\t%d\t%d\t0\t0\t%d\t%d%s", page, w, h, w, h, clear ? "\tclear" : ""];
+    a->kind = @"page";
+    a->drawn = [done copy];
+    [self push:a];
 }
 - (void)unlock:(NSString *)password { [self ask:@[ @"password", password ] done:nil]; }
 - (void)reloadPages { [self ask:@[ @"sizes" ] done:nil]; }
@@ -212,21 +227,32 @@ static void *work(void *arg)
     }];
     return l != nil;
 }
+- (BOOL)pixels:(uint8_t **)px width:(int *)w height:(int *)h    // NO: der Prozess ist weg; ohne Bild: "none" oder "error"
+{
+    NSString *l = [self line];
+
+    *px = NULL;
+    if (l && sscanf([l UTF8String], "image %d %d", w, h) == 2 && *w > 0 && *h > 0 && *w <= 65536 && *h <= 65536) {
+        size_t n = (size_t)*w * (size_t)*h * 4;
+
+        *px = malloc(n);
+        if (*px == NULL || fread(*px, 1, n, _pipe.from) != n) {
+            free(*px);
+            *px = NULL;
+            return NO;
+        }
+    }
+    return l != nil;
+}
 - (BOOL)draw:(CLDocTile *)t
 {
     int w = 0, h = 0;
-    NSString *l;
+    uint8_t *px;
 
-    if (![self send:[NSString stringWithFormat:@"page\t%d\t%d\t%d\t%d\t%d\t%d\t%d", t->page, t->w, t->h, t->x, t->y, t->tw, t->th]] || (l = [self line]) == nil)
+    if (![self send:[NSString stringWithFormat:@"page\t%d\t%d\t%d\t%d\t%d\t%d\t%d", t->page, t->w, t->h, t->x, t->y, t->tw, t->th]] || ![self pixels:&px width:&w height:&h])
         return NO;
-    if (sscanf([l UTF8String], "image %d %d", &w, &h) == 2 && w > 0 && h > 0 && w <= 32768 && h <= 32768) {
+    if (px) {
         size_t n = (size_t)w * (size_t)h * 4;
-        uint8_t *px = malloc(n);
-
-        if (px == NULL || fread(px, 1, n, _pipe.from) != n) {
-            free(px);
-            return NO;
-        }
         CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
         CGDataProviderRef data = CGDataProviderCreateWithData(NULL, px, n, drop);
         t->image = CGImageCreate(w, h, 8, 32, (size_t)w * 4, rgb, kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little, data, NULL, false, kCGRenderingIntentDefault);
@@ -249,6 +275,14 @@ static void *work(void *arg)
         counted = [[NSSet alloc] initWithObjects:@"quads", @"hits", @"links", @"outline", @"objects", @"info", nil];
     if (![self send:a->line])
         return NO;
+    if (a->drawn) {
+        int w, h;
+        uint8_t *px;
+        BOOL ok = [self pixels:&px width:&w height:&h];
+
+        [self tell:^{ a->drawn(px); }];
+        return ok;
+    }
     if ([a->kind isEqualToString:@"sizes"] || [a->kind isEqualToString:@"password"])
         return [self readPages];
     if ((l = [self line]) == nil)

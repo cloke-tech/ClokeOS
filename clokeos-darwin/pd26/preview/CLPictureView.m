@@ -181,6 +181,31 @@ static CGFloat round_(CGFloat v) { return MAX(1, floor(v + .5)); }
     }
     [self setNeedsDisplay:YES];
 }
+- (void)showImage:(CGImageRef)image
+{
+    NSSize s = NSMakeSize(CGImageGetWidth(image), CGImageGetHeight(image));
+
+    _round++;                           // was noch gelesen wird, gilt nicht mehr
+    [_timer invalidate];
+    _timer = nil;
+    _px = NULL;
+    if (_moving)
+        cl_close(_moving);
+    _moving = NULL;
+    CGImageRetain(image);
+    CGImageRelease(_image);
+    _image = image;
+    _have = _asked = 1 << 30;
+    _vector = _failed = NO;
+    if (_turn || !NSEqualSizes(s, _size)) {
+        _turn = 0;
+        _size = s;
+        _scale = 0;
+        _shift = NSZeroPoint;
+    }
+    [self setNeedsDisplay:YES];
+    [self say];
+}
 // acTL vor IDAT: ein PNG mit mehreren Bildern
 static BOOL CLAnimatedPNG(NSString *path)
 {

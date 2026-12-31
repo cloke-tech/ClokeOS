@@ -46,5 +46,7 @@ typedef enum { CLDocOpening, CLDocReady, CLDocLocked, CLDocFailed } CLDocState;
 // fields: Befehl und Felder; lines: die Antwort ohne die Zählzeile, leer bei "error", nil: der Prozess ist weg
 - (void)ask:(NSArray *)fields done:(void (^)(NSArray *lines, NSString *answer))done;
 - (void)reloadPages;
+// eine Seite am Stück als Bildpunkte (BGRA, gehören danach dem Empfänger), NULL: ging nicht; clear: ohne weißes Papier darunter
+- (void)drawPage:(int)page width:(int)w height:(int)h clear:(BOOL)clear done:(void (^)(uint8_t *px))done;
 - (void)close;                          // danach meldet sich nichts mehr
 @end

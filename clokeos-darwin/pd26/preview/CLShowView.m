@@ -185,7 +185,7 @@ static NSString *readArchive(NSString *path)    // die Namen darin
 }
 
 @implementation CLShowView
-@synthesize changed, drags, plays;
+@synthesize changed, edited, locked, drags, plays;
 
 - (instancetype)initWithFrame:(NSRect)frame
 {
@@ -200,6 +200,7 @@ static NSString *readArchive(NSString *path)    // die Namen darin
 - (CLShowWhat)what { return _what; }
 - (BOOL)ready { return _ready; }
 - (BOOL)onDark { return _what == CLShowMovie; }
+- (CLDoc *)doc { return _what == CLShowPages ? _doc : nil; }
 - (CLPagesView *)pages { return _what == CLShowPages ? (CLPagesView *)_inner : nil; }
 - (CLPictureView *)picture { return _what == CLShowPicture ? (CLPictureView *)_inner : nil; }
 - (CLModelView *)model { return _what == CLShowModel ? (CLModelView *)_inner : nil; }
@@ -245,6 +246,8 @@ static void finish(NSView *v, CLDoc *doc)
 {
     [self close];
     [changed release];
+    [edited release];
+    [locked release];
     [super dealloc];
 }
 - (void)say
@@ -420,9 +423,10 @@ static void finish(NSView *v, CLDoc *doc)
         [v setDoc:d];
         [v setDelegate:self];
         d.changed = ^{
-            if (d.state == CLDocLocked && me->_next == v)
-                [me info:NSLocalizedString(@"This document is protected by a password. Open it to read it.", @"")];
-            else if (d.state == CLDocFailed && me->_next == v)
+            if (d.state == CLDocLocked && me->_next == v) {
+                if (me->locked == nil || !me->locked(d))
+                    [me info:NSLocalizedString(@"This document is protected by a password. Open it to read it.", @"")];
+            } else if (d.state == CLDocFailed && me->_next == v)
                 [me info:nil];
             else if (d.state == CLDocReady) {
                 if (me->_next == v)
@@ -452,6 +456,11 @@ static void finish(NSView *v, CLDoc *doc)
 }
 
 - (void)pagesChanged:(CLPagesView *)v { [self say]; }
+- (void)pagesEdited:(CLPagesView *)v
+{
+    if (edited)
+        edited();
+}
 - (void)pages:(CLPagesView *)v clicked:(NSEvent *)e
 {
     if (drags)
