@@ -375,3 +375,17 @@ static id seg_make(Class k, NSUInteger n, NSUInteger mode, id target, SEL action
     return s;
 }
 @end
+
+/* Umbrechende Textzellen: Höhe für die angebotene Breite, auch wenn ein Wort allein zu breit ist (Test tbs) */
+@implementation NSTextFieldCell (ClkCellBounds)
+- (NSSize) cellSizeForBounds: (NSRect) r {
+    NSSize one = [self cellSize];
+    NSAttributedString *t = [self attributedStringValue];
+    if (![self wraps] || [self lineBreakMode] > NSLineBreakByCharWrapping || [t length] == 0 || one.width <= r.size.width)
+        return NSMakeSize(MIN(one.width, r.size.width), MIN(one.height, r.size.height));
+    NSSize text = [t size];
+    CGFloat dx = MAX(one.width - ceil(text.width), 4), dy = one.height - ceil(text.height);
+    NSRect b = [t boundingRectWithSize: NSMakeSize(MAX(r.size.width - dx, 1), 1e6) options: 1 /* NSStringDrawingUsesLineFragmentOrigin */];
+    return NSMakeSize(MIN(ceil(b.size.width) + dx, r.size.width), MIN(ceil(b.size.height) + dy, r.size.height));
+}
+@end

@@ -53,3 +53,24 @@ s/^                        NSSize advancement = \[font advancementForGlyph: glyp
                             advancement.width += [font positionOfGlyph: glyphs[i + 1] precededByGlyph: glyph isNominal: \&ignore].x -\
                                                  [font advancementForGlyph: glyphs[i + 1]].width;\
                         }/
+# ClokeOS: die Position jeder Glyphe, nicht nur die des Laufs, zu dem sie gehört (Test tbs)
+/^- \(NSPoint\) locationForGlyphAtIndex: /,/^\}$/{
+s/    NSGlyphFragment \*fragment = fragmentAtGlyphIndex\(self, glyphIndex, NULL\);/    NSRange clkRun = NSMakeRange(glyphIndex, 0);\
+    NSGlyphFragment *fragment = fragmentAtGlyphIndex(self, glyphIndex, \&clkRun);/
+s/^    return fragment->location;$/    NSPoint clkAt = fragment->location;\
+    if (clkRun.location < glyphIndex \&\& fragment->leftToRight) {\
+        NSUInteger n = glyphIndex - clkRun.location + 1;\
+        NSGlyph *glyphs = malloc(n * sizeof(NSGlyph)), previous = NSNullGlyph;\
+        NSFont *font = [self _fontForGlyphRange: clkRun];\
+        BOOL ignore;\
+        n = [self getGlyphs: glyphs range: NSMakeRange(clkRun.location, n)];\
+        for (NSUInteger i = 0; i < n; i++) {\
+            NSGlyph glyph = glyphs[i] == NSControlGlyph ? NSNullGlyph : glyphs[i];\
+            clkAt.x += [font positionOfGlyph: glyph precededByGlyph: previous isNominal: \&ignore].x;\
+            previous = glyph;\
+        }\
+        clkAt.x -= [font advancementForGlyph: previous].width;\
+        free(glyphs);\
+    }\
+    return clkAt;/
+}

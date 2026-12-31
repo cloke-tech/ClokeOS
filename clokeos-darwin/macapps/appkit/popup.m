@@ -166,11 +166,16 @@ static void show(id c, id item) { objc_setAssociatedObject(c, &k_shown, item, OB
     [nc postNotificationName: @"NSPopUpButtonCellWillPopUpNotification" object: self];
     if ([v isKindOfClass: [NSPopUpButton class]]) [nc postNotificationName: NSPopUpButtonWillPopUpNotification object: v];
     id d = [_menu delegate];
+    [nc postNotificationName: NSMenuDidBeginTrackingNotification object: _menu];
     if ([d respondsToSelector: @selector(menuNeedsUpdate:)]) [d menuNeedsUpdate: _menu];
-    if ([_menu numberOfItems] <= (_pullsDown ? 1 : 0)) return NO;
+    if ([_menu numberOfItems] <= (_pullsDown ? 1 : 0)) {
+        [nc postNotificationName: NSMenuDidEndTrackingNotification object: _menu];
+        return NO;
+    }
     if ([d respondsToSelector: @selector(menuWillOpen:)]) [d menuWillOpen: _menu];
     NSMenuItem *hit = [self _clkRunMenuInRect: r view: v event: event];
     if ([d respondsToSelector: @selector(menuDidClose:)]) [d menuDidClose: _menu];
+    [nc postNotificationName: NSMenuDidEndTrackingNotification object: _menu];
     if (!hit) return NO;
     NSInteger at = [_menu indexOfItem: hit];
     if ([_menu itemArray].count <= (NSUInteger) at) {   /* aus einem Untermenü: nur dessen Aktion, die Auswahl bleibt */

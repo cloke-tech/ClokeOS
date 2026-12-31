@@ -60,3 +60,18 @@ s/^                    return \[NSApp sendAction: \[item action\]$/             
 s/^( *)from: item\];$/\1from: item];\
                 return YES;/
 }
+# ClokeOS: Mitteilungen und Delegate-Aufrufe rund um ein offenes Kontextmenü wie bei Apple
+/^\+ \(void\) popUpContextMenu: \(NSMenu \*\) menu$/,/^\}$/{
+s/^    \[menu update\];$/    id clkDel = [menu delegate];\
+    [[NSNotificationCenter defaultCenter] postNotificationName: NSMenuDidBeginTrackingNotification object: menu];\
+&\
+    if ([[menu itemArray] count] > 0 \&\& [clkDel respondsToSelector: @selector(menuWillOpen:)])\
+        [clkDel menuWillOpen: menu];/
+s/^        \[menuWindow close\];$/&\
+        if ([clkDel respondsToSelector: @selector(menuDidClose:)])\
+            [clkDel menuDidClose: menu];\
+        [[NSNotificationCenter defaultCenter] postNotificationName: NSMenuDidEndTrackingNotification object: menu];/
+s/^    if \(\[\[menu itemArray\] count\] > 0\) \{$/    if ([[menu itemArray] count] == 0)\
+        [[NSNotificationCenter defaultCenter] postNotificationName: NSMenuDidEndTrackingNotification object: menu];\
+    else {/
+}
