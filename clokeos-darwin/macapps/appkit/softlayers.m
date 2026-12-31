@@ -11,17 +11,19 @@
  *
  * Fehlende CALayer-Eigenschaften (Cocotrons CALayer kennt nur Geometrie, contents und opacity) werden hier mit class_addMethod ergänzt
  * und in einem Wörterbuch an der Ebene gespeichert; Setzen markiert die Ansicht, zu der die Ebene gehört, zum Neuzeichnen.
- * Nicht: Animationen, Schatten, Filter, Masken-Ebenen, 3D-Transformationen. NSView.m.sed ruft -_clkDrawLayerBackedRect: auf. */
+ * Animationen: caanim.m. Nicht: Schatten, Filter, Masken-Ebenen, 3D-Transformationen. NSView.m.sed ruft -_clkDrawLayerBackedRect: auf. */
 #import <AppKit/AppKit.h>
 #import <QuartzCore/CALayer.h>
 #import <QuartzCore/CATextLayer.h>
 #import <QuartzCore/CAGradientLayer.h>
 #import <QuartzCore/CAShapeLayer.h>
 #import <QuartzCore/CATransform3D.h>
+#import <QuartzCore/CAScrollLayer.h>
 #import <CoreText/CTLine.h>
 #import <CoreText/CTTypesetter.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
+#import "clkanim.h"
 
 CTTypesetterRef CTTypesetterCreateWithAttributedString(CFAttributedStringRef string);
 CFIndex CTTypesetterSuggestLineBreak(CTTypesetterRef typesetter, CFIndex start, double width);
@@ -80,26 +82,39 @@ static NSString *key_for(SEL s) {
     return [NSString stringWithUTF8String: n];
 }
 
-static NSDictionary *g_defaults;
-static id dflt(id l, NSString *k) {
-    if ([l isKindOfClass: [CATextLayer class]]) {
-        if ([k isEqualToString: @"fontSize"]) return @36.0;
-        if ([k isEqualToString: @"alignmentMode"]) return kCAAlignmentNatural;
-        if ([k isEqualToString: @"truncationMode"]) return @"none";
-        if ([k isEqualToString: @"foregroundColor"]) return (id) CGColorGetConstantColor(kCGColorWhite);
+static NSDictionary *g_defaults, *g_class_defaults;   /* Klassenname -> Vorgaben; gemessen mit compat-Test lyd */
+id ClkDefault(Class c, NSString *k) {
+    if ([k isEqualToString: @"font"] && [c isSubclassOfClass: objc_getClass("CATextLayer")]) return [NSFont fontWithName: @"Helvetica" size: 36];
+    for (; c; c = class_getSuperclass(c)) {
+        id v = [[g_class_defaults objectForKey: [NSString stringWithUTF8String: class_getName(c)]] objectForKey: k];
+        if (v) return v == [NSNull null] ? nil : v;
     }
-    if ([l isKindOfClass: [CAGradientLayer class]]) {
-        if ([k isEqualToString: @"startPoint"]) return [NSValue valueWithPoint: NSMakePoint(0.5, 0)];
-        if ([k isEqualToString: @"endPoint"]) return [NSValue valueWithPoint: NSMakePoint(0.5, 1)];
-    }
-    return g_defaults[k];
+    return nil;
 }
-static id get(id l, NSString *k) { id v = props(l)[k]; return v ? v : dflt(l, k); }
+static id dflt(id l, NSString *k) {
+    id v = ClkDefault([l class], k);
+    return v ? v : [l isKindOfClass: [CALayer class]] ? g_defaults[k] : nil;
+}
+/* Beim Malen gelten für diese Ebene die Zwischenwerte laufender Animationen */
+static CALayer *g_over_layer;
+static NSDictionary *g_over;
+static id get(id l, NSString *k) {
+    id v = l == g_over_layer ? g_over[k] : nil;
+    if (v == nil) v = props(l)[k];
+    return v ? v : dflt(l, k);
+}
+static CGRect cur_bounds(CALayer *l) { id v = l == g_over_layer ? g_over[@"bounds"] : nil; return v ? NSRectToCGRect([v rectValue]) : [l bounds]; }
 static void put(id l, NSString *k, id v) {
     if (same_value(get(l, k), v)) { if (v && props(l)[k] == nil) props(l)[k] = v; return; }
+    BOOL layer = [l isKindOfClass: [CALayer class]];
+    if (layer && !g_painting) ClkImplicit(l, k);
     if (v) props(l)[k] = v; else [props(l) removeObjectForKey: k];
-    touched(l);
+    if (layer) touched(l);
 }
+NSMutableDictionary *ClkProps(id o) { return props(o); }
+id ClkProp(id o, NSString *k) { return get(o, k); }
+void ClkSetProp(id o, NSString *k, id v) { put(o, k, v); }
+void ClkTouched(CALayer *l) { touched(l); }
 
 static id g_obj(id s, SEL c) { return get(s, key_for(c)); }
 static void s_obj(id s, SEL c, id v) { put(s, key_for(c), v); }
@@ -114,10 +129,17 @@ static NSUInteger g_u(id s, SEL c) { return [get(s, key_for(c)) unsignedIntegerV
 static void s_u(id s, SEL c, NSUInteger v) { put(s, key_for(c), @(v)); }
 static CGPoint g_p(id s, SEL c) { id v = get(s, key_for(c)); return v ? NSPointToCGPoint([v pointValue]) : CGPointZero; }
 static void s_p(id s, SEL c, CGPoint v) { put(s, key_for(c), [NSValue valueWithPoint: NSPointFromCGPoint(v)]); }
+static long long g_int(id s, SEL c) { return [get(s, key_for(c)) longLongValue]; }
+static void s_int(id s, SEL c, long long v) { put(s, key_for(c), @(v)); }
+static CGSize g_s(id s, SEL c) { CGSize v = CGSizeZero; [get(s, key_for(c)) getValue: &v]; return v; }
+static void s_s(id s, SEL c, CGSize v) { put(s, key_for(c), [NSValue valueWithBytes: &v objCType: @encode(CGSize)]); }
 static CGRect g_r(id s, SEL c) { id v = get(s, key_for(c)); return v ? NSRectToCGRect([v rectValue]) : CGRectMake(0, 0, 1, 1); }
 static void s_r(id s, SEL c, CGRect v) { put(s, key_for(c), [NSValue valueWithRect: NSRectFromCGRect(v)]); }
 
-static void add_prop(Class cls, const char *name, char type, BOOL isGetter) {
+static void enter(Class c, const char *sel, IMP imp, const char *types, BOOL replace) {
+    if (replace) class_replaceMethod(c, sel_registerName(sel), imp, types); else class_addMethod(c, sel_registerName(sel), imp, types);
+}
+static void add_prop(Class cls, const char *name, char type, BOOL replace) {
     char setter[96];
     snprintf(setter, sizeof setter, "set%c%s:", toupper((unsigned char) name[0]), name + 1);
     IMP g = NULL, s = NULL;
@@ -128,17 +150,20 @@ static void add_prop(Class cls, const char *name, char type, BOOL isGetter) {
     case 'e': g = (IMP) g_fl; s = (IMP) s_fl; gt = "f@:"; st = "v@:f"; break;
     case 'b': g = (IMP) g_b; s = (IMP) s_b; gt = "c@:"; st = "v@:c"; break;
     case 'u': g = (IMP) g_u; s = (IMP) s_u; gt = "Q@:"; st = "v@:Q"; break;
+    case 'i': g = (IMP) g_int; s = (IMP) s_int; gt = "q@:"; st = "v@:q"; break;
+    case 's': g = (IMP) g_s; s = (IMP) s_s; gt = "{CGSize=dd}@:"; st = "v@:{CGSize=dd}"; break;
     case 'p': g = (IMP) g_p; s = (IMP) s_p; gt = "{CGPoint=dd}@:"; st = "v@:{CGPoint=dd}"; break;
     case 'r': g = (IMP) g_r; s = (IMP) s_r; gt = "{CGRect={CGPoint=dd}{CGSize=dd}}@:"; st = "v@:{CGRect={CGPoint=dd}{CGSize=dd}}"; break;
     }
-    class_addMethod(cls, sel_registerName(name), g, gt);
+    enter(cls, name, g, gt, replace);
     if (type == 'b') {
         char is[96];
         snprintf(is, sizeof is, "is%c%s", toupper((unsigned char) name[0]), name + 1);
-        class_addMethod(cls, sel_registerName(is), g, gt);
+        enter(cls, is, g, gt, replace);
     }
-    class_addMethod(cls, sel_registerName(setter), s, st);
+    enter(cls, setter, s, st, replace);
 }
+void ClkAddProp(Class c, const char *name, char type) { add_prop(c, name, type, YES); }
 
 /* --- Beliebige Schlüssel und @dynamic-Eigenschaften wie bei Apples CALayer (gemessen mit compat/ckv). Logics EQ- und Synthesizer-Ansichten
  * legen Schrift und Maße so ab. --------------------------------------------------------------------------------------------------- */
@@ -161,8 +186,7 @@ static void dyn_put(id l, NSString *k, id v) {
 }
 
 @implementation CALayer (ClkKeys)
-+ (id) defaultValueForKey: (NSString *) k { return nil; }
-- (id) initWithLayer: (id) other { return [self init]; }
++ (id) defaultValueForKey: (NSString *) k { return ClkDefault(self, k) ?: g_defaults[k]; }
 
 + (BOOL) resolveInstanceMethod: (SEL) sel {
     if (self == [CALayer class]) return [super resolveInstanceMethod: sel];
@@ -276,7 +300,7 @@ static void paint_background(CALayer *l, CGContextRef c) {
         }
     }
     if (bg == NULL || CGColorGetAlpha(bg) <= 0) return;
-    CGPathRef p = rounded_corners([l bounds], g_f(l, @selector(cornerRadius)), corner_mask(l));
+    CGPathRef p = rounded_corners(cur_bounds(l), g_f(l, @selector(cornerRadius)), corner_mask(l));
     CGContextSaveGState(c);
     CGContextSetFillColorWithColor(c, bg);
     CGContextAddPath(c, p);
@@ -289,7 +313,7 @@ static void paint_border(CALayer *l, CGContextRef c) {
     CGFloat w = g_f(l, @selector(borderWidth));
     CGColorRef bc = as_cgcolor(get(l, @"borderColor"));
     if (w <= 0) return;
-    CGRect b = CGRectInset([l bounds], w / 2, w / 2);
+    CGRect b = CGRectInset(cur_bounds(l), w / 2, w / 2);
     CGPathRef p = rounded_corners(b, MAX(0, g_f(l, @selector(cornerRadius)) - w / 2), corner_mask(l));
     CGContextSaveGState(c);
     if (bc) CGContextSetStrokeColorWithColor(c, bc); else CGContextSetRGBStrokeColor(c, 0, 0, 0, 1);
@@ -328,7 +352,7 @@ static CGRect gravity_rect(NSString *g, CGRect b, CGSize s, BOOL flipped) {
 static void paint_contents(CALayer *l, CGContextRef c, BOOL flipped) {
     id contents = [l contents];
     if (contents == nil) return;
-    CGRect b = [l bounds];
+    CGRect b = cur_bounds(l);
     if ([contents isKindOfClass: [NSImage class]]) {
         /* über NSImage selbst zeichnen: auch Bilder ohne Bitmap (imageWithSize:flipped:drawingHandler:, PDF, Zeichenblock) */
         NSImage *ni = contents;
@@ -411,7 +435,7 @@ static NSArray *text_lines(CATextLayer *l, CGFloat width, CGFloat height) {
 
 /* Text oben in der Ebene, nicht beschnitten; ein gekippter Kontext (contentsAreFlipped) wird aufrecht gestellt */
 static void t_draw(CATextLayer *l, SEL cmd, CGContextRef c) {
-    CGRect b = {CGPointZero, [l bounds].size};   /* der Ursprung der Ebene zählt bei Apple nicht */
+    CGRect b = {CGPointZero, cur_bounds(l).size};   /* der Ursprung der Ebene zählt bei Apple nicht */
     NSString *al = get(l, @"alignmentMode");
     CGFloat y = CGRectGetMaxY(b);
     upright_begin(c, b, CGContextGetCTM(c).d < 0);
@@ -432,21 +456,56 @@ static CGSize t_preferred(CATextLayer *l, SEL cmd) {
     return CGSizeMake(ceil(w), ceil(h));
 }
 
+/* Teil einer Linie von strokeStart bis strokeEnd: als Strichmuster ausgedrückt */
+typedef struct { CGPoint at, start; CGFloat len; } Len;
+static void len_add(void *info, const CGPathElement *e) {
+    Len *g = info;
+    CGPoint a = g->at, q = a, o = a;
+    if (e->type == kCGPathElementMoveToPoint) { g->at = g->start = e->points[0]; return; }
+    if (e->type == kCGPathElementAddLineToPoint || e->type == kCGPathElementCloseSubpath) {
+        q = e->type == kCGPathElementCloseSubpath ? g->start : e->points[0];
+        g->len += hypot(q.x - a.x, q.y - a.y);
+    } else for (int i = 1; i <= 64; i++) {
+        CGFloat t = i / 64.0, u = 1 - t;
+        const CGPoint *p = e->points;
+        if (e->type == kCGPathElementAddQuadCurveToPoint) { q.x = u * u * a.x + 2 * u * t * p[0].x + t * t * p[1].x; q.y = u * u * a.y + 2 * u * t * p[0].y + t * t * p[1].y; }
+        else { q.x = u * u * u * a.x + 3 * u * u * t * p[0].x + 3 * u * t * t * p[1].x + t * t * t * p[2].x; q.y = u * u * u * a.y + 3 * u * u * t * p[0].y + 3 * u * t * t * p[1].y + t * t * t * p[2].y; }
+        g->len += hypot(q.x - o.x, q.y - o.y);
+        o = q;
+    }
+    g->at = q;
+}
+static CGFloat path_length(CGPathRef p) { Len g = { { 0, 0 }, { 0, 0 }, 0 }; CGPathApply(p, &g, len_add); return g.len; }
+
 static void paint_shape(CALayer *l, CGContextRef c) {
-    id (*o)(id, SEL) = (id (*)(id, SEL)) objc_msgSend;
-    CGFloat (*f)(id, SEL) = (CGFloat (*)(id, SEL)) objc_msgSend;
-    CGPathRef path = (CGPathRef) o(l, sel_registerName("path"));
+    CGPathRef path = (CGPathRef) get(l, @"path");
     if (path == NULL) return;
-    CGColorRef fill = as_cgcolor(o(l, sel_registerName("fillColor"))), stroke = as_cgcolor(o(l, sel_registerName("strokeColor")));
+    CGColorRef fill = as_cgcolor(get(l, @"fillColor")), stroke = as_cgcolor(get(l, @"strokeColor"));
+    CGFloat width = [get(l, @"lineWidth") doubleValue], from = [get(l, @"strokeStart") doubleValue], to = [get(l, @"strokeEnd") doubleValue];
     CGContextSaveGState(c);
     if (fill) {
         CGContextSetFillColorWithColor(c, fill);
         CGContextAddPath(c, path);
-        if ([o(l, sel_registerName("fillRule")) isEqual: @"even-odd"]) CGContextEOFillPath(c); else CGContextFillPath(c);
+        if ([get(l, @"fillRule") isEqual: @"even-odd"]) CGContextEOFillPath(c); else CGContextFillPath(c);
     }
-    if (stroke) {
+    if (stroke && width > 0 && to > from) {
+        NSString *cap = get(l, @"lineCap"), *join = get(l, @"lineJoin");
+        NSArray *dash = get(l, @"lineDashPattern");
         CGContextSetStrokeColorWithColor(c, stroke);
-        CGContextSetLineWidth(c, f(l, sel_registerName("lineWidth")));
+        CGContextSetLineWidth(c, width);
+        CGContextSetLineCap(c, [cap isEqual: @"round"] ? kCGLineCapRound : [cap isEqual: @"square"] ? kCGLineCapSquare : kCGLineCapButt);
+        CGContextSetLineJoin(c, [join isEqual: @"round"] ? kCGLineJoinRound : [join isEqual: @"bevel"] ? kCGLineJoinBevel : kCGLineJoinMiter);
+        CGContextSetMiterLimit(c, [get(l, @"miterLimit") doubleValue]);
+        if (from > 0 || to < 1) {
+            CGFloat all = path_length(path), d[2] = { MAX(0, (MIN(1, to) - MAX(0, from)) * all), all * 2 + 1 };
+            CGContextSetLineDash(c, from > 0 ? d[0] + d[1] - from * all : 0, d, 2);
+        } else if ([dash count]) {
+            size_t n = [dash count];
+            CGFloat *d = malloc(n * sizeof *d), sum = 0;
+            for (size_t i = 0; i < n; i++) sum += d[i] = [dash[i] doubleValue];
+            if (sum > 0) CGContextSetLineDash(c, [get(l, @"lineDashPhase") doubleValue], d, n);
+            free(d);
+        }
         CGContextAddPath(c, path);
         CGContextStrokePath(c);
     }
@@ -465,7 +524,7 @@ static void paint_gradient(CALayer *l, CGContextRef c, BOOL flipped) {
     if ([cg count] != [colors count]) return;
     CGGradientRef g = CGGradientCreateWithColors(NULL, (CFArrayRef) cg, haveLocs ? lc : NULL);
     if (g == NULL) return;
-    CGRect b = [l bounds];
+    CGRect b = cur_bounds(l);
     CGPoint sp = g_p(l, @selector(startPoint)), ep = g_p(l, @selector(endPoint));
     /* Einheitskoordinaten der Ebene; Apple: (0,0) unten links (aufrecht) */
     upright_begin(c, b, flipped);
@@ -492,7 +551,7 @@ static BOOL display_by_delegate(CALayer *l) {
      * gemalt und dadurch fett. Nur eine eigene Fassung des Programms zählt. */
     if ([d isKindOfClass: [NSView class]] && !overrides([d class], @selector(displayLayer:), [NSView class])) return NO;
     NSValue *was = objc_getAssociatedObject(l, &k_shown);
-    NSSize now = NSSizeFromCGSize([l bounds].size);
+    NSSize now = NSSizeFromCGSize(cur_bounds(l).size);
     if (was == nil || !NSEqualSizes([was sizeValue], now)) {
         objc_setAssociatedObject(l, &k_shown, [NSValue valueWithSize: now], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         g_painting++;
@@ -511,7 +570,7 @@ static void paint_own_content(CALayer *l, CGContextRef c, BOOL flipped) {
     /* Textebenen immer über drawInContext:, Unterklassen richten den Text dort aus (_MATextLayer) */
     BOOL custom = [l isKindOfClass: [CATextLayer class]] || overrides([l class], @selector(drawInContext:), [CALayer class]);
     if (custom || (d && ![d isKindOfClass: [NSView class]] && [d respondsToSelector: @selector(drawLayer:inContext:)])) {
-        upright_begin(c, [l bounds], flipped);
+        upright_begin(c, cur_bounds(l), flipped);
         @try { [l drawInContext: c]; } @catch (id e) {}
         CGContextRestoreGState(c);
     }
@@ -524,7 +583,7 @@ static void paint_layer(CALayer *l, CGContextRef c, BOOL parentFlipped, int dept
 static void clip_to_mask(CALayer *l, CGContextRef c, BOOL flipped, int depth) {
     CALayer *m = get(l, @"mask");
     if (m == nil || depth > 32) return;
-    CGRect b = [l bounds];
+    CGRect b = cur_bounds(l);
     CGAffineTransform t = CGContextGetCTM(c);
     CGFloat q = MIN(4, MAX(1, ceil(sqrt(fabs(t.a * t.d - t.b * t.c)))));
     size_t w = (size_t) ceil(b.size.width * q), h = (size_t) ceil(b.size.height * q);
@@ -555,13 +614,18 @@ static void paint_layer(CALayer *l, CGContextRef c, BOOL parentFlipped, int dept
     if (depth > 32 || g_b(l, @selector(hidden))) return;
     /* Ebene einer anderen Ansicht: zeichnet die Ansicht selbst. Unterebenen, deren Delegat die Ansicht nur ist (Logics Drehknöpfe), gehören hierher. */
     if ([[l delegate] isKindOfClass: [NSView class]] && [(NSView *) [l delegate] layer] == l) return;
-    CGFloat op = [l opacity];
-    if (op <= 0.001f) return;
-    CGRect b = [l bounds];
-    CGPoint pos = [l position], ap = [l anchorPoint];
+    CALayer *was = g_over_layer;
+    NSDictionary *had = g_over, *o = ClkAnimated(l);
+    g_over_layer = l; g_over = o;
+    CGFloat op = o[@"opacity"] ? [o[@"opacity"] doubleValue] : [l opacity];
+    if (op <= 0.001f) { g_over_layer = was; g_over = had; return; }
+    CGRect b = cur_bounds(l);
+    CGPoint pos = o[@"position"] ? NSPointToCGPoint([o[@"position"] pointValue]) : [l position];
+    CGPoint ap = o[@"anchorPoint"] ? NSPointToCGPoint([o[@"anchorPoint"] pointValue]) : [l anchorPoint];
     CGContextSaveGState(c);
     CGContextTranslateCTM(c, pos.x, pos.y);
     CATransform3D t = ((CATransform3D (*)(id, SEL)) objc_msgSend)(l, @selector(transform));
+    [o[@"transform"] getValue: &t];
     if (!(t.m11 == 1 && t.m12 == 0 && t.m21 == 0 && t.m22 == 1 && t.m41 == 0 && t.m42 == 0))
         CGContextConcatCTM(c, CGAffineTransformMake(t.m11, t.m12, t.m21, t.m22, t.m41, t.m42));
     CGContextTranslateCTM(c, -ap.x * b.size.width - b.origin.x, -ap.y * b.size.height - b.origin.y);
@@ -579,9 +643,11 @@ static void paint_layer(CALayer *l, CGContextRef c, BOOL parentFlipped, int dept
     paint_background(l, c);
     paint_own_content(l, c, parentFlipped);
     paint_sublayers(l, c, parentFlipped, depth);
+    g_over_layer = l; g_over = o;
     paint_border(l, c);
     CGContextRestoreGState(c);
     g_op = op0;
+    g_over_layer = was; g_over = had;
 }
 
 static void paint_sublayers(CALayer *l, CGContextRef c, BOOL flipped, int depth) {
@@ -589,7 +655,7 @@ static void paint_sublayers(CALayer *l, CGContextRef c, BOOL flipped, int depth)
     if ([subs count] == 0) return;
     CGContextSaveGState(c);
     if (g_b(l, @selector(geometryFlipped))) {
-        CGRect b = [l bounds];
+        CGRect b = cur_bounds(l);
         CGContextTranslateCTM(c, 0, CGRectGetMinY(b) + CGRectGetMaxY(b));
         CGContextScaleCTM(c, 1, -1);
         flipped = !flipped;
@@ -613,6 +679,9 @@ static void v_draw_layer_backed(NSView *self, SEL cmd, NSRect rect) {
     CALayer *l = [self layer];
     CGContextRef c = [[NSGraphicsContext currentContext] graphicsPort];
     if (l == nil || c == NULL) { [self drawRect: rect]; return; }
+    CALayer *was = g_over_layer;
+    NSDictionary *had = g_over;
+    g_over_layer = l; g_over = ClkAnimated(l);
     g_painting++;
     BOOL upd = [self wantsUpdateLayer] && overrides([self class], @selector(updateLayer), [NSView class]);
     if (upd) {
@@ -664,6 +733,7 @@ static void v_draw_layer_backed(NSView *self, SEL cmd, NSRect rect) {
         CGContextRestoreGState(c);
     }
     g_painting--;
+    g_over_layer = was; g_over = had;
 }
 
 static IMP o_addsub, o_remove, o_setneeds, o_setcontents, o_setlayout;
@@ -694,13 +764,162 @@ static void l_set_affine(CALayer *self, SEL c, CGAffineTransform a) {
     ((void (*)(id, SEL, CATransform3D)) objc_msgSend)(self, sel_registerName("setTransform:"), t);
     touched(self);
 }
+/* Größe der Unterebenen nach autoresizingMask (gemessen, compat-Test arl): Bei zwei oder drei beweglichen Teilen bekommt die Breite immer ein Drittel,
+ * die Ränder den Rest, abgerundet; sind nur die Ränder beweglich, je die Hälfte. */
+static void spread(CGFloat *pos, CGFloat *len, CGFloat d, BOOL lo, BOOL size, BOOL hi) {
+    if (size && (lo || hi)) {
+        CGFloat side = lo && hi ? floor(d / 3) : floor(2 * d / 3);
+        if (lo) *pos += side;
+        *len += d - (lo && hi ? 2 * side : side);
+    } else if (size) *len += d;
+    else if (lo) *pos += hi ? floor(d / 2) : d;
+}
+static void l_resize_old_super(CALayer *self, SEL c, CGSize old) {
+    NSUInteger m = [get(self, @"autoresizingMask") unsignedIntegerValue];
+    CALayer *up = [self superlayer];
+    if (m == 0 || up == nil) return;
+    CGSize now = [up bounds].size;
+    CGRect f = [self frame];
+    spread(&f.origin.x, &f.size.width, now.width - old.width, m & kCALayerMinXMargin, m & kCALayerWidthSizable, m & kCALayerMaxXMargin);
+    spread(&f.origin.y, &f.size.height, now.height - old.height, m & kCALayerMinYMargin, m & kCALayerHeightSizable, m & kCALayerMaxYMargin);
+    /* zu klein gewordene Ebenen klappen um, wie am Mac */
+    if (f.size.width < 0) { f.origin.x += f.size.width; f.size.width = -f.size.width; }
+    if (f.size.height < 0) { f.origin.y += f.size.height; f.size.height = -f.size.height; }
+    [self setFrame: f];
+}
+static void l_resize_subs(CALayer *self, SEL c, CGSize old) {
+    for (CALayer *s in [[[self sublayers] copy] autorelease]) {
+        id d = [s delegate];
+        if ([d isKindOfClass: [NSView class]] && [(NSView *) d layer] == s) continue;   /* richtet die Ansicht aus */
+        ((void (*)(id, SEL, CGSize)) objc_msgSend)(s, sel_registerName("resizeWithOldSuperlayerSize:"), old);
+    }
+}
+static IMP o_set_bounds;
+static void l_set_bounds(CALayer *self, SEL c, CGRect b) {
+    CGRect was = [self bounds];
+    if (CGRectEqualToRect(was, b)) return;
+    if (!g_painting) ClkImplicit(self, @"bounds");
+    ((void (*)(id, SEL, CGRect)) o_set_bounds)(self, c, b);
+    touched(self);
+    ((void (*)(id, SEL, CGSize)) objc_msgSend)(self, sel_registerName("resizeSublayersWithOldSize:"), was.size);
+}
+
+static IMP o_set_position, o_set_opacity, o_set_transform;
+static void l_set_position(CALayer *self, SEL c, CGPoint p) {
+    CGPoint was = [self position];
+    if (was.x == p.x && was.y == p.y) return;
+    if (!g_painting) ClkImplicit(self, @"position");
+    ((void (*)(id, SEL, CGPoint)) o_set_position)(self, c, p);
+    touched(self);
+}
+static void l_set_opacity(CALayer *self, SEL c, float v) {
+    if ([self opacity] == v) return;
+    if (!g_painting) ClkImplicit(self, @"opacity");
+    ((void (*)(id, SEL, float)) o_set_opacity)(self, c, v);
+    touched(self);
+}
+static void l_set_transform(CALayer *self, SEL c, CATransform3D t) {
+    CATransform3D was = ((CATransform3D (*)(id, SEL)) objc_msgSend)(self, @selector(transform));
+    if (CATransform3DEqualToTransform(was, t)) return;
+    if (!g_painting) ClkImplicit(self, @"transform");
+    ((void (*)(id, SEL, CATransform3D)) o_set_transform)(self, c, t);
+    touched(self);
+}
+static CGSize l_shadow_offset(CALayer *self, SEL c) {
+    CGSize v = CGSizeMake(0, -3);
+    [get(self, @"shadowOffset") getValue: &v];
+    return v;
+}
+static void l_set_shadow_offset(CALayer *self, SEL c, CGSize v) { put(self, @"shadowOffset", [NSValue valueWithBytes: &v objCType: @encode(CGSize)]); }
+
+/* In einen fremden Kontext malen: Koordinaten der Ebene selbst, ohne ihre Lage, Drehung und Deckkraft */
+static void l_render(CALayer *l, SEL cmd, CGContextRef c) {
+    if (c == NULL) return;
+    g_painting++;
+    [NSGraphicsContext saveGraphicsState];
+    [NSGraphicsContext setCurrentContext: [NSGraphicsContext graphicsContextWithGraphicsPort: c flipped: NO]];
+    CGContextSaveGState(c);
+    if (g_b(l, @selector(masksToBounds))) {
+        CGPathRef p = rounded_corners([l bounds], g_f(l, @selector(cornerRadius)), corner_mask(l));
+        CGContextAddPath(c, p);
+        CGContextClip(c);
+        CGPathRelease(p);
+    }
+    clip_to_mask(l, c, NO, 0);
+    paint_background(l, c);
+    id d = [l delegate];
+    if ([d isKindOfClass: [NSView class]] && [(NSView *) d layer] == l) {
+        @try { [(NSView *) d displayRectIgnoringOpacity: [(NSView *) d bounds] inContext: [NSGraphicsContext currentContext]]; } @catch (id e) {}
+    } else {
+        paint_own_content(l, c, NO);
+        paint_sublayers(l, c, NO, 0);
+        paint_border(l, c);
+    }
+    CGContextRestoreGState(c);
+    [NSGraphicsContext restoreGraphicsState];
+    g_painting--;
+}
+
+/* Rollen: die nächste CAScrollLayer darüber verschiebt ihren Ausschnitt */
+static void l_scroll_point(CALayer *self, SEL c, CGPoint p) {
+    for (CALayer *l = self; l; l = [l superlayer])
+        if ([l isKindOfClass: [CAScrollLayer class]]) {
+            if (l != self) p = ((CGPoint (*)(id, SEL, CGPoint, id)) objc_msgSend)(l, sel_registerName("convertPoint:fromLayer:"), p, self);
+            ((void (*)(id, SEL, CGPoint)) objc_msgSend)(l, sel_registerName("scrollToPoint:"), p);
+            return;
+        }
+}
+static void l_scroll_rect(CALayer *self, SEL c, CGRect r) {
+    for (CALayer *l = self; l; l = [l superlayer])
+        if ([l isKindOfClass: [CAScrollLayer class]]) {
+            if (l != self) r = ((CGRect (*)(id, SEL, CGRect, id)) objc_msgSend)(l, sel_registerName("convertRect:fromLayer:"), r, self);
+            CGRect b = [l bounds];
+            CGPoint p = b.origin;
+            if (CGRectGetMaxX(r) > CGRectGetMaxX(b)) p.x = CGRectGetMaxX(r) - b.size.width;
+            if (r.origin.x < p.x) p.x = r.origin.x;
+            if (CGRectGetMaxY(r) > CGRectGetMaxY(b)) p.y = CGRectGetMaxY(r) - b.size.height;
+            if (r.origin.y < p.y) p.y = r.origin.y;
+            ((void (*)(id, SEL, CGPoint)) objc_msgSend)(l, sel_registerName("scrollToPoint:"), p);
+            return;
+        }
+}
+static void sl_scroll(CALayer *self, SEL c, CGPoint p) {
+    NSString *m = get(self, @"scrollMode") ?: @"both";
+    CGRect b = [self bounds];
+    if ([m isEqualToString: @"both"] || [m isEqualToString: @"horizontally"]) b.origin.x = p.x;
+    if ([m isEqualToString: @"both"] || [m isEqualToString: @"vertically"]) b.origin.y = p.y;
+    [self setBounds: b];
+}
+
 static BOOL l_is_opaque(CALayer *self, SEL c) { return [self opaque]; }
+
+static id cell_new(Class c, SEL s) { return [[[c alloc] init] autorelease]; }
+static id cell_copy(id a, SEL c, NSZone *z) { id r = [[[a class] allocWithZone: z] init]; [props(r) setDictionary: props(a)]; return r; }
 
 __attribute__((constructor)) static void clk_softlayers_init(void) {
     Class L = objc_getClass("CALayer");
     if (L == Nil) return;
     g_defaults = [@{ @"opacity": @1.0, @"contentsGravity": kCAGravityResize, @"maskedCorners": @15, @"rasterizationScale": @1.0,
                      @"shadowRadius": @3.0, @"doubleSided": @YES, @"edgeAntialiasingMask": @15, @"cornerCurve": @"circular" } retain];
+    id black = (id) CGColorCreateGenericRGB(0, 0, 0, 1), white = (id) CGColorCreateGenericRGB(1, 1, 1, 1);
+    CGSize tile = CGSizeMake(256, 256);
+    g_class_defaults = [@{
+        @"CALayer": @{ @"borderColor": black, @"shadowColor": black, @"allowsEdgeAntialiasing": @YES, @"allowsGroupOpacity": @YES, @"contentsFormat": @"RGBA8", @"speed": @1.0f, @"duration": @(INFINITY),
+                       @"fillMode": @"removed", @"opacity": @1.0f, @"shadowRadius": @3.0, @"minificationFilter": @"linear", @"magnificationFilter": @"linear" },
+        @"CATextLayer": @{ @"fontSize": @36.0, @"alignmentMode": kCAAlignmentNatural, @"truncationMode": @"none", @"foregroundColor": white },
+        @"CAGradientLayer": @{ @"startPoint": [NSValue valueWithPoint: NSMakePoint(0.5, 0)], @"endPoint": [NSValue valueWithPoint: NSMakePoint(0.5, 1)], @"type": @"axial" },
+        @"CAShapeLayer": @{ @"fillColor": black, @"fillRule": @"non-zero", @"strokeEnd": @1.0, @"lineWidth": @1.0, @"miterLimit": @10.0, @"lineCap": @"butt", @"lineJoin": @"miter" },
+        @"CAScrollLayer": @{ @"scrollMode": @"both" },
+        @"CAReplicatorLayer": @{ @"instanceCount": @1, @"instanceColor": white },
+        @"CAEmitterLayer": @{ @"birthRate": @1.0f, @"lifetime": @1.0f, @"velocity": @1.0f, @"scale": @1.0f, @"spin": @1.0f, @"emitterShape": @"point", @"emitterMode": @"volume", @"renderMode": @"unordered" },
+        @"CAEmitterCell": @{ @"scale": @1.0, @"color": white, @"contentsScale": @1.0, @"enabled": @YES },
+        @"CATiledLayer": @{ @"levelsOfDetail": @1, @"tileSize": [NSValue valueWithBytes: &tile objCType: @encode(CGSize)] },
+        @"CAMetalLayer": @{ @"pixelFormat": @80, @"framebufferOnly": @YES, @"maximumDrawableCount": @3, @"displaySyncEnabled": @YES, @"allowsNextDrawableTimeout": @YES },
+        @"CAAnimation": @{ @"speed": @1.0f, @"removedOnCompletion": @YES, @"fillMode": @"removed" },
+        @"CAKeyframeAnimation": @{ @"calculationMode": @"linear" },
+        @"CATransition": @{ @"type": @"fade", @"endProgress": @1.0f },
+        @"CASpringAnimation": @{ @"mass": @1.0, @"stiffness": @100.0, @"damping": @10.0 },
+    } retain];
     struct { const char *name; char type; } p[] = {
         {"backgroundColor", 'o'}, {"borderColor", 'o'}, {"borderWidth", 'f'}, {"cornerRadius", 'f'}, {"masksToBounds", 'b'},
         {"hidden", 'b'}, {"zPosition", 'f'}, {"contentsGravity", 'o'}, {"geometryFlipped", 'b'}, {"name", 'o'}, {"mask", 'o'},
@@ -709,22 +928,48 @@ __attribute__((constructor)) static void clk_softlayers_init(void) {
         {"style", 'o'}, {"contentsRect", 'r'}, {"contentsCenter", 'r'}, {"needsDisplayOnBoundsChange", 'b'},
         {"allowsEdgeAntialiasing", 'b'}, {"edgeAntialiasingMask", 'u'}, {"drawsAsynchronously", 'b'}, {"doubleSided", 'b'},
         {"rasterizationScale", 'f'}, {"shouldRasterize", 'b'}, {"contentsFormat", 'o'}, {"layoutManager", 'o'},
-        {"autoresizingMask", 'u'},
+        {"autoresizingMask", 'u'}, {"allowsGroupOpacity", 'b'}, {"minificationFilterBias", 'e'}, {"anchorPointZ", 'f'},
     };
-    for (size_t i = 0; i < sizeof p / sizeof *p; i++) add_prop(L, p[i].name, p[i].type, YES);
+    for (size_t i = 0; i < sizeof p / sizeof *p; i++) add_prop(L, p[i].name, p[i].type, NO);
     Class T = objc_getClass("CATextLayer");
     struct { const char *name; char type; } tp[] = {
         {"string", 'o'}, {"font", 'o'}, {"fontSize", 'f'}, {"foregroundColor", 'o'}, {"alignmentMode", 'o'}, {"truncationMode", 'o'},
         {"wrapped", 'b'}, {"allowsFontSubpixelQuantization", 'b'},
     };
-    for (size_t i = 0; T && i < sizeof tp / sizeof *tp; i++) add_prop(T, tp[i].name, tp[i].type, YES);
+    for (size_t i = 0; T && i < sizeof tp / sizeof *tp; i++) add_prop(T, tp[i].name, tp[i].type, NO);
     if (T) {
         class_replaceMethod(T, @selector(drawInContext:), (IMP) t_draw, "v@:^{CGContext=}");
         class_replaceMethod(T, sel_registerName("preferredFrameSize"), (IMP) t_preferred, "{CGSize=dd}@:");
     }
+    /* Klassen, die Cocotron nur dem Namen nach hat oder gar nicht: Eigenschaften mit Apples Typen und Vorgaben, ohne eigenes Malen */
+    struct { const char *cls, *super; struct { const char *name; char type; } p[34]; } more[] = {
+        { "CAShapeLayer", "CALayer", { {"path", 'o'}, {"fillColor", 'o'}, {"fillRule", 'o'}, {"strokeColor", 'o'}, {"strokeStart", 'f'}, {"strokeEnd", 'f'}, {"lineWidth", 'f'}, {"miterLimit", 'f'},
+            {"lineCap", 'o'}, {"lineJoin", 'o'}, {"lineDashPhase", 'f'}, {"lineDashPattern", 'o'} } },
+        { "CAReplicatorLayer", "CALayer", { {"instanceCount", 'i'}, {"preservesDepth", 'b'}, {"instanceDelay", 'f'}, {"instanceColor", 'o'}, {"instanceRedOffset", 'e'}, {"instanceGreenOffset", 'e'},
+            {"instanceBlueOffset", 'e'}, {"instanceAlphaOffset", 'e'} } },
+        { "CAEmitterLayer", "CALayer", { {"emitterCells", 'o'}, {"birthRate", 'e'}, {"lifetime", 'e'}, {"emitterPosition", 'p'}, {"emitterZPosition", 'f'}, {"emitterSize", 's'}, {"emitterDepth", 'f'},
+            {"emitterShape", 'o'}, {"emitterMode", 'o'}, {"renderMode", 'o'}, {"preservesDepth", 'b'}, {"velocity", 'e'}, {"scale", 'e'}, {"spin", 'e'}, {"seed", 'u'} } },
+        { "CAEmitterCell", "NSObject", { {"name", 'o'}, {"enabled", 'b'}, {"birthRate", 'e'}, {"lifetime", 'e'}, {"lifetimeRange", 'e'}, {"emissionLatitude", 'f'}, {"emissionLongitude", 'f'},
+            {"emissionRange", 'f'}, {"velocity", 'f'}, {"velocityRange", 'f'}, {"xAcceleration", 'f'}, {"yAcceleration", 'f'}, {"zAcceleration", 'f'}, {"scale", 'f'}, {"scaleRange", 'f'},
+            {"scaleSpeed", 'f'}, {"spin", 'f'}, {"spinRange", 'f'}, {"color", 'o'}, {"redRange", 'e'}, {"greenRange", 'e'}, {"blueRange", 'e'}, {"alphaRange", 'e'}, {"redSpeed", 'e'},
+            {"greenSpeed", 'e'}, {"blueSpeed", 'e'}, {"alphaSpeed", 'e'}, {"contents", 'o'}, {"contentsRect", 'r'}, {"contentsScale", 'f'}, {"emitterCells", 'o'}, {"style", 'o'} } },
+        { "CATiledLayer", "CALayer", { {"levelsOfDetail", 'u'}, {"levelsOfDetailBias", 'u'}, {"tileSize", 's'} } },
+        { "CAMetalLayer", "CALayer", { {"pixelFormat", 'u'}, {"framebufferOnly", 'b'}, {"drawableSize", 's'}, {"maximumDrawableCount", 'u'}, {"presentsWithTransaction", 'b'},
+            {"displaySyncEnabled", 'b'}, {"allowsNextDrawableTimeout", 'b'}, {"colorspace", 'o'}, {"wantsExtendedDynamicRangeContent", 'b'} } },
+    };
+    for (size_t i = 0; i < sizeof more / sizeof *more; i++) {
+        Class k = objc_getClass(more[i].cls);
+        if (k == Nil && !strcmp(more[i].cls, "CATiledLayer") && (k = objc_allocateClassPair(L, "CATiledLayer", 0))) objc_registerClassPair(k);
+        for (int j = 0; k && j < 34 && more[i].p[j].name; j++) add_prop(k, more[i].p[j].name, more[i].p[j].type, NO);
+    }
+    Class cell = objc_getClass("CAEmitterCell");
+    if (cell) {
+        class_addMethod(object_getClass(cell), sel_registerName("emitterCell"), (IMP) cell_new, "@@:");
+        class_addMethod(cell, sel_registerName("copyWithZone:"), (IMP) cell_copy, "@@:^v");
+    }
     Class G = objc_getClass("CAGradientLayer");
     struct { const char *name; char type; } gp[] = { {"colors", 'o'}, {"locations", 'o'}, {"startPoint", 'p'}, {"endPoint", 'p'}, {"type", 'o'} };
-    for (size_t i = 0; G && i < sizeof gp / sizeof *gp; i++) add_prop(G, gp[i].name, gp[i].type, YES);
+    for (size_t i = 0; G && i < sizeof gp / sizeof *gp; i++) add_prop(G, gp[i].name, gp[i].type, NO);
     o_addsub = method_setImplementation(class_getInstanceMethod(L, @selector(addSublayer:)), (IMP) l_addsub);
     o_remove = method_setImplementation(class_getInstanceMethod(L, @selector(removeFromSuperlayer)), (IMP) l_remove);
     o_setlayout = method_setImplementation(class_getInstanceMethod(L, @selector(setNeedsLayout)), (IMP) l_setlayout);
@@ -734,6 +979,22 @@ __attribute__((constructor)) static void clk_softlayers_init(void) {
     class_addMethod(L, sel_registerName("affineTransform"), (IMP) l_affine, "{CGAffineTransform=dddddd}@:");
     class_addMethod(L, sel_registerName("setAffineTransform:"), (IMP) l_set_affine, "v@:{CGAffineTransform=dddddd}");
     class_addMethod(L, sel_registerName("isOpaque"), (IMP) l_is_opaque, "c@:");
+    o_set_position = method_setImplementation(class_getInstanceMethod(L, @selector(setPosition:)), (IMP) l_set_position);
+    o_set_opacity = method_setImplementation(class_getInstanceMethod(L, @selector(setOpacity:)), (IMP) l_set_opacity);
+    o_set_transform = method_setImplementation(class_getInstanceMethod(L, @selector(setTransform:)), (IMP) l_set_transform);
+    o_set_bounds = method_setImplementation(class_getInstanceMethod(L, @selector(setBounds:)), (IMP) l_set_bounds);
+    class_addMethod(L, sel_registerName("resizeWithOldSuperlayerSize:"), (IMP) l_resize_old_super, "v@:{CGSize=dd}");
+    class_addMethod(L, sel_registerName("resizeSublayersWithOldSize:"), (IMP) l_resize_subs, "v@:{CGSize=dd}");
+    class_addMethod(L, sel_registerName("shadowOffset"), (IMP) l_shadow_offset, "{CGSize=dd}@:");
+    class_addMethod(L, sel_registerName("setShadowOffset:"), (IMP) l_set_shadow_offset, "v@:{CGSize=dd}");
+    class_addMethod(L, sel_registerName("renderInContext:"), (IMP) l_render, "v@:^{CGContext=}");
+    class_addMethod(L, sel_registerName("scrollPoint:"), (IMP) l_scroll_point, "v@:{CGPoint=dd}");
+    class_addMethod(L, sel_registerName("scrollRectToVisible:"), (IMP) l_scroll_rect, "v@:{CGRect={CGPoint=dd}{CGSize=dd}}");
+    Class SL = objc_getClass("CAScrollLayer");
+    if (SL) {
+        add_prop(SL, "scrollMode", 'o', NO);
+        class_addMethod(SL, sel_registerName("scrollToPoint:"), (IMP) sl_scroll, "v@:{CGPoint=dd}");
+    }
     class_addMethod([NSView class], @selector(wantsUpdateLayer), (IMP) v_wants_update, "c@:");
     class_addMethod([NSView class], sel_registerName("_clkDrawLayerBackedRect:"), (IMP) v_draw_layer_backed,
                     "v@:{CGRect={CGPoint=dd}{CGSize=dd}}");
