@@ -15,23 +15,25 @@
 #include <sys/xattr.h>
 #include <unistd.h>
 
-enum { OpRead, OpCopy, OpMove, OpLink, OpRemove, OpWrite };
-static NSString *const opName[] = { nil, @"Copy", @"Move", @"Link", @"Remove", nil };
+enum { OpRead, OpCopy, OpMove, OpLink, OpRemove, OpWrite, OpList };
+static NSString *const opName[] = { nil, @"Copy", @"Move", @"Link", @"Remove", nil, @"Folder" };
 
 static NSInteger cocoaCode(int e, int op, BOOL src) {
+    if (op == OpList) op = OpRead;
     if (e == ENOTDIR && op == OpWrite) return 512;
+    if (e == ENOTDIR && op == OpRead) return 256;
     if (op == OpRead || src) switch (e) { case ENOENT: case ENOTDIR: return op == OpRemove || op == OpMove ? 4 : 260; case EACCES: case EPERM: return op == OpRead || op == OpCopy ? 257 : 513; default: return 256; }
     switch (e) { case ENOENT: case ENOTDIR: return 4; case EACCES: case EPERM: return 513; case EEXIST: case ENOTEMPTY: return 516; case ENOSPC: case EDQUOT: return 640; case EROFS: return 642; case ENAMETOOLONG: return 514; } return 512;
 }
+/* Die Texte bildet fndprint.m aus Code, Pfad und NSUserStringVariant, wie am Mac stehen sie nicht im userInfo */
 static NSError *mk(int e, int op, BOOL src, NSString *path, NSString *to) {
-    NSInteger c = cocoaCode(e, op, src); NSString *n = [path lastPathComponent] ?: @"", *why = nil, *what;
-    switch (c) { case 4: case 260: why = @"The file doesn’t exist."; break; case 257: case 513: why = @"You don’t have permission."; break; case 516: why = @"A file with the same name already exists."; break; case 640: why = @"There isn’t enough space."; break; case 642: why = @"The volume is read only."; break; }
-    what = op == OpCopy ? @"“%@” couldn’t be copied." : op == OpMove ? @"“%@” couldn’t be moved." : op == OpLink ? @"“%@” couldn’t be linked." : op == OpRemove ? @"“%@” couldn’t be removed." : op == OpRead ? @"The file “%@” couldn’t be opened." : @"The file “%@” couldn’t be saved.";
-    if (c == 516 && to) why = [NSString stringWithFormat: @"An item named “%@” already exists there.", [to lastPathComponent]];
-    NSMutableDictionary *u = [NSMutableDictionary dictionary]; NSString *text = [NSString stringWithFormat: what, n];
-    [u setObject: why ? [[text substringToIndex: [text length] - 1] stringByAppendingFormat: @": %@", why] : text forKey: NSLocalizedDescriptionKey]; if (why) [u setObject: why forKey: NSLocalizedFailureReasonErrorKey];
-    if (path) [u setObject: path forKey: NSFilePathErrorKey]; if (to) [u setObject: to forKey: @"NSDestinationFilePath"]; if (opName[op]) [u setObject: [NSArray arrayWithObject: opName[op]] forKey: @"NSUserStringVariant"];
-    [u setObject: [NSError errorWithDomain: NSPOSIXErrorDomain code: e userInfo: [NSDictionary dictionaryWithObject: [NSString stringWithUTF8String: strerror(e)] forKey: NSLocalizedDescriptionKey]] forKey: NSUnderlyingErrorKey];
+    NSInteger c = cocoaCode(e, op, src);
+    NSMutableDictionary *u = [NSMutableDictionary dictionary];
+    if (path) { [u setObject: path forKey: NSFilePathErrorKey]; [u setObject: [NSURL fileURLWithPath: path isDirectory: NO] forKey: NSURLErrorKey]; }
+    BOOL plain = op == OpCopy && src;   /* Quelle nicht lesbar: wie beim Öffnen */
+    if (to && !plain) { [u setObject: to forKey: @"NSDestinationFilePath"]; if (path) [u setObject: path forKey: @"NSSourceFilePathErrorKey"]; }
+    if (opName[op] && !plain) [u setObject: [NSArray arrayWithObject: opName[op]] forKey: @"NSUserStringVariant"];
+    [u setObject: [NSError errorWithDomain: NSPOSIXErrorDomain code: e userInfo: nil] forKey: NSUnderlyingErrorKey];
     return [NSError errorWithDomain: NSCocoaErrorDomain code: c userInfo: u];
 }
 #define FAIL(e, op, src, p, to) ({ int _c = (e); if (error) *error = mk(_c, op, src, p, to); NO; })
@@ -208,9 +210,9 @@ extern Boolean ClkPathIsPackage(const char *path);
 - (NSString *) destinationOfSymbolicLinkAtPath: (NSString *) a error: (NSError **) error {
     char l[PATH_MAX + 1]; ssize_t n = readlink([a fileSystemRepresentation], l, PATH_MAX); if (n < 0) { FAIL(errno, OpRead, NO, a, nil); return nil; } return [self stringWithFileSystemRepresentation: l length: n];
 }
-- (NSArray *) contentsOfDirectoryAtPath: (NSString *) a error: (NSError **) error { NSArray *n = a ? names([a fileSystemRepresentation]) : nil; if (!n) FAIL(a ? errno : ENOENT, OpRead, NO, a, nil); return n; }
+- (NSArray *) contentsOfDirectoryAtPath: (NSString *) a error: (NSError **) error { NSArray *n = a ? names([a fileSystemRepresentation]) : nil; if (!n) FAIL(a ? errno : ENOENT, OpList, NO, a, nil); return n; }
 - (NSArray *) subpathsOfDirectoryAtPath: (NSString *) a error: (NSError **) error {
-    NSArray *n = a ? names([a fileSystemRepresentation]) : nil; if (!n) { FAIL(a ? errno : ENOENT, OpRead, NO, a, nil); return nil; }
+    NSArray *n = a ? names([a fileSystemRepresentation]) : nil; if (!n) { FAIL(a ? errno : ENOENT, OpList, NO, a, nil); return nil; }
     NSMutableArray *r = [NSMutableArray array]; for (NSString *x in n) { [r addObject: x]; NSString *p = [a stringByAppendingPathComponent: x]; struct stat s; if (lstat([p fileSystemRepresentation], &s) || !S_ISDIR(s.st_mode)) continue; for (NSString *y in [self subpathsOfDirectoryAtPath: p error: NULL]) [r addObject: [x stringByAppendingPathComponent: y]]; } return r;
 }
 - (NSDictionary *) attributesOfItemAtPath: (NSString *) a error: (NSError **) error { struct stat s; if (!a || lstat([a fileSystemRepresentation], &s)) { FAIL(a ? errno : ENOENT, OpRead, NO, a, nil); return nil; } return [NSClassFromString(@"NSFileAttributes") attributesWithStat: &s]; }

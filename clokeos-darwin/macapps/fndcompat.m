@@ -74,6 +74,9 @@ static NSComparisonResult compareNumbers(NSNumber *a, NSNumber *b) {
     double x = [a doubleValue], y = [b doubleValue];
     return x < y ? NSOrderedAscending : x > y ? NSOrderedDescending : NSOrderedSame;
   }
+  BOOL ua = strchr("QL", [a objCType][0]) != NULL, ub = strchr("QL", [b objCType][0]) != NULL;   /* über LLONG_MAX */
+  if (ua && (long long)[a unsignedLongLongValue] < 0) return ub && [b unsignedLongLongValue] >= [a unsignedLongLongValue] ? ([a unsignedLongLongValue] == [b unsignedLongLongValue] ? NSOrderedSame : NSOrderedAscending) : NSOrderedDescending;
+  if (ub && (long long)[b unsignedLongLongValue] < 0) return NSOrderedAscending;
   long long x = [a longLongValue], y = [b longLongValue];
   return x < y ? NSOrderedAscending : x > y ? NSOrderedDescending : NSOrderedSame;
 }
