@@ -36,6 +36,9 @@ mkdir -p "$st/root/usr/share/themes" "$st/root/etc/gtk-3.0" "$st/root/etc/gtk-4.
 cp -R "$top/overlay-desktop/share/themes/ClokeOS" "$st/root/usr/share/themes/"
 printf '[Settings]\ngtk-theme-name=ClokeOS\ngtk-decoration-layout=close,minimize,maximize:\ngtk-modules=appmenu-gtk-module\n' > "$st/root/etc/gtk-3.0/settings.ini"
 printf '[Settings]\ngtk-decoration-layout=close,minimize,maximize:\n' > "$st/root/etc/gtk-4.0/settings.ini"
+# dieselben Vorgaben für GSettings: sind GNOMEs Schemas installiert, gilt unter Wayland nur noch das (apk übersetzt den Ordner danach neu)
+mkdir -p "$st/root/usr/share/glib-2.0/schemas"
+printf '[org.gnome.desktop.interface]\ngtk-theme="ClokeOS"\n\n[org.gnome.desktop.wm.preferences]\nbutton-layout="close,minimize,maximize:"\n' > "$st/root/usr/share/glib-2.0/schemas/90_clokeos.gschema.override"
 mkdir -p "$st/root/usr/lib/clokeos"
 "$top/tux/probe/build.sh" "$CLOKE_ARCH" "$st/root/usr/lib/clokeos/glibc-probe"
 # Menüs der GTK-3-Programme in der ClokeOS-Leiste (tux/menu)

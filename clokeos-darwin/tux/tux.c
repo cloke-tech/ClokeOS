@@ -844,6 +844,11 @@ static void bundle_mode(int *argcp, char ***argvp)
 		setenv("XDG_SESSION_TYPE", "wayland", 0);
 		setenv("SDL_VIDEODRIVER", "wayland,x11", 0);
 		setenv("QT_QPA_PLATFORM", "wayland;xcb", 0);
+		// Menüs in die ClokeOS-Leiste (tux/menu). gtk-modules in settings.ini reicht nicht: sind GNOMEs Schemas installiert (libsoup3 bringt
+		// sie mit), überschreibt GTK den Wert daraus mit nichts
+		char mod[1100];
+		snprintf(mod, sizeof mod, "%s/usr/lib/gtk-3.0/modules/libappmenu-gtk-module.so", tux_root);
+		if (!access(mod, F_OK)) setenv("GTK_MODULES", "appmenu-gtk-module", 0);
 	}
 	// Grafik: es gibt kein /dev/dri, Mesa soll gleich die Software-Wege (llvmpipe, lavapipe) nehmen statt erst GBM/Zink zu probieren
 	// (das kostet Zeit und gibt Warnungen aus). Wer eine andere Wahl trifft, behält sie.
