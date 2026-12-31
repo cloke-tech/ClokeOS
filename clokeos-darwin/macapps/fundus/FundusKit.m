@@ -601,6 +601,9 @@ static void fkTitlebarMouseDown(NSView *v, NSEvent *e) {
 	return [v isKindOfClass:[NSTextField class]] && ![(NSTextField *)v isEditable] ? self : v;
 }
 - (void)drawRect:(NSRect)dirty {
+	// Titel und Suchfeld behalten ihre Farbe, bis man sie neu setzt: nach dem Wechsel zwischen Hell und Dunkel waren sie nicht zu sehen
+	for (NSTextField *f in [self subviews])
+		if ([f isKindOfClass:[NSTextField class]] && ![[f textColor] isEqual:fkText()]) [f setTextColor:fkText()];
 	for (NSValue *v in self.pills) pill([v rectValue], fkPill());
 	if ([self.pills count]) {   // Trennstrich in der Zurück/Vor-Kapsel
 		NSRect r = [self.pills[0] rectValue];
