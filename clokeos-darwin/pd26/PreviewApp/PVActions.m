@@ -208,7 +208,7 @@ static BOOL seeThrough(CGImageRef i) { CGImageAlphaInfo a = i ? CGImageGetAlphaI
                 [(NSView *)_frame addSubview:_ink];
                 _mark.pages = _ink;
                 _mark.picture = YES;
-                _mark.unit = MAX(.5, MAX(p.w, p.h) / 600.);
+                _mark.unit = MAX(.9, MAX(p.w, p.h) / 600.);
                 [_mark prepare];
                 _markOn = YES;
                 [_mark setHidden:NO];

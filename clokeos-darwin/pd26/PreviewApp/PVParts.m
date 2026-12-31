@@ -148,17 +148,29 @@ NSArray *PVRunPanel(NSDictionary *options)
     [super dealloc];
 }
 - (BOOL)isFlipped { return YES; }
+- (NSRect)part:(NSUInteger)n            // jedes Feld bekommt die Breite seines Worts und einen gleichen Teil vom Rest
+{
+    CGFloat all = 0, x = 3, w = 0, room = NSWidth([self bounds]) - 6;
+
+    for (NSString *s in labels)
+        all += PVTextWidth(s, 12, YES);
+    for (NSUInteger i = 0; i <= n && i < [labels count]; i++) {
+        x += w;
+        w = PVTextWidth(labels[i], 12, YES);
+        w = all < room ? w + (room - all) / [labels count] : w * room / all;
+    }
+    return NSMakeRect(x, 3, w, NSHeight([self bounds]) - 6);
+}
 - (void)drawRect:(NSRect)dirty
 {
     NSRect b = [self bounds];
-    CGFloat w = (NSWidth(b) - 6) / MAX(1, [labels count]);
 
     PDFillRounded(b, NSHeight(b) / 2, PDAlpha(PDColor(0x000000, 0xffffff), PDDark() ? .13 : .07));
     for (NSUInteger i = 0; i < [labels count]; i++) {
-        NSRect r = NSMakeRect(3 + i * w, 3, w, NSHeight(b) - 6);
+        NSRect r = [self part:i];
         BOOL on = (NSInteger)i == selected;
         NSDictionary *look = textLook(12, on ? [NSColor whiteColor] : PDInk(), on);
-        NSString *s = PDFitted(labels[i], look, w - 6);
+        NSString *s = PDFitted(labels[i], look, NSWidth(r) - 4);
 
         if (on)
             PDFillRounded(r, NSHeight(r) / 2, CLAccent());
@@ -168,9 +180,10 @@ NSArray *PVRunPanel(NSDictionary *options)
 }
 - (void)mouseDown:(NSEvent *)e
 {
-    CGFloat x = [self convertPoint:[e locationInWindow] fromView:nil].x - 3, w = (NSWidth([self bounds]) - 6) / MAX(1, [labels count]);
+    CGFloat x = [self convertPoint:[e locationInWindow] fromView:nil].x;
 
-    selected = MAX(0, MIN((NSInteger)[labels count] - 1, (NSInteger)(x / w)));
+    for (selected = 0; selected < (NSInteger)[labels count] - 1 && x >= NSMaxX([self part:selected]); selected++)
+        ;
     [self setNeedsDisplay:YES];
     if (changed)
         changed();
@@ -363,12 +376,14 @@ static CGFloat buttonWidth(NSString *title) { return MAX(76, CLButtonWidth(title
 }
 - (void)finish:(NSInteger)i
 {
+    BOOL (^d)(NSInteger) = [[done retain] autorelease];     // der Aufruf kann die Karte schon selbst schließen, dann wäre er mitten im Lauf frei
+
     [[self retain] autorelease];
     if (i == (NSInteger)[_buttons count] - 1 && able && !able()) {
         NSBeep();
         return;
     }
-    if (done == nil || done(i))
+    if (d == nil || d(i))
         [self dismiss];
 }
 - (void)dismiss
