@@ -72,6 +72,9 @@ CGFloat CLGlassTint(void);                // Regler "Liquid Glass": 0 ganz klar 
 // so weit soll gerollt werden: dieses Ereignis und alle, die schon warten. Ein Touchpad meldet sich 125-mal je Sekunde; wer für jede
 // Meldung neu zeichnet, läuft hinterher
 CGFloat CLScrollDelta(NSEvent *event);
+// dasselbe in Punkten. Eine Raste des Mausrads und ein Millimeter auf dem Touchpad melden sich beide als eine Zeile; je schneller sie
+// kommen, desto weiter geht es
+CGFloat CLScrollPoints(NSEvent *event);
 BOOL CLReduceTransparency(void);          // Bedienungshilfe: undurchsichtige Flächen statt Glas
 BOOL CLReduceMotion(void);                // Bedienungshilfe: nichts hüpft oder gleitet
 // Deckkraft eines Schleiers über unscharfem Hintergrund, die der Regler verschiebt; base gilt in der Mittelstellung

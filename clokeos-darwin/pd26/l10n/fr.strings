@@ -51,6 +51,7 @@
 "1 item" = "1 élément";
 "1 match" = "1 résultat";
 "24-hour clock" = "Horloge sur 24 heures";
+"A file with the same name is already in the folder “%@”. Replacing it overwrites its contents." = "Un fichier du même nom se trouve déjà dans le dossier « %@ ». Le remplacer écrasera son contenu.";
 "A full name cannot hold ':' or line breaks." = "Un nom complet ne peut pas contenir « : » ni de saut de ligne.";
 "A new partition is made in the %1$@ of free space on %2$@" = "Une nouvelle partition est créée dans les %1$@ d’espace libre sur %2$@";
 "A password protects your account on the login and lock screens." = "Un mot de passe protège votre compte sur les écrans de connexion et de verrouillage.";
@@ -883,6 +884,7 @@
 "Render with" = "Rendu avec";
 "Reopen Last Closed Tab" = "Rouvrir le dernier onglet fermé";
 "Reopen tabs from last time" = "Rouvrir les onglets de la dernière fois";
+"Replace" = "Remplacer";
 "Report" = "Rapport";
 "Reports" = "Rapports";
 "Require password after the display turns off" = "Exiger le mot de passe après l’extinction de l’écran";
@@ -1280,6 +1282,7 @@
 "Zoom Out" = "Réduire";
 "Zoom to Fit" = "Adapter à la fenêtre";
 "© cloke-tech · built on PureDarwin" = "© cloke-tech · basé sur PureDarwin";
+"“%@” already exists. Do you want to replace it?" = "« %@ » existe déjà. Voulez-vous le remplacer ?";
 "“%@” cannot be installed" = "Impossible d’installer « %@ »";
 "“%@” could not be compressed." = "Impossible de compresser « %@ ».";
 "“%@” could not be ejected." = "Impossible d’éjecter « %@ ».";

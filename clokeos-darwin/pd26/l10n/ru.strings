@@ -51,6 +51,7 @@
 "1 item" = "1 объект";
 "1 match" = "1 результат";
 "24-hour clock" = "24-часовой формат";
+"A file with the same name is already in the folder “%@”. Replacing it overwrites its contents." = "В папке «%@» уже есть файл с таким именем. При замене его содержимое будет перезаписано.";
 "A full name cannot hold ':' or line breaks." = "Полное имя не может содержать «:» и переносы строк.";
 "A new partition is made in the %1$@ of free space on %2$@" = "Новый раздел создаётся в свободном месте (%1$@) на %2$@";
 "A password protects your account on the login and lock screens." = "Пароль защищает учётную запись в окне входа и на экране блокировки.";
@@ -883,6 +884,7 @@
 "Render with" = "Чем рисовать";
 "Reopen Last Closed Tab" = "Снова открыть последнюю закрытую вкладку";
 "Reopen tabs from last time" = "Снова открывать вкладки прошлого раза";
+"Replace" = "Заменить";
 "Report" = "Отчёт";
 "Reports" = "Отчёты";
 "Require password after the display turns off" = "Запрашивать пароль после выключения экрана";
@@ -1280,6 +1282,7 @@
 "Zoom Out" = "Уменьшить";
 "Zoom to Fit" = "По размеру окна";
 "© cloke-tech · built on PureDarwin" = "© cloke-tech · на основе PureDarwin";
+"“%@” already exists. Do you want to replace it?" = "«%@» уже существует. Заменить?";
 "“%@” cannot be installed" = "Невозможно установить «%@»";
 "“%@” could not be compressed." = "Не удалось сжать «%@».";
 "“%@” could not be ejected." = "Не удалось извлечь «%@».";

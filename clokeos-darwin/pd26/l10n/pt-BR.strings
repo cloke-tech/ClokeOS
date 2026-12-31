@@ -51,6 +51,7 @@
 "1 item" = "1 item";
 "1 match" = "1 resultado";
 "24-hour clock" = "Relógio de 24 horas";
+"A file with the same name is already in the folder “%@”. Replacing it overwrites its contents." = "Já existe um arquivo com o mesmo nome na pasta “%@”. Se você substituí-lo, o conteúdo dele será sobrescrito.";
 "A full name cannot hold ':' or line breaks." = "Um nome completo não pode conter “:” nem quebras de linha.";
 "A new partition is made in the %1$@ of free space on %2$@" = "Uma nova partição é criada nos %1$@ de espaço livre em %2$@";
 "A password protects your account on the login and lock screens." = "Uma senha protege sua conta nas telas de início de sessão e de bloqueio.";
@@ -883,6 +884,7 @@
 "Render with" = "Renderizar com";
 "Reopen Last Closed Tab" = "Reabrir a última aba fechada";
 "Reopen tabs from last time" = "Reabrir as abas da última vez";
+"Replace" = "Substituir";
 "Report" = "Relatório";
 "Reports" = "Relatórios";
 "Require password after the display turns off" = "Exigir senha após a tela ser desligada";
@@ -1280,6 +1282,7 @@
 "Zoom Out" = "Reduzir";
 "Zoom to Fit" = "Ajustar à janela";
 "© cloke-tech · built on PureDarwin" = "© cloke-tech · baseado em PureDarwin";
+"“%@” already exists. Do you want to replace it?" = "“%@” já existe. Deseja substituí-lo?";
 "“%@” cannot be installed" = "Não é possível instalar “%@”";
 "“%@” could not be compressed." = "Não foi possível comprimir “%@”.";
 "“%@” could not be ejected." = "Não foi possível ejetar “%@”.";

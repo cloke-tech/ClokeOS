@@ -51,6 +51,7 @@
 "1 item" = "1 onderdeel";
 "1 match" = "1 resultaat";
 "24-hour clock" = "24-uursklok";
+"A file with the same name is already in the folder “%@”. Replacing it overwrites its contents." = "In de map ‘%@’ staat al een bestand met dezelfde naam. Als je het vervangt, wordt de inhoud overschreven.";
 "A full name cannot hold ':' or line breaks." = "Een volledige naam mag geen “:” of regeleinden bevatten.";
 "A new partition is made in the %1$@ of free space on %2$@" = "Er wordt een nieuwe partitie gemaakt in de %1$@ vrije ruimte op %2$@";
 "A password protects your account on the login and lock screens." = "Een wachtwoord beveiligt je account in het inlogvenster en in het toegangsscherm.";
@@ -883,6 +884,7 @@
 "Render with" = "Render met";
 "Reopen Last Closed Tab" = "Open laatst gesloten tabblad opnieuw";
 "Reopen tabs from last time" = "Open de tabbladen van de vorige keer opnieuw";
+"Replace" = "Vervang";
 "Report" = "Rapport";
 "Reports" = "Rapporten";
 "Require password after the display turns off" = "Vraag wachtwoord nadat het beeldscherm is uitgeschakeld";
@@ -1280,6 +1282,7 @@
 "Zoom Out" = "Zoom uit";
 "Zoom to Fit" = "Pas zoom aan venster aan";
 "© cloke-tech · built on PureDarwin" = "© cloke-tech · gebaseerd op PureDarwin";
+"“%@” already exists. Do you want to replace it?" = "‘%@’ bestaat al. Wil je het vervangen?";
 "“%@” cannot be installed" = "“%@” kan niet worden geïnstalleerd";
 "“%@” could not be compressed." = "‘%@’ kon niet worden gecomprimeerd.";
 "“%@” could not be ejected." = "‘%@’ kon niet worden verwijderd.";

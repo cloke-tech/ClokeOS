@@ -51,6 +51,7 @@
 "1 item" = "1 öğe";
 "1 match" = "1 sonuç";
 "24-hour clock" = "24 saatlik saat";
+"A file with the same name is already in the folder “%@”. Replacing it overwrites its contents." = "“%@” klasöründe aynı adda bir dosya zaten var. Değiştirirseniz içeriğinin üzerine yazılır.";
 "A full name cannot hold ':' or line breaks." = "Tam ad “:” veya satır sonu içeremez.";
 "A new partition is made in the %1$@ of free space on %2$@" = "%2$@ üzerindeki %1$@ boş alanda yeni bir bölüntü oluşturulur";
 "A password protects your account on the login and lock screens." = "Parola, hesabınızı giriş penceresinde ve kilit ekranında korur.";
@@ -883,6 +884,7 @@
 "Render with" = "Şununla çiz:";
 "Reopen Last Closed Tab" = "Son Kapatılan Sekmeyi Yeniden Aç";
 "Reopen tabs from last time" = "Son oturumdaki sekmeleri yeniden aç";
+"Replace" = "Değiştir";
 "Report" = "Rapor";
 "Reports" = "Raporlar";
 "Require password after the display turns off" = "Ekran kapandıktan sonra parola iste";
@@ -1280,6 +1282,7 @@
 "Zoom Out" = "Küçült";
 "Zoom to Fit" = "Pencereye Sığdır";
 "© cloke-tech · built on PureDarwin" = "© cloke-tech · PureDarwin tabanlı";
+"“%@” already exists. Do you want to replace it?" = "“%@” zaten var. Değiştirmek ister misiniz?";
 "“%@” cannot be installed" = "“%@” yüklenemiyor";
 "“%@” could not be compressed." = "“%@” sıkıştırılamadı.";
 "“%@” could not be ejected." = "“%@” çıkarılamadı.";

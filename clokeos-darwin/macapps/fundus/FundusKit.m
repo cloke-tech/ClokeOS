@@ -817,6 +817,15 @@ static void fkOpen(NSString *path, NSString *with) { fkOpenArgs(with ? @[ @"-b",
 - (BOOL)shouldDelayWindowOrderingForEvent:(NSEvent *)e {
 	return [self indexAtPoint:[self convertPoint:[e locationInWindow] fromView:nil]] >= 0;
 }
+- (void)scrollWheel:(NSEvent *)e {     // PureDarwins und Darlings AppKit bewegen je Raste des Mausrads nur drei Punkte
+	NSScrollView *sv = [self enclosingScrollView];
+	NSClipView *cv = [sv contentView];
+	if (!cv) { [super scrollWheel:e]; return; }
+	NSPoint o = [cv bounds].origin;
+	o.y = MIN(MAX(0, NSHeight([self frame]) - NSHeight([cv bounds])), MAX(0, o.y - CLScrollPoints(e)));
+	[cv scrollToPoint:o];
+	[sv reflectScrolledClipView:cv];
+}
 - (NSInteger)columns { return MAX(1, (NSInteger)((NSWidth([[self enclosingScrollView] contentView].bounds) - 16) / ICON_W)); }
 - (void)layoutForWidth:(CGFloat)w {
 	CGFloat h;
@@ -1757,6 +1766,85 @@ static FKQuickLookView *gQLView;
 @property (strong) NSArray *result;
 @end
 
+static NSString *fitted(NSString *s, CGFloat w, NSDictionary *at) {
+	NSUInteger n = [s length], lo = 1, hi = n;
+	NSString *best = @"…";
+	if (n < 2 || [s sizeWithAttributes:at].width <= w) return s;
+	while (lo <= hi) {
+		NSUInteger k = (lo + hi) / 2, head = k - k / 2, tail = n - k / 2;
+		head = [s rangeOfComposedCharacterSequenceAtIndex:head].location;
+		if (tail < n && [s rangeOfComposedCharacterSequenceAtIndex:tail].location != tail) tail = NSMaxRange([s rangeOfComposedCharacterSequenceAtIndex:tail]);
+		NSString *t = [NSString stringWithFormat:@"%@…%@", [s substringToIndex:head], [s substringFromIndex:tail]];
+		if (k < n && [t sizeWithAttributes:at].width <= w) { best = t; lo = k + 1; } else hi = k - 1;
+	}
+	return best;
+}
+
+// Rückfrage, wenn es die Datei schon gibt: eigenes kleines Fenster über dem Dialog. Eingabetaste und Esc lassen die alte Datei in Ruhe.
+#define FK_ASK_W 380
+@interface FKReplaceView : NSView
+@property (strong) NSArray *question, *text;    // in Zeilen zerlegt
+@property BOOL yes;
+@end
+@implementation FKReplaceView
+static NSArray *wrapped(NSString *s, CGFloat size, BOOL bold, CGFloat width) {
+	NSDictionary *at = textAttrs(size, bold, fkText(), NSCenterTextAlignment);
+	NSMutableArray *out = [NSMutableArray array];
+	NSString *line = @"";
+	for (NSString *word in [s componentsSeparatedByString:@" "]) {
+		NSString *longer = [line length] ? [NSString stringWithFormat:@"%@ %@", line, word] : word;
+		if ([line length] && [longer sizeWithAttributes:at].width > width) { [out addObject:line]; line = word; }
+		else line = longer;
+	}
+	if ([line length]) [out addObject:line];
+	return out;
+}
+- (BOOL)isFlipped { return YES; }
+- (BOOL)isOpaque { return NO; }
+- (BOOL)acceptsFirstResponder { return YES; }
+- (void)replace:(id)sender { self.yes = YES; [NSApp stopModal]; }
+- (void)keep:(id)sender { [NSApp stopModal]; }
+- (void)keyDown:(NSEvent *)e { if ([[e characters] isEqualToString:@"\033"]) [self keep:nil]; else [super keyDown:e]; }
+- (void)drawRect:(NSRect)dirty {
+	CGFloat y = 26, w = NSWidth([self bounds]);
+	[fkContent() setFill];
+	NSRectFill([self bounds]);
+	for (NSString *l in self.question) { drawText(l, NSMakeRect(20, y, w - 40, 19), 14, YES, fkText(), NSCenterTextAlignment); y += 19; }
+	y += 8;
+	for (NSString *l in self.text) { drawText(l, NSMakeRect(20, y, w - 40, 16), 12, NO, fkSecondary(), NSCenterTextAlignment); y += 16; }
+}
++ (BOOL)replaces:(NSString *)path over:(NSWindow *)panel {
+	FKReplaceView *v = [[FKReplaceView alloc] initWithFrame:NSMakeRect(0, 0, FK_ASK_W, 100)];
+	NSString *folder = [[NSFileManager defaultManager] displayNameAtPath:[path stringByDeletingLastPathComponent]];
+	v.question = wrapped([NSString stringWithFormat:L("panel.exists"), fitted([path lastPathComponent], 260, textAttrs(14, YES, fkText(), NSCenterTextAlignment))], 14, YES, FK_ASK_W - 48);
+	v.text = wrapped([NSString stringWithFormat:L("panel.existstext"), folder ? folder : @""], 12, NO, FK_ASK_W - 56);
+	CGFloat h = 26 + 19 * [v.question count] + 8 + 16 * [v.text count] + 22 + 28 + 20;
+	NSRect over = [panel frame];
+	NSWindow *q = [[NSWindow alloc] initWithContentRect:NSMakeRect(floor(NSMidX(over) - FK_ASK_W / 2), floor(NSMidY(over) - h / 2 + 40), FK_ASK_W, h)
+	                                          styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskFullSizeContentView backing:NSBackingStoreBuffered defer:NO];
+	FKHideTitlebar(q);
+	[q setTitle:L("panel.save")];
+	[q setReleasedWhenClosed:NO];
+	[q setLevel:[panel level] + 1];
+	[v setFrame:NSMakeRect(0, 0, FK_ASK_W, h)];
+	[q setContentView:v];
+	CGFloat bw = (FK_ASK_W - 40 - 10) / 2;
+	for (int i = 0; i < 2; i++) {
+		NSButton *b = [[NSButton alloc] initWithFrame:NSMakeRect(20 + i * (bw + 10), h - 20 - 28, bw, 28)];
+		[b setTitle:i ? L("panel.cancel") : L("panel.replace")]; [b setBezelStyle:NSRoundedBezelStyle];
+		[b setTarget:v]; [b setAction:i ? @selector(keep:) : @selector(replace:)];
+		if (i) [b setKeyEquivalent:@"\r"];
+		[v addSubview:b];
+	}
+	[q makeKeyAndOrderFront:nil];
+	[q makeFirstResponder:v];
+	[NSApp runModalForWindow:q];
+	[q close];      // nicht nur ausblenden: PureDarwins AppKit hielte Größe und Bild fest, und das nächste Fenster an dieser Speicherstelle erbte sie
+	[panel makeKeyAndOrderFront:nil];
+	return v.yes;
+}
+@end
+
 @implementation FKPanelController
 - (NSString *)savePath {
 	NSString *name = [[self.nameField stringValue] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
@@ -1767,7 +1855,12 @@ static FKQuickLookView *gQLView;
 - (void)ok:(id)sender {
 	if (self.save) {
 		NSString *p = [self savePath];
+		BOOL d = NO;
 		if (!p) { NSBeep(); return; }
+		if (fkExists(p, &d)) {
+			if (d && fc_kind_of([p UTF8String], 1) == FC_FOLDER) { [self.browser goTo:p]; return; }
+			if (![FKReplaceView replaces:p over:self.window]) return;
+		}
 		self.result = @[ p ];
 	} else {
 		NSArray *sel = [self.browser selectedPaths];
@@ -1885,7 +1978,7 @@ static FKQuickLookView *gQLView;
 	[w makeKeyAndOrderFront:nil];
 	if (c.save) [w makeFirstResponder:c.nameField];
 	[NSApp runModalForWindow:w];
-	[w orderOut:nil];
+	[w close];
 	if (acc) [acc removeFromSuperview];
 	return c.result;
 }
@@ -2256,7 +2349,7 @@ static void fkRunDrag(FKItemsView *src, NSEvent *ev, NSPoint startInWindow, NSIn
 	fkSetHighlight(&cur, NO);
 
 	if (!cur.dir && xstate == 2) {   // fremdes Ziel hat angenommen: ablegen, das Ziel erledigt den Rest
-		[dw orderOut:nil];
+		[dw close];
 		BOOL ok = ((BOOL (*)(id, SEL))objc_msgSend)(NSApp, @selector(clk_xdndDrop));
 		TR("xdnd abgelegt: %d", ok);
 		// bewegt das Ziel (Dock-Papierkorb), zeigt die Quelle das neu
@@ -2272,10 +2365,10 @@ static void fkRunDrag(FKItemsView *src, NSEvent *ev, NSPoint startInWindow, NSIn
 			[dw display];
 			usleep(14000);
 		}
-		[dw orderOut:nil];
+		[dw close];
 		return;
 	}
-	[dw orderOut:nil];
+	[dw close];
 
 	fkPerformDrop(cur, paths, !cur.trash && fkCopies(paths, cur.dir, mods));
 }

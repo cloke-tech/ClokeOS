@@ -235,7 +235,7 @@ static NSArray *wrapped(NSString *text, NSDictionary *a, CGFloat width)
 
 - (void)close
 {
-    [[self window] orderOut:nil];
+    [[self window] close];      // ausblenden genügt nicht, siehe CLAsk
     CLDialogGone([self window]);
     [[self window] autorelease];
 }
@@ -440,6 +440,7 @@ static NSString *nextSymbol, *nextTile;
     frame.origin.y = MAX(NSMinY(screen), NSMinY(frame));
     w = [[NSWindow alloc] initWithContentRect:frame styleMask:NSTitledWindowMask | NSFullSizeContentViewWindowMask
                                       backing:NSBackingStoreBuffered defer:NO];
+    [w setReleasedWhenClosed:NO];
     [w setTitle:title];
     [w setTitlebarAppearsTransparent:YES];
     [w setTitleVisibility:NSWindowTitleHidden];
