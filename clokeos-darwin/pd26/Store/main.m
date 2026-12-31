@@ -369,13 +369,7 @@ enum { kSideItems = 4 };
 
     if ([path isKindOfClass:[NSString class]] && [path hasSuffix:@".app"] && [[NSFileManager defaultManager] fileExistsAtPath:path])
         img = CLAppIcon(path);
-    else if ([r[@"os"] isEqual:@"ios"] && [self imageAt:r[@"png"]] != nil) {   // iOS-Symbole sind eckig, das System rundet sie
-        [NSGraphicsContext saveGraphicsState];
-        [[NSBezierPath bezierPathWithRoundedRect:ir xRadius:NSWidth(ir) * .225 yRadius:NSWidth(ir) * .225] addClip];
-        [[self imageAt:r[@"png"]] drawInRect:ir fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1 respectFlipped:YES hints:nil];
-        [NSGraphicsContext restoreGraphicsState];
-        return;
-    } else if ([self imageAt:r[@"png"]] != nil)   // Bild aus dem Paket (Android)
+    else if ([self imageAt:r[@"png"]] != nil)   // Bild aus dem Paket (Android) oder aus der Quelle (iOS)
         img = CLFramedIcon([self imageAt:r[@"png"]], r[@"png"]);
     else if ([self imageAt:meta] != nil)
         img = CLFramedIcon([self imageAt:meta], meta);
