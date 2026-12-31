@@ -44,7 +44,9 @@ Currency.app/Contents/MacOS/androidapp      a copy of tux-low, reads Resources/t
   `MADV_DONTNEED` that really returns zeroed memory. `tux-low` has these on both processors. `android/test_sigctx.py` checks
   the register state on x86_64.
 * **4 KiB pages (arm64).** ART and Android libraries assume 4 KiB pages, arm64 XNU maps 16 KiB. `tux/page4k.c` (only in
-  `tux-low`) emulates the difference. `android/test_page4k.py` checks it.
+  `tux-low`) emulates the difference. Kernels since 2026-12-26 give a program with a small `__PAGEZERO` real 4 KiB pages; the
+  file therefore works with the page size the process has. Images built before 2027 with such a kernel carry a `tux-low` that expects 16 KiB:
+  no Android app starts there ("Out of memory" for every library). `android/test_page4k.py` checks it.
 * **Interpreter only.** ART runs without its JIT and without a precompiled boot image. Both need work of their own;
   apps start in seconds, but heavy Java code is slow. Native code (games) runs at full speed.
 * **Window.** `android/atl-window.c` removes GTK's title bar and draws a strip in the app's colour with ClokeOS's traffic
@@ -102,6 +104,10 @@ a whole game) were tested on the working image before it.
 | [NewPipe](https://f-droid.org/packages/org.schabi.newpipe/) 0.29.3 | lists, network, images | works: live list, thumbnails, dark look. Playing a video was not tested |
 | [Apple Flinger](https://f-droid.org/packages/com.gitlab.ardash.appleflinger.android/) 1.6.1 | OpenGL ES game | playable with the mouse, sound works. Some letters and particles show wrong pieces of the texture |
 | Compose sample, Gravity Defied, gles3jni, ATL's demo app | ATL's test set | work |
+
+On 2026-12-31, on a 4B3 image of that day with the corrected `tux-low` and a freshly loaded runtime: Editor and Apple Flinger start (Flinger
+seen up to its menu, sound not checked again), the traffic lights appear when the pointer heads for them or is near, vanish when it moves away, sideways or
+out of the window, and the red one closes the app. NewPipe, Currency and Transistor were not repeated there.
 
 With ClokeOS's additions (next section), on the arm64 VM as uid 501 on 2026-12-24:
 
