@@ -507,6 +507,7 @@
 "Installation Type" = "Тип установки";
 "Installed" = "Установлено";
 "Installed on" = "Дата установки";
+"Installer|Checking…" = "Проверка…";
 "Installer|Continue" = "Продолжить";
 "Installing" = "Установка";
 "Installing %@…" = "Установка %@…";
@@ -612,6 +613,7 @@
 "Menu bar" = "Строка меню";
 "Menu Bar Controls" = "Элементы строки меню";
 "MenuBar, %@" = "MenuBar, %@";
+"MenuBar|Display" = "Экран";
 "Microphone" = "Микрофон";
 "Minimize" = "Свернуть";
 "Minimize the window" = "Свернуть окно";

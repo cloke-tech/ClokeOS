@@ -507,6 +507,7 @@
 "Installation Type" = "Installatietype";
 "Installed" = "Geïnstalleerd";
 "Installed on" = "Geïnstalleerd op";
+"Installer|Checking…" = "Controleren…";
 "Installer|Continue" = "Ga door";
 "Installing" = "Installeren";
 "Installing %@…" = "%@ installeren…";
@@ -612,6 +613,7 @@
 "Menu bar" = "Menubalk";
 "Menu Bar Controls" = "Regelaars in de menubalk";
 "MenuBar, %@" = "MenuBar, %@";
+"MenuBar|Display" = "Beeldscherm";
 "Microphone" = "Microfoon";
 "Minimize" = "Minimaliseer";
 "Minimize the window" = "Minimaliseer het venster";

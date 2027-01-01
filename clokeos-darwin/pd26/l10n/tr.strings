@@ -507,6 +507,7 @@
 "Installation Type" = "Yükleme Türü";
 "Installed" = "Yüklü";
 "Installed on" = "Yüklenme tarihi";
+"Installer|Checking…" = "Denetleniyor…";
 "Installer|Continue" = "Sürdür";
 "Installing" = "Yükleniyor";
 "Installing %@…" = "%@ Yükleniyor…";
@@ -612,6 +613,7 @@
 "Menu bar" = "Menü Çubuğu";
 "Menu Bar Controls" = "Menü Çubuğu Denetimleri";
 "MenuBar, %@" = "MenuBar, %@";
+"MenuBar|Display" = "Ekran";
 "Microphone" = "Mikrofon";
 "Minimize" = "Küçült";
 "Minimize the window" = "Pencereyi küçült";

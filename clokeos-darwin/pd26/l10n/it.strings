@@ -507,6 +507,7 @@
 "Installation Type" = "Tipo di installazione";
 "Installed" = "Installato";
 "Installed on" = "Installato il";
+"Installer|Checking…" = "Verifica in corso…";
 "Installer|Continue" = "Continua";
 "Installing" = "Installazione";
 "Installing %@…" = "Installazione di %@…";
@@ -612,6 +613,7 @@
 "Menu bar" = "Barra dei menu";
 "Menu Bar Controls" = "Controlli della barra dei menu";
 "MenuBar, %@" = "MenuBar, %@";
+"MenuBar|Display" = "Monitor";
 "Microphone" = "Microfono";
 "Minimize" = "Contrai";
 "Minimize the window" = "Contrai la finestra";

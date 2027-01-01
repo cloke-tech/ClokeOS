@@ -507,6 +507,7 @@
 "Installation Type" = "Type d’installation";
 "Installed" = "Installé";
 "Installed on" = "Installé le";
+"Installer|Checking…" = "Vérification…";
 "Installer|Continue" = "Continuer";
 "Installing" = "Installation";
 "Installing %@…" = "Installation de %@…";
@@ -612,6 +613,7 @@
 "Menu bar" = "Barre des menus";
 "Menu Bar Controls" = "Éléments de la barre des menus";
 "MenuBar, %@" = "MenuBar, %@";
+"MenuBar|Display" = "Écran";
 "Microphone" = "Micro";
 "Minimize" = "Placer dans le Dock";
 "Minimize the window" = "Placer la fenêtre dans le Dock";
