@@ -2,6 +2,7 @@
 #import "CLField.h"
 #import "CLGlass.h"
 
+#define LINE 15     // Zeilenhöhe der Schrift im Feld
 #define RING 4      // so weit reicht der Fokusring über das Feld hinaus
 
 static BOOL darkNow(void)
@@ -22,6 +23,9 @@ static NSColor *ink(CGFloat alpha)
 - (BOOL)becomeFirstResponder \
 { \
     BOOL ok = [super becomeFirstResponder]; \
+    id editor = [self currentEditor]; \
+    if ([editor respondsToSelector:@selector(setInsertionPointColor:)])     /* sonst schwarz, auch auf dunklem Grund */ \
+        [editor setInsertionPointColor:ink(1)]; \
     [[[self superview] superview] setNeedsDisplay:YES]; \
     return ok; \
 } \
@@ -74,7 +78,8 @@ INPUT(CLFieldSecret, NSSecureTextField)
 {
     NSRect b = NSInsetRect([self bounds], RING, RING);
 
-    return NSMakeRect(NSMinX(b) + (_plain ? 0 : 6), floor(NSMidY(b) - 10), NSWidth(b) - (_plain ? 0 : 12), 20);
+    // Schrift und Eingabemarke stehen oben im Eingabefeld und sind LINE hoch; in der Mitte muss diese Zeile sitzen, nicht das Feld
+    return NSMakeRect(NSMinX(b) + (_plain ? 0 : 6), floor(NSMidY(b) - LINE / 2. + .5), NSWidth(b) - (_plain ? 0 : 12), 20);
 }
 
 - (void)colour
@@ -114,8 +119,20 @@ INPUT(CLFieldSecret, NSSecureTextField)
 
 - (void)setSecure:(BOOL)secure
 {
-    if (secure != _secure)
-        [self makeInput:secure];
+    NSRange at = NSMakeRange([[self text] length], 0);
+    NSText *editor;
+
+    if (secure == _secure)
+        return;
+    if ([self focused])
+        at = [[_input currentEditor] selectedRange];
+    [self makeInput:secure];
+    // der Klick auf "Passwort anzeigen" kann dem Feld die Tastatur genommen haben, und ein neues Feld markiert seinen ganzen Text:
+    // weitertippen soll anhängen, nicht ersetzen
+    [self focus];
+    editor = [_input currentEditor];
+    if (editor != nil && NSMaxRange(at) <= [[editor string] length])
+        [editor setSelectedRange:at];
 }
 
 - (void)setPlain:(BOOL)plain

@@ -585,6 +585,38 @@ static NSColor *namedColor(id cls, SEL cmd, NSString *name, BOOL darkMode)
     return systemColor(cls, cmd, name, darkMode);
 }
 
+// Die Eingabemarke in Feldern ohne eigenen Grund. PDs NSTextView löscht sie in der Blinkpause, indem es ihren Streifen mit der
+// Hintergrundfarbe füllt; ist die durchsichtig, blieb ein schwarzer Strich. Hier zeichnet sich der Streifen stattdessen neu
+static void (*caretDraw)(id, SEL, NSRect, NSColor *, BOOL);
+static void (*caretBlink)(id, SEL, BOOL);
+
+static BOOL seeThrough(NSTextView *v)
+{
+    return ![v drawsBackground] || [[v backgroundColor] alphaComponent] < 1;
+}
+
+static void drawCaret(NSTextView *self, SEL _cmd, NSRect r, NSColor *color, BOOL on)
+{
+    if (!seeThrough(self)) {
+        caretDraw(self, _cmd, r, color, on);
+    } else if (on && !NSIsEmptyRect(r)) {
+        [color setFill];
+        NSRectFillUsingOperation(NSMakeRect(round(r.origin.x), round(r.origin.y), r.size.width, r.size.height), NSCompositeSourceOver);
+    }
+}
+
+static void blinkCaret(NSTextView *self, SEL _cmd, BOOL on)
+{
+    Ivar state = class_getInstanceVariable([NSTextView class], "_insertionPointOn"), where = class_getInstanceVariable([NSTextView class], "_insertionPointRect");
+
+    if (state == NULL || where == NULL || !seeThrough(self)) {
+        caretBlink(self, _cmd, on);
+        return;
+    }
+    *(BOOL *)((char *)self + ivar_getOffset(state)) = on;
+    [self setNeedsDisplayInRect:NSInsetRect(*(NSRect *)((char *)self + ivar_getOffset(where)), -1, -1)];
+}
+
 // Reiner Text hat die Farbe seiner Ansicht. PDs NSTextView (v2026.12) vergisst sie bei den Schreibattributen: Getipptes war immer schwarz,
 // auch auf dunklem Grund. Neuere Fassungen setzen sie selbst, dann ist hier nichts mehr zu tun
 static void (*typingUpdate)(id, SEL), (*textColorSet)(id, SEL, NSColor *);
@@ -860,6 +892,8 @@ static void listenForQuit(void)
     systemColor = (void *)swapClass(@"NSColor", @"_systemColorNamed:dark:", (IMP)namedColor);
     typingUpdate = (void *)swap(@"NSTextView", @"_updateTypingAttributes", (IMP)updateTyping);
     textColorSet = (void *)swap(@"NSTextView", @"setTextColor:", (IMP)setTextColor);
+    caretDraw = (void *)swap(@"NSTextView", @"drawInsertionPointInRect:color:turnedOn:", (IMP)drawCaret);
+    caretBlink = (void *)swap(@"NSTextView", @"_displayInsertionPointWithState:", (IMP)blinkCaret);
     fieldValue = (void *)swap(@"NSTextFieldCell", @"_valueRectForBounds:flipped:", (IMP)centredValue);
     fieldEdit = (void *)swap(@"NSTextFieldCell", @"editWithFrame:inView:editor:delegate:event:", (IMP)editField);
     fieldSelect = (void *)swap(@"NSTextFieldCell", @"selectWithFrame:inView:editor:delegate:start:length:", (IMP)selectField);
