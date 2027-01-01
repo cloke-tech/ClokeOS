@@ -351,6 +351,12 @@ swc_window_set_position(struct swc_window *base, int32_t x, int32_t y)
 	}
 }
 
+EXPORT bool
+swc_window_is_fullscreen(const struct swc_window *base)
+{
+	return INTERNAL((struct swc_window *)base)->mode == WINDOW_MODE_FULLSCREEN;
+}
+
 // ClokeOS: AppKit says where its windows go, xdg-shell clients (GTK, Qt, Linux programs) have no way to
 EXPORT bool
 swc_window_places_itself(const struct swc_window *base)
