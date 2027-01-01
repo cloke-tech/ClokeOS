@@ -66,9 +66,10 @@ The last two lines are PureDarwin's own build cache. With it a kernel build comp
   takes NVIDIA's driver into account.
 * `pdnvloader-rtx.patch`: NVIDIA's driver is an option (below), and Turing, Ampere and Ada cards run without GSP firmware.
 * `wifi-fixes.py`: Realtek `rtw88`. On the HP 15s (RTL8821CE) the radio received during a scan and went silent after the
-  authentication frame. The script gives the antenna to Wi-Fi alone (nothing coordinates it with Bluetooth), wakes the chip after
-  a scan, switches PCIe L1 and CLKREQ off, keeps the chip out of idle power saving, sets the channel before authenticating, and
-  polls for frames the interrupt missed. Which of these was the cause is open until the next test on the machine.
+  authentication frame. Cause: PureDarwin's sx(9) ignored `SX_RECURSE`, and rtw88 takes the lock of the interface list twice
+  on the first frame from its own access point, so the thread that fetches the frames locked itself out. Joining a network
+  with the fix is not confirmed on hardware yet. The older work from the search stays in: the antenna for Wi-Fi alone, no
+  PCIe L1, no idle power saving, polling for frames an interrupt missed.
 
 Two patches of 4.0 Beta 2 are gone, PureDarwin does both itself now: waiting for keyboard and mouse with `select` and `kqueue`, and
 switching displays off and dimming them. The latter is a new interface, the IOService class `PDDisplayPanel` with one entry per

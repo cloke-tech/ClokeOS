@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """WLAN-Korrekturen (Realtek rtw88, LinuxKPI) an einem PureDarwin-Checkout: wifi-fixes.py <pd-checkout> <debug 0|1>
 
-Befund am HP 15s (RTL8821CE): Während eines Scans wird empfangen, nach der Auth-Nachricht kommt nur noch das ACK und dann
-zwei Sekunden lang kein Interrupt, auch keine Beacons. Der Empfang steht also ganz.
+Befund am HP 15s (RTL8821CE): Während eines Scans wird empfangen, nach der Auth-Nachricht kommt nur noch das ACK, und dann
+steht der Empfang für immer. Ursache ist Punkt 0, gefunden mit der Diagnose am Gerät (HIMR ohne ROK, der Ring läuft voll). Die
+Punkte 1 bis 6 stammen aus der Suche davor und schaden nicht.
 
+0. Sperre: FreeBSD legt lvif_sx mit SX_RECURSE an, PureDarwins sx(9) ließ das fallen. rtw88 geht für jedes Paket die
+   Schnittstellen durch (Sperre genommen) und sucht beim ersten Paket des eigenen Access Points darin die Gegenstelle, was
+   dieselbe Sperre noch einmal nimmt. Der Faden, der die Pakete holt, sperrte sich so selbst aus.
 1. Antenne: Der RTL8821CE teilt sie sich mit Bluetooth. Ohne laufenden Bluetooth-Teil bekommt das WLAN sie nur in kurzen
    Fenstern. Deshalb gilt er als reine WLAN-Platine, bis pdbluetoothd meldet, dass Bluetooth läuft (kern.pd_btcoex).
 2. Aufwachen: Nach einem Scan schaltet rtw88 im Leerlauf (IPS) die Hardware ab und braucht ein "nicht mehr idle" von
@@ -14,9 +18,9 @@ zwei Sekunden lang kein Interrupt, auch keine Beacons. Der Empfang steht also ga
 5. Kanal: vor der Auth-Nachricht den Kanal sicher einstellen (das tat sonst nur das Aufwachen aus IPS).
 6. Wächter: Alle 20 ms nachsehen, ob Empfangsdaten oder Interrupts liegen geblieben sind, und sie dann abarbeiten.
 
-Mit debug=1 zusätzlich Meldungen von net80211, LinuxKPI und rtw88 von Anfang an (PD zeigt keine sysctl-Schalter der
-Treiber), der Zustand des Chips in den zwei Sekunden nach jeder Auth-Nachricht, und jede zweite Anmeldung läuft ohne
-RF-Kalibrierung (sie läuft nur vor der Auth-Nachricht, nie beim Scannen).
+Mit debug=1 zusätzlich Meldungen von net80211, LinuxKPI und rtw88 (PD zeigt keine sysctl-Schalter der Treiber), höchstens 500
+nach dem Start und 900 nach jeder Auth-Nachricht, sonst füllt eine stehende Verbindung das Protokoll, und der Zustand des
+Chips in den zwei Sekunden danach.
 """
 import re
 import sys
@@ -35,6 +39,24 @@ def patch(name, *pairs, folder=d):
         s = s.replace(a, b)
     open(p, "w").write(s)
 
+
+# sx(9) mit SX_RECURSE: der Besitzer darf die Sperre noch einmal nehmen. sx_recurse zählt die weiteren Male, -1 heißt: nicht erlaubt
+patch("sx.h",
+      ("\tuintptr_t sx_lock;\n", "\tuintptr_t sx_lock;\n\t// ClokeOS: further holds by the owner of an SX_RECURSE lock, -1 when it was made without\n"
+                                "\tint sx_recurse;\n"),
+      ("rw_lock_init(&(lock)->l, name); (lock)->sx_lock = 0; }", "rw_lock_init(&(lock)->l, name); (lock)->sx_lock = 0; (lock)->sx_recurse = -1; }"),
+      ("#define sx_xlock(lock) do { rw_lock_write_lock(&(lock)->l); (lock)->sx_lock = (uintptr_t)curthread; } while (0)\n"
+       "#define sx_xunlock(lock) do { (lock)->sx_lock = 0; rw_lock_write_unlock(&(lock)->l); } while (0)\n",
+       "#define pd_sx_again(lock) ((lock)->sx_recurse >= 0 && (lock)->sx_lock == (uintptr_t)curthread)\n"
+       "#define sx_xlock(lock) do { if (pd_sx_again(lock)) (lock)->sx_recurse++; else { rw_lock_write_lock(&(lock)->l); "
+       "(lock)->sx_lock = (uintptr_t)curthread; } } while (0)\n"
+       "#define sx_xunlock(lock) do { if ((lock)->sx_recurse > 0) (lock)->sx_recurse--; else { (lock)->sx_lock = 0; "
+       "rw_lock_write_unlock(&(lock)->l); } } while (0)\n"),
+      ("#define sx_init_flags(lock, name, flags) sx_init(lock, name)\n",
+       "#define sx_init_flags(lock, name, flags) do { sx_init(lock, name); if ((flags) & SX_RECURSE) (lock)->sx_recurse = 0; } while (0)\n"),
+      ("#define sx_try_xlock(lock) (rw_lock_try_write_lock(&(lock)->l) ?",
+       "#define sx_try_xlock(lock) (pd_sx_again(lock) ? ((lock)->sx_recurse++, 1) : rw_lock_try_write_lock(&(lock)->l) ?"),
+      folder=f"{top}/src/Kernel/fbsdkpi/haiku/freebsd_network/compat/sys")
 
 # Antenne: allein für das WLAN, solange Bluetooth aus ist. pdbluetoothd setzt kern.pd_btcoex (kernel/wakeups.patch), wenn der
 # Bluetooth-Teil derselben Karte läuft; dann teilen sich beide die Zeit. Umgeschaltet wird im laufenden Betrieb, die Verbindung bleibt
@@ -81,8 +103,10 @@ if debug:
     # HW_SCAN, STATE, UNEXP. printf und hexdump der Kexte landen nicht im Log, kprintf schon
     patch("main.c", ("unsigned int rtw_debug_mask;", "unsigned int rtw_debug_mask = 0x80030411;"))
     p = f"{lkpi}/linux_80211.c"
-    s = re.sub(r"(?<![A-Za-z0-9_])printf\(", "kprintf(", open(p).read())
-    open(p, "w").write("#define LINUXKPI_DEBUG_80211 1\n" + s)
+    s = re.sub(r"(?<![A-Za-z0-9_])printf\(", "PD_SAY(", open(p).read())
+    open(p, "w").write("#define LINUXKPI_DEBUG_80211 1\n"
+                       "#define PD_SAY(...) do { if (pd_says > 0) { pd_says--; kprintf(__VA_ARGS__); } } while (0)\n"
+                       "static int pd_says = 500;\n" + s)
     HEX = r'''#include "linux_80211.h"
 
 static void
@@ -102,7 +126,7 @@ lkpi_dbg_hex_(const void *p, int len, const char *pre, int fl)
 			line[n++] = ' ';
 	}
 	line[n] = 0;
-	kprintf("%s%d: %s\n", pre, len, line);
+	PD_SAY("%s%d: %s\n", pre, len, line);
 }
 '''
     patch("linux_80211.c", ("int linuxkpi_debug_80211;", "int linuxkpi_debug_80211 = 0x113370;"),
@@ -111,6 +135,11 @@ lkpi_dbg_hex_(const void *p, int len, const char *pre, int fl)
            'lkpi_dbg_hex_(mtod(m, const void *), m->m_len, "RAW TX (plain) ", 0);'),
           ('hexdump(mtod(m, const void *), m->m_len, "RX (raw) ", 0);',
            'lkpi_dbg_hex_(mtod(m, const void *), m->m_len, "RX (raw) ", 0);'), folder=lkpi)
+    # jede Anmeldung bekommt ihre eigenen Meldungen
+    s = open(p).read()
+    s, n = re.subn(r"(^lkpi_sta_scan_to_auth\([^{]*\{\n)", r"\1\tpd_says = 900;\n", s, flags=re.M)
+    assert n == 1
+    open(p, "w").write(s)
     # der fertige Frame direkt vor dem Treiber, an beiden Stellen
     s = open(p).read()
     s = re.sub(r"^(\t+)(lkpi_80211_mo_tx\(hw, &control, skb\);)", r'\1lkpi_dbg_hex_(skb->data, skb->len, "TX skb ", 0);\n\1\2', s, flags=re.M)
@@ -252,8 +281,8 @@ patch("ps.c", ("int rtw_enter_ips(struct rtw_dev *rtwdev)\n{\n",
 prep = "\trtw_coex_connect_notify(rtwdev, COEX_ASSOCIATE_START);\n\trtw_chip_prepare_tx(rtwdev);\n"
 new = "\trtw_set_channel(rtwdev);\t/* ClokeOS */\n\trtw_coex_connect_notify(rtwdev, COEX_ASSOCIATE_START);\n"
 if debug:
-    new += ("\t{\n\t\tstatic unsigned int n;\n\n\t\tif (++n % 2 == 0)\n\t\t\trtwdev->need_rfk = false;\n"
-            "\t\trtw_info(rtwdev, \"pd: Anmeldung #%u, Kalibrierung %d\\n\", n, (int)rtwdev->need_rfk);\n\t}\n")
+    new += ("\t{\n\t\tstatic unsigned int n;\n\n"
+            "\t\trtw_info(rtwdev, \"pd: Anmeldung #%u, Kalibrierung %d\\n\", ++n, (int)rtwdev->need_rfk);\n\t}\n")
 new += "\trtw_chip_prepare_tx(rtwdev);\n"
 if debug:
     new += "\t((struct rtw_pci *)rtwdev->priv)->pd_dump = 100;\n"
