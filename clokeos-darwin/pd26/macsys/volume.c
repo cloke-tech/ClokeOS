@@ -4,10 +4,11 @@
 //   clokeos-volume mount   </dev/diskNsM>               nach /Volumes
 //
 // DiskArbitration verlangt dafür von jedem außer root ein Kennwort. Auf dem Mac darf, wer vor dem Rechner sitzt, das mit
-// allem tun, was er auch abziehen könnte. Das erlaubt dieses Programm (setuid root), und nur das: allein dem Benutzer der
-// Konsole, nur Wechselmedien und externe Geräte, nie die Platte, von der das System läuft.
+// allem tun, was er auch abziehen könnte. Das erlaubt dieses Programm (setuid root), und nur das: allein dem, der am
+// Bildschirm angemeldet ist, nur Wechselmedien und externe Geräte, nie die Platte, von der das System läuft.
 //   Ende 0: geschafft   1: wird noch benutzt oder geht nicht   2: nicht erlaubt oder kein solcher Datenträger
 #include <DiskArbitration/DiskArbitration.h>
+#include <IOKit/IOKitLib.h>
 #include <ctype.h>
 #include <limits.h>
 #include <stdio.h>
@@ -58,16 +59,37 @@ static int refuse(const char *why)
     return 2;
 }
 
+// Sitzt dieser Benutzer am Bildschirm? loginwindow trägt das im Kern ein. Wem /dev/console gehört, sagt es nicht: das wechselt
+// nur mit einer Anmeldung an der seriellen Konsole.
+static int at_screen(uid_t uid)
+{
+    io_registry_entry_t top = IORegistryGetRootEntry(MACH_PORT_NULL);
+    CFArrayRef users = top ? IORegistryEntryCreateCFProperty(top, CFSTR("IOConsoleUsers"), NULL, 0) : NULL;
+    int found = 0;
+
+    for (CFIndex i = 0; users && CFGetTypeID(users) == CFArrayGetTypeID() && i < CFArrayGetCount(users); i++) {
+        CFDictionaryRef user = CFArrayGetValueAtIndex(users, i);
+        int64_t id = -1;
+        if (CFGetTypeID(user) != CFDictionaryGetTypeID()) continue;
+        CFTypeRef number = CFDictionaryGetValue(user, CFSTR("kCGSSessionUserIDKey")), on = CFDictionaryGetValue(user, CFSTR("kCGSSessionOnConsoleKey"));
+        if (number && CFGetTypeID(number) == CFNumberGetTypeID() && CFNumberGetValue(number, kCFNumberSInt64Type, &id) && id == (int64_t)uid &&
+            on && CFGetTypeID(on) == CFBooleanGetTypeID() && CFBooleanGetValue(on)) found = 1;
+    }
+    if (users) CFRelease(users);
+    if (top) IOObjectRelease(top);
+    return found;
+}
+
 int main(int argc, char **argv)
 {
     char path[PATH_MAX], name[32], whole[32], system[32], root[32];
     struct statfs fs;
-    struct stat console, top;
+    struct stat top;
 
     const char *order = argc == 3 ? argv[1] : "", *what = argc == 3 ? argv[2] : "";
     int eject = !strcmp(order, "eject"), unmount = !strcmp(order, "unmount");
     if (!eject && !unmount && strcmp(order, "mount")) return refuse("usage: clokeos-volume eject|unmount|mount <volume or /dev/diskN>");
-    if (getuid() != 0 && (stat("/dev/console", &console) || console.st_uid != getuid())) return refuse("only for the user at the screen");
+    if (getuid() != 0 && !at_screen(getuid())) return refuse("only for the user at the screen");
     // mount nennt die Quelle des Systems nur "root_device"
     const char *boot = stat("/", &top) ? NULL : devname(top.st_dev, S_IFBLK);
     if (!boot || !names(boot, system, root, sizeof root)) return refuse("cannot tell which disk the system runs from");
