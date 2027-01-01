@@ -46,6 +46,12 @@ struct primary_plane {
 	bool need_modeset;
 	struct drm_handler drm_handler;
 #endif
+#ifndef ENABLE_DRM
+	// ClokeOS: tells when the last frame is on screen, by the display's flip or by the clock (microseconds)
+	struct wl_event_source *frame_timer;
+	int64_t presented, due;
+	bool by_flip;
+#endif
 	struct wl_listener swc_listener;
 };
 

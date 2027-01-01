@@ -11,6 +11,7 @@
 #include "seat.h"
 #include "util.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
@@ -871,6 +872,10 @@ fb_set_mode(uint32_t mode_id)
 static struct {
 	int on;
 	unsigned long presents;
+	// ClokeOS: how evenly they come; a pause of 250 ms or more means nothing moved
+	struct timespec last;
+	unsigned long gaps, late;
+	double gap_sum, gap_squares, gap_max;
 	unsigned long long pixels, nanos;
 	struct timespec since;
 	struct rusage usage;
@@ -914,6 +919,15 @@ fb_stats_add(unsigned long long pixels, const struct timespec *start)
 		return;
 	clock_gettime(CLOCK_MONOTONIC, &now);
 	fb_stats.presents++;
+	double gap = (now.tv_sec - fb_stats.last.tv_sec) * 1e3 + (now.tv_nsec - fb_stats.last.tv_nsec) / 1e6;
+	fb_stats.last = now;
+	if (gap < 250) {
+		fb_stats.gaps++;
+		fb_stats.gap_sum += gap;
+		fb_stats.gap_squares += gap * gap;
+		fb_stats.gap_max = gap > fb_stats.gap_max ? gap : fb_stats.gap_max;
+		fb_stats.late += gap > 25;
+	}
 	fb_stats.frame_cpu_nanos += thread_cpu_nanos() -
 	    ((unsigned long long)fb_stats.frame_cpu.tv_sec * 1000000000ull + fb_stats.frame_cpu.tv_nsec);
 	fb_stats.pixels += pixels;
@@ -933,6 +947,12 @@ fb_stats_add(unsigned long long pixels, const struct timespec *start)
 	        fb_stats.presents ? (double)fb_stats.nanos / 1000.0 / (double)fb_stats.presents : 0.0,
 	        fb_stats.presents ? (double)fb_stats.frame_cpu_nanos / 1000.0 / (double)fb_stats.presents : 0.0,
 	        fb_stats.presents ? (cpu_us(&usage) - cpu_us(&fb_stats.usage)) / (double)fb_stats.presents : 0.0);
+	double mean = fb_stats.gaps ? fb_stats.gap_sum / fb_stats.gaps : 0;
+	double variance = fb_stats.gaps ? fb_stats.gap_squares / fb_stats.gaps - mean * mean : 0;
+	fprintf(stderr, "ARGON-PACE %lu gaps avg %.1f ms spread %.1f max %.1f over 25 ms %lu\n",
+	        fb_stats.gaps, mean, variance > 0 ? sqrt(variance) : 0, fb_stats.gap_max, fb_stats.late);
+	fb_stats.gaps = fb_stats.late = 0;
+	fb_stats.gap_sum = fb_stats.gap_squares = fb_stats.gap_max = 0;
 	fb_stats.usage = usage;
 	fb_stats.presents = 0;
 	fb_stats.pixels = fb_stats.nanos = fb_stats.frame_cpu_nanos = 0;

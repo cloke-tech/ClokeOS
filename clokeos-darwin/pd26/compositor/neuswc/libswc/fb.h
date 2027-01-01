@@ -65,6 +65,7 @@ int framebuffer_scanout_dmabufs(int *fds, uint32_t *width, uint32_t *height, uin
 int framebuffer_back_index(void);
 #ifdef __PUREDARWIN__
 int framebuffer_acquire_back(int index);
+int framebuffer_flip_done(void);
 void framebuffer_cancel_back(int index);
 #endif
 bool framebuffer_flip(int index);

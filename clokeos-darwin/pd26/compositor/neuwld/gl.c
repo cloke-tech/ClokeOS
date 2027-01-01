@@ -85,6 +85,7 @@
 	X(glUniform1f) \
 	X(glUniform1i) \
 	X(glUniform2f) \
+	X(glUniform3f) \
 	X(glUniform4f) \
 	X(glUnmapBuffer) \
 	X(glUseProgram) \
@@ -182,6 +183,7 @@ static bool load_gl(void)
 #define glUniform1f p_glUniform1f
 #define glUniform1i p_glUniform1i
 #define glUniform2f p_glUniform2f
+#define glUniform3f p_glUniform3f
 #define glUniform4f p_glUniform4f
 #define glUnmapBuffer p_glUnmapBuffer
 #define glUseProgram p_glUseProgram
@@ -220,10 +222,7 @@ struct gl_renderer {
 	GLuint pack_buffer;
 	size_t pack_size;
 	GLint use_texture, opaque, color;
-	GLint u_masked, u_mask_rect, u_target_height;
-	// the a8 mask in texture unit 1 while masked draws run, and which mask generation it holds
-	GLuint mask_texture;
-	unsigned mask_generation;
+	GLint u_masked, u_shape, u_form, u_target_height;
 	int mask_active; // 2: nur die Deckkraft
 	// blur: a gaussian program and two half-size ping-pong textures
 	GLuint blur_program, blur_tex[2], blur_fbo[2];
@@ -265,15 +264,22 @@ static const char vertex_source[] =
     "#version 150\n"
     "in vec2 position; in vec2 texcoord; out vec2 uv;\n"
     "void main(){ uv=texcoord; gl_Position=vec4(position,0,1); }\n";
-// mask_rect places an a8 mask on the target in top-left pixels, for shadows and rounded corners
+// ClokeOS: shape is a rounded rectangle on the target in top-left pixels (x y w h), form its radius, blur width and opacity. Its edge
+// (blur 0), shadow (blur > 0) or outline (blur < 0) is computed here for each pixel, as rounded_rect_distance() in renderer.c does.
+// It used to be an a8 mask the size of the window, uploaded again for every window in every frame
 static const char fragment_source[] =
     "#version 150\n"
-    "in vec2 uv; out vec4 pixel; uniform sampler2D image; uniform sampler2D mask;\n"
+    "in vec2 uv; out vec4 pixel; uniform sampler2D image;\n"
     "uniform vec4 tint; uniform int textured; uniform int force_opaque;\n"
-    "uniform int masked; uniform vec4 mask_rect; uniform float target_height;\n"
+    "uniform int masked; uniform vec4 shape; uniform vec3 form; uniform float target_height;\n"
     "void main(){ pixel=textured!=0 ? texture(image,uv)*tint : tint;"
     " if(force_opaque!=0) pixel.a=1.0;"
-    " if(masked!=0){ float m=texture(mask,(vec2(gl_FragCoord.x,target_height-gl_FragCoord.y)-mask_rect.xy)/mask_rect.zw).r;"
+    " if(masked!=0){ vec2 q=abs(vec2(gl_FragCoord.x,target_height-gl_FragCoord.y)-shape.xy-shape.zw*0.5)-shape.zw*0.5+vec2(form.x);"
+    " float d=length(max(q,vec2(0.0)))+min(max(q.x,q.y),0.0)-form.x; float m;"
+    " if(form.y<0.0) m=clamp(1.5-d,0.0,1.0)-clamp(0.5-d,0.0,1.0);"
+    " else if(form.y==0.0) m=clamp(0.5-d,0.0,1.0);"
+    " else { float t=clamp(d/form.y+0.5,0.0,1.0); m=1.0-t*t*(3.0-2.0*t); }"
+    " m=floor(m*form.z*255.0+0.5)/255.0;"
     " if(masked==2) pixel=vec4(0.0,0.0,0.0,1.0-(1.0-pixel.a)*m); else pixel*=m; } }\n";
 
 // 9 taps along dir, the weights of a gaussian with sigma about 2 texels
@@ -671,11 +677,11 @@ static bool initialize(struct gl_renderer *r, const char *gpu)
 	r->opaque = glGetUniformLocation(r->program, "force_opaque");
 	r->color = glGetUniformLocation(r->program, "tint");
 	r->u_masked = glGetUniformLocation(r->program, "masked");
-	r->u_mask_rect = glGetUniformLocation(r->program, "mask_rect");
+	r->u_shape = glGetUniformLocation(r->program, "shape");
+	r->u_form = glGetUniformLocation(r->program, "form");
 	r->u_target_height = glGetUniformLocation(r->program, "target_height");
 	glUseProgram(r->program);
 	glUniform1i(glGetUniformLocation(r->program, "image"), 0);
-	glUniform1i(glGetUniformLocation(r->program, "mask"), 1);
 	glUniform1i(r->u_masked, 0);
 	glGenVertexArrays(1, &r->vao);
 	glBindVertexArray(r->vao);
@@ -1154,50 +1160,23 @@ static void draw_text(struct wld_renderer *base,struct font *font,uint32_t color
 	if(extents) extents->advance=advance;
 }
 
-// the mask into texture unit 1, uploaded again only when its pixels changed
-static bool bind_mask(struct gl_renderer *r, pixman_image_t *mask, unsigned generation, int32_t x, int32_t y)
+static void use_shape(struct gl_renderer *r, const struct wld_shape *s)
 {
-	int w=pixman_image_get_width(mask), h=pixman_image_get_height(mask);
-	if(!r->mask_texture) {
-		glGenTextures(1,&r->mask_texture);
-		glActiveTexture(GL_TEXTURE1);
-		glBindTexture(GL_TEXTURE_2D,r->mask_texture);
-		glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
-		glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
-		glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
-		glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
-	} else {
-		glActiveTexture(GL_TEXTURE1);
-		glBindTexture(GL_TEXTURE_2D,r->mask_texture);
-	}
-	if(r->mask_generation!=generation) {
-		glPixelStorei(GL_UNPACK_ROW_LENGTH,pixman_image_get_stride(mask));
-		// gl 2.1 has no red-only textures, luminance samples as (l,l,l,1) so the shader's .r still reads it
-		if(glsl_120)
-			glTexImage2D(GL_TEXTURE_2D,0,GL_LUMINANCE,w,h,0,GL_LUMINANCE,GL_UNSIGNED_BYTE,pixman_image_get_data(mask));
-		else
-			glTexImage2D(GL_TEXTURE_2D,0,GL_R8,w,h,0,GL_RED,GL_UNSIGNED_BYTE,pixman_image_get_data(mask));
-		glPixelStorei(GL_UNPACK_ROW_LENGTH,0);
-		r->mask_generation=generation;
-	}
-	glActiveTexture(GL_TEXTURE0);
 	glUseProgram(r->program);
-	glUniform4f(r->u_mask_rect,(float)x,(float)y,(float)w,(float)h);
-	r->mask_active=true;
-	return glGetError()==GL_NO_ERROR;
+	glUniform4f(r->u_shape,(float)s->x,(float)s->y,(float)s->w,(float)s->h);
+	glUniform3f(r->u_form,(float)s->radius,(float)s->blur,s->alpha/255.f);
+	r->mask_active=1;
 }
 
 // a window's rounded corners, its buffer through the corner mask
-static void blend_region_mask(struct wld_renderer *base, struct buffer *buffer, int32_t dst_x, int32_t dst_y,
-                              pixman_region32_t *region, pixman_image_t *mask, unsigned generation)
+static void blend_region_shape(struct wld_renderer *base, struct buffer *buffer, int32_t dst_x, int32_t dst_y,
+                               pixman_region32_t *region, const struct wld_shape *shape)
 {
 	struct gl_renderer *r=gl_renderer(base);
 	int count;
 	pixman_box32_t *boxes=pixman_region32_rectangles(region,&count);
-	if(!r->target || !upload(r,&buffer->base,boxes,count) || !bind_mask(r,mask,generation,dst_x,dst_y)) {
-		r->mask_active=false;
-		return;
-	}
+	if(!r->target || !upload(r,&buffer->base,boxes,count)) return;
+	use_shape(r,shape);
 	for(int i=0;i<count;i++) copy_box(r,&buffer->base,dst_x,dst_y,boxes[i],true,r->glow);
 	// ein HDR-Film reicht bis in die runde Ecke: erst seine Farbe, dann, wie hell er dort ist
 	if(r->glow) {
@@ -1209,17 +1188,15 @@ static void blend_region_mask(struct wld_renderer *base, struct buffer *buffer, 
 	r->mask_active=false;
 }
 
-// a window's shadow, black through the soft shadow mask
-static void fill_region_mask(struct wld_renderer *base, uint32_t color, pixman_region32_t *region,
-                             pixman_image_t *mask, unsigned generation, int32_t mask_x, int32_t mask_y)
+// a window's shadow or outline
+static void fill_region_shape(struct wld_renderer *base, uint32_t color, pixman_region32_t *region,
+                              const struct wld_shape *shape)
 {
 	struct gl_renderer *r=gl_renderer(base);
 	int count;
 	pixman_box32_t *boxes=pixman_region32_rectangles(region,&count);
-	if(!r->target || !bind_mask(r,mask,generation,mask_x,mask_y)) {
-		r->mask_active=false;
-		return;
-	}
+	if(!r->target) return;
+	use_shape(r,shape);
 	for(int i=0;i<count;i++)
 		draw(r,boxes[i].x1,boxes[i].y1,boxes[i].x2-boxes[i].x1,boxes[i].y2-boxes[i].y1,0,0,0,0,0,color,false,true);
 	r->mask_active=false;
@@ -1245,7 +1222,6 @@ static void destroy(struct wld_renderer *base)
 			wld_buffer_unreference(t->buffer);
 		}
 		glDeleteTextures(1,&r->upload);
-		if(r->mask_texture) glDeleteTextures(1,&r->mask_texture);
 		for (unsigned i=0;i<ARRAY_LENGTH(r->uploads);i++) {
 			if(r->uploads[i].texture) glDeleteTextures(1,&r->uploads[i].texture);
 			if(r->uploads[i].buffer) wld_buffer_unreference(r->uploads[i].buffer);
@@ -1281,7 +1257,7 @@ static const struct wld_renderer_impl gl_impl={
 	.blend_region=blend_region, .blur_region=blur_region, .draw_circle=wld_draw_circle,
 	.draw_line=wld_draw_line, .draw_text=draw_text,
 	.flush=flush, .destroy=destroy,
-	.blend_region_mask=blend_region_mask, .fill_region_mask=fill_region_mask,
+	.blend_region_shape=blend_region_shape, .fill_region_shape=fill_region_shape,
 };
 
 EXPORT struct wld_renderer *wld_gl_create_renderer(void)
@@ -1420,10 +1396,6 @@ static void color_quad(struct gl_renderer *r, GLuint dst, int w, int h, int x, i
 	if (over) { glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); }
 	else glDisable(GL_BLEND);
 	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-	// Einheit 1 hält sonst die Maske für runde Ecken und Schatten
-	glActiveTexture(GL_TEXTURE1);
-	glBindTexture(GL_TEXTURE_2D, r->mask_texture);
-	glActiveTexture(GL_TEXTURE0);
 }
 
 // composite one screen and its cursor into the scanout copy, inside damage only (NULL for all)

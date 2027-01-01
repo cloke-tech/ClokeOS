@@ -107,6 +107,7 @@ enum {
 	kPresenterCursorImage = 6,
 	kPresenterCursorMove = 7,
 	// ClokeOS (pd26/kernel/pddrm-hdr.patch): HDR10 until the presenter closes, with the brightest and darkest the picture will hold
+	kPresenterTryAcquire = 8,	// in: buffer, says busy instead of waiting for the last flip
 	kPresenterHDR = 16,
 };
 
@@ -1611,6 +1612,25 @@ framebuffer_acquire_back(int index)
 		return 0;
 	// a presenter whose flips block (virtio-gpu, older kernels) has no Acquire, its back buffer is free
 	return darwin_fb.fileport_presenter ? -1 : 1;
+}
+
+// ClokeOS: whether the last flip is on screen: 1 yes, 0 not yet, -1 this presenter cannot tell. Never waits, unlike Acquire,
+// which held up the compositor's only thread (input and all clients with it) for up to a whole refresh
+int
+framebuffer_flip_done(void)
+{
+	static bool unable;
+
+	if (!darwin_fb.presenter || unable)
+		return -1;
+	uint64_t in = (uint64_t)(1 - darwin_fb.front);
+	kern_return_t result = IOConnectCallScalarMethod(darwin_fb.presenter, kPresenterTryAcquire, &in, 1, NULL, NULL);
+	if (result == KERN_SUCCESS)
+		return 1;
+	if (result == kIOReturnBusy)
+		return 0;
+	unable = result == kIOReturnUnsupported || result == kIOReturnBadArgument;
+	return -1;
 }
 
 void

@@ -92,6 +92,14 @@ struct wld_context_impl {
 	void (*destroy)(struct wld_context *context);
 };
 
+// ClokeOS: a rounded rectangle on the target; blur 0 is its edge, more a shadow that wide, -1 the outline around it
+struct wld_shape {
+	int32_t x, y;
+	uint32_t w, h, radius;
+	int32_t blur;
+	uint8_t alpha;
+};
+
 struct wld_renderer_impl {
 	uint32_t (*capabilities)(struct wld_renderer *renderer,
 	                         struct buffer *buffer);
@@ -123,6 +131,12 @@ struct wld_renderer_impl {
 	                  int32_t x, int32_t y, const char *text, uint32_t length,
 	                  struct wld_extents *extents);
 	void (*flush)(struct wld_renderer *renderer);
+	// ClokeOS: optional: shadow, outline and rounded corners without a mask, for a renderer that computes the shape itself;
+	// tried before the mask hooks below
+	void (*blend_region_shape)(struct wld_renderer *renderer, struct buffer *src, int32_t dst_x, int32_t dst_y,
+	                           pixman_region32_t *region, const struct wld_shape *shape);
+	void (*fill_region_shape)(struct wld_renderer *renderer, uint32_t color, pixman_region32_t *region,
+	                          const struct wld_shape *shape);
 	/* optional: the masked draws the shadow and rounded corner helpers otherwise do with pixman in the
 	 * target's memory, for a renderer whose target is not in memory. mask is an a8 image, generation
 	 * changes whenever its pixels do, its top-left sits at mask_x, mask_y on the target */

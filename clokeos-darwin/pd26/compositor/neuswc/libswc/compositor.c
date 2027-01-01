@@ -2511,6 +2511,11 @@ perform_update(void *data)
 
 	if (swc.active && !compositor.updating)
 		cover_bars();
+#ifndef ENABLE_DRM
+	// ClokeOS: the damage is one region for all displays, so they are drawn together once each has shown its last frame
+	if (compositor.scheduled_updates & compositor.pending_flips)
+		return;
+#endif
 	updates = compositor.scheduled_updates & ~compositor.pending_flips;
 	if (!swc.active || !updates) {
 		return;

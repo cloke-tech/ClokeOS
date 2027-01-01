@@ -39,6 +39,7 @@
 #include <xf86drm.h>
 #include <xf86drmMode.h>
 #endif
+#include <time.h>
 #include <wld/wld.h>
 
 static bool
@@ -54,6 +55,58 @@ send_frame(void *data)
 
 	view_frame(&plane->view, get_time());
 }
+
+#ifndef ENABLE_DRM
+#define REFRESH_US 16667
+#define SHORTEST_US 4000
+#define LONGEST_US 100000
+
+static int64_t
+now_us(void)
+{
+	struct timespec t;
+
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return (int64_t)t.tv_sec * 1000000 + t.tv_nsec / 1000;
+}
+
+static int
+frame_shown(void *data)
+{
+	struct primary_plane *plane = data;
+	int64_t now = now_us();
+	int done = plane->by_flip ? framebuffer_flip_done() : -1;
+
+	if (done == 0 && now - plane->presented < LONGEST_US) {
+		wl_event_source_timer_update(plane->frame_timer, 1);
+		return 0;
+	}
+	send_frame(plane);
+	return 0;
+}
+
+// ClokeOS: the frame counts as shown when the display has it, not right away: a program that animates draws its next frame on
+// that word, and without the wait it drew several per refresh, at uneven distances. Where the display cannot say when, the
+// clock does, 60 times a second. Nothing here blocks: until then input and clients go on
+static void
+await_frame(struct primary_plane *plane, bool first_display)
+{
+	int64_t now = now_us(), at;
+
+	plane->by_flip = first_display && framebuffer_flip_done() >= 0;
+	at = plane->by_flip ? plane->presented + SHORTEST_US : plane->due;
+	plane->presented = now;
+	plane->due = (plane->due > now - REFRESH_US ? plane->due : now) + REFRESH_US;
+	if (!plane->frame_timer)
+		plane->frame_timer = wl_event_loop_add_timer(swc.event_loop, &frame_shown, plane);
+	if (!plane->frame_timer) {
+		wl_event_loop_add_idle(swc.event_loop, &send_frame, plane);
+		return;
+	}
+	// a timer of 0 would be disarmed
+	wl_event_source_timer_update(plane->frame_timer, at - now > 1000 ? (int)((at - now) / 1000) : 1);
+}
+#endif
 
 static int
 attach(struct view *view, struct wld_buffer *buffer)
@@ -92,7 +145,7 @@ attach(struct view *view, struct wld_buffer *buffer)
 	if (!fb_present(buffer, view->geometry.x, view->geometry.y)) {
 		return -1;
 	}
-	wl_event_loop_add_idle(swc.event_loop, &send_frame, plane);
+	await_frame(plane, view->geometry.x == 0 && view->geometry.y == 0);
 	return 0;
 #endif
 }
@@ -175,6 +228,8 @@ primary_plane_initialize(struct primary_plane *plane, struct mode *mode)
 	plane->swc_listener.notify = &handle_swc_event;
 	plane->mode = *mode;
 #else
+	plane->frame_timer = NULL;
+	plane->presented = plane->due = 0;
 	view_initialize(&plane->view, &view_impl);
 	plane->view.geometry.width = mode->width;
 	plane->view.geometry.height = mode->height;
@@ -204,6 +259,8 @@ primary_plane_finalize(struct primary_plane *plane)
 	               crtc->y, NULL, 0, &crtc->mode);
 	drmModeFreeCrtc(crtc);
 #else
-	(void)plane;
+	if (plane->frame_timer)
+		wl_event_source_remove(plane->frame_timer);
+	plane->frame_timer = NULL;
 #endif
 }

@@ -700,6 +700,12 @@ wld_blend_region_rounded(struct wld_renderer *renderer, struct wld_buffer *buffe
 
 	if (!renderer->target || !pixman_region32_not_empty(region))
 		return;
+	if (renderer->impl->blend_region_shape) {
+		struct wld_shape shape = { dst_x + (int32_t)shape_x, dst_y + (int32_t)shape_y, shape_w, shape_h, radius, 0, 255 };
+
+		renderer->impl->blend_region_shape(renderer, (struct buffer *)buffer, dst_x, dst_y, region, &shape);
+		return;
+	}
 	if (renderer->impl->blend_region_mask) {
 		mask = cached_mask_in(cache, buffer->width, buffer->height, shape_x, shape_y, shape_w, shape_h, radius, 0, 255, &generation);
 		if (mask)
@@ -744,7 +750,7 @@ draw_mask(struct wld_renderer *renderer, struct mask_cache *cache, pixman_region
 
 	if (!renderer->target || !pixman_region32_not_empty(region) || w == 0 || h == 0)
 		return;
-	if (renderer->impl->fill_region_mask) {
+	if (renderer->impl->fill_region_mask || renderer->impl->fill_region_shape) {
 		int32_t left = x - (int32_t)margin, top = y - (int32_t)margin + offset_y;
 		pixman_region32_t inside;
 
@@ -752,6 +758,14 @@ draw_mask(struct wld_renderer *renderer, struct mask_cache *cache, pixman_region
 		// genau am Rand: um jedes Fenster stand ein grauer Balken
 		pixman_region32_init_rect(&inside, left, top, w + 2 * margin, h + 2 * margin);
 		pixman_region32_intersect(&inside, &inside, region);
+		if (renderer->impl->fill_region_shape) {
+			struct wld_shape shape = { x, y + offset_y, w, h, radius, blur == MASK_OUTLINE ? -1 : (int32_t)blur, alpha };
+
+			if (pixman_region32_not_empty(&inside))
+				renderer->impl->fill_region_shape(renderer, 0xff000000, &inside, &shape);
+			pixman_region32_fini(&inside);
+			return;
+		}
 		mask = pixman_region32_not_empty(&inside) ? cached_mask(cache, w, h, radius, blur, alpha, &generation) : NULL;
 		if (mask)
 			renderer->impl->fill_region_mask(renderer, 0xff000000, &inside, mask, generation, left, top);
