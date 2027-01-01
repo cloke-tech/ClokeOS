@@ -396,6 +396,12 @@ bool
 swc_window_places_itself(const struct swc_window *window);
 
 /**
+ * ClokeOS: whether the window has the whole screen to itself.
+ */
+bool
+swc_window_is_fullscreen(const struct swc_window *window);
+
+/**
  * Get the window's current geometry in compositor-global coordinates.
  */
 bool

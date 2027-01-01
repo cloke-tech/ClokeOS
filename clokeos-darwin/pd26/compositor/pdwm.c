@@ -60,6 +60,7 @@ focus(struct window *window)
 }
 
 // a bar that reserves its space after windows are up pushes any window it covers down below it
+// ClokeOS: nicht die, die den ganzen Bildschirm füllen; ein neues Symbol im Dock schob sie sonst unter die Menüleiste
 static void
 screen_usable_geometry_changed(void *data)
 {
@@ -69,7 +70,7 @@ screen_usable_geometry_changed(void *data)
 
 	wl_list_for_each(window, &screen->windows, link) {
 		swc_window_get_geometry(window->swc, &geom);
-		if (geom.y < usable.y)
+		if (geom.y < usable.y && !swc_window_is_fullscreen(window->swc))
 			swc_window_set_position(window->swc, geom.x, usable.y);
 	}
 }
