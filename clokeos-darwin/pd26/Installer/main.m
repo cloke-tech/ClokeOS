@@ -23,6 +23,7 @@
 #include <sys/sysctl.h>
 #include <sys/wait.h>
 #include <dispatch/dispatch.h>
+#include "CLAdmin.h"
 
 extern char **environ;
 
@@ -261,6 +262,7 @@ enum { CtlNone, CtlGo, CtlBack, CtlAgree, CtlDisagree, CtlHome = 100 };
     NSRect _diskRects[8];
     NSRect _segRects[2];
 
+    BOOL _asking;
     pid_t _child;
     dispatch_source_t _source;
     NSMutableString *_pending;
@@ -399,7 +401,7 @@ enum { CtlNone, CtlGo, CtlBack, CtlAgree, CtlDisagree, CtlHome = 100 };
 - (void)loadDisks
 {
     char cmd[64];
-    snprintf(cmd, sizeof(cmd), "%s disks 2>/dev/null", pdinstallPath());
+    snprintf(cmd, sizeof(cmd), "%s%s disks 2>/dev/null", getuid() != 0 ? "/usr/bin/sudo -n " : "", pdinstallPath());   // ClokeOS: reading needs root too
     FILE *f = popen(cmd, "r");
     char line[512];
     Disk *cur = nil;
@@ -1579,7 +1581,7 @@ static NSString *stepText(NSString *s)
     posix_spawn_file_actions_adddup2(&fa, fds[1], 1);
     posix_spawn_file_actions_adddup2(&fa, fds[1], 2);
     posix_spawn_file_actions_addclose(&fa, fds[0]);
-    int rc = posix_spawn(&_child, argv[0], &fa, NULL, (char *const *)argv, environ);
+    int rc = CLAdminSpawn(&_child, &fa, (char *const *)argv);   // ClokeOS: as root, granted in advance
     posix_spawn_file_actions_destroy(&fa);
     close(fds[1]);
     if (rc != 0) {
@@ -1615,14 +1617,27 @@ static NSString *stepText(NSString *s)
         _step = StepDestination;
         break;
     case StepType:
-        [self startInstall];
+        // ClokeOS: a finished system runs this with the rights of a person, who has to allow the change to the disk
+        if (_asking)
+            break;
+        _asking = YES;
+        CLAdminAsk(^(CLAdminAnswer answer) {
+            _asking = NO;
+            if (answer == CLAdminGranted) {
+                [self startInstall];
+            } else if (answer == CLAdminDenied) {
+                _error = [NSLocalizedString(@"ClokeOS can only be installed with the password of an administrator.", @"") retain];
+                _step = StepDone;
+            }
+            [self setNeedsDisplay:YES];
+        });
         break;
     case StepDone:
         if (_error)
             [NSApp terminate:self];
         else {
             _restarting = YES;
-            system("/bin/shutdown -r &");   // ClokeOS: PDs Installer ruft /sbin/reboot, das es dort nicht gibt
+            system(getuid() != 0 ? "/usr/bin/sudo -n /bin/shutdown -r &" : "/bin/shutdown -r &");   // ClokeOS: PDs Installer ruft /sbin/reboot, das es dort nicht gibt
         }
         break;
     default:

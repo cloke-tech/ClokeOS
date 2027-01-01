@@ -269,6 +269,7 @@
 "Clock in the Menu Bar" = "Horloge dans la barre des menus";
 "Cloke HD" = "Cloke HD";
 "ClokeOS %@" = "ClokeOS %@";
+"ClokeOS can only be installed with the password of an administrator." = "ClokeOS ne peut être installé qu’avec le mot de passe d’un administrateur.";
 "ClokeOS comes as is, without warranty of any kind. Back up anything you care about before installing." = "ClokeOS est fourni tel quel, sans aucune garantie. Sauvegardez tout ce qui compte pour vous avant l’installation.";
 "ClokeOS does not come with software that unlocks protected discs. It would need “%@”, which you would have to install yourself." = "ClokeOS n’inclut aucun logiciel pour déverrouiller les disques protégés. Il faudrait « %@ », que vous devriez installer vous-même.";
 "ClokeOS is free software. Read how you can use and share it." = "ClokeOS est un logiciel libre. Lisez comment vous pouvez l’utiliser et le partager.";
@@ -438,6 +439,7 @@
 "Enter a name with up to 63 characters." = "Saisissez un nom de 63 caractères au maximum.";
 "Enter a number from 1 to %d." = "Saisissez un nombre de 1 à %d.";
 "Enter an administrator's name and password to allow this." = "Saisissez le nom et le mot de passe d’un administrateur pour autoriser cette opération.";
+"Enter an administrator's password to allow this." = "Saisissez le mot de passe d’un administrateur pour l’autoriser.";
 "Enter Full Screen" = "Activer le mode plein écran";
 "Enter Password" = "Saisissez le mot de passe";
 "Enter the date as 2026-12-31 and the time as 14:05." = "Saisissez la date au format 2026-12-31 et l’heure au format 14:05.";
@@ -1328,6 +1330,7 @@
 "The login window uses %1$@ and the keyboard %2$@." = "La fenêtre d’ouverture de session utilise %1$@ et le clavier %2$@.";
 "The measurements do not agree. Hold the phone still, avoid reflections and try again." = "Les mesures ne concordent pas. Tenez le téléphone immobile, évitez les reflets, puis réessayez.";
 "The menus of this disc need Java. The film plays without them." = "Les menus de ce disque ont besoin de Java. Le film est lu sans eux.";
+"The name or password is wrong. Try again." = "Le nom ou le mot de passe est incorrect. Réessayez.";
 "The network couldn't be joined." = "Impossible de rejoindre le réseau.";
 "The network didn't accept the connection." = "Le réseau n’a pas accepté la connexion.";
 "The network wasn't found. Move closer and try again." = "Réseau introuvable. Rapprochez-vous et réessayez.";
@@ -1561,6 +1564,7 @@
 "“%@” couldn’t be unmounted." = "Impossible de démonter « %@ ».";
 "“%@” has not quit." = "« %@ » n’a pas quitté.";
 "“%@” is protected with a password." = "« %@ » est protégée par un mot de passe.";
+"“%@” wants to make changes." = "« %@ » souhaite effectuer des modifications.";
 "“%@” was installed." = "« %@ » a été installé.";
 "“%s” would like to read the clipboard." = "« %s » souhaite lire le presse-papiers.";
 "“%s” would like to send you notifications." = "« %s » souhaite vous envoyer des notifications.";

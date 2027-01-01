@@ -269,6 +269,7 @@
 "Clock in the Menu Bar" = "Часы в строке меню";
 "Cloke HD" = "Cloke HD";
 "ClokeOS %@" = "ClokeOS %@";
+"ClokeOS can only be installed with the password of an administrator." = "ClokeOS можно установить только с паролем администратора.";
 "ClokeOS comes as is, without warranty of any kind. Back up anything you care about before installing." = "ClokeOS предоставляется как есть, без каких-либо гарантий. Перед установкой сделайте резервную копию всего, что вам важно.";
 "ClokeOS does not come with software that unlocks protected discs. It would need “%@”, which you would have to install yourself." = "В ClokeOS нет программ для разблокировки защищённых дисков. Для этого нужна библиотека «%@», которую пришлось бы установить самостоятельно.";
 "ClokeOS is free software. Read how you can use and share it." = "ClokeOS — свободное ПО. Прочитайте, как его можно использовать и распространять.";
@@ -438,6 +439,7 @@
 "Enter a name with up to 63 characters." = "Введите имя длиной до 63 символов.";
 "Enter a number from 1 to %d." = "Введите число от 1 до %d.";
 "Enter an administrator's name and password to allow this." = "Чтобы разрешить это, введите имя и пароль администратора.";
+"Enter an administrator's password to allow this." = "Введите пароль администратора, чтобы разрешить это.";
 "Enter Full Screen" = "Перейти в полноэкранный режим";
 "Enter Password" = "Введите пароль";
 "Enter the date as 2026-12-31 and the time as 14:05." = "Введите дату в виде 2026-12-31 и время в виде 14:05.";
@@ -1328,6 +1330,7 @@
 "The login window uses %1$@ and the keyboard %2$@." = "Окно входа использует %1$@ и клавиатуру «%2$@».";
 "The measurements do not agree. Hold the phone still, avoid reflections and try again." = "Измерения не согласуются. Держите телефон неподвижно, избегайте отражений и повторите попытку.";
 "The menus of this disc need Java. The film plays without them." = "Для меню этого диска нужна Java. Фильм воспроизводится без них.";
+"The name or password is wrong. Try again." = "Неверное имя или пароль. Попробуйте ещё раз.";
 "The network couldn't be joined." = "Не удалось подключиться к сети.";
 "The network didn't accept the connection." = "Сеть не приняла подключение.";
 "The network wasn't found. Move closer and try again." = "Сеть не найдена. Подойдите ближе и повторите попытку.";
@@ -1561,6 +1564,7 @@
 "“%@” couldn’t be unmounted." = "Не удалось отключить «%@».";
 "“%@” has not quit." = "Программа «%@» не завершилась.";
 "“%@” is protected with a password." = "Архив «%@» защищен паролем.";
+"“%@” wants to make changes." = "Программа «%@» хочет внести изменения.";
 "“%@” was installed." = "Установлено: «%@».";
 "“%s” would like to read the clipboard." = "«%s» хочет прочитать буфер обмена.";
 "“%s” would like to send you notifications." = "«%s» хочет отправлять уведомления.";

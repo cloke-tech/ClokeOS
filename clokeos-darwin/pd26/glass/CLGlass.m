@@ -94,6 +94,14 @@ static unsigned serial;
 
 #pragma mark Vorlieben fürs Aussehen
 
+static NSDictionary *borrowed;
+
+void CLUseGlobalPrefs(NSDictionary *prefs)
+{
+    [borrowed release];
+    borrowed = [prefs copy];
+}
+
 id CLGlobalPref(NSString *key)
 {
     static int night = -1;      // Programme, die immer dunkel sind (Installer), sagen das in ihrer Info.plist; das gilt so auch für ihre Menüs
@@ -102,6 +110,8 @@ id CLGlobalPref(NSString *key)
         night = [[[NSBundle mainBundle] objectForInfoDictionaryKey:@"ClokeOSDark"] boolValue];
     if (night && [key isEqualToString:@"AppleInterfaceStyle"])
         return @"Dark";
+    if (borrowed != nil)
+        return borrowed[key];
     return [(id)CFPreferencesCopyAppValue((CFStringRef)key, kCFPreferencesAnyApplication) autorelease];
 }
 

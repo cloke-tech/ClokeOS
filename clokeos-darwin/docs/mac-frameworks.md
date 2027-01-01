@@ -76,3 +76,19 @@ patches it finds there, and samples load. Downloading content inside Logic has n
 * Text is 3 to 10 % wider than on a Mac, since the system font is Inter.
 * After many hard kills of programs the compositor stops mapping windows until it restarts.
 * No HD audio driver in the arm64 kernel collection.
+
+## Administrator rights
+
+When a program wants to change something only root may change, the system asks for an administrator's name and password, as
+macOS does. The pieces are in `pd26/admin`:
+
+- `pdauthd` (root, a fork of PureDarwin's) decides. It knows from the kernel which program asks and keeps a grant for five minutes.
+- `SecurityAgent` shows the dialog. It runs in an account of its own, so the program that asks never sees the password.
+- `security_authtrampoline` (setuid root) runs one program for a grant that `pdauthd` confirms.
+
+Programs reach it through `AuthorizationCopyRights`, through `-[NSWorkspace requestAuthorizationOfType:completionHandler:]` and
+`+[NSFileManager fileManagerWithAuthorization:]` (`macapps/appkit/authorization.m`), and ClokeOS' own programs through
+`pd26/admin/CLAdmin.h`. `AuthorizationExecuteWithPrivileges`, deprecated since 10.7, is still refused.
+
+The dialog guards against accidents and against programs that play by the rules. It is not a wall yet: members of `admin` can
+still use `sudo` without a password.

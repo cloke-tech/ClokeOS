@@ -269,6 +269,7 @@
 "Clock in the Menu Bar" = "Klok in de menubalk";
 "Cloke HD" = "Cloke HD";
 "ClokeOS %@" = "ClokeOS %@";
+"ClokeOS can only be installed with the password of an administrator." = "ClokeOS kan alleen worden geïnstalleerd met het wachtwoord van een beheerder.";
 "ClokeOS comes as is, without warranty of any kind. Back up anything you care about before installing." = "ClokeOS wordt geleverd zoals het is, zonder enige garantie. Maak vóór de installatie een reservekopie van alles wat je belangrijk vindt.";
 "ClokeOS does not come with software that unlocks protected discs. It would need “%@”, which you would have to install yourself." = "ClokeOS bevat geen software die beveiligde schijven ontgrendelt. Daarvoor is ‘%@’ nodig, dat je zelf zou moeten installeren.";
 "ClokeOS is free software. Read how you can use and share it." = "ClokeOS is vrije software. Lees hoe je het mag gebruiken en delen.";
@@ -438,6 +439,7 @@
 "Enter a name with up to 63 characters." = "Voer een naam van maximaal 63 tekens in.";
 "Enter a number from 1 to %d." = "Voer een getal van 1 tot %d in.";
 "Enter an administrator's name and password to allow this." = "Voer de naam en het wachtwoord van een beheerder in om dit toe te staan.";
+"Enter an administrator's password to allow this." = "Voer het wachtwoord van een beheerder in om dit toe te staan.";
 "Enter Full Screen" = "Schakel schermvullende weergave in";
 "Enter Password" = "Voer wachtwoord in";
 "Enter the date as 2026-12-31 and the time as 14:05." = "Voer de datum in als 2026-12-31 en de tijd als 14:05.";
@@ -1328,6 +1330,7 @@
 "The login window uses %1$@ and the keyboard %2$@." = "Het inlogvenster gebruikt %1$@ en het toetsenbord %2$@.";
 "The measurements do not agree. Hold the phone still, avoid reflections and try again." = "De metingen komen niet overeen. Houd de telefoon stil, vermijd reflecties en probeer het opnieuw.";
 "The menus of this disc need Java. The film plays without them." = "De menu's van deze schijf hebben Java nodig. De film speelt ook zonder.";
+"The name or password is wrong. Try again." = "De naam of het wachtwoord is onjuist. Probeer het opnieuw.";
 "The network couldn't be joined." = "Verbinding maken met het netwerk is mislukt.";
 "The network didn't accept the connection." = "Het netwerk heeft de verbinding niet geaccepteerd.";
 "The network wasn't found. Move closer and try again." = "Het netwerk is niet gevonden. Ga dichterbij en probeer het opnieuw.";
@@ -1561,6 +1564,7 @@
 "“%@” couldn’t be unmounted." = "“%@” kon niet worden gedeactiveerd.";
 "“%@” has not quit." = "“%@” is niet gestopt.";
 "“%@” is protected with a password." = "‘%@’ is beveiligd met een wachtwoord.";
+"“%@” wants to make changes." = "“%@” wil wijzigingen aanbrengen.";
 "“%@” was installed." = "“%@” is geïnstalleerd.";
 "“%s” would like to read the clipboard." = "“%s” wil het klembord lezen.";
 "“%s” would like to send you notifications." = "“%s” wil je meldingen sturen.";

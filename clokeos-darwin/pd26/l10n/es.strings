@@ -269,6 +269,7 @@
 "Clock in the Menu Bar" = "Reloj en la barra de menús";
 "Cloke HD" = "Cloke HD";
 "ClokeOS %@" = "ClokeOS %@";
+"ClokeOS can only be installed with the password of an administrator." = "ClokeOS solo se puede instalar con la contraseña de un administrador.";
 "ClokeOS comes as is, without warranty of any kind. Back up anything you care about before installing." = "ClokeOS se ofrece tal cual, sin garantía de ningún tipo. Haz una copia de seguridad de todo lo que te importe antes de instalar.";
 "ClokeOS does not come with software that unlocks protected discs. It would need “%@”, which you would have to install yourself." = "ClokeOS no incluye software que desbloquee discos protegidos. Haría falta “%@”, que tendrías que instalar tú.";
 "ClokeOS is free software. Read how you can use and share it." = "ClokeOS es software libre. Lee cómo puedes usarlo y compartirlo.";
@@ -438,6 +439,7 @@
 "Enter a name with up to 63 characters." = "Introduce un nombre de hasta 63 caracteres.";
 "Enter a number from 1 to %d." = "Introduce un número del 1 al %d.";
 "Enter an administrator's name and password to allow this." = "Introduce el nombre y la contraseña de un administrador para permitirlo.";
+"Enter an administrator's password to allow this." = "Introduce la contraseña de un administrador para permitirlo.";
 "Enter Full Screen" = "Usar pantalla completa";
 "Enter Password" = "Introducir contraseña";
 "Enter the date as 2026-12-31 and the time as 14:05." = "Introduce la fecha como 2026-12-31 y la hora como 14:05.";
@@ -1328,6 +1330,7 @@
 "The login window uses %1$@ and the keyboard %2$@." = "La ventana de inicio de sesión usa %1$@ y el teclado %2$@.";
 "The measurements do not agree. Hold the phone still, avoid reflections and try again." = "Las mediciones no concuerdan. Mantén quieto el teléfono, evita los reflejos e inténtalo de nuevo.";
 "The menus of this disc need Java. The film plays without them." = "Los menús de este disco necesitan Java. La película se reproduce sin ellos.";
+"The name or password is wrong. Try again." = "El nombre o la contraseña no son correctos. Inténtalo de nuevo.";
 "The network couldn't be joined." = "No se ha podido conectar a la red.";
 "The network didn't accept the connection." = "La red no ha aceptado la conexión.";
 "The network wasn't found. Move closer and try again." = "No se ha encontrado la red. Acércate e inténtalo de nuevo.";
@@ -1561,6 +1564,7 @@
 "“%@” couldn’t be unmounted." = "No se ha podido desmontar “%@”.";
 "“%@” has not quit." = "“%@” no se ha cerrado.";
 "“%@” is protected with a password." = "“%@” está protegido con una contraseña.";
+"“%@” wants to make changes." = "“%@” quiere hacer cambios.";
 "“%@” was installed." = "“%@” se ha instalado.";
 "“%s” would like to read the clipboard." = "“%s” quiere leer el portapapeles.";
 "“%s” would like to send you notifications." = "“%s” quiere enviarte notificaciones.";

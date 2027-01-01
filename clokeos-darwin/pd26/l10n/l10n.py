@@ -15,7 +15,7 @@ STR = r'"((?:[^"\\]|\\.)*)"'
 CALL = re.compile(r'\b(?:NSLocalizedString|T|CLL|N_)\(\s*@?' + STR)
 MARK = re.compile(r'%(?:\d+\$)?[-+ 0#]*[\d.]*(?:ll|l|z|h)?[@dufscxXg%]')
 # Programm -> Ordner mit seinen Quellen; der Glas-Baukasten steckt in allen
-APPS = {'Settings': ['Settings', 'MenuBar/wifi', 'loginwindow/pdaccounts.c', 'loginwindow/pdaccounts_client.c', 'loginwindow/fp_client.c', 'drivers', 'power', 'l10n/Settings.txt'], 'MenuBar': ['MenuBar'], 'Dock': ['Dock'], 'Launchpad': ['Launchpad'], 'App Store': ['Store'], 'loginwindow': ['loginwindow'],
+APPS = {'Settings': ['Settings', 'MenuBar/wifi', 'loginwindow/pdaccounts.c', 'loginwindow/pdaccounts_client.c', 'loginwindow/fp_client.c', 'drivers', 'power', 'l10n/Settings.txt'], 'MenuBar': ['MenuBar'], 'Dock': ['Dock'], 'Launchpad': ['Launchpad'], 'App Store': ['Store'], 'loginwindow': ['loginwindow'], 'SecurityAgent': ['admin/SecurityAgent.m'],
         'Installer': ['Installer', 'MenuBar/wifi'], 'Web': ['Web'], 'open': ['macsys/open.m', 'macsys/OpenPanel.m'], 'Player': ['Player', 'media/CLMediaView.m'], 'QuickLook': ['QuickLook', 'preview', 'media/CLMediaView.m'], 'Calibration': ['Calibration'], 'Preview': ['PreviewApp', 'preview', 'media/CLMediaView.m', 'apps/UtilityKit']}
 APPS.update({os.path.basename(d): ['apps/' + os.path.basename(d), 'apps/UtilityKit'] for d in glob.glob(P + '/apps/*') if os.path.isdir(d) and not d.endswith('UtilityKit')})
 
