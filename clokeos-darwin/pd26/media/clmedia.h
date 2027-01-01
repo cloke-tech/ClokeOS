@@ -25,6 +25,7 @@ enum { CL_AUDIO, CL_SUBTITLE };
 
 cl_media *cl_open(const char *path, char *error, int size);     // NULL und ein Grund, wenn es keine Mediendatei ist
 void cl_close(cl_media *m);
+void cl_settle(double seconds);     // wartet höchstens so lange, bis geschlossene Discs ihr Laufwerk freigegeben haben
 const struct cl_info *cl_info(cl_media *m);
 bool cl_attach(cl_media *m, const char *subtitles);             // eine Untertiteldatei neben dem Film
 

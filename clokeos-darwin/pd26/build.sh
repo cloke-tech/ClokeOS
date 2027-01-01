@@ -130,7 +130,7 @@ echo "Einstellungen"
 se="$stage/Settings.app/Contents"; rm -rf "$stage/Settings.app"; mkdir -p "$se/MacOS" "$se/Resources"
 xcrun clang -arch $A -mmacosx-version-min=$MINV -fno-objc-arc -fblocks -Wno-deprecated-declarations -Wno-unguarded-availability-new \
   -Wno-objc-method-access -I"$here/Settings" -I"$here/include" -I"$here/glass" -I"$here/loginwindow" -I"$here/MenuBar/wifi" -include "$here/include/pdprivate.h" \
-  "$here"/Settings/{main,SettingsView,Kit,PowerPanes,LookPanes,InputPanes,GeneralPanes,RegionPane,SettingsData,AccountSheet,SoundPane,GraphicsPane,BluetoothPane,ColorPane,RunTool}.m -Wl,-force_load,"$stage/CLGlass.a" "$stage/chkstk.o" "$stage/PDWiFiUI.o" "$stage/pdwifi.o" "$stage/pdaccounts_client.o" "$stage/fp_client.o" \
+  "$here"/Settings/{main,SettingsView,Kit,PowerPanes,LookPanes,InputPanes,GeneralPanes,RegionPane,SettingsData,AccountSheet,SoundPane,GraphicsPane,BluetoothPane,ColorPane,DiscPane,RunTool}.m -Wl,-force_load,"$stage/CLGlass.a" "$stage/chkstk.o" "$stage/PDWiFiUI.o" "$stage/pdwifi.o" "$stage/pdaccounts_client.o" "$stage/fp_client.o" \
   -framework AppKit -framework Foundation -framework IOKit -framework CoreAudio -framework SystemConfiguration -framework Carbon -Wl,-bind_at_load -o "$se/MacOS/Settings"
 cp "$here/Settings/Info.plist" "$se/"
 python3 "$here/l10n/l10n.py" bau "$se/Resources" Settings
@@ -205,7 +205,7 @@ Source: ffmpeg-9.0.2.tar.xz, dav1d-1.5.4.tar.xz and dav2d-0.0.1.tar.bz2 next to 
 Changes and build scripts: clokeos-darwin/pd26/media (ffmpeg.sh, dav.sh, *.patch) in the ClokeOS repository.
 DOC
 cp "$here/Player/Info.plist" "$stage/Player.app/Contents/"
-gui_media "$stage/Player.app/Contents/MacOS/Player" "$here"/Player/*.m
+gui_media "$stage/Player.app/Contents/MacOS/Player" "$here"/Player/*.m -framework DiskArbitration
 python3 "$here/l10n/l10n.py" bau "$stage/Player.app/Contents/Resources" Player
 
 echo "Vorschau"

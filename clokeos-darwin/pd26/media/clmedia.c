@@ -1696,9 +1696,12 @@ static void start(cl_media *m)
 		pthread_create(&m->audioT, NULL, decodeAudio, m);
 }
 
+static int leaving;            // Discs, die noch zugemacht werden
+
 static void *bury(void *arg)
 {
 	cl_media *m = arg;
+	bool disc = m->disc;
 
 	if (m->threads) {
 		pthread_join(m->readT, NULL);
@@ -1727,7 +1730,15 @@ static void *bury(void *arg)
 	avcodec_parameters_free(&m->vpar);
 	avformat_close_input(&m->f);
 	free(m);
+	if (disc)
+		__atomic_sub_fetch(&leaving, 1, __ATOMIC_SEQ_CST);
 	return NULL;
+}
+
+void cl_settle(double seconds)
+{
+	for (double end = now() + seconds; __atomic_load_n(&leaving, __ATOMIC_SEQ_CST) > 0 && now() < end;)
+		usleep(20000);
 }
 
 void cl_close(cl_media *m)
@@ -1747,6 +1758,7 @@ void cl_close(cl_media *m)
 	if (m->disc) {          // ein Laufwerk antwortet manchmal erst nach Sekunden, so lange soll das Fenster nicht stehen
 		pthread_t t;
 
+		__atomic_add_fetch(&leaving, 1, __ATOMIC_SEQ_CST);
 		if (pthread_create(&t, NULL, bury, m) == 0) {
 			pthread_detach(t);
 			return;

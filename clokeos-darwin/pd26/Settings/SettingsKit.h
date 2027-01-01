@@ -110,6 +110,12 @@ NSArray *action(NSString *title, BOOL button, void (^block)(void));
 - (CGFloat)drawLockAt:(CGFloat)y;
 @end
 
+// DiscPane.m
+@interface SettingsView (DiscPane)
+- (void)loadDiscs;
+- (CGFloat)drawDiscsAt:(CGFloat)y;
+@end
+
 // LookPanes.m
 @interface SettingsView (LookPanes)
 - (CGFloat)drawAppearanceAt:(CGFloat)y;

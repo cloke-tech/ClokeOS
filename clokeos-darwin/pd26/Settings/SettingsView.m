@@ -64,6 +64,7 @@ static NSArray *pages(void)
         @[ @"about", T(@"About"), @"info", @"gray", @"general", @[ T(@"Processor"), T(@"Memory"), T(@"Kernel"), T(@"Computer name") ] ],
         @[ @"update", T(@"Software Update"), @"cloud-download", @"teal", @"general", @[ T(@"Check Now") ] ],
         @[ @"storage", T(@"Storage"), @"hard-drive", @"gray", @"general", @[ T(@"Applications"), T(@"Trash") ] ],
+        @[ @"discs", T(@"CDs & DVDs"), @"disc", @"gray", @"general", @[ @"Blu-ray", @"HD DVD", T(@"Music CD"), T(@"Play films in full screen"), T(@"Eject") ] ],
         @[ @"language", T(@"Language & Region"), @"languages", @"indigo", @"general", @[ T(@"Language"), T(@"Region"), T(@"Login Window") ] ],
         @[ @"clock", T(@"Date & Time"), @"clock", @"blue", @"general", @[ T(@"Set date and time automatically"), T(@"Time zone"), T(@"24-hour clock") ] ],
         @[ @"login", T(@"Login Items & Extensions"), @"list-checks", @"indigo", @"general", @[ T(@"Open at Login") ] ],
@@ -204,6 +205,8 @@ static NSArray *renderChoices;
         [self loadWallpapers];
     } else if ([pane isEqualToString:@"storage"]) {
         [self loadStorage];
+    } else if ([pane isEqualToString:@"discs"]) {
+        [self loadDiscs];
     } else if ([pane isEqualToString:@"clock"]) {
         [self loadClock];
     } else if ([pane isEqualToString:@"sharing"] || [pane isEqualToString:@"about"]) {
@@ -1654,7 +1657,7 @@ static NSString *upTool(void)
                       @"dock": @"drawDockAt:", @"displays": @"drawDisplaysAt:", @"graphics": @"drawGraphicsAt:", @"wallpaper": @"drawWallpaperAt:",
                       @"sound": @"drawSoundAt:", @"lock": @"drawLockAt:", @"password": @"drawPasswordAt:", @"users": @"drawUsersAt:",
                       @"keyboard": @"drawKeyboardAt:", @"mouse": @"drawMouseAt:", @"about": @"drawAboutAt:", @"update": @"drawUpdateAt:",
-                      @"storage": @"drawStorageAt:", @"language": @"drawLanguageAt:", @"clock": @"drawClockAt:", @"login": @"drawLoginItemsAt:", @"services": @"drawServicesAt:",
+                      @"storage": @"drawStorageAt:", @"discs": @"drawDiscsAt:", @"language": @"drawLanguageAt:", @"clock": @"drawClockAt:", @"login": @"drawLoginItemsAt:", @"services": @"drawServicesAt:",
                       @"kexts": @"drawKextsAt:", @"sharing": @"drawSharingAt:", @"boot": @"drawBootAt:", @"session": @"drawSessionAt:" } retain];
     drawer = NSSelectorFromString(drawers[_pane] ?: @"drawGeneralAt:");
     return ((CGFloat (*)(id, SEL, CGFloat))[self methodForSelector:drawer])(self, drawer, y + 14);

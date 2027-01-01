@@ -184,6 +184,8 @@
 "Bigger" = "Крупнее";
 "Black" = "Черный";
 "Block Size" = "Размер блока";
+"Blu-ray disc" = "Диск Blu-ray";
+"Blu-ray discs" = "Диски Blu-ray";
 "Blue" = "Синий";
 "Bluetooth is off" = "Bluetooth выключен";
 "Bluetooth Settings…" = "Настройки Bluetooth…";
@@ -216,6 +218,7 @@
 "Caps Lock key" = "Клавиша Caps Lock";
 "Capture" = "Снять";
 "Case" = "Футляр";
+"CDs & DVDs" = "CD и DVD";
 "Change" = "Изменить";
 "Change Password" = "Изменить пароль";
 "Change Password…" = "Изменить пароль…";
@@ -344,6 +347,7 @@
 "Dark Mode" = "Тёмное оформление";
 "Darker" = "Темнее";
 "Darwin %1$@ · %2$@ · build %3$@" = "Darwin %1$@ · %2$@ · build %3$@";
+"Data disc" = "Диск с данными";
 "Date" = "Дата";
 "Date & Time" = "Дата и время";
 "Date and time" = "Дата и время";
@@ -556,6 +560,8 @@
 "Hardware address" = "Аппаратный адрес";
 "Hardware Overview" = "Обзор оборудования";
 "Hardware UUID" = "UUID оборудования";
+"HD DVD" = "HD DVD";
+"HD DVDs" = "HD DVD";
 "Head Tracked" = "С отслеживанием головы";
 "Headphones" = "Наушники";
 "Height" = "Высота";
@@ -600,6 +606,7 @@
 "Insert Blank Page" = "Вставить пустую страницу";
 "Insert from File" = "Вставка из файла";
 "Insert from File…" = "Вставить из файла…";
+"Inserted Discs" = "Вставленные диски";
 "Inspect" = "Просмотреть";
 "Install" = "Установить";
 "Install ClokeOS" = "Установить ClokeOS";
@@ -756,6 +763,8 @@
 "Movies" = "Фильмы";
 "Multimedia controller" = "Мультимедийный контроллер";
 "Music" = "Музыка";
+"Music CD" = "Музыкальный CD";
+"Music CDs" = "Музыкальные CD";
 "Mute" = "Без звука";
 "My Devices" = "Мои устройства";
 "My Processes" = "Мои процессы";
@@ -884,6 +893,7 @@
 "Only on power adapter" = "Только от адаптера питания";
 "Open" = "Открыть";
 "Open at Login" = "Открывать при входе";
+"Open Disc" = "Открыть диск";
 "Open Disk Image…" = "Открыть образ диска…";
 "Open Firefox" = "Открыть Firefox";
 "Open in Terminal" = "Открыть в Терминале";
@@ -955,6 +965,9 @@
 "Pinker" = "Розовее";
 "Pinned" = "Закреплённые";
 "Plain Text" = "Простой текст";
+"Play" = "Воспроизвести";
+"Play Automatically When Inserted" = "Воспроизводить автоматически при вставке";
+"Play films in full screen" = "Воспроизводить фильмы на весь экран";
 "Play or Pause" = "Воспроизвести или приостановить";
 "Playback" = "Воспроизведение";
 "Player" = "Плеер";
@@ -1276,6 +1289,7 @@
 "The device no longer knows this computer. Remove it and connect again." = "Устройство больше не знает этот компьютер. Удалите его и подключите заново.";
 "The disc cannot be read" = "Не удаётся прочитать диск";
 "The disc image seems to be damaged or incomplete." = "Образ диска, похоже, повреждён или неполон.";
+"The disc is still in use." = "Диск ещё используется.";
 "The display did not accept HDR." = "Экран не принял режим HDR.";
 "The display is calibrated." = "Экран откалиброван.";
 "The display runs at %1$d × %2$d, its own resolution is %3$d × %4$d. Tones can only be measured at its own resolution. You can still match the white." = "Экран работает в разрешении %1$d × %2$d, а его собственное — %3$d × %4$d. Тона можно измерить только в собственном разрешении. Белый всё равно можно подобрать.";
@@ -1352,6 +1366,7 @@
 "The update tool did not answer." = "Инструмент обновления не ответил.";
 "The user can no longer log in. Their home folder can stay in /Users for later." = "Пользователь больше не сможет войти. Его папка может остаться в /Users.";
 "The Wi-Fi network “%1$@” requires a %2$@ password." = "Для сети Wi-Fi «%1$@» нужен пароль %2$@.";
+"There is no disc in a drive." = "В дисководе нет диска.";
 "There is no NVIDIA card in this computer. With one, NVIDIA’s own driver can be installed here." = "В этом компьютере нет карты NVIDIA. Если бы она была, здесь можно было бы установить драйвер NVIDIA.";
 "There is no such user." = "Такого пользователя нет.";
 "There is not enough space on the disk." = "На диске недостаточно места.";
@@ -1463,6 +1478,8 @@
 "Version %@\n%@\nSigned by %@…\n\n%@" = "Версия %@\n%@\nПодписано: %@…\n\n%@";
 "Vertices" = "Вершины";
 "Video" = "Видео";
+"Video DVD" = "Видео-DVD";
+"Video DVDs" = "Видео-DVD";
 "Video playback" = "Воспроизведение видео";
 "Videos and web apps" = "Видео и веб-приложения";
 "View" = "Вид";
@@ -1488,6 +1505,7 @@
 "Welcome to ClokeOS" = "Добро пожаловать в ClokeOS";
 "What happens" = "Что произойдёт";
 "What's on the disk stays where it is" = "Всё, что есть на диске, останется на своём месте";
+"When a film starts from a disc." = "Когда фильм запускается с диска.";
 "When the lid is closed" = "Когда крышка закрыта";
 "When Web starts, it opens the pages you had open." = "При запуске Web открывает страницы, которые были открыты.";
 "Where" = "Расположение";

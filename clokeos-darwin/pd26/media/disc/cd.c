@@ -75,20 +75,6 @@ static int list(CDTOC *t, song *s)
 	return n;
 }
 
-int disc_cd_has(const char *path)       // gibt es Tontitel darauf?
-{
-	int fd = open(path, O_RDONLY | O_NONBLOCK), n = 0;
-	CDTOC *t = fd < 0 ? NULL : toc(fd);
-	song s[99];
-
-	if (t)
-		n = list(t, s);
-	free(t);
-	if (fd >= 0)
-		close(fd);
-	return n;
-}
-
 static song *numbered(cd *d, int number)
 {
 	for (int i = 0; i < d->count; i++)
@@ -154,12 +140,10 @@ static bool drive(cd *d, const char *path)
 	CDTOC *t;
 	uint8_t *text = calloc(1, 65535);
 	dk_cd_read_toc_t r = { .format = kCDTOCFormatTEXT, .bufferLength = 65534, .buffer = text };
-	uint16_t speed = kCDSpeedMin * 8;
 
 	if ((d->fd = open(path, O_RDONLY | O_NONBLOCK)) >= 0 && (t = toc(d->fd))) {
 		d->count = list(t, d->songs);
 		free(t);
-		ioctl(d->fd, DKIOCCDSETSPEED, &speed);          // schnell genug und leiser
 		if (d->count && ioctl(d->fd, DKIOCCDREADTOC, &r) >= 0) {
 			int size = FFMIN(AV_RB16(text) + 2, 65534) - 4;
 
@@ -169,6 +153,18 @@ static bool drive(cd *d, const char *path)
 	}
 	free(text);
 	return d->count > 0;
+}
+
+int disc_cd_has(const char *path, char *name, int size)         // gibt es Tontitel darauf?
+{
+	cd *d = calloc(1, sizeof(*d));
+	int n = drive(d, path) ? d->count : 0;
+
+	snprintf(name, size, "%s", d->name);
+	if (d->fd >= 0)
+		close(d->fd);
+	free(d);
+	return n;
 }
 
 // ---- Abbild ----
@@ -429,6 +425,7 @@ static void *begin(const char *path, const struct disc_host *h, char *error, int
 {
 	cd *d = calloc(1, sizeof(*d));
 	const char *dot = strrchr(path, '.');
+	uint16_t speed = kCDSpeedMin * 8;
 
 	d->h = h;
 	d->fd = -1;
@@ -438,6 +435,8 @@ static void *begin(const char *path, const struct disc_host *h, char *error, int
 		finish(d);
 		return NULL;
 	}
+	if (d->fd >= 0)
+		ioctl(d->fd, DKIOCCDSETSPEED, &speed);          // schnell genug und leiser
 	feed_codec(&d->feed, DISC_AUDIO, AV_CODEC_ID_PCM_S16LE);
 	d->feed.flow[DISC_AUDIO].rate = 44100;
 	d->feed.flow[DISC_AUDIO].channels = 2;

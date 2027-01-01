@@ -39,7 +39,7 @@ static BOOL remoteLogin, automaticTime;
             ty += 16;
         }
     }] ] at:y];
-    y = [self card:@[ [self pageRow:@"about" value:clokeVersionString()], [self pageRow:@"update" value:nil], [self pageRow:@"storage" value:nil] ] at:y];
+    y = [self card:@[ [self pageRow:@"about" value:clokeVersionString()], [self pageRow:@"update" value:nil], [self pageRow:@"storage" value:nil], [self pageRow:@"discs" value:nil] ] at:y];
     y = [self card:@[ [self pageRow:@"language" value:CLLanguageName(CLLanguageMatch([NSLocale preferredLanguages]))], [self pageRow:@"clock" value:nil], [self pageRow:@"login" value:nil], [self pageRow:@"sharing" value:nil] ] at:y];
     return [self card:@[ [self pageRow:@"boot" value:nil], [self pageRow:@"session" value:nil] ] at:y];
 }

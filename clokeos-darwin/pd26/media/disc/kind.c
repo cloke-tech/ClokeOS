@@ -69,7 +69,7 @@ int disc_kind(char *path, char *name, int size)
 		return kind;
 	}
 	if (S_ISCHR(st.st_mode) || S_ISBLK(st.st_mode)) {
-		if (disc_cd_has(path))
+		if (disc_cd_has(path, name, size))
 			return DISC_CD;
 	}
 	if ((udf = udfread_init()) && udfread_open(udf, path) >= 0) {

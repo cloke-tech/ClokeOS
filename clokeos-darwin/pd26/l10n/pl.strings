@@ -184,6 +184,8 @@
 "Bigger" = "Większe";
 "Black" = "Czarny";
 "Block Size" = "Rozmiar bloku";
+"Blu-ray disc" = "Płyta Blu-ray";
+"Blu-ray discs" = "Płyty Blu-ray";
 "Blue" = "Niebieski";
 "Bluetooth is off" = "Bluetooth jest wyłączony";
 "Bluetooth Settings…" = "Ustawienia Bluetooth…";
@@ -216,6 +218,7 @@
 "Caps Lock key" = "Klawisz Caps Lock";
 "Capture" = "Zrób";
 "Case" = "Etui";
+"CDs & DVDs" = "Płyty CD i DVD";
 "Change" = "Zmień";
 "Change Password" = "Zmień hasło";
 "Change Password…" = "Zmień hasło…";
@@ -344,6 +347,7 @@
 "Dark Mode" = "Tryb ciemny";
 "Darker" = "Ciemniej";
 "Darwin %1$@ · %2$@ · build %3$@" = "Darwin %1$@ · %2$@ · build %3$@";
+"Data disc" = "Płyta z danymi";
 "Date" = "Data";
 "Date & Time" = "Data i czas";
 "Date and time" = "Data i godzina";
@@ -556,6 +560,8 @@
 "Hardware address" = "Adres sprzętowy";
 "Hardware Overview" = "Przegląd sprzętu";
 "Hardware UUID" = "UUID sprzętu";
+"HD DVD" = "Płyta HD DVD";
+"HD DVDs" = "Płyty HD DVD";
 "Head Tracked" = "Ze śledzeniem głowy";
 "Headphones" = "Słuchawki";
 "Height" = "Wysokość";
@@ -600,6 +606,7 @@
 "Insert Blank Page" = "Wstaw pustą stronę";
 "Insert from File" = "Wstaw z pliku";
 "Insert from File…" = "Wstaw z pliku…";
+"Inserted Discs" = "Włożone płyty";
 "Inspect" = "Zbadaj";
 "Install" = "Zainstaluj";
 "Install ClokeOS" = "Zainstaluj ClokeOS";
@@ -756,6 +763,8 @@
 "Movies" = "Filmy";
 "Multimedia controller" = "Kontroler multimediów";
 "Music" = "Muzyka";
+"Music CD" = "Płyta CD audio";
+"Music CDs" = "Płyty CD audio";
 "Mute" = "Wycisz";
 "My Devices" = "Moje urządzenia";
 "My Processes" = "Moje procesy";
@@ -884,6 +893,7 @@
 "Only on power adapter" = "Tylko podczas zasilania z zasilacza";
 "Open" = "Otwórz";
 "Open at Login" = "Otwieraj podczas logowania";
+"Open Disc" = "Otwórz płytę";
 "Open Disk Image…" = "Otwórz obraz dysku…";
 "Open Firefox" = "Otwórz Firefoksa";
 "Open in Terminal" = "Otwórz w Terminalu";
@@ -955,6 +965,9 @@
 "Pinker" = "Bardziej różowy";
 "Pinned" = "Przypięte";
 "Plain Text" = "Zwykły tekst";
+"Play" = "Odtwórz";
+"Play Automatically When Inserted" = "Odtwarzaj automatycznie po włożeniu";
+"Play films in full screen" = "Odtwarzaj filmy na pełnym ekranie";
 "Play or Pause" = "Odtwórz lub wstrzymaj";
 "Playback" = "Odtwarzanie";
 "Player" = "Odtwarzacz";
@@ -1276,6 +1289,7 @@
 "The device no longer knows this computer. Remove it and connect again." = "Urządzenie nie zna już tego komputera. Usuń je i połącz ponownie.";
 "The disc cannot be read" = "Nie można odczytać płyty";
 "The disc image seems to be damaged or incomplete." = "Obraz płyty wydaje się uszkodzony lub niekompletny.";
+"The disc is still in use." = "Płyta jest nadal używana.";
 "The display did not accept HDR." = "Monitor nie przyjął trybu HDR.";
 "The display is calibrated." = "Monitor jest skalibrowany.";
 "The display runs at %1$d × %2$d, its own resolution is %3$d × %4$d. Tones can only be measured at its own resolution. You can still match the white." = "Monitor działa w rozdzielczości %1$d × %2$d, a jego własna to %3$d × %4$d. Tony można mierzyć tylko we własnej rozdzielczości. Biel nadal można dopasować.";
@@ -1352,6 +1366,7 @@
 "The update tool did not answer." = "Narzędzie uaktualnień nie odpowiedziało.";
 "The user can no longer log in. Their home folder can stay in /Users for later." = "Użytkownik nie będzie mógł się już zalogować. Jego katalog domowy może pozostać w /Users na później.";
 "The Wi-Fi network “%1$@” requires a %2$@ password." = "Sieć Wi-Fi „%1$@” wymaga hasła %2$@.";
+"There is no disc in a drive." = "W żadnym napędzie nie ma płyty.";
 "There is no NVIDIA card in this computer. With one, NVIDIA’s own driver can be installed here." = "W tym komputerze nie ma karty NVIDIA. Gdyby była, można by tu zainstalować sterownik NVIDIA.";
 "There is no such user." = "Ten użytkownik nie istnieje.";
 "There is not enough space on the disk." = "Na dysku nie ma wystarczającej ilości miejsca.";
@@ -1463,6 +1478,8 @@
 "Version %@\n%@\nSigned by %@…\n\n%@" = "Wersja %@\n%@\nPodpisał(a) %@…\n\n%@";
 "Vertices" = "Wierzchołki";
 "Video" = "Wideo";
+"Video DVD" = "Płyta DVD wideo";
+"Video DVDs" = "Płyty DVD wideo";
 "Video playback" = "Odtwarzanie wideo";
 "Videos and web apps" = "Filmy i aplikacje internetowe";
 "View" = "Widok";
@@ -1488,6 +1505,7 @@
 "Welcome to ClokeOS" = "Witamy w ClokeOS";
 "What happens" = "Co się stanie";
 "What's on the disk stays where it is" = "To, co jest na dysku, pozostaje na swoim miejscu";
+"When a film starts from a disc." = "Gdy film rozpoczyna się z płyty.";
 "When the lid is closed" = "Gdy pokrywa jest zamknięta";
 "When Web starts, it opens the pages you had open." = "Po uruchomieniu Web otwiera strony, które były otwarte.";
 "Where" = "Położenie";

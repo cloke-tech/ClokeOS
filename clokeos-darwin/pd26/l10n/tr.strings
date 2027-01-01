@@ -184,6 +184,8 @@
 "Bigger" = "Daha Büyük";
 "Black" = "Siyah";
 "Block Size" = "Blok büyüklüğü";
+"Blu-ray disc" = "Blu-ray disk";
+"Blu-ray discs" = "Blu-ray diskler";
 "Blue" = "Mavi";
 "Bluetooth is off" = "Bluetooth kapalı";
 "Bluetooth Settings…" = "Bluetooth Ayarları…";
@@ -216,6 +218,7 @@
 "Caps Lock key" = "Caps Lock tuşu";
 "Capture" = "Çek";
 "Case" = "Kutu";
+"CDs & DVDs" = "CD'ler ve DVD'ler";
 "Change" = "Değiştir";
 "Change Password" = "Parolayı Değiştir";
 "Change Password…" = "Parolayı Değiştir…";
@@ -344,6 +347,7 @@
 "Dark Mode" = "Koyu görünüm";
 "Darker" = "Daha koyu";
 "Darwin %1$@ · %2$@ · build %3$@" = "Darwin %1$@ · %2$@ · build %3$@";
+"Data disc" = "Veri diski";
 "Date" = "Tarih";
 "Date & Time" = "Tarih ve Saat";
 "Date and time" = "Tarih ve saat";
@@ -556,6 +560,8 @@
 "Hardware address" = "Donanım adresi";
 "Hardware Overview" = "Donanım Özeti";
 "Hardware UUID" = "Donanım UUID’si";
+"HD DVD" = "HD DVD";
+"HD DVDs" = "HD DVD'ler";
 "Head Tracked" = "Baş izlemeli";
 "Headphones" = "Kulaklık";
 "Height" = "Yükseklik";
@@ -600,6 +606,7 @@
 "Insert Blank Page" = "Boş Sayfa Ekle";
 "Insert from File" = "Dosyadan Ekle";
 "Insert from File…" = "Dosyadan Ekle…";
+"Inserted Discs" = "Takılı Diskler";
 "Inspect" = "İncele";
 "Install" = "Yükle";
 "Install ClokeOS" = "ClokeOS’u Yükle";
@@ -756,6 +763,8 @@
 "Movies" = "Filmler";
 "Multimedia controller" = "Çoklu ortam denetleyicisi";
 "Music" = "Müzik";
+"Music CD" = "Müzik CD'si";
+"Music CDs" = "Müzik CD'leri";
 "Mute" = "Sesini Kapat";
 "My Devices" = "Aygıtlarım";
 "My Processes" = "İşlemlerim";
@@ -884,6 +893,7 @@
 "Only on power adapter" = "Yalnızca güç adaptörüyle";
 "Open" = "Aç";
 "Open at Login" = "Girişte Aç";
+"Open Disc" = "Diski Aç";
 "Open Disk Image…" = "Disk Görüntüsü Aç…";
 "Open Firefox" = "Firefox’u Aç";
 "Open in Terminal" = "Terminal’de Aç";
@@ -955,6 +965,9 @@
 "Pinker" = "Daha pembe";
 "Pinned" = "Sabitlenenler";
 "Plain Text" = "Düz Metin";
+"Play" = "Oynat";
+"Play Automatically When Inserted" = "Takıldığında Otomatik Oynat";
+"Play films in full screen" = "Filmleri tam ekranda oynat";
 "Play or Pause" = "Oynat veya duraklat";
 "Playback" = "Oynatma";
 "Player" = "Oynatıcı";
@@ -1276,6 +1289,7 @@
 "The device no longer knows this computer. Remove it and connect again." = "Aygıt artık bu bilgisayarı tanımıyor. Aygıtı kaldırıp yeniden bağlayın.";
 "The disc cannot be read" = "Disk okunamıyor";
 "The disc image seems to be damaged or incomplete." = "Disk görüntüsü hasarlı veya eksik görünüyor.";
+"The disc is still in use." = "Disk hâlâ kullanılıyor.";
 "The display did not accept HDR." = "Ekran HDR’yi kabul etmedi.";
 "The display is calibrated." = "Ekran kalibre edildi.";
 "The display runs at %1$d × %2$d, its own resolution is %3$d × %4$d. Tones can only be measured at its own resolution. You can still match the white." = "Ekran %1$d × %2$d çözünürlükte çalışıyor, kendi çözünürlüğü %3$d × %4$d. Tonlar yalnızca kendi çözünürlüğünde ölçülebilir. Beyazı yine de eşleştirebilirsiniz.";
@@ -1352,6 +1366,7 @@
 "The update tool did not answer." = "Güncelleme aracı yanıt vermedi.";
 "The user can no longer log in. Their home folder can stay in /Users for later." = "Kullanıcı artık giriş yapamaz. Ana klasörü daha sonrası için /Users içinde kalabilir.";
 "The Wi-Fi network “%1$@” requires a %2$@ password." = "“%1$@” Wi-Fi ağı bir %2$@ parolası gerektiriyor.";
+"There is no disc in a drive." = "Bir sürücüde disk yok.";
 "There is no NVIDIA card in this computer. With one, NVIDIA’s own driver can be installed here." = "Bu bilgisayarda NVIDIA kartı yok. Olsaydı NVIDIA sürücüsü buradan yüklenebilirdi.";
 "There is no such user." = "Bu kullanıcı yok.";
 "There is not enough space on the disk." = "Diskte yeterli alan yok.";
@@ -1463,6 +1478,8 @@
 "Version %@\n%@\nSigned by %@…\n\n%@" = "Sürüm %@\n%@\n%@ tarafından imzalandı…\n\n%@";
 "Vertices" = "Köşeler";
 "Video" = "Video";
+"Video DVD" = "Video DVD'si";
+"Video DVDs" = "Video DVD'leri";
 "Video playback" = "Video oynatma";
 "Videos and web apps" = "Videolar ve web uygulamaları";
 "View" = "Görüntü";
@@ -1488,6 +1505,7 @@
 "Welcome to ClokeOS" = "ClokeOS’a Hoş Geldiniz";
 "What happens" = "Neler olacak";
 "What's on the disk stays where it is" = "Diskteki her şey olduğu yerde kalır";
+"When a film starts from a disc." = "Bir film diskten başladığında.";
 "When the lid is closed" = "Kapak kapalıyken";
 "When Web starts, it opens the pages you had open." = "Web başladığında açık olan sayfalarınızı açar.";
 "Where" = "Konum";

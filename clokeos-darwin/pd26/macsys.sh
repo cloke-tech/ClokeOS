@@ -49,6 +49,8 @@ cc -std=gnu11 -o "$st/clokeos-dmg" "$top/dmg/dmg.c"
 mkdir -p "$st/su"
 cc -std=gnu11 -Wall -fno-stack-check -Wl,-sectcreate,__RESTRICT,__restrict,/dev/null -o "$st/su/clokeos-volume" "$here/macsys/volume.c" -framework DiskArbitration -framework CoreFoundation
 chmod 4755 "$st/su/clokeos-volume"
+# eingelegte Discs: Liste für Fundus und Player, Start des Players
+cc -std=gnu11 -Wall -fno-stack-check -o "$st/clokeos-discs" "$here/macsys/discs.c" -framework DiskArbitration -framework CoreFoundation
 # Menüs der Mac-Programme in PDs Menüleiste (Gegenstück: macapps/appkit/ws/WSMenu.m)
 cc -fobjc-arc -o "$st/clokemenubridge" "$here/macsys/clokemenubridge.m" -framework Foundation
 # CDs und .iso: der Treiber ist da, diskarbitrationd braucht dazu ein Programm, das sie erkennt
@@ -106,7 +108,7 @@ r="$st/root/usr/lib"
   "$here/macsys/clokeos-macapp=/usr/libexec/clokeos-macapp" "$st/CoreFoundation=$cf" \
   "$st/open=/usr/bin/open" "$st/clokeos-dmg=/usr/libexec/clokeos-dmg" "@$st/su=/usr/libexec" "$st/clokeos-pkginstall=/usr/sbin/clokeos-pkginstall" \
   "$st/cd9660.fs=/System/Library/Filesystems/cd9660.fs" "$st/clokeos-archive=/usr/libexec/clokeos-archive" "$ar/licenses=/usr/share/doc/clokeos-archive" \
-  "$st/clokemenubridge=/usr/libexec/clokemenubridge" | tail -1
+  "$st/clokemenubridge=/usr/libexec/clokemenubridge" "$st/clokeos-discs=/usr/libexec/clokeos-discs" | tail -1
 
 echo "macOS-Pfade"
 names() { "$DEBUGFS" -R "ls -p $1" "$ifs" 2>/dev/null | awk -F/ 'NF > 5 && $6 != "." && $6 != ".." { print $6 }' | sort -u; }

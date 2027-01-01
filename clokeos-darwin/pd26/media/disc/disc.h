@@ -78,7 +78,7 @@ struct disc_class {
 int disc_kind(char *path, char *name, int size);
 const struct disc_class *disc_class(int kind);
 extern const struct disc_class disc_cd, disc_dvd, disc_bluray;
-int disc_cd_has(const char *path);                       // Tontitel auf der Disc im Laufwerk
+int disc_cd_has(const char *path, char *name, int size);                       // Tontitel auf der Disc im Laufwerk
 
 // aus "THE_BIG_FILM_D1" wird "The Big Film D1"
 void disc_pretty(const char *volume, char *out, int size);

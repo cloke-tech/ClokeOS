@@ -1,18 +1,25 @@
 // main.m - ClokeOS Player: Filme, Musik und Discs, ein Fenster je Datei, das Bild füllt das ganze Fenster (Kern: pd26/media)
 #import <AppKit/AppKit.h>
+#import <DiskArbitration/DiskArbitration.h>
 #import "PDUtility.h"
+#import "clokediscs.h"
+#import "clokespawn.h"
 #import "CLDiscView.h"
 #import "CLAsk.h"
+#import <crt_externs.h>
+#import <sys/wait.h>
 
 __attribute__((used, section("__TEXT,__clokeos"))) static const char native[] = "1";
 
 @interface PlayerController : NSObject <NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate> {
+    DASessionRef _drives;
     NSMutableArray *_windows;
     NSMenu *_titles, *_chapters, *_angles;
     BOOL _asked;
 }
 - (void)openPath:(NSString *)path;
 - (NSSize)fitting:(NSSize)film;            // so groß wird ein Fenster für ein Bild dieser Größe
+- (void)closeDisk:(DADiskRef)disk;
 - (void)dropped:(id<NSDraggingInfo>)info;
 @end
 
@@ -33,7 +40,67 @@ __attribute__((used, section("__TEXT,__clokeos"))) static const char native[] = 
 - (BOOL)performDragOperation:(id<NSDraggingInfo>)info { [(PlayerController *)[NSApp delegate] dropped:info]; return YES; }
 @end
 
+// Vor dem Auswerfen lässt der Player die Disc los. Ist sie weg, schließt sich ihr Fenster
+static DADissenterRef leaving(DADiskRef disk, void *player) { [(PlayerController *)player closeDisk:disk]; cl_settle(5); return NULL; }
+static void gone(DADiskRef disk, void *player) { [(PlayerController *)player closeDisk:disk]; }
+
+// Der Helfer bekommt keine unserer offenen Dateien mit, sonst hielte er die Disc selbst fest
+static void throwOut(const char *device)
+{
+    char *argv[] = { "/usr/bin/open", "--eject", (char *)device, NULL };
+    posix_spawn_file_actions_t files;
+    posix_spawnattr_t how;
+    pid_t pid;
+
+    ClokeSpawnFiles(&files);
+    ClokeSpawnAttr(&how, POSIX_SPAWN_CLOEXEC_DEFAULT);
+    if (posix_spawn(&pid, argv[0], &files, &how, argv, *_NSGetEnviron()) == 0)
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ int s; waitpid(pid, &s, 0); });
+    posix_spawn_file_actions_destroy(&files);
+    posix_spawnattr_destroy(&how);
+}
+
 @implementation PlayerController
+
+- (void)watchDrives
+{
+    if (_drives != NULL || (_drives = DASessionCreate(NULL)) == NULL)
+        return;
+    DARegisterDiskEjectApprovalCallback(_drives, NULL, leaving, self);
+    DARegisterDiskDisappearedCallback(_drives, NULL, gone, self);
+    DASessionScheduleWithRunLoop(_drives, CFRunLoopGetMain(), kCFRunLoopCommonModes);
+}
+
+- (void)closeDisk:(DADiskRef)disk
+{
+    NSString *device = [NSString stringWithFormat:@"/dev/r%s", DADiskGetBSDName(disk) ?: ""];
+
+    for (NSWindow *w in [[_windows copy] autorelease])
+        if ([[(CLMediaView *)[w contentView] path] isEqualToString:device])
+            [w close];
+}
+
+// die erste Disc in einem Laufwerk, die noch nicht offen ist
+- (NSString *)discToPlay
+{
+    for (NSDictionary *d in ClokeDiscs()) {
+        BOOL open = [d[@"kind"] isEqualToString:@"data"];
+
+        for (NSWindow *w in _windows)
+            open |= [[(CLMediaView *)[w contentView] path] isEqualToString:d[@"device"]];
+        if (!open)
+            return d[@"device"];
+    }
+    return nil;
+}
+
+- (void)openDisc:(id)sender
+{
+    NSString *device = [self discToPlay];
+
+    if (device != nil)
+        [self openPath:device];
+}
 
 - (CLMediaView *)front
 {
@@ -89,6 +156,8 @@ __attribute__((used, section("__TEXT,__clokeos"))) static const char native[] = 
     [w setBackgroundColor:[NSColor blackColor]];
     [view registerForDraggedTypes:@[ NSFilenamesPboardType ]];
     [_windows addObject:w];
+    if (disc && [(CLDiscView *)view inDrive])
+        [self watchDrives];
     [w makeKeyAndOrderFront:nil];
     [w makeFirstResponder:view];
     if (![path hasPrefix:@"/dev/"])
@@ -134,6 +203,8 @@ __attribute__((used, section("__TEXT,__clokeos"))) static const char native[] = 
         s = NSMakeSize(round(h * want.width / want.height), h);
     }
     f = NSMakeRect(round(NSMidX(f) - s.width / 2), round(NSMidY(f) - s.height / 2), s.width, s.height);
+    if (was.width <= 0 && [v disc]->kind != CL_CD && [v inDrive] && CFPreferencesGetAppBooleanValue(CFSTR("FullScreen"), CFSTR("org.clokeos.discs"), NULL))
+        [v performSelector:@selector(toggleFullScreen:) withObject:nil afterDelay:.1];
     f.origin.x = MAX(NSMinX(screen), MIN(NSMinX(f), NSMaxX(screen) - NSWidth(f)));
     f.origin.y = MAX(NSMinY(screen), MIN(NSMinY(f), NSMaxY(screen) - NSHeight(f)));
     [w setFrame:f display:YES];
@@ -178,7 +249,7 @@ __attribute__((used, section("__TEXT,__clokeos"))) static const char native[] = 
     if (![path hasPrefix:@"/dev/"])
         return;
     [[v window] close];                 // dann liest niemand mehr
-    [NSTask launchedTaskWithLaunchPath:@"/usr/bin/open" arguments:@[ @"--eject", path ]];
+    throwOut([path fileSystemRepresentation]);
 }
 
 - (IBAction)openDocument:(id)sender
@@ -202,6 +273,14 @@ __attribute__((used, section("__TEXT,__clokeos"))) static const char native[] = 
     [[w retain] autorelease];
     [_windows removeObject:w];
     [self menusChanged];
+    [self performSelector:@selector(quitWhenDone) withObject:nil afterDelay:.1];
+}
+
+// AppKit sieht erst beim nächsten Ereignis nach, und nach einer entnommenen Disc kommt keins mehr
+- (void)quitWhenDone
+{
+    if ([_windows count] == 0)
+        [NSApp terminate:nil];
 }
 
 - (BOOL)application:(NSApplication *)app openFile:(NSString *)path
@@ -240,6 +319,8 @@ __attribute__((used, section("__TEXT,__clokeos"))) static const char native[] = 
     }
     if (a == @selector(eject:))
         return [[[self front] path] hasPrefix:@"/dev/"];
+    if (a == @selector(openDisc:))
+        return [self discToPlay] != nil;
     return a == @selector(openDocument:) || [self front] != nil;
 }
 
@@ -264,6 +345,7 @@ __attribute__((used, section("__TEXT,__clokeos"))) static const char native[] = 
     NSMenu *view = PDAddMenu(main, NSLocalizedString(@"View", @"")), *disc = PDAddMenu(main, NSLocalizedString(@"Disc", @"")), *tracks = [[[NSMenu alloc] initWithTitle:@""] autorelease];
 
     [PDAddItem(file, NSLocalizedString(@"Open…", @""), @selector(openDocument:), @"o", 0) setTarget:self];
+    [PDAddItem(file, NSLocalizedString(@"Open Disc", @""), @selector(openDisc:), @"o", NSShiftKeyMask | NSCommandKeyMask) setTarget:self];
     PDAddItem(file, NSLocalizedString(@"Close", @""), @selector(performClose:), @"w", 0);
     [file addItem:[NSMenuItem separatorItem]];
     [PDAddItem(file, NSLocalizedString(@"Eject Disc", @""), @selector(eject:), @"e", 0) setTarget:self];
@@ -290,6 +372,8 @@ __attribute__((used, section("__TEXT,__clokeos"))) static const char native[] = 
     for (NSUInteger i = 1; i < [args count]; i++)
         if (![args[i] hasPrefix:@"-"])
             [self application:NSApp openFile:args[i]];
+    if (!_asked)
+        [self openDisc:nil];
     if (!_asked && [_windows count] == 0)
         [self performSelector:@selector(openDocument:) withObject:nil afterDelay:.3];
 }

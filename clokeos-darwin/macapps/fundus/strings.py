@@ -20,6 +20,7 @@ T = {
     'sidebar.root': 'Cloke HD',
     'sidebar.volumes': 'Volumes',
     'sidebar.nt': 'Windows (C:)',
+    'sidebar.disc': 'Disc',
     'sidebar.tux': 'Linux',
     'kind.folder': 'Folder',
     'kind.app': 'Application',

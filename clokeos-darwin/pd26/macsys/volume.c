@@ -9,7 +9,9 @@
 //   Ende 0: geschafft   1: wird noch benutzt oder geht nicht   2: nicht erlaubt oder kein solcher Datenträger
 #include <DiskArbitration/DiskArbitration.h>
 #include <ctype.h>
+#include <errno.h>
 #include <limits.h>
+#include <mach/error.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -95,8 +97,15 @@ int main(int argc, char **argv)
     DADiskUnmount(disk, eject ? kDADiskUnmountOptionWhole : kDADiskUnmountOptionDefault, done, NULL);
     if (wait_for("unmount")) return 1;
     if (!eject) return 0;
-    answer = kDAReturnBusy;
-    DADiskEject(disk, kDADiskEjectOptionDefault, done, NULL);
+    // wer die Disc noch liest, hat es jetzt erfahren und lässt sie gleich los
+    for (int i = 0; i < 8; i++) {
+        answer = kDAReturnBusy;
+        DADiskEject(disk, kDADiskEjectOptionDefault, done, NULL);
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 60, false);
+        if (answer != kDAReturnBusy && answer != (DAReturn)unix_err(EBUSY)) break;
+        usleep(400000);
+    }
     // ein USB-Stick hat keine Schublade, er ist jetzt zum Abziehen bereit
-    return wait_for(order) && is(about, kDADiskDescriptionMediaEjectableKey) == 1;
+    if (answer) fprintf(stderr, "clokeos-volume: eject failed (%x)\n", answer);
+    return answer && is(about, kDADiskDescriptionMediaEjectableKey) == 1;
 }

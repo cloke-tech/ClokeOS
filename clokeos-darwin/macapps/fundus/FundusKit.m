@@ -8,6 +8,7 @@
 #import "CLSymbols.h"
 #import "../../pd26/include/clokemacapp.h"
 #import "../../pd26/include/clokepath.h"
+#import "../../pd26/include/clokediscs.h"
 #include "../../pd26/preview/clquick.h"
 #include "../../pd26/preview/clthumb.h"
 #include "fcore.h"
@@ -650,7 +651,7 @@ static void fkTitlebarMouseDown(NSView *v, NSEvent *e) {
 
 @class FKWatch;
 @interface FKBrowserView () <NSTextFieldDelegate>
-@property (strong) FKWatch *folderWatch, *volumesWatch;
+@property (strong) FKWatch *folderWatch, *volumesWatch, *discsWatch;
 @property (strong) FKSidebarView *sidebar;
 @property (strong) NSScrollView *scroll;
 @property (strong) FKItemsView *itemsView;
@@ -808,6 +809,7 @@ static void fkOpen(NSString *path, NSString *with) { fkOpenArgs(with ? @[ @"-b",
 	fc_list vl;
 	if (fc_read_dir("/Volumes", 0, &vl)) vl.n = 0, vl.v = NULL;
 	struct stat root = {0}, vs;
+	NSArray *discs = ClokeDiscs();
 	stat("/", &root);
 	for (int k = 0; k < vl.n; k++) {
 		NSString *v = [NSString stringWithUTF8String:vl.v[k].name];
@@ -815,9 +817,14 @@ static void fkOpen(NSString *path, NSString *with) { fkOpenArgs(with ? @[ @"-b",
 		NSString *p = [@"/Volumes" stringByAppendingPathComponent:v];
 		// /Volumes/<Name des Startvolumes> verweist auf /, und das steht schon oben
 		if (!stat([p UTF8String], &vs) && vs.st_dev == root.st_dev && vs.st_ino == root.st_ino) continue;
-		[r addObject:@{ @"title": v, @"path": p, @"icon": @"external-drive", @"eject": @YES }];
+		NSString *icon = @"external-drive";
+		for (NSDictionary *disc in discs) if ([disc[@"volume"] isEqualToString:p]) icon = @"disc";
+		[r addObject:@{ @"title": v, @"path": p, @"icon": icon, @"eject": @YES }];
 	}
 	fc_list_free(&vl);
+	for (NSDictionary *disc in discs)       // Audio-CDs und die meisten Blu-rays haben kein Volume
+		if (![disc[@"volume"] length] && ![disc[@"kind"] isEqualToString:@"data"])
+			[r addObject:@{ @"title": [disc[@"name"] length] ? disc[@"name"] : L("sidebar.disc"), @"path": disc[@"device"], @"icon": @"disc", @"eject": @YES }];
 	TR("s volumes done");
 	BOOL d = NO;
 	if (fkExists(@"/NT", &d) && d)
@@ -869,7 +876,11 @@ static void fkOpen(NSString *path, NSString *with) { fkOpenArgs(with ? @[ @"-b",
 	NSInteger i = [self rowAtPoint:p];
 	if (i < 0) return;
 	NSString *path = self.rows[i][@"path"];
-	if (!self.rows[i][@"eject"] || p.x < NSWidth([self bounds]) - 10 - EJECT_W) { [self.browser goTo:path]; return; }
+	if (!self.rows[i][@"eject"] || p.x < NSWidth([self bounds]) - 10 - EJECT_W) {
+		if ([path hasPrefix:@"/dev/"]) fkOpenArgs(@[ @"-a", @"Player", path ]);
+		else [self.browser goTo:path];
+		return;
+	}
 	fkOpenArgs(@[ @"--eject", path ]);       // Fenster auf dem Volume schließen sich, sobald es weg ist (directoryChanged)
 }
 @end
@@ -1626,6 +1637,8 @@ static void fkOpen(NSString *path, NSString *with) { fkOpenArgs(with ? @[ @"-b",
 		[b->_sidebar rebuild];
 		[b directoryChanged];       // liegt der Ordner auf einem ausgeworfenen Volume, gibt es ihn nicht mehr
 	}];
+	[[NSFileManager defaultManager] createDirectoryAtPath:ClokeDiscFolder() withIntermediateDirectories:YES attributes:nil error:NULL];
+	_discsWatch = [[FKWatch alloc] initWithPath:ClokeDiscFolder() changed:^{ FKBrowserView *b = weak; if (b) [b->_sidebar rebuild]; }];
 }
 - (void)directoryChanged {
 	BOOL dir = NO;

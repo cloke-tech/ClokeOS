@@ -10,6 +10,7 @@
 #include <libavutil/imgutils.h>
 #include <libavutil/md5.h>
 #include <libavutil/mem.h>
+#include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -199,6 +200,24 @@ static int thumbs(void)
 	return 0;
 }
 
+// was für eine Disc das ist, für macsys/discs.c: "dvd<Tab>Name"
+static int disc(const char *path)
+{
+	static const char *const kinds[] = { "data", "cd", "dvd", "bluray", "hddvd" };
+	void *lib = dlopen("/Library/ClokeOS/Media/libcldisc.dylib", RTLD_LAZY);
+	int (*kindOf)(char *, char *, int) = lib ? (int (*)(char *, char *, int))dlsym(lib, "disc_kind") : NULL;
+	char copy[1024], name[256] = "";
+	int kind;
+
+	if (!kindOf)
+		return 1;
+	alarm(120);
+	snprintf(copy, sizeof(copy), "%s", path);
+	kind = kindOf(copy, name, sizeof(name));
+	printf("%s\t%s\n", kinds[kind > 0 && kind < 5 ? kind : 0], name);
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	if (argc == 2 && !strcmp(argv[1], "thumbs")) {
@@ -216,12 +235,14 @@ int main(int argc, char **argv)
 		px = cl_still(argv[2], atoi(argv[3]), &w, &h);
 		return px ? png(argv[4], px, w, h) : 1;
 	}
+	if (argc == 3 && !strcmp(argv[1], "disc"))
+		return disc(argv[2]);
 	if (argc >= 3 && !strcmp(argv[1], "info"))
 		return info(argv[2]);
 	if (argc >= 3 && !strcmp(argv[1], "hash"))
 		return hash(argv[2], argc > 3 ? atoi(argv[3]) : 1 << 30);
 	if (argc >= 3 && !strcmp(argv[1], "play"))
 		return play(argv[2], argc > 3 ? atof(argv[3]) : 1e9);
-	fprintf(stderr, "cmedia thumb DATEI PUNKTE BILD.png | info DATEI | hash DATEI [BILDER] | play DATEI [SEKUNDEN] | thumbs | hardware\n");
+	fprintf(stderr, "cmedia thumb DATEI PUNKTE BILD.png | info DATEI | hash DATEI [BILDER] | play DATEI [SEKUNDEN] | disc DATEI | thumbs | hardware\n");
 	return 64;
 }

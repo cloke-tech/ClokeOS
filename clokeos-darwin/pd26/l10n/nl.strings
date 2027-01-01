@@ -184,6 +184,8 @@
 "Bigger" = "Groter";
 "Black" = "Zwart";
 "Block Size" = "Blokgrootte";
+"Blu-ray disc" = "Blu-ray-schijf";
+"Blu-ray discs" = "Blu-ray-schijven";
 "Blue" = "Blauw";
 "Bluetooth is off" = "Bluetooth is uitgeschakeld";
 "Bluetooth Settings…" = "Bluetooth-instellingen…";
@@ -216,6 +218,7 @@
 "Caps Lock key" = "Caps Lock-toets";
 "Capture" = "Leg vast";
 "Case" = "Oplaadcase";
+"CDs & DVDs" = "Cd's en dvd's";
 "Change" = "Wijzig";
 "Change Password" = "Wijzig wachtwoord";
 "Change Password…" = "Wijzig wachtwoord…";
@@ -344,6 +347,7 @@
 "Dark Mode" = "Donkere modus";
 "Darker" = "Donkerder";
 "Darwin %1$@ · %2$@ · build %3$@" = "Darwin %1$@ · %2$@ · build %3$@";
+"Data disc" = "Gegevensschijf";
 "Date" = "Datum";
 "Date & Time" = "Datum en tijd";
 "Date and time" = "Datum en tijd";
@@ -556,6 +560,8 @@
 "Hardware address" = "Hardwareadres";
 "Hardware Overview" = "Hardwareoverzicht";
 "Hardware UUID" = "Hardware-UUID";
+"HD DVD" = "Hd-dvd";
+"HD DVDs" = "Hd-dvd's";
 "Head Tracked" = "Met hoofdtracking";
 "Headphones" = "Koptelefoon";
 "Height" = "Hoogte";
@@ -600,6 +606,7 @@
 "Insert Blank Page" = "Voeg lege pagina in";
 "Insert from File" = "Voeg in vanuit bestand";
 "Insert from File…" = "Voeg in vanuit bestand…";
+"Inserted Discs" = "Geplaatste schijven";
 "Inspect" = "Inspecteer";
 "Install" = "Installeer";
 "Install ClokeOS" = "Installeer ClokeOS";
@@ -756,6 +763,8 @@
 "Movies" = "Films";
 "Multimedia controller" = "Multimediacontroller";
 "Music" = "Muziek";
+"Music CD" = "Muziek-cd";
+"Music CDs" = "Muziek-cd's";
 "Mute" = "Geluid uit";
 "My Devices" = "Mijn apparaten";
 "My Processes" = "Mijn processen";
@@ -884,6 +893,7 @@
 "Only on power adapter" = "Alleen op lichtnet";
 "Open" = "Open";
 "Open at Login" = "Open bij inloggen";
+"Open Disc" = "Open schijf";
 "Open Disk Image…" = "Open schijfkopie…";
 "Open Firefox" = "Open Firefox";
 "Open in Terminal" = "Open in Terminal";
@@ -955,6 +965,9 @@
 "Pinker" = "Rozer";
 "Pinned" = "Vastgezet";
 "Plain Text" = "Platte tekst";
+"Play" = "Speel af";
+"Play Automatically When Inserted" = "Speel automatisch af bij plaatsen";
+"Play films in full screen" = "Speel films schermvullend af";
 "Play or Pause" = "Afspelen of pauzeren";
 "Playback" = "Afspelen";
 "Player" = "Speler";
@@ -1276,6 +1289,7 @@
 "The device no longer knows this computer. Remove it and connect again." = "Het apparaat kent deze computer niet meer. Verwijder het en maak opnieuw verbinding.";
 "The disc cannot be read" = "De schijf kan niet worden gelezen";
 "The disc image seems to be damaged or incomplete." = "De schijfkopie lijkt beschadigd of onvolledig.";
+"The disc is still in use." = "De schijf is nog in gebruik.";
 "The display did not accept HDR." = "Het beeldscherm heeft HDR niet geaccepteerd.";
 "The display is calibrated." = "Het beeldscherm is gekalibreerd.";
 "The display runs at %1$d × %2$d, its own resolution is %3$d × %4$d. Tones can only be measured at its own resolution. You can still match the white." = "Het beeldscherm werkt op %1$d × %2$d, de eigen resolutie is %3$d × %4$d. Tinten kunnen alleen op de eigen resolutie worden gemeten. Het wit kun je wel afstemmen.";
@@ -1352,6 +1366,7 @@
 "The update tool did not answer." = "Het updateprogramma heeft niet geantwoord.";
 "The user can no longer log in. Their home folder can stay in /Users for later." = "De gebruiker kan niet meer inloggen. De thuismap kan voor later in /Users blijven.";
 "The Wi-Fi network “%1$@” requires a %2$@ password." = "Het wifi-netwerk “%1$@” vereist een %2$@-wachtwoord.";
+"There is no disc in a drive." = "Er zit geen schijf in een station.";
 "There is no NVIDIA card in this computer. With one, NVIDIA’s own driver can be installed here." = "Er zit geen NVIDIA-kaart in deze computer. Als dat wel zo was, kon hier de driver van NVIDIA worden geïnstalleerd.";
 "There is no such user." = "Deze gebruiker bestaat niet.";
 "There is not enough space on the disk." = "Er is niet genoeg ruimte op de schijf.";
@@ -1463,6 +1478,8 @@
 "Version %@\n%@\nSigned by %@…\n\n%@" = "Versie %@\n%@\nOndertekend door %@…\n\n%@";
 "Vertices" = "Hoekpunten";
 "Video" = "Video";
+"Video DVD" = "Video-dvd";
+"Video DVDs" = "Video-dvd's";
 "Video playback" = "Videoweergave";
 "Videos and web apps" = "Video’s en webapps";
 "View" = "Weergave";
@@ -1488,6 +1505,7 @@
 "Welcome to ClokeOS" = "Welkom bij ClokeOS";
 "What happens" = "Wat er gebeurt";
 "What's on the disk stays where it is" = "Wat op de schijf staat, blijft waar het is";
+"When a film starts from a disc." = "Als een film vanaf een schijf start.";
 "When the lid is closed" = "Als de klep dicht is";
 "When Web starts, it opens the pages you had open." = "Als Web start, gaan de pagina’s open die je open had.";
 "Where" = "Locatie";
