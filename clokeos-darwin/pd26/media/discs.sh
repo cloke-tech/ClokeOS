@@ -14,7 +14,7 @@ list="libdvdread 7.1.1 a0d47876548bec806774bbf8dbf20bb19ba139464383156b32eb8e599
 libdvdnav 7.0.0 a2a18f5ad36d133c74bf9106b6445806fa253b09141a46392550394b647b221e $site/pub/videolan/libdvdnav/7.0.0
 libudfread 1.2.0 bb477cbd4cfbfc7787d9d05b71ee5e70430f5cfebf1297497f7e83547958050f $site/videolan/libudfread
 libbluray 1.5.0 f676408e91a5d321abf8b8d4dfdae36205c297dab5c54c3ec519639025f474a2 $site/videolan/libbluray/1.5.0"
-mark="$(cat "$0" "$here/disc/search.c" "$here"/libbluray-*.patch | shasum -a 256 | cut -c1-16)"; [ "$(cat "$out/mark" 2>/dev/null)" != "$mark" ] || exit 0
+mark="$(cat "$0" "$here"/disc/{search,ahead}.c "$here"/libbluray-*.patch | shasum -a 256 | cut -c1-16)"; [ "$(cat "$out/mark" 2>/dev/null)" != "$mark" ] || exit 0
 while read -r n v sum url; do
   t="$dl/$n/$n-$v.tar.xz"; mkdir -p "$dl/$n"
   [ -f "$t" ] || curl -fsSL -o "$t" "$url/$n-$v.tar.xz"
@@ -65,7 +65,7 @@ s="$dl/libudfread/libudfread-1.2.0"; mkdir -p "$b/udfread"
 { echo '#define HAVE_UDFREAD_VERSION_H 1'; for h in FCNTL PTHREAD STDINT STRING UNISTD INTTYPES STDLIB SYS_TYPES; do echo "#define HAVE_${h}_H 1"; done; } > "$b/udfread/config.h"
 version UDFREAD_VERSION 1 2 0 "$s/src/udfread-version.h.in" "$out/include/udfread/udfread-version.h"
 cp "$s"/src/*.h "$out/include/udfread/"
-many udfread -std=c11 -D_DARWIN_C_SOURCE -DUDFREAD_API_EXPORT -I"$b/udfread" -I"$out/include/udfread" -I"$s/src" -- "$s"/src/{default_blockinput,ecma167,udfread,udfread-version}.c
+many udfread -std=c11 -D_DARWIN_C_SOURCE -DUDFREAD_API_EXPORT -I"$b/udfread" -I"$out/include/udfread" -I"$s/src" -- "$here/disc/ahead.c" "$s"/src/{ecma167,udfread,udfread-version}.c      # ahead.c statt default_blockinput.c: liest auf Laufwerken voraus
 lib libudfread.3 3 "${objs[@]}"
 
 # FreeType für die Schrift in Menüs und Textuntertiteln, nur die Teile für OpenType, fest in libbluray
@@ -106,7 +106,8 @@ None of them removes copy protection. If you have installed libdvdcss, libaacs o
 Source: libdvdread-7.1.1.tar.xz, libdvdnav-7.0.0.tar.xz, libudfread-1.2.0.tar.xz and libbluray-1.5.0.tar.xz next to the ClokeOS
 download, or from the project. Build scripts: clokeos-darwin/pd26/media/discs.sh and java.sh in the ClokeOS repository. The changes are
 in the same folder: libbluray-menus.patch (menus that start in a later clip, and pop-up menus in titles chosen in the Player),
-libbluray-fonts.patch (system fonts for menus that are Java programs) and, in java.sh, no network access for such programs.
+libbluray-fonts.patch (system fonts for menus that are Java programs), in java.sh no network access for such programs, and
+disc/ahead.c instead of libudfread's default_blockinput.c (reads ahead on drives).
 DOC
 echo "$mark" > "$out/mark"
 echo "Discs $A: $(ls "$out/lib" | tr '\n' ' ')"
