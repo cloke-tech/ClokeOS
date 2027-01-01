@@ -1,7 +1,8 @@
 // atl-window: Vorlade-Bibliothek (LD_PRELOAD) für den Android Translation Layer. Sie gibt dem GTK-Fenster einer
 // Android-App das Aussehen von ClokeOS, ohne ATL zu ändern (docs/android-apps.md):
 //   - statt GTKs Kopfleiste ein 32 px hoher Streifen in der Farbe am oberen Rand der App, ohne Trennlinie, links die
-//     Ampel, daneben der Zurück-Pfeil, solange die App "Zurück" annimmt (Ecken und Schatten zeichnet neuswc)
+//     Ampel, daneben der Zurück-Pfeil, solange die App "Zurück" annimmt (Ecken und Schatten zeichnet neuswc). Die Ampel
+//     erscheint erst, wenn die Maus in ihrer Nähe ist oder auf sie zusteuert
 //   - Esc wirkt wie Androids Zurück-Taste
 //   - das Fenster passt auf den Bildschirm
 //   - Hell/Dunkel folgt ClokeOS (AppleInterfaceStyle), auch während die App läuft
@@ -37,7 +38,8 @@ extern void gtk_header_bar_set_title_widget(P, P), gtk_header_bar_set_decoration
 extern void gtk_widget_add_css_class(P, const char *), gtk_widget_remove_css_class(P, const char *), gtk_widget_set_visible(P, gboolean);
 extern gboolean gtk_widget_get_sensitive(P), gtk_widget_get_mapped(P);
 extern int gtk_widget_get_width(P), gtk_widget_get_height(P);
-extern P gtk_event_controller_key_new(void);
+extern P gtk_event_controller_key_new(void), gtk_event_controller_motion_new(void);
+extern double sqrt(double);
 extern void gtk_event_controller_set_propagation_phase(P, int), gtk_widget_add_controller(P, P);
 extern P gtk_css_provider_new(void), gdk_display_get_default(void), gdk_display_get_monitors(P), g_list_model_get_item(P, guint);
 extern void gtk_css_provider_load_from_string(P, const char *), gtk_style_context_add_provider_for_display(P, P, guint);
@@ -64,6 +66,30 @@ int dladdr(const void *addr, void *info)
 {
 	int (*next)(const void *, P) = dlsym(RTLD_NEXT, "dladdr");
 	return next(addr == (void *)JNI_CreateJavaVM ? dlsym(RTLD_NEXT, "JNI_CreateJavaVM") : addr, info);
+}
+
+// neuswc schickt nach wl_pointer.leave kein frame, und GTK wertet das Verlassen erst mit frame aus: die Maus gälte weiter als im
+// Fenster. Hier folgt auf jedes leave ein frame; kommt später noch eins vom Compositor, ist es leer und schadet nicht.
+struct pointer_listener { P enter; void (*leave)(P, P, guint, P); P motion, button, axis; void (*frame)(P, P); P rest[5]; };
+extern const char *wl_proxy_get_class(P);
+extern guint wl_proxy_get_version(P);
+static const struct pointer_listener *gtk_pointer;
+static struct pointer_listener own_pointer;
+static void pointer_leave(P data, P pointer, guint serial, P surface)
+{
+	gtk_pointer->leave(data, pointer, serial, surface);
+	if (gtk_pointer->frame && wl_proxy_get_version(pointer) >= 5) gtk_pointer->frame(data, pointer);
+}
+int wl_proxy_add_listener(P proxy, void (**impl)(void), P data)
+{
+	int (*next)(P, P, P) = dlsym(RTLD_NEXT, "wl_proxy_add_listener");
+	if (proxy && impl && !strcmp(wl_proxy_get_class(proxy), "wl_pointer") && (!gtk_pointer || gtk_pointer == (P)impl)) {
+		gtk_pointer = (P)impl;
+		own_pointer = *gtk_pointer;
+		own_pointer.leave = pointer_leave;
+		return next(proxy, &own_pointer, data);
+	}
+	return next(proxy, impl, data);
 }
 
 // Klänge von Spielen (SoundPool): ATL öffnet beim Laden für jede Datei sofort eine eigene Wiedergabe, und das aus dem Ladethread der
@@ -118,7 +144,8 @@ static const char CSS[] =
 	"window.cloke-android, window.cloke-android.csd { border-radius: 0; box-shadow: none; margin: 0; }"
 	"window.cloke-android > headerbar { min-height: 32px; padding: 0; border: none; box-shadow: none; border-radius: 0; background-image: none; transition: background-color 150ms; }"
 	"window.cloke-android > headerbar > windowhandle > box { padding: 0; min-height: 32px; }"
-	"window.cloke-android windowcontrols { margin: 0 8px 0 12px; border-spacing: 0; }"
+	"window.cloke-android windowcontrols { margin: 0 8px 0 12px; border-spacing: 0; opacity: 0; transition: opacity 220ms 300ms; }"
+	"window.cloke-lights windowcontrols { opacity: 1; transition: opacity 120ms; }"
 	"window.cloke-android windowcontrols > button { min-width: 12px; min-height: 12px; padding: 0; margin: 10px 8px 10px 0; border: none;"
 	"  border-radius: 50%; box-shadow: inset 0 0 0 0.5px rgba(0,0,0,.18); outline: none; background-image: none; }"
 	"window.cloke-android windowcontrols > button > image { -gtk-icon-size: 9px; min-width: 12px; min-height: 12px; padding: 0; margin: 0; background: none; box-shadow: none; color: transparent; }"
@@ -252,6 +279,39 @@ static gboolean on_key(P ctl, guint key, guint code, guint state, P data)
 	return 1;
 }
 
+// Ampel nur zeigen, wenn die Maus nah ist oder sich ungefähr auf sie zubewegt; Maße in Punkten ab der oberen linken Fensterecke
+#define LIGHTS_X 38
+#define LIGHTS_Y 16
+#define NEAR 110       // so nah bleibt sie immer sichtbar
+#define FAR 340        // ab hier zählt ein Zusteuern
+#define STEP 14        // kürzere Wege sagen nichts über die Richtung
+static int lights;
+static double from_x, from_y, closest;
+static double lights_dist(double x, double y) { x -= LIGHTS_X; y -= LIGHTS_Y; return sqrt(x * x + y * y); }
+static void show_lights(int on)
+{
+	if (on == lights) return;
+	lights = on;
+	(on ? gtk_widget_add_css_class : gtk_widget_remove_css_class)(win, "cloke-lights");
+}
+static void on_motion(P ctl, double x, double y, P data)
+{
+	double d = lights_dist(x, y), was = lights_dist(from_x, from_y);
+	double way = sqrt((x - from_x) * (x - from_x) + (y - from_y) * (y - from_y));
+	if (d < NEAR) show_lights(1);
+	else if (way >= STEP && d < FAR && was - d > way * .85) show_lights(1);   // höchstens gut 30 Grad daneben
+	else if (lights && d > closest + 40) show_lights(0);
+	if (!lights || d < closest) closest = d;
+	if (way >= STEP) { from_x = x; from_y = y; }
+}
+static void on_enter(P ctl, double x, double y, P data)
+{
+	from_x = x; from_y = y;
+	closest = lights_dist(x, y);
+	if (closest < NEAR) show_lights(1);
+}
+static void on_leave(P ctl, P data) { show_lights(0); }
+
 static P find_button(P w)
 {
 	if (g_type_check_instance_is_a(w, gtk_button_get_type())) return w;
@@ -282,6 +342,12 @@ void gtk_window_set_titlebar(P window, P titlebar)
 	gtk_event_controller_set_propagation_phase(k, 1);
 	g_signal_connect_data(k, "key-pressed", on_key, NULL, NULL, 0);
 	gtk_widget_add_controller(window, k);
+	P m = gtk_event_controller_motion_new();
+	gtk_event_controller_set_propagation_phase(m, 1);
+	g_signal_connect_data(m, "motion", on_motion, NULL, NULL, 0);
+	g_signal_connect_data(m, "enter", on_enter, NULL, NULL, 0);
+	g_signal_connect_data(m, "leave", on_leave, NULL, NULL, 0);
+	gtk_widget_add_controller(window, m);
 	next(window, titlebar);
 	g_timeout_add(250, tick, NULL);
 }

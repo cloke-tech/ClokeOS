@@ -413,6 +413,7 @@ static void conv_stat(const struct stat *s, struct lstat_t *l)
 	l->st_uid = s->st_uid;
 	l->st_gid = s->st_gid;
 	unsigned ma = major(s->st_rdev), mi = minor(s->st_rdev);
+	tux_gpu_rdev(s->st_mode, &ma, &mi);
 	l->st_rdev = (ma & 0xfff) << 8 | (mi & 0xff) | (uint64_t)(mi & ~0xffu) << 12;   // Linux: 12 Bit Haupt-, 20 Bit Nebennummer
 	l->st_size = s->st_size;
 	l->st_blksize = s->st_blksize;
@@ -452,7 +453,9 @@ static void conv_statx(const struct stat *s, struct lstatx_t *x)
 	x->mtime.sec = s->st_mtimespec.tv_sec; x->mtime.nsec = s->st_mtimespec.tv_nsec;
 	x->ctime.sec = s->st_ctimespec.tv_sec; x->ctime.nsec = s->st_ctimespec.tv_nsec;
 	x->btime.sec = s->st_birthtimespec.tv_sec; x->btime.nsec = s->st_birthtimespec.tv_nsec;
-	x->rdev_major = major(s->st_rdev); x->rdev_minor = minor(s->st_rdev);
+	unsigned ma = major(s->st_rdev), mi = minor(s->st_rdev);
+	tux_gpu_rdev(s->st_mode, &ma, &mi);
+	x->rdev_major = ma; x->rdev_minor = mi;
 	x->dev_major = major(s->st_dev); x->dev_minor = minor(s->st_dev);
 }
 
@@ -548,6 +551,8 @@ static long do_ioctl(int fd, unsigned long req, void *arg)
 {
 	req = (uint32_t)req;   // Linux nimmt unsigned int; musl reicht int vorzeichenerweitert durch (TIOCGPTN, xterm ohne Pseudo-Terminal)
 	if ((req >> 8 & 0xff) == 'E') return tux_input_ioctl(fd, (uint32_t)req, arg);   // EVIOC*
+	long gr;
+	if (tux_gpu_ioctl(fd, (uint32_t)req, arg, &gr)) return gr;
 	switch (req) {
 	case 0x5401: case 0x5402: case 0x5403: case 0x5404: {   // TCGETS, TCSETS, TCSETSW, TCSETSF
 		struct termios t;

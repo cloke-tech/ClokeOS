@@ -13,10 +13,14 @@ s/^(#import <AppKit\/NSControl.h>)$/\1\n#import <objc\/runtime.h>\nstatic char c
 s/^@implementation NSControl$/static char clk_cell_class, clk_cell_before;\
 static Class clkCellClass(id c, SEL _cmd) {\
     Class me = c;\
-    while (me != nil \&\& objc_getAssociatedObject(me, \&clk_cell_before) == nil)\
+    \/* Apples +[NSSegmentedControl initialize] setzt die Zellklasse für jede Unterklasse ohne eigenes +initialize; nur mit eigenem wird vererbt *\/\
+    Class seg = NSClassFromString(@"NSSegmentedControl");\
+    BOOL isSeg = [me isSubclassOfClass: seg];\
+    while (me != nil \&\& objc_getAssociatedObject(me, \&clk_cell_before) == nil) {\
+        if (isSeg \&\& class_getMethodImplementation(object_getClass(me), @selector(initialize)) == class_getMethodImplementation(object_getClass(seg), @selector(initialize)))\
+            return NSClassFromString(@"NSSegmentedCell");\
         me = class_getSuperclass(me);\
-    if (c != (id) me \&\& [me isSubclassOfClass: NSClassFromString(@"NSSegmentedControl")])\
-        return NSClassFromString(@"NSSegmentedCell"); \/* nur diese Klasse vererbt nicht *\/\
+    }\
     Class set = objc_getAssociatedObject(me, \&clk_cell_class);\
     if (set != nil)\
         return set;\

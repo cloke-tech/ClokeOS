@@ -38,6 +38,71 @@ class Cloke(unittest.TestCase):
                                                       "Steam-Windows (winget)", "Steam-Windows (choco)"])
         self.assertEqual(cloke.recommended(picks), 3)
 
+    def test_window_programs_bring_bus_and_xwayland(self):
+        """Ein frisches System hat keinen Sitzungsbus: ohne ihn stehen GTK-Menüs im Fenster statt in der ClokeOS-Leiste."""
+        with tempfile.TemporaryDirectory() as root:
+            def put(f):
+                os.makedirs(os.path.dirname(root + f), exist_ok=True); open(root + f, "w").close()
+            self.assertEqual(cloke.linux_desktop_missing(root), [])        # Programm fürs Terminal
+            put("/usr/lib/libwayland-client.so.0")
+            self.assertEqual(cloke.linux_desktop_missing(root), ["dbus"])
+            put("/usr/lib/libX11.so.6")
+            self.assertEqual(cloke.linux_desktop_missing(root), [*cloke.X11_BRIDGE, "dbus"])
+            for f in [*cloke.X11_BRIDGE.values(), "/usr/bin/dbus-daemon"]:
+                put(f)
+            self.assertEqual(cloke.linux_desktop_missing(root), [])
+            put("/usr/share/icons/hicolor/scalable/apps/spiel.svg")        # Symbol nur als SVG
+            self.assertEqual(cloke.linux_desktop_missing(root), ["rsvg-convert"])
+            put("/usr/bin/rsvg-convert")
+            put("/usr/lib/libSDL2-2.0.so.0")                               # SDL lädt libpulse erst zur Laufzeit
+            self.assertEqual(cloke.linux_desktop_missing(root), ["pulseaudio", "pulseaudio-utils"])
+            put("/usr/lib/libasound.so.2")
+            self.assertEqual(cloke.linux_desktop_missing(root), list(cloke.LINUX_SOUND))
+            for f in cloke.LINUX_SOUND.values():
+                put(f)
+            self.assertEqual(cloke.linux_desktop_missing(root), [])
+
+    def test_linux_gpu_packages(self):
+        with tempfile.TemporaryDirectory() as root:
+            def put(f, text=""):
+                os.makedirs(os.path.dirname(root + f), exist_ok=True)
+                open(root + f, "w").write(text)
+            intel, vm = [(0x8086, 0x1916)], [(0x1af4, 0x1050)]
+            self.assertEqual(cloke.linux_gpu_missing(root, intel), [])                      # nichts mit Grafik
+            put("/usr/lib/libEGL.so.1")
+            self.assertEqual(cloke.linux_gpu_missing(root, []), ["mesa-dri-gallium"])       # auch ohne Karte: llvmpipe
+            put("/usr/lib/dri/iris_dri.so")
+            put("/usr/lib/libvulkan.so.1")
+            self.assertEqual(cloke.linux_gpu_missing(root, intel), ["mesa-vulkan-intel", "mesa-vulkan-swrast"])
+            put("/usr/share/vulkan/icd.d/intel_icd.x86_64.json")
+            put("/usr/share/vulkan/icd.d/lvp_icd.x86_64.json")
+            self.assertEqual(cloke.linux_gpu_missing(root, intel), [])
+            got = cloke.linux_gpu_missing(root, vm)                                          # virgl: alles aus Alpine 3.23
+            self.assertTrue(got and all(p.endswith("@virgl") for p in got))
+            self.assertIn("mesa-vulkan-swrast@virgl", got)
+            put("/etc/apk/repositories", "https://dl-cdn.alpinelinux.org/alpine/v3.24/main\nhttps://dl-cdn.alpinelinux.org/alpine/v3.24/community\n")
+            self.assertIn("@virgl https://dl-cdn.alpinelinux.org/alpine/v3.23/main", cloke.linux_gpu_repo(root)[2])
+            put("/etc/apk/repositories", "@virgl https://dl-cdn.alpinelinux.org/alpine/v3.23/main\n")
+            self.assertEqual(cloke.linux_gpu_repo(root), [])
+            put("/usr/lib/libgallium-25.2.7.so")
+            self.assertEqual(cloke.linux_gpu_missing(root, vm), [])
+
+    def test_caps_only_probe_what_is_needed(self):
+        """Ein Linux-Paket wartet nicht auf Ravens Selbsttest; 'doctor' (force) prüft alles."""
+        asked = []
+        def fake(group):
+            def f():
+                asked.append(group)
+                return {k: (True, "") for k in cloke.CAPS if k == group or k.startswith(group + "-")}
+            return f
+        fakes = {"_probe_" + g.replace("-", "_"): fake(g) for g in cloke.CAP_GROUPS}
+        with mock.patch.multiple(cloke, _CAPS=None, cache_read=lambda k: (None, 0), cache_write=lambda k, d: None, **fakes):
+            self.assertTrue(cloke.caps()["linux-x11"]["ok"])
+            self.assertTrue(cloke.caps().get("linux", {}).get("ok"))
+            self.assertEqual(asked, ["linux"])
+            self.assertEqual(set(cloke.caps(force=True)), set(cloke.CAPS))
+            self.assertEqual(asked, ["linux", *cloke.CAP_GROUPS])
+
     def test_steam_falls_back_when_raven_does_not_run(self):
         caps = {k: {"ok": True, "why": ""} for k in cloke.CAPS}
         caps["windows"] = {"ok": False, "why": "Raven is not installed"}
@@ -184,6 +249,71 @@ class Repo(unittest.TestCase):
             with self.assertRaises(cloke.NeedRoot) as cm:
                 cloke.elevate(["apk"], "Installing Linux packages")
         self.assertIn("no sudo", str(cm.exception))
+
+    def ios_module(self, tmp):
+        """cloke_ios mit eigenem Ordner; das Netz ist ein Wörterbuch Adresse -> Inhalt."""
+        spec = importlib.util.spec_from_file_location("cloke_ios", os.path.join(os.path.dirname(__file__), "..", "ios", "store", "cloke_ios.py"))
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        m.C, m.BUILTIN, self.net = cloke, [("Eins", "https://eins.example/a.json")], {}
+        for x in (mock.patch.object(cloke, "DATA", tmp + "/d"), mock.patch.object(cloke, "CACHE", tmp + "/c"), mock.patch.object(cloke, "_IOS", m),
+                  mock.patch.object(cloke, "STATE", tmp + "/d/installed.json"), mock.patch.object(cloke, "SYSTEM_STATE", tmp + "/none"),
+                  mock.patch.object(cloke, "fetch_url", lambda u, timeout=0: json.dumps(self.net[u]).encode())):
+            x.start()
+            self.addCleanup(x.stop)
+        return m
+
+    @staticmethod
+    def ios_app(pid, name, url="https://eins.example/x.ipa", **k):
+        return {"name": name, "bundleIdentifier": pid, "versions": [{"version": "1.2", "downloadURL": url, **k}]}
+
+    def test_ios_source_rows(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            m = self.ios_module(tmp)
+            self.net["https://eins.example/a.json"] = {"name": "Eins", "apps": [
+                self.ios_app("org.a", "Alpha\x1b[31m"), self.ios_app("org.b", "Bezahlt", "https://www.patreon.com/file?h=1"),
+                self.ios_app("org.c", "Unsicher", "http://eins.example/c.ipa"), self.ios_app("../böse", "Pfad"), "kein Objekt"]}
+            self.assertEqual([(a["id"], a["name"], a["version"]) for a in m.apps()], [("org.a", "Alpha [31m", "1.2")])
+
+    def test_ios_sources_add_and_remove(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            m = self.ios_module(tmp)
+            self.net = {"https://eins.example/a.json": {"name": "Eins", "apps": []}, "https://zwei.example/b": {"name": "Zwei", "apps": []},
+                        "https://falsch.example/": ["nein"]}
+            self.assertEqual(m.add("zwei.example/b"), ("Zwei", 0))
+            for bad in ("http://zwei.example/c", "https://zwei.example/b", "https://falsch.example/", "https://fehlt.example/"):
+                with self.assertRaises(RuntimeError):
+                    m.add(bad)
+            m.remove("Eins")
+            self.assertEqual([s["name"] for s in m.sources()], ["Zwei"])
+            m.add("https://eins.example/a.json")
+            m.remove("https://zwei.example/b")
+            self.assertEqual([s["name"] for s in m.sources()], ["Eins"])
+
+    def test_ios_install_checks_what_was_announced(self):
+        import plistlib
+        import zipfile
+        with tempfile.TemporaryDirectory() as tmp:
+            m = self.ios_module(tmp)
+            self.net["https://eins.example/a.json"] = {"name": "Eins", "apps": [self.ios_app("org.a", "Alpha"), self.ios_app("org.falsch", "Falsch")]}
+
+            def download(url, sha, label):
+                with zipfile.ZipFile(tmp + "/x.ipa", "w") as z:
+                    z.writestr("Payload/A.app/Info.plist", plistlib.dumps({"CFBundleIdentifier": "org.a"}))
+                return tmp + "/x.ipa"
+            tool = mock.Mock(return_value=("/Applications/Alpha.app", {"CFBundleName": "Alpha", "CFBundleShortVersionString": "1.2"}))
+            with mock.patch.object(cloke, "download", download), mock.patch.object(cloke, "run_ipa_tool", tool):
+                self.assertEqual(cloke.do_install(cloke.Pkg("altstore", "org.falsch", "Falsch"))[0], 1)
+                tool.assert_not_called()
+                self.assertEqual(cloke.do_install(cloke.Pkg("altstore", "org.a", "Alpha")), (0, "1.2", "/Applications/Alpha.app"))
+            self.assertFalse(os.path.exists(tmp + "/x.ipa"))
+            row = cloke.load_state()[0]
+            self.assertEqual((row["backend"], row["os"], row["source"]), ("altstore", "ios", "https://eins.example/a.json"))
+            self.assertIsNone(m.newer(row))
+            self.net["https://eins.example/a.json"]["apps"][0]["versions"][0]["version"] = "1.10"
+            with mock.patch.object(m, "TTL", 0):
+                m._load.__defaults__ = (0,)
+                self.assertEqual(m.newer(row)["version"], "1.10")
 
     def test_version_order(self):
         self.assertGreater(cloke.vkey("2.10"), cloke.vkey("2.9"))

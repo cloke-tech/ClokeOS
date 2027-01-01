@@ -14,6 +14,9 @@ Das iOS-Paket kommt unverändert in eine Hülle, die wie ein Mac-Programm aussie
 In der Kopie werden die Mach-O-Dateien angepasst: Plattform iOS -> macOS (der Kern beendet iOS-Programme sonst), libobjc und
 libSystem über ClokeOS' Zusatzbibliotheken (IOSLibs), fehlende Bibliotheken und Symbole schwach gebunden.
 
+Auf x86_64 laufen arm64-Programme durch den Übersetzer a64run mit den arm64-Frameworks unter /Library/ClokeOS/arm64
+(pd26/a64-macfw.sh). Enthält ein Programm auch x86_64-Code (Bau für den Simulator), läuft dieser Teil ohne Übersetzer.
+
 Mit FairPlay verschlüsselte Programme aus dem App Store werden abgelehnt, nicht entschlüsselt."""
 import json, os, plistlib, re, shutil, stat, struct, subprocess, sys, tempfile, zipfile, zlib
 
@@ -29,10 +32,14 @@ TOUCHLIBS = {"sdl2": "usr/lib/libSDL2-2.0.so.0", "openal-soft-libs": "usr/lib/li
              # lädt SDL bzw. OpenAL erst zur Laufzeit, Alpine nennt sie nicht als Abhängigkeit
              "wayland-libs-cursor": "usr/lib/libwayland-cursor.so.0", "wayland-libs-egl": "usr/lib/libwayland-egl.so.1",
              "libxkbcommon": "usr/lib/libxkbcommon.so.0", "libpulse": "usr/lib/libpulse.so.0"}
+A64RUN, A64ROOT = "/usr/bin/a64run", "/Library/ClokeOS/arm64"     # arm64-Programme auf x86_64 (pd26/a64run.sh)
 SELF = "/usr/libexec/clokeos-ipa"
 DE = os.environ.get("LANG", "").startswith("de")
 
-ARM64, ARM = 0x0100000C, 0x0000000C
+ARM64, ARM, X64 = 0x0100000C, 0x0000000C, 0x01000007
+CPUNAME = {ARM64: "arm64", X64: "x86_64"}
+NATIVE = ARM64 if os.environ.get("CLOKEOS_IOS_CPU", os.uname().machine) in ("arm64", "aarch64") else X64    # Variable: nur für Prüfungen
+CPU = NATIVE                                             # Prozessor, für den das aktuelle Programm eingerichtet wird (choose)
 REQ = 0x80000000
 LOADS = {0xC, 0x18 | REQ, 0x1F | REQ, 0x23 | REQ, 0x20}    # LOAD, WEAK, REEXPORT, UPWARD, LAZY
 WEAK, REEXPORT = 0x18 | REQ, 0x1F | REQ
@@ -110,7 +117,7 @@ class Lib:
         self.names, self.re, self.deps = set(), [], []
         with open(path, "rb") as f:
             data = f.read()
-        s = next((x for x in slices(data) if x[0] == ARM64), None) or (slices(data) or [None])[0]
+        s = next((x for x in slices(data) if x[0] == CPU), None) or (slices(data) or [None])[0]
         if not s:
             return
         m = data[s[1]:s[1] + s[2]]
@@ -251,7 +258,7 @@ def imports(m):
 
 
 def adapt(m, where, report, inside):
-    """Ein arm64-Mach-O für ClokeOS anpassen; m ist ein bytearray, inside: Namen der Bibliotheken im Paket"""
+    """Ein 64-Bit-Mach-O für ClokeOS anpassen; m ist ein bytearray, inside: Namen der Bibliotheken im Paket"""
     if encrypted(m):
         raise Refuse(T("“%s” is encrypted (FairPlay). ClokeOS runs only apps you built yourself or whose authors publish them unencrypted; apps from the App Store cannot be installed.",
                        "„%s“ ist verschlüsselt (FairPlay). ClokeOS führt nur Programme aus, die du selbst gebaut hast oder deren Autoren sie unverschlüsselt anbieten; Programme aus dem App Store lassen sich nicht installieren.") % report["name"])
@@ -361,6 +368,20 @@ def macho_files(app):
                     yield p
 
 
+def choose(archs, name):
+    """Setzt CPU und ROOT für ein 64-Bit-Programm: der Teil für den eigenen Prozessor, auf x86_64 sonst arm64 durch a64run"""
+    global CPU, ROOT
+    if NATIVE in archs and (NATIVE == ARM64 or ARM64 not in archs or os.path.isdir(ROOT + IOSFW)):
+        CPU = NATIVE
+    elif ARM64 in archs:
+        if not ROOT and not (os.access(A64RUN, os.X_OK) and os.path.isdir(A64ROOT + IOSFW)):
+            raise Refuse(T("“%s” is for ARM processors. ClokeOS translates such apps, but the translator is not installed.",
+                           "„%s“ ist für ARM-Prozessoren. ClokeOS übersetzt solche Programme, aber der Übersetzer ist nicht installiert.") % name)
+        CPU, ROOT = ARM64, ROOT + A64ROOT
+    else:
+        raise Refuse(T("“%s” was built only for the simulator on Intel Macs.", "„%s“ ist nur für den Simulator auf Intel-Macs gebaut.") % name)
+
+
 def process(app, info, write):
     """Prüft (und bei write: ändert) alle Mach-O-Dateien; liefert den Bericht. kind: 'uikit' oder 'touchhle'"""
     exe = info.get("CFBundleExecutable") or os.path.splitext(os.path.basename(app))[0]
@@ -375,7 +396,7 @@ def process(app, info, write):
     archs = [s[0] for s in slices(data)]
     if not archs:
         raise Refuse(T("The app's program file is damaged.", "Die Programmdatei ist beschädigt."))
-    if ARM64 not in archs:
+    if ARM64 not in archs and X64 not in archs:
         for c, o, s in slices(data):
             if c == ARM and encrypted(data[o:o + s]):
                 adapt(bytearray(data[o:o + s]), main, rep, set())   # meldet die Verschlüsselung
@@ -383,12 +404,14 @@ def process(app, info, write):
             raise Refuse(T("“%s” is not for ARM processors.", "„%s“ ist nicht für ARM-Prozessoren gebaut.") % name)
         rep["kind"] = "touchhle"
         return rep
+    choose(archs, name)
+    rep["cpu"] = CPUNAME[CPU]
     files = [main] + [p for p in macho_files(app) if os.path.realpath(p) != os.path.realpath(main)]
     inside = {os.path.basename(p) for p in files if p.endswith(".dylib")}
     for p in files:
         with open(p, "rb") as f:
             data = f.read()
-        s = next((x for x in slices(data) if x[0] == ARM64), None)
+        s = next((x for x in slices(data) if x[0] == CPU), None)
         if not s:
             continue
         m = adapt(bytearray(data[s[1]:s[1] + s[2]]), p, rep, inside)
@@ -640,6 +663,16 @@ def tux_starter(hull, exe):
     return prog
 
 
+def a64_starter(macos, exe):
+    """Kopie von a64run im Paket: am Prozesspfad erkennt der Dock die App"""
+    prog = os.path.join(macos, "a64run", exe)
+    os.makedirs(os.path.dirname(prog), exist_ok=True)
+    shutil.copyfile(A64RUN, prog + ".neu")
+    os.chmod(prog + ".neu", 0o755)
+    os.replace(prog + ".neu", prog)
+    return prog
+
+
 def install(src, to=None):
     target = to or ("/Applications" if os.access("/Applications", os.W_OK) else os.path.expanduser("~/Applications"))
     os.makedirs(target, exist_ok=True)
@@ -673,11 +706,13 @@ def install(src, to=None):
             with open(os.path.join(macos, exe), "w") as f:      # für Aufrufer, die das Programm direkt starten
                 f.write('#!/bin/sh\nd=$(cd "$(dirname "$0")/../.." && pwd)\nexec %s exec "$d" "$@"\n' % SELF)
             os.chmod(os.path.join(macos, exe), 0o755)
+            if CPU != NATIVE:
+                a64_starter(macos, exe)
         os.chmod(os.path.join(inner, rep["exe"]), 0o755)
         plist = {k: info[k] for k in ("CFBundleShortVersionString", "CFBundleVersion", "CFBundleURLTypes", "CFBundleDocumentTypes",
                                        "CFBundleDevelopmentRegion", "LSApplicationCategoryType", "UIDeviceFamily") if k in info}
         plist.update(CFBundleIdentifier=bid, CFBundleName=rep["name"], CFBundleDisplayName=rep["name"], CFBundleExecutable=exe,
-                     CFBundlePackageType="APPL", NSHighResolutionCapable=True, ClokeOSiOS=rep["kind"])
+                     CFBundlePackageType="APPL", NSHighResolutionCapable=True, ClokeOSiOS=rep["kind"], ClokeOSiOSCPU=rep.get("cpu", ""))
         if make_icon(inner, info, res):
             plist["CFBundleIconFile"] = "AppIcon"
         with open(os.path.join(hull, "Contents", "Info.plist"), "wb") as f:
@@ -725,10 +760,24 @@ def start(app, args, wait):
             tux_starter(app, p["CFBundleExecutable"])
         argv = [prog]
     else:
-        if os.uname().machine not in ("arm64", "aarch64"):
-            print(T("iOS apps need an ARM processor.", "iOS-Programme brauchen einen ARM-Prozessor."))
-            return 3
-        if not os.path.isdir(os.path.join(IOSFW, "UIKit.framework")):
+        cpu = p.get("ClokeOSiOSCPU") or "arm64"
+        prog, argv, root = exe, [exe], ""
+        if cpu != CPUNAME[NATIVE]:
+            if cpu != "arm64":
+                print(T("This app is installed for another processor. Please install its .ipa again.",
+                        "Dieses Programm ist für einen anderen Prozessor installiert. Bitte die .ipa neu installieren."))
+                return 3
+            if not os.access(A64RUN, os.X_OK):
+                print(T("This app is for ARM processors, and the translator (%s) is not installed.",
+                        "Dieses Programm ist für ARM-Prozessoren, und der Übersetzer (%s) fehlt.") % A64RUN)
+                return 3
+            root = env["A64_ROOT"] = A64ROOT
+            prog = os.path.join(macos, "a64run", p["CFBundleExecutable"])
+            old = os.stat(prog).st_size if os.path.exists(prog) else -1
+            if old != os.stat(A64RUN).st_size:              # neu übernommen oder nach einem Update
+                prog = a64_starter(macos, p["CFBundleExecutable"]) if os.access(macos, os.W_OK) else prog if old > 0 else A64RUN
+            argv = [prog, exe]
+        if not os.path.isdir(os.path.join(root + IOSFW, "UIKit.framework")):
             print(T("ClokeOS' iOS frameworks (%s) are not installed.", "ClokeOS' iOS-Frameworks (%s) fehlen.") % IOSFW)
             return 3
         env.update(CLOKEOS_HOME=home, HOME=data, CFFIXED_USER_HOME=data, TMPDIR=os.path.join(data, "tmp") + "/",
@@ -736,7 +785,6 @@ def start(app, args, wait):
                    DYLD_FALLBACK_LIBRARY_PATH=":".join([MACFW, "/usr/local/lib", "/usr/lib"]))
         if args:
             env["CLOKEOS_IOS_OPEN"] = "\n".join(a if "://" in a else os.path.abspath(a) for a in args)
-        prog, argv = exe, [exe]
     if wait:
         os.execve(prog, argv, env)
     logs = os.path.join(home, "Library", "Logs", "ClokeOS")
@@ -774,7 +822,7 @@ def main(argv):
             with tempfile.TemporaryDirectory() as tmp:
                 app = load(path, tmp)
                 rep = process(app, info_of(app), False)
-                print(f"{rep['name']}: {rep['kind']}")
+                print(f"{rep['name']}: {rep['kind']} {rep.get('cpu', '')}".rstrip())
                 print("\n".join(summary(rep)) or T("nothing missing", "nichts fehlt"))
             return 0
         final, rep = install(path, rest[1] if len(rest) == 2 and rest[0] == "--to" else None)

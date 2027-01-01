@@ -23,6 +23,7 @@
 
 #include "dmabuf.h"
 #include "internal.h"
+#include "linux_client.h"
 #include "util.h"
 #include "wayland_buffer.h"
 
@@ -225,7 +226,13 @@ send_feedback(struct wl_client *client, struct wl_resource *resource, uint32_t i
 	wl_resource_set_implementation(fb, &feedback_impl, NULL, NULL);
 	wl_array_init(&device);
 	wl_array_init(&indices);
-	if (wl_array_add(&device, sizeof(dev_t)))
+	if (client_is_linux(client)) {
+		// ClokeOS: Linux-Mesa will ihre eigene dev_t (8 Byte, DRM hat dort die Hauptnummer 226); tux zeigt den Knoten genauso
+		uint64_t linux_device = 226 << 8 | (minor(feedback.device) & 0xff);
+
+		if (wl_array_add(&device, sizeof(linux_device)))
+			memcpy(device.data, &linux_device, sizeof(linux_device));
+	} else if (wl_array_add(&device, sizeof(dev_t)))
 		memcpy(device.data, &feedback.device, sizeof(dev_t));
 	for (uint16_t i = 0; i < TABLE_ENTRIES; i++) {
 		uint16_t *index = wl_array_add(&indices, sizeof(*index));

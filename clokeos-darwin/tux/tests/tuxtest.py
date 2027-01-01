@@ -181,4 +181,23 @@ def shared(prot, data, use):
 CODE = {"aarch64": bytes.fromhex("40058052c0035fd6"), "x86_64": bytes.fromhex("b82a000000c3")}[os.uname().machine]   # return 42
 t("geteilter Speicher, nur lesbar", lambda: eq(shared(1, b"hallo", lambda p: ctypes.string_at(p, 5)), b"hallo"))
 t("geteilter Speicher, ausführbar", lambda: eq(shared(5, CODE, lambda p: ctypes.CFUNCTYPE(ctypes.c_int)(p)()), 42))
+# Futex zwischen zwei Prozessen, die denselben Speicher an verschiedenen Stellen abbilden: DRI3 (OpenGL unter X11) hängt sonst für immer
+def futex2(flag):
+    C = ctypes.CDLL(None, use_errno=True); C.mmap.restype = ctypes.c_void_p; C.mmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t] + [ctypes.c_int] * 3 + [ctypes.c_long]
+    nr = {"aarch64": 98, "x86_64": 202}[os.uname().machine]
+    def fx(a, op, v, sec=None):
+        ts = struct.pack("qq", int(sec), int(sec % 1 * 1e9)) if sec is not None else None
+        r = C.syscall(ctypes.c_long(nr), ctypes.c_void_p(a), ctypes.c_long(op | flag), ctypes.c_long(v), ts, None, ctypes.c_long(0)); return r if r >= 0 else -ctypes.get_errno()
+    with tempfile.TemporaryFile() as f:
+        f.truncate(65536); a = C.mmap(None, 65536, 3, 1, f.fileno(), 0); w = ctypes.c_uint32.from_address(a)
+        if (r := fx(a, 0, 7)) != -11: return f"falscher Wert: {r} statt EAGAIN"
+        t0 = time.time(); r = fx(a, 0, 0, 0.2)
+        if r != -110 or not 0.15 < time.time() - t0 < 3: return f"Zeitablauf: {r} nach {time.time() - t0:.2f} s"
+        pid = os.fork()
+        if not pid:
+            b = C.mmap(None, 65536, 3, 1, f.fileno(), 0); ctypes.c_uint32.from_address(b + 4).value = 1; r = fx(b, 0, 0, 10); os._exit(0 if r in (0, -11) and ctypes.c_uint32.from_address(b).value == 1 else 1)
+        while not ctypes.c_uint32.from_address(a + 4).value: time.sleep(0.01)
+        time.sleep(0.3); t0 = time.time(); w.value = 1; n = fx(a, 1, 1); st = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]); C.munmap(ctypes.c_void_p(a), ctypes.c_size_t(65536))
+        return True if (n, st) == (1, 0) and time.time() - t0 < 5 else f"geweckt {n}, Kind {st}, {time.time() - t0:.1f} s"
+t("Futex zwischen zwei Prozessen", lambda: futex2(0))
 print("Fehler:", bad)

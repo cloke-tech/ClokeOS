@@ -131,3 +131,12 @@ s/^    BOOL enabled = \[self isEnabled\] \? YES : !\[self imageDimsWhenDisabled\
         enabled = enabled || ClkContentTint() == nil;   \/* contentTintColor: gesperrt halb deckend *\/\
     }/
 }
+# ClokeOS: die alte Näherung heißt jetzt anders, davor fragt appkit/glass.m nach den Maßen des Programms (appkit/classic.m)
+s/^- \(NSRect\) getControlSizeAdjustment: \(BOOL\) flipped \{$/- (NSRect) _clkOldAdjustment: (BOOL) flipped {/
+s/(^|\n)@implementation NSButtonCell/\1@interface NSButtonCell (ClkAdjustment)\
+- (NSRect) getControlSizeAdjustment: (BOOL) flipped;\
+@end\
+@implementation NSButtonCell/
+# ClokeOS: NSControlSize ist in heutigen SDKs vorzeichenlos: _controlSize * 2 - 3 lief über, und jeder runde Knopf über 25 Punkt Höhe, dessen
+# Rahmen diese Näherung nutzt, wurde bei y = 2147483648 gezeichnet, also gar nicht. Oben sind es 3 Punkte wie in der nicht gespiegelten Ansicht.
+s/^                    flipped \? _controlSize \* 2 - 3 : 7 - _controlSize \* 2;$/                    flipped ? 3 : 7 - (int) _controlSize * 2;/

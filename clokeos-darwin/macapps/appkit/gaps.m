@@ -3,7 +3,6 @@
  * gemerkt, damit die Abfrage liefert, was gesetzt wurde. */
 #import <AppKit/AppKit.h>
 #import <QuartzCore/CALayer.h>
-#import <QuartzCore/CATransaction.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 
@@ -14,38 +13,16 @@
 #define FLAG(G, S, DEF) static char k_##G; -(BOOL) G { id v = objc_getAssociatedObject(self, &k_##G); return v ? [v boolValue] : (DEF); } \
     -(void) S: (BOOL) v { objc_setAssociatedObject(self, &k_##G, @(v), OBJC_ASSOCIATION_RETAIN); }
 
-#pragma mark CATransaction, CALayer
+#pragma mark CALayer
 
-/* Der Fertig-Block eines Vorgangs läuft im nächsten Durchlauf der Hauptschleife: Ebenen springen bei uns gleich auf den Endwert */
-static NSMutableArray *blocks(void) {
-    NSMutableDictionary *t = [[NSThread currentThread] threadDictionary];
-    NSMutableArray *a = [t objectForKey: @"ClkTransactionBlocks"];
-    if (!a) { a = [NSMutableArray array]; [t setObject: a forKey: @"ClkTransactionBlocks"]; }
-    return a;
-}
-static void later(void (^b)(void)) { if (b) CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, b), CFRunLoopWakeUp(CFRunLoopGetMain()); }
-static IMP o_begin, o_commit;
-static void t_begin(id self, SEL c) { [blocks() addObject: [NSNull null]]; ((void (*)(id, SEL)) o_begin)(self, c); }
-static void t_commit(id self, SEL c) {
-    ((void (*)(id, SEL)) o_commit)(self, c);
-    NSMutableArray *a = blocks();
-    id b = [[[a lastObject] retain] autorelease];
-    if (b) [a removeLastObject];
-    if (b && b != [NSNull null]) later(b);
-}
-@implementation CATransaction (ClkGaps)
-+ (void) setCompletionBlock: (void (^)(void)) b {
-    NSMutableArray *a = blocks();
-    b = [[b copy] autorelease];
-    if ([a count]) [a replaceObjectAtIndex: [a count] - 1 withObject: b ? (id) b : (id) [NSNull null]];
-    else later(b);
-}
-+ (void (^)(void)) completionBlock { id b = [blocks() lastObject]; return b == [NSNull null] ? nil : b; }
-@end
 @implementation CALayer (ClkGaps)
 - (BOOL) contentsAreFlipped {
     BOOL f = NO;
-    for (CALayer *l = self; l; l = [l superlayer]) if (((BOOL (*)(id, SEL)) objc_msgSend)(l, sel_registerName("isGeometryFlipped"))) f = !f;
+    for (CALayer *l = self; l; l = [l superlayer]) {
+        id v = [l delegate];   /* gekippte Ansicht: AppKit kippt am Mac deren Ebene */
+        if ([v isKindOfClass: [NSView class]] && [(NSView *) v layer] == l && [v isFlipped]) f = !f;
+        if (((BOOL (*)(id, SEL)) objc_msgSend)(l, sel_registerName("isGeometryFlipped"))) f = !f;
+    }
     return f;
 }
 @end
@@ -213,9 +190,6 @@ static IMP swap(Class k, const char *s, IMP n) {
     return m ? method_setImplementation(m, n) : NULL;
 }
 __attribute__((constructor)) static void clk_gaps_init(void) {
-    Class t = object_getClass([CATransaction class]);
-    o_begin = swap(t, "begin", (IMP) t_begin);
-    o_commit = swap(t, "commit", (IMP) t_commit);
     o_reflect = swap([NSScrollView class], "reflectScrolledClipView:", (IMP) s_reflect);
     o_tile = swap([NSScrollView class], "tile", (IMP) s_tile);
 }

@@ -1,5 +1,6 @@
 // ClokeOS App Store: Oberfläche für den Paketmanager cloke (macOS-, Linux-, Windows- und Android-Software)
 // .apk-Dateien (Doppelklick in Fundus) installiert er nach einer Rückfrage mit Name und Unterzeichner (cloke info/install <datei>)
+// iPhone & iPad = Apps aus Quellen im AltStore-Format (cloke catalog --os ios, cloke source); Apples App Store geht nicht, seine Apps sind verschlüsselt
 // Entdecken = ClokeOS-App-Index (cloke catalog), Suche = alle Quellen (cloke search), Installiert = cloke list
 #import <AppKit/AppKit.h>
 #import "CLGlass.h"
@@ -49,20 +50,21 @@ static NSString *osLabel(NSString *os)
     if ([os isEqualToString:@"windows"]) return @"Windows";
     if ([os isEqualToString:@"linux"]) return @"Linux";
     if ([os isEqualToString:@"android"]) return @"Android";
+    if ([os isEqualToString:@"ios"]) return @"iOS";
     return @"Mac";
 }
 
 static NSString *backendLabel(NSString *b)
 {
     NSDictionary *m = @{ @"apps": @"ClokeOS", @"brew": @"Homebrew", @"apk": @"Alpine", @"winget": @"winget", @"raven": @"Raven",
-                         @"flatpak": @"Flatpak", @"appimage": @"AppImage", @"dnf": @"Fedora", @"apt": @"Debian", @"fdroid": @"F-Droid", @"android": @"APK" };
+                         @"flatpak": @"Flatpak", @"appimage": @"AppImage", @"dnf": @"Fedora", @"apt": @"Debian", @"fdroid": @"F-Droid", @"android": @"APK", @"altstore": @"AltStore" };
     return m[b] ?: b;
 }
 
 // Rang einer Quelle, kleiner ist besser: nativ vor Linux vor Windows, innerhalb davon die zuverlässigste
 static int rank(NSDictionary *r)
 {
-    NSArray *order = @[ @"apps", @"brew", @"flatpak", @"apk", @"dnf", @"apt", @"pacman", @"appimage", @"winget", @"raven", @"choco", @"fdroid", @"android" ];
+    NSArray *order = @[ @"apps", @"brew", @"altstore", @"flatpak", @"apk", @"dnf", @"apt", @"pacman", @"appimage", @"winget", @"raven", @"choco", @"fdroid", @"android" ];
     NSString *os = r[@"os"];
     int o = [os isEqualToString:@"macos"] ? 0 : [os isEqualToString:@"linux"] ? 1 : [os isEqualToString:@"android"] ? 3 : 2;
     NSUInteger b = [order indexOfObject:r[@"backend"]];
@@ -118,14 +120,17 @@ static NSString *fit(NSString *t, NSDictionary *a, CGFloat w)
     return [[[t substringToIndex:n] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]] stringByAppendingString:@"…"];
 }
 
-typedef enum { PageDiscover, PageInstalled, PageUpdates, PageSearch } Page;
+typedef enum { PageDiscover, PageInstalled, PageUpdates, PageIOS, PageSearch } Page;
+enum { kSideItems = 4 };
 
 @interface StoreView : NSView <NSTextFieldDelegate>
 @end
 
 @implementation StoreView {
     Page _page;
-    NSArray *_catalog, *_installed, *_groups;
+    NSArray *_catalog, *_installed, *_groups, *_ios, *_sources;
+    NSTextField *_address;           // Eingabe in der Karte „Quelle hinzufügen“
+    BOOL _iosLoading;
     NSTextField *_search;
     NSMutableDictionary *_busy;      // backend/id -> Status-Text während cloke läuft
     NSMutableArray *_metaWanted;     // Namen, deren Angaben noch fehlen
@@ -160,6 +165,13 @@ typedef enum { PageDiscover, PageInstalled, PageUpdates, PageSearch } Page;
     [_search setAction:@selector(doSearch:)];
     [_search setDelegate:self];
     [self addSubview:_search];
+    _address = [[NSTextField alloc] initWithFrame:NSZeroRect];
+    [_address setPlaceholderString:@"https://"];
+    [_address setFont:font(13, NO)];
+    [_address setFocusRingType:NSFocusRingTypeNone];
+    [_address setDelegate:self];
+    [_address setHidden:YES];
+    [self addSubview:_address];
     [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
                                                        options:NSTrackingMouseMoved | NSTrackingActiveAlways | NSTrackingInVisibleRect
                                                          owner:self userInfo:nil]];
@@ -201,11 +213,12 @@ typedef enum { PageDiscover, PageInstalled, PageUpdates, PageSearch } Page;
     });
 }
 
-- (NSDictionary *)metaFor:(NSDictionary *)r { return _meta[normName(r[@"name"] ?: r[@"id"] ?: @"")]; }
+- (NSDictionary *)metaFor:(NSDictionary *)r { return [r[@"os"] isEqual:@"ios"] ? nil : _meta[normName(r[@"name"] ?: r[@"id"] ?: @"")]; }
 
 - (void)fetchAll
 {
-    for (NSDictionary *r in [self rows]) [self fetchMeta:r[@"name"] ?: r[@"id"]];
+    for (NSDictionary *r in [self rows])
+        if (![r[@"os"] isEqual:@"ios"]) [self fetchMeta:r[@"name"] ?: r[@"id"]];   // iOS-Quellen bringen Symbol und Text selbst mit
 }
 
 - (void)reload
@@ -221,6 +234,18 @@ typedef enum { PageDiscover, PageInstalled, PageUpdates, PageSearch } Page;
     runCloke(@[ @"list", @"--json" ], ^(int st, NSData *d) {
         _installed = parse(d);
         [self fetchAll];
+        [self setNeedsDisplay:YES];
+    });
+}
+
+// Apps und Quellen für iPhone und iPad; erst beim Öffnen der Seite, der Abruf geht ins Netz
+- (void)loadIOS
+{
+    _iosLoading = YES;
+    runCloke(@[ @"source", @"list", @"--json" ], ^(int st, NSData *d) { _sources = parse(d); });
+    runCloke(@[ @"catalog", @"--os", @"ios", @"--json" ], ^(int st, NSData *d) {
+        _ios = parse(d);
+        _iosLoading = NO;
         [self setNeedsDisplay:YES];
     });
 }
@@ -250,6 +275,7 @@ typedef enum { PageDiscover, PageInstalled, PageUpdates, PageSearch } Page;
     case PageDiscover: return _catalog;
     case PageInstalled: return _installed;
     case PageUpdates: return _installed;
+    case PageIOS: return _ios;
     case PageSearch: {
         NSMutableArray *a = [NSMutableArray array];
         for (NSDictionary *g in _groups) [a addObject:g[@"options"][[g[@"sel"] intValue]]];
@@ -343,7 +369,7 @@ typedef enum { PageDiscover, PageInstalled, PageUpdates, PageSearch } Page;
 
     if ([path isKindOfClass:[NSString class]] && [path hasSuffix:@".app"] && [[NSFileManager defaultManager] fileExistsAtPath:path])
         img = CLAppIcon(path);
-    else if ([self imageAt:r[@"png"]] != nil)   // Bild aus dem Paket (Android)
+    else if ([self imageAt:r[@"png"]] != nil)   // Bild aus dem Paket (Android) oder aus der Quelle (iOS)
         img = CLFramedIcon([self imageAt:r[@"png"]], r[@"png"]);
     else if ([self imageAt:meta] != nil)
         img = CLFramedIcon([self imageAt:meta], meta);
@@ -354,7 +380,7 @@ typedef enum { PageDiscover, PageInstalled, PageUpdates, PageSearch } Page;
 // Seitenleiste: Entdecken, Installiert, Updates
 static void glyph(int i, NSPoint c, NSColor *col)
 {
-    static NSString *const names[] = { @"star", @"layout-grid", @"cloud-download", @"search" };
+    static NSString *const names[] = { @"star", @"layout-grid", @"cloud-download", @"smartphone" };
 
     CLDrawSymbol(names[MIN(MAX(i, 0), 3)], NSMakeRect(c.x - 9, c.y - 9, 18, 18), col, CLSymbolDuo, 0);
 }
@@ -428,7 +454,7 @@ static void glyph(int i, NSPoint c, NSColor *col)
 
     NSArray *rows = [self rows];
     NSString *title = @[ _nt ? NSLocalizedString(@"Home", @"") : NSLocalizedString(@"Discover", @""), NSLocalizedString(@"Installed", @""),
-                         NSLocalizedString(@"Updates", @""), NSLocalizedString(@"Results", @"") ][_page];
+                         NSLocalizedString(@"Updates", @""), NSLocalizedString(@"iPhone & iPad", @""), NSLocalizedString(@"Results", @"") ][_page];
     NSInteger n = [rows count];
     NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init];
     [ps setLineBreakMode:NSLineBreakByTruncatingTail];
@@ -491,8 +517,9 @@ static void glyph(int i, NSPoint c, NSColor *col)
     }
     [NSGraphicsContext restoreGraphicsState];
     if (!n) {
-        NSString *m = _loading ? NSLocalizedString(@"Loading…", @"")
+        NSString *m = _loading || (_page == PageIOS && _iosLoading) ? NSLocalizedString(@"Loading…", @"")
                     : _message ?: (_page == PageInstalled || _page == PageUpdates ? NSLocalizedString(@"Nothing installed from the App Store yet.", @"")
+                                  : _page == PageIOS ? NSLocalizedString(@"No apps. Add a source or check the network connection.", @"")
                                   : _page == PageSearch ? NSLocalizedString(@"No results.", @"") : @"");
         NSDictionary *ma = attrs(13, NO, sub());
         NSSize ms = [m sizeWithAttributes:ma];
@@ -519,11 +546,21 @@ static void glyph(int i, NSPoint c, NSColor *col)
         [u drawAtPoint:NSMakePoint(NSMidX(ur) - us.width / 2, NSMidY(ur) - us.height / 2) withAttributes:ua];
     }
 
+    if (_page == PageIOS) {
+        NSString *u = NSLocalizedString(@"Sources", @"");
+        NSDictionary *ua = attrs(12, YES, accentInk());
+        NSRect ur = [self updateAllRect];
+        [[ink() colorWithAlphaComponent:dk ? .14 : .07] setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:ur xRadius:_nt ? 4 : 12 yRadius:_nt ? 4 : 12] fill];
+        NSSize us = [u sizeWithAttributes:ua];
+        [u drawAtPoint:NSMakePoint(NSMidX(ur) - us.width / 2, NSMidY(ur) - us.height / 2) withAttributes:ua];
+    }
+
     // Seitenleiste
-    NSString *names[3] = { _nt ? NSLocalizedString(@"Home", @"") : NSLocalizedString(@"Discover", @""), NSLocalizedString(@"Installed", @""),
-                           NSLocalizedString(@"Updates", @"") };
+    NSString *names[kSideItems] = { _nt ? NSLocalizedString(@"Home", @"") : NSLocalizedString(@"Discover", @""), NSLocalizedString(@"Installed", @""),
+                           NSLocalizedString(@"Updates", @""), _nt ? @"iPhone" : NSLocalizedString(@"iPhone & iPad", @"") };
     if (_nt) {
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < kSideItems; i++) {
             NSRect r = [self sideItem:i];
             BOOL on = (int)_page == i;
             if (on) {
@@ -546,7 +583,7 @@ static void glyph(int i, NSPoint c, NSColor *col)
         [[NSColor colorWithCalibratedWhite:dk ? 1 : 0 alpha:dk ? .1 : .06] setStroke];
         [sp setLineWidth:.5];
         [sp stroke];
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < kSideItems; i++) {
             NSRect r = [self sideItem:i];
             BOOL on = (int)_page == i;
             if (on) {
@@ -636,6 +673,7 @@ static void glyph(int i, NSPoint c, NSColor *col)
             [_busy removeObjectForKey:key];
             [self setNeedsDisplay:YES];
         });
+        if (st == 0 && [r[@"os"] isEqual:@"ios"]) [self reportIOS:r];
         [self reload];
     });
 }
@@ -646,6 +684,7 @@ static void glyph(int i, NSPoint c, NSColor *col)
     _ask = @{ @"title": title, @"text": text, @"icon": icon ?: @"", @"ok": ok ?: @"" };
     _askThen = then;
     [_search setHidden:YES];
+    [_address setHidden:YES];
     [[self window] makeFirstResponder:self];
     [self setNeedsDisplay:YES];
 }
@@ -656,6 +695,7 @@ static void glyph(int i, NSPoint c, NSColor *col)
     _ask = nil;
     _askThen = nil;
     [_search setHidden:NO];
+    if (![_address isHidden]) { [_address setHidden:YES]; [[self window] makeFirstResponder:self]; }
     [self setNeedsDisplay:YES];
     if (yes && then) then();
 }
@@ -764,6 +804,87 @@ static void centered(NSString *t, NSDictionary *a, NSRect r)
     });
 }
 
+// Quellen für iOS-Apps: Menü mit allen, zum Entfernen anklicken
+- (void)chooseSources
+{
+    NSMenu *m = [[NSMenu alloc] initWithTitle:@""];
+    [[m addItemWithTitle:NSLocalizedString(@"Add Source…", @"") action:@selector(addSource:) keyEquivalent:@""] setTarget:self];
+    if ([_sources count]) [m addItem:[NSMenuItem separatorItem]];
+    for (NSUInteger j = 0; j < [_sources count]; j++) {
+        NSString *t = [NSString stringWithFormat:NSLocalizedString(@"Remove “%@”…", @""), _sources[j][@"name"]];
+        NSMenuItem *it = [m addItemWithTitle:t action:@selector(removeSource:) keyEquivalent:@""];
+        [it setTarget:self];
+        [it setTag:j];
+    }
+    NSRect r = [self updateAllRect];
+    [m popUpMenuPositioningItem:nil atLocation:NSMakePoint(NSMinX(r), NSMaxY(r) + 2) inView:self];
+}
+
+- (void)addSource:(id)s
+{
+    [self ask:NSLocalizedString(@"Add a source", @"")
+         text:NSLocalizedString(@"Address of a list in the AltStore format. Only add sources you trust: ClokeOS does not check their apps.", @"")
+         icon:nil ok:NSLocalizedString(@"Add", @"") then:^{ [self source:@"add" name:[_address stringValue]]; }];   // das Feld behält seinen Text
+    NSRect c = [self askCard];
+    [_address setStringValue:@""];
+    [_address setFrame:NSMakeRect(NSMinX(c) + 20, NSMaxY(c) - 88, NSWidth(c) - 40, 24)];
+    [_address setHidden:NO];
+    [[self window] makeFirstResponder:_address];
+}
+
+// Eingabetaste und Escape im Adressfeld gelten für die Karte
+- (BOOL)control:(NSControl *)c textView:(NSTextView *)t doCommandBySelector:(SEL)a
+{
+    if (c != _address || !_ask) return NO;
+    if (a == @selector(cancelOperation:)) [self answer:NO];
+    else if (a == @selector(insertNewline:)) [self answer:YES];
+    else return NO;
+    return YES;
+}
+
+- (void)removeSource:(NSMenuItem *)it
+{
+    if ([it tag] >= (NSInteger)[_sources count]) return;
+    NSDictionary *q = _sources[[it tag]];
+    [self ask:[NSString stringWithFormat:NSLocalizedString(@"Remove “%@”?", @""), q[@"name"]]
+         text:[NSString stringWithFormat:@"%@\n\n%@", q[@"url"], NSLocalizedString(@"Its apps no longer appear here. Installed apps stay.", @"")]
+         icon:nil ok:NSLocalizedString(@"Remove", @"") then:^{ [self source:@"remove" name:q[@"url"]]; }];
+}
+
+- (void)source:(NSString *)what name:(NSString *)name
+{
+    name = [name stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (![name length] || [name hasPrefix:@"-"]) return;
+    _ios = nil;
+    _iosLoading = YES;
+    [self setNeedsDisplay:YES];
+    runCloke(@[ @"source", what, name ], ^(int st, NSData *d) {
+        if (st) [self ask:NSLocalizedString(@"The source could not be changed", @"")
+                     text:[NSString stringWithFormat:NSLocalizedString(@"For details run in Terminal:\ncloke source %@ %@", @""), what, name] icon:nil ok:nil then:nil];
+        [self loadIOS];
+    });
+}
+
+// Nach dem Einrichten sagen, welche Frameworks der App hier fehlen: sie startet dann vielleicht nicht
+- (void)reportIOS:(NSDictionary *)r
+{
+    runCloke(@[ @"list", @"--json" ], ^(int st, NSData *d) {
+        for (NSDictionary *i in parse(d)) {
+            if (![i[@"id"] isEqual:r[@"id"]] || ![i[@"os"] isEqual:@"ios"] || ![i[@"path"] isKindOfClass:[NSString class]]) continue;
+            NSData *j = [NSData dataWithContentsOfFile:[i[@"path"] stringByAppendingPathComponent:@"Contents/Resources/ios-report.json"]];
+            NSDictionary *rep = j ? [NSJSONSerialization JSONObjectWithData:j options:0 error:NULL] : nil;
+            NSArray *libs = [rep isKindOfClass:[NSDictionary class]] && [rep[@"libs"] isKindOfClass:[NSArray class]] ? rep[@"libs"] : nil;
+            if (![libs count]) return;
+            NSMutableArray *n = [NSMutableArray array];
+            for (NSString *l in libs) [n addObject:[l lastPathComponent]];
+            [self ask:[NSString stringWithFormat:NSLocalizedString(@"%@ may not work", @""), i[@"name"]]
+                 text:[NSString stringWithFormat:NSLocalizedString(@"The app is installed, but it uses parts of iOS that ClokeOS does not have yet: %@", @""), [n componentsJoinedByString:@", "]]
+                 icon:r[@"png"] ok:nil then:nil];
+            return;
+        }
+    });
+}
+
 - (void)chooseSource:(NSInteger)k
 {
     NSMenu *m = [[NSMenu alloc] initWithTitle:@""];
@@ -800,15 +921,17 @@ static void centered(NSString *t, NSDictionary *a, NSRect r)
         return;
     }
     if (NSPointInRect(p, [self searchRect])) { [[self window] makeFirstResponder:_search]; return; }
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < kSideItems; i++)
         if (NSPointInRect(p, [self sideItem:i])) {
             _page = (Page)i;
             _scroll = 0;
             _message = nil;
+            if (_page == PageIOS && !_ios && !_iosLoading) [self loadIOS];
             [self fetchAll];
             [self setNeedsDisplay:YES];
             return;
         }
+    if (_page == PageIOS && NSPointInRect(p, [self updateAllRect])) { [self chooseSources]; return; }
     if (_page == PageUpdates && NSPointInRect(p, [self updateAllRect])) {
         runCloke(@[ @"update" ], ^(int st, NSData *d) { [self reload]; });
         return;

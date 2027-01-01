@@ -646,7 +646,7 @@ static void wsHideToolTip(void) {
     FcPatternAddString(pat, FC_FAMILY,
                        (unsigned char *) [familyName UTF8String]);
     FcObjectSet *props = FcObjectSetBuild(FC_FAMILY, FC_STYLE, FC_SLANT,
-                                          FC_WIDTH, FC_WEIGHT, NULL);
+                                          FC_WIDTH, FC_WEIGHT, "postscriptname", NULL);
 
     FcFontSet *set = FcFontList(O2FontSharedFontConfig(), pat, props);
     NSMutableArray *ret = [NSMutableArray array];
@@ -657,10 +657,22 @@ static void wsHideToolTip(void) {
         if (FcPatternGetString(p, FC_STYLE, 0, &typeface) == FcResultMatch) {
             NSString *traitName =
                     [NSString stringWithUTF8String: (const char *) typeface];
-            FcChar8 *pattern = FcNameUnparse(p);
-            NSString *name =
-                    [NSString stringWithUTF8String: (const char *) pattern];
-            FcStrFree(pattern);
+            /* PostScript-Name wie auf dem Mac, wenn er eindeutig ist; Ausprägungen variabler Schriften teilen sich einen */
+            FcChar8 *ps = NULL;
+            NSString *name = nil;
+            if (FcPatternGetString(p, "postscriptname", 0, &ps) == FcResultMatch && ps[0]) {
+                int same = 0;
+                FcChar8 *other;
+                for (int j = 0; j < set->nfont; j++)
+                    if (FcPatternGetString(set->fonts[j], "postscriptname", 0, &other) == FcResultMatch && strcmp((char *) other, (char *) ps) == 0) same++;
+                if (same == 1) name = [NSString stringWithUTF8String: (const char *) ps];
+            }
+            if (name == nil) {
+                FcPatternDel(p, "postscriptname");
+                FcChar8 *pattern = FcNameUnparse(p);
+                name = [NSString stringWithUTF8String: (const char *) pattern];
+                FcStrFree(pattern);
+            }
 
             NSFontTraitMask traits = 0;
             int slant, width, weight;

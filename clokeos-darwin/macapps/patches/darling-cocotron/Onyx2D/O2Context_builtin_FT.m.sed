@@ -69,14 +69,15 @@ s/^        O2argb8u \*src = srcBuffer;$/        if (clipped != NULL) {\
 /^- \(void\) showGlyphs: /,/^\}$/{
 s/^    \/\/ FIXME: use advances if not NULL$//
 s/^                             point\.x \+ slot->bitmap_left,$/                             floor(clk_x) + slot->bitmap_left,/
-s/^                             point\.y - slot->bitmap_top, paint\);$/                             (advances ? floor(point.y + 0.5) : point.y) - slot->bitmap_top, paint);/
+s/^                             point\.y - slot->bitmap_top, paint\);$/                             (advances || clk_c ? floor(clk_p.y + 0.5) : clk_p.y) - slot->bitmap_top, paint);\
+        }/
 s/^        point\.x \+= slot->advance\.x >> 6;$/        if (advances != NULL) {\
             point.x += advances[i].width * Trm.a + advances[i].height * Trm.c;\
             point.y += advances[i].width * Trm.b + advances[i].height * Trm.d;\
         } else\
             point.x += ClkFaceAdvance(face, glyphs[i], O2GStatePointSize(gState)) * Trm.a;/
 # ClokeOS: Glyphen auf Viertelbildpunkte genau gesetzt (Breiten sind Bruchteile, siehe appkit\/sysfontmetrics.m); Systemschrift mittig in Apples Breite
-s/^        ftError = FT_Render_Glyph\(face->glyph, FT_RENDER_MODE_NORMAL\);$/        O2Float clk_x = floor((point.x + ClkFaceShift(face, glyphs[i], O2GStatePointSize(gState)) * Trm.a) * 4 + 0.5) \/ 4;\
+s/^        ftError = FT_Render_Glyph\(face->glyph, FT_RENDER_MODE_NORMAL\);$/        O2Float clk_x = floor((clk_p.x + ClkFaceShift(face, glyphs[i], O2GStatePointSize(gState)) * Trm.a) * 4 + 0.5) \/ 4;\
         O2Float clk_fx = clk_x - floor(clk_x);\
         if (slot->format != FT_GLYPH_FORMAT_OUTLINE)\
             clk_x = floor(clk_x + 0.5);\
@@ -94,3 +95,57 @@ s/^#import <Onyx2D\/O2Context_builtin_FT\.h>$/&\
 #include FT_OUTLINE_H/
 # ClokeOS: Systemschrift in Apples Versalhöhe
 s/^                 FT_Set_Char_Size\(face, 0, fontSize\.height \* 64, 72\.0, 72\.0\)\)\) \{$/                 FT_Set_Char_Size(face, 0, fontSize.height * ClkFaceScale(face) * 64, 72.0, 72.0))) {/
+# ClokeOS: zusammengesetzte Glyphen (appkit/clusterglyphs.c) Teil für Teil zeichnen
+1i\
+#include "clkcluster.h"
+s/^        ftError = FT_Load_Glyph\(face, glyphs\[i\], FT_LOAD_DEFAULT\);$/        const ClkCluster *clk_c = ClkClusterGet(face, glyphs[i]);\
+        O2Float clk_u = face->units_per_EM ? O2GStatePointSize(gState) \/ face->units_per_EM : 0;\
+        for (int clk_k = 0; clk_k < (clk_c ? clk_c->n : 1); clk_k++) {\
+        NSPoint clk_p = point;\
+        if (clk_c) {\
+            clk_p.x += clk_c->part[clk_k].x * clk_u * Trm.a + clk_c->part[clk_k].y * clk_u * Trm.c;\
+            clk_p.y += clk_c->part[clk_k].x * clk_u * Trm.b + clk_c->part[clk_k].y * clk_u * Trm.d;\
+        }\
+        if (clk_c \&\& clk_c->color) {\
+            int w, h, left, top;\
+            unsigned char *bits = ClkColorImage(clk_c->color, fontSize.height, \&w, \&h, \&left, \&top);\
+            if (bits != NULL) {\
+                clkRenderColor(self, _surface, (O2argb8u *) bits, w, h, floor(point.x + 0.5) + left, floor(point.y + 0.5) - top, O2ColorGetAlpha(gState->_fillColor) * O2GStateAlpha(gState));\
+                free(bits);\
+                break;\
+            }\
+        }\
+        ftError = FT_Load_Glyph(face, clk_c ? clk_c->part[clk_k].glyph : glyphs[i], FT_LOAD_DEFAULT);\
+        if (clk_turned \&\& ftError == 0 \&\& slot->format == FT_GLYPH_FORMAT_OUTLINE)\
+            FT_Outline_Transform(\&slot->outline, \&clk_turn);/
+# ClokeOS: Glyphen folgen Spiegelung, Drehung und Verzerrung aus Textmatrix und CTM wie bei Apple. Cocotron malte sie immer aufrecht in den Speicher;
+# Programme, die in einen Puffer zeichnen und ihn gespiegelt ausgeben (Logic Pros Ultrabeat), hatten ihren Text auf dem Kopf.
+s/^    FT_GlyphSlot slot = face->glyph;$/&\
+    BOOL clk_turned = scaleY > 0 \&\& !(fabs(Trm.b) < 1e-4 * scaleY \&\& fabs(Trm.c) < 1e-4 * scaleY \&\& Trm.d < 0 \&\& fabs(Trm.a + Trm.d) < 0.01 * scaleY);\
+    FT_Matrix clk_turn = {0};\
+    if (clk_turned)\
+        clk_turn = (FT_Matrix) {(FT_Fixed) (Trm.a \/ scaleY * 65536), (FT_Fixed) (Trm.c \/ scaleY * 65536),\
+                (FT_Fixed) (-Trm.b \/ scaleY * 65536), (FT_Fixed) (-Trm.d \/ scaleY * 65536)};/
+# Farbiges Emoji über die Fläche legen, mit Clip-Maske und Deckkraft der Schriftfarbe
+/^- \(void\) showGlyphs: \(const O2Glyph \*\) glyphs$/i\
+static void clkRenderColor(O2Context_builtin_FT *self, O2Surface *surface, const O2argb8u *bits, NSInteger w, NSInteger h, NSInteger x, NSInteger y, O2Float alpha) {\
+    NSInteger x0 = MAX(x, self->_vpx), x1 = MIN(x + w, self->_vpx + self->_vpwidth);\
+    NSInteger y0 = MAX(y, self->_vpy), y1 = MIN(y + h, self->_vpy + self->_vpheight);\
+    if (x0 >= x1 || y0 >= y1) return;\
+    O2argb8u buffer[x1 - x0];\
+    int all = alpha * 255 + 0.5;\
+    for (NSInteger j = y0; j < y1; j++) {\
+        O2argb8u *direct = surface->_read_argb8u(surface, x0, j, buffer, x1 - x0), *d = direct ? direct : buffer;\
+        const O2argb8u *s = bits + (j - y) * w + (x0 - x);\
+        const unsigned char *m = self->_clkMask ? self->_clkMask + (j - self->_clkMaskY) * self->_clkMaskW + (x0 - self->_clkMaskX) : NULL;\
+        for (NSInteger i = 0; i < x1 - x0; i++) {\
+            int c = m ? (all * m[i] + 127) / 255 : all, rest = 255 - (s[i].a * c + 127) / 255;\
+            d[i].r = (s[i].r * c + d[i].r * rest + 127) / 255;\
+            d[i].g = (s[i].g * c + d[i].g * rest + 127) / 255;\
+            d[i].b = (s[i].b * c + d[i].b * rest + 127) / 255;\
+            d[i].a = (s[i].a * c + d[i].a * rest + 127) / 255;\
+        }\
+        if (direct == NULL) O2SurfaceWriteSpan_argb8u_PRE(surface, x0, j, buffer, x1 - x0);\
+    }\
+}\
+

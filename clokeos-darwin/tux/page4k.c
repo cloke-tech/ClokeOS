@@ -7,6 +7,9 @@
 //
 // Grenzen: Eine Schutzseite von 4 KiB neben beschreibbaren Daten in derselben Darwin-Seite löst keinen Fehler aus; geteilte
 // beschreibbare Dateiabbildungen gehen nur auf 16 KiB ausgerichtet.
+//
+// Neuere PureDarwin-Kerne geben einem Programm mit kleiner Seite 0, also tux-low, selbst 4-KiB-Seiten. H ist darum die Seite, die der
+// Prozess wirklich hat: Dann ist jede Darwin-Seite genau eine Linux-Seite, und keine ist gemischt.
 #include "tux.h"
 #ifdef TUX_P4K
 #include <errno.h>
@@ -21,7 +24,9 @@
 #include <unistd.h>
 
 #define G 4096UL                      // Linux-Seite
-#define H 16384UL                     // Darwin-Seite
+#define H ((uint64_t)tux_page)        // Darwin-Seite: 16 KiB oder 4 KiB
+#define HMAX 16384UL
+#define N ((int)(H / G))              // Linux-Seiten je Darwin-Seite
 #define ON 8                          // belegt; die unteren drei Bit sind PROT_READ/WRITE/EXEC
 #define DOWN(x, a) ((uint64_t)(x) & ~((a) - 1))
 #define UP(x, a) DOWN((uint64_t)(x) + (a) - 1, a)
@@ -92,7 +97,7 @@ static int set_prot(uint64_t page, int prot)
 {
 	if (mprotect((void *)page, H, prot) == 0) return 0;
 	if ((prot & (PROT_WRITE | PROT_EXEC)) != (PROT_WRITE | PROT_EXEC)) return -1;
-	static uint8_t save[H];          // unter mu
+	static uint8_t save[HMAX];          // unter mu
 	if (mprotect((void *)page, H, PROT_READ) != 0) return -1;
 	memcpy(save, (void *)page, H);
 	munmap((void *)page, H);
@@ -110,17 +115,19 @@ static int set_prot(uint64_t page, int prot)
 static int apply(ent *e)
 {
 	int u = 0;
-	for (int i = 0; i < 4; i++) u |= e->sub[i];
+	for (int i = 0; i < N; i++) u |= e->sub[i];
 	uint64_t page = e->page;
 	if (!u) { drop(page); return munmap((void *)page, H); }
 	int r = set_prot(page, u & 7);
 	if (r == 0) tux_touch((void *)page, H, u & 7);
-	if (e->sub[0] == e->sub[1] && e->sub[0] == e->sub[2] && e->sub[0] == e->sub[3]) drop(page);
+	int mixed = 0;
+	for (int i = 1; i < N; i++) mixed |= e->sub[i] != e->sub[0];
+	if (!mixed) drop(page);
 	return r;
 }
 static int subs(uint64_t page, uint64_t a, uint64_t b, int *last)   // erste und letzte Linux-Seite von [a, b) in page
 {
-	*last = b >= page + H ? 4 : (int)((b - page) / G);
+	*last = b >= page + H ? N : (int)((b - page) / G);
 	return a <= page ? 0 : (int)((a - page) / G);
 }
 
@@ -155,7 +162,7 @@ static int protect(uint64_t a, uint64_t b, int prot)
 	int r = 0;
 	uint64_t run = 0;                // Lauf einheitlicher ganzer Seiten: ein mprotect
 	for (uint64_t page = DOWN(a, H); page < b; page += H) {
-		int last, i = subs(page, a, b, &last), whole = i == 0 && last == 4;
+		int last, i = subs(page, a, b, &last), whole = i == 0 && last == N;
 		if (whole && !*slot(page)) { if (!run) run = page; if (page + H < b) continue; page += H; }
 		if (run) {
 			uint64_t end = whole && page >= b ? page : page;
@@ -195,7 +202,7 @@ static long fill(uint64_t a, uint64_t b, int prot, int flags, int fd, int64_t of
 	ent *e = entry(page, 1);
 	if (!e) return -tux_errno(ENOMEM);
 	int used = 0, u = 0, last, i = subs(page, a, b, &last);
-	for (int k = 0; k < 4; k++) { used |= e->sub[k]; u |= e->sub[k] & 7; }
+	for (int k = 0; k < N; k++) { used |= e->sub[k]; u |= e->sub[k] & 7; }
 	if (!used) {
 		if (mmap((void *)page, H, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE | MAP_FIXED, -1, 0) == MAP_FAILED) { int er = errno; drop(page); return -tux_errno(er); }
 	} else if (set_prot(page, PROT_READ | PROT_WRITE | (u & PROT_EXEC)) != 0) return -tux_errno(errno);
@@ -242,7 +249,7 @@ long tux_p4k_mmap(uint64_t addr, uint64_t len, int prot, int flags, int fd, int6
 			uint64_t end = (uint64_t)r + len;
 			if (end & (H - 1)) {
 				ent *e = entry(DOWN(end, H), 1);
-				if (e) for (int i = 0; i < 4; i++) e->sub[i] = DOWN(end, H) + i * G < end ? ON | (prot & 7) : 0;
+				if (e) for (int i = 0; i < N; i++) e->sub[i] = DOWN(end, H) + i * G < end ? ON | (prot & 7) : 0;
 			}
 		}
 		goto out;
@@ -261,7 +268,7 @@ long tux_p4k_mmap(uint64_t addr, uint64_t len, int prot, int flags, int fd, int6
 		r = tux_host_mmap(addr, len, prot, flags, fd, off);
 		if (r > 0) {
 			drop_range(addr, UP(b, H));
-			if (b != l) { ent *e = entry(l, 0); for (int i = 0; e && i < 4; i++) if (l + i * G >= b) e->sub[i] = 0; }
+			if (b != l) { ent *e = entry(l, 0); for (int i = 0; e && i < N; i++) if (l + i * G >= b) e->sub[i] = 0; }
 		}
 		goto out;
 	}
@@ -292,7 +299,7 @@ long tux_p4k_dontneed(uint64_t a, uint64_t len)
 	for (uint64_t page = DOWN(a, H); page < b;) {
 		int last, i = subs(page, a, b, &last), pr;
 		ent *e = *slot(page);
-		if (!e && i == 0 && last == 4 && (pr = host_prot(page)) >= 0 && !(pr & PROT_EXEC)) {
+		if (!e && i == 0 && last == N && (pr = host_prot(page)) >= 0 && !(pr & PROT_EXEC)) {
 			uint64_t end = page + H;
 			while (end + H <= b && !*slot(end) && host_prot(end) == pr) end += H;
 			mmap((void *)page, end - page, pr, MAP_ANON | MAP_PRIVATE | MAP_FIXED, -1, 0);

@@ -23,7 +23,15 @@ const CFStringRef kCGColorSpaceITUR_2020_PQ_EOTF = CFSTR("kCGColorSpaceITUR_2100
 $a\
 \
 @implementation O2ColorSpace (ClkName)\
-- (CFStringRef) clkName { return _name; }\
+/* Gerätefarbräume heißen auch bei Apple; "" steht für einen Farbraum ohne Namen (cgmore.m) */\
+- (CFStringRef) clkName {\
+    if (_name != NULL)\
+        return CFStringGetLength(_name) != 0 ? _name : NULL;\
+    if ([self class] != [O2ColorSpace class])\
+        return NULL;\
+    return _type == kO2ColorSpaceModelRGB ? CFSTR("kCGColorSpaceDeviceRGB") : _type == kO2ColorSpaceModelMonochrome ? CFSTR("kCGColorSpaceDeviceGray")\
+            : _type == kO2ColorSpaceModelCMYK ? CFSTR("kCGColorSpaceDeviceCMYK") : NULL;\
+}\
 @end\
 \
 CFStringRef CGColorSpaceCopyName(CGColorSpaceRef space) {\

@@ -144,3 +144,32 @@ s/\[\(id\) font getBoundingRects: /[clk_ktfont(font) getBoundingRects: /
 s/^(CFTypeRef CTFontCopyAttribute|CFDictionaryRef CTFontCopyTraits|CFStringRef _Nullable CTFontCopyName|CFStringRef CTFontCopyLocalizedName)\(/static __attribute__((unused)) \1_alt(/
 # Typnummern vergibt appkit/typeids.m
 /^CFTypeID CTFontGetTypeID\(void\)$/,/^\}$/d
+# ClokeOS: Glyphen einzeln an Positionen im Textraum, Textposition und -matrix bleiben (Test txm); CGFont zur CTFont
+/^void CTFontDrawGlyphs\(/,/^\}$/{
+/printf\("STUB/c\
+    if (font == NULL || glyphs == NULL || positions == NULL || context == NULL) return;\
+    CGFontRef clk_cg = CTFontCopyGraphicsFont(font, NULL);\
+    CGAffineTransform clk_tm = CGContextGetTextMatrix(context);\
+    CGContextSaveGState(context);\
+    CGContextSetFont(context, clk_cg);\
+    CGContextSetFontSize(context, CTFontGetSize(font));\
+    for (size_t i = 0; i < count; i++) {\
+        CGSize none = CGSizeZero;\
+        CGPoint p = CGPointApplyAffineTransform(positions[i], clk_tm);\
+        CGContextSetTextPosition(context, p.x, p.y);\
+        CGContextShowGlyphsWithAdvances(context, glyphs + i, &none, 1);\
+    }\
+    CGContextRestoreGState(context);\
+    CGContextSetTextMatrix(context, clk_tm);\
+    CGFontRelease(clk_cg);
+}
+/^CGFontRef CTFontCopyGraphicsFont\(/,/^\}$/{
+/printf\("STUB/c\
+    CGFontRef clk_cg = NULL;\
+    KTFont *clk_kt = font ? clk_ktfont(font) : nil;\
+    if (clk_kt == nil) return NULL;\
+    object_getInstanceVariable(clk_kt, "_font", (void **) &clk_cg);\
+    if (attributes) *attributes = CTFontCopyFontDescriptor(font);\
+    return CGFontRetain(clk_cg);
+/^    return nil;$/d
+}

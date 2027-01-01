@@ -3,6 +3,7 @@
 #define TUX_H
 #define _DARWIN_C_SOURCE 1
 #include <stdint.h>
+#include <sys/types.h>
 #include <stddef.h>
 #include <sys/ucontext.h>
 #include <limits.h>
@@ -153,6 +154,11 @@ int tux_input_fdpath(int dirfd);
 long tux_input_read(int fd, void *buf, size_t n);
 void tux_input_stat(const char *host, int fd, struct stat *s);
 long tux_input_ioctl(int fd, uint32_t req, void *arg);
+
+// Grafikkarte über /dev/dri (gpu.c)
+void tux_gpu_rdev(mode_t mode, unsigned *ma, unsigned *mi);
+int tux_gpu_ioctl(int fd, uint32_t req, void *arg, long *ret);
+int tux_gpu_usable(const char *runtime);
 int tux_uevent_is(int fd);
 void tux_uevent_close(int fd);
 long tux_uevent_socket(long type);

@@ -509,11 +509,11 @@ class Runtime(unittest.TestCase):
         saved = {}
         slow = {"android": {"ok": False, "why": "ART does not run (exit -1): timed out"}}
         with mock.patch.object(cloke, "_CAPS", None), mock.patch.object(cloke, "_layer_stamp", lambda: "s"), \
-                mock.patch.object(cloke, "cache_write", lambda k, v: saved.update(v)), mock.patch.object(cloke, "probe_caps", lambda: slow):
+                mock.patch.object(cloke, "cache_write", lambda k, v: saved.update(v)), mock.patch.object(cloke, "probe_caps", lambda *_: slow):
             cloke.caps(force=True)
             for age, again in ((60, False), (600, True)):
                 cloke._CAPS = None
-                with mock.patch.object(cloke, "cache_read", lambda k: (dict(saved), time.time() - age)), mock.patch.object(cloke, "probe_caps", lambda: {"android": {"ok": True, "why": ""}}):
+                with mock.patch.object(cloke, "cache_read", lambda k: (dict(saved), time.time() - age)), mock.patch.object(cloke, "probe_caps", lambda *_: {"android": {"ok": True, "why": ""}}):
                     self.assertEqual(cloke.caps()["android"]["ok"], again)
 
     def test_additions_go_in_front_of_the_translation_layers_classes(self):

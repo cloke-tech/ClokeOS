@@ -22,6 +22,7 @@ ROOT = os.environ.get("TUX_ROOT", "/TUX")
 DEST = os.environ.get("TUX_APP_DIR", "/Applications")
 TUX = os.environ.get("TUX_BIN", "/usr/bin/tux")
 DESKTOP_DIRS = ["/usr/share/applications", "/usr/local/share/applications"]
+RSVG = "/usr/bin/rsvg-convert"   # Alpine-Paket rsvg-convert, cloke installiert es mit
 MARK = "ClokeLinuxDesktop"   # Schlüssel in Info.plist: welche .desktop-Datei die App beschreibt
 
 
@@ -69,7 +70,7 @@ def find_icon(name):
         return None
     if name.startswith("/"):
         p = ROOT + name
-        return p if os.path.exists(p) and p.endswith(".png") else None
+        return p if os.path.exists(p) and p.endswith((".png", ".svg")) else None
     best, size = None, 0
     base = ROOT + "/usr/share/icons/hicolor"
     if os.path.isdir(base):
@@ -78,9 +79,30 @@ def find_icon(name):
             p = os.path.join(base, d, "apps", name + ".png")
             if m and os.path.exists(p) and int(m.group(1)) > size and int(m.group(1)) <= 512:
                 best, size = p, int(m.group(1))
+    if size < 128:   # viele Programme bringen nur ein SVG oder sehr kleine PNGs mit
+        for svg in (base + "/scalable/apps/" + name + ".svg", ROOT + "/usr/share/pixmaps/" + name + ".svg"):
+            if os.path.exists(svg) and os.path.exists(ROOT + RSVG):
+                return svg
     if not best and os.path.exists(ROOT + "/usr/share/pixmaps/" + name + ".png"):
         best = ROOT + "/usr/share/pixmaps/" + name + ".png"
     return best
+
+
+def place_icon(src, dst):
+    """Legt das Symbol als PNG ab; SVG rechnet rsvg-convert im Linux-Baum um."""
+    if not src.endswith(".svg"):
+        shutil.copy2(src, dst)
+        return True
+    try:
+        r = subprocess.run([TUX, "-r", ROOT, RSVG, "-w", "512", "-h", "512", "-a", src[len(ROOT):]], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    if r.returncode != 0 or not r.stdout.startswith(b"\x89PNG"):
+        return False
+    with open(dst, "wb") as f:
+        f.write(r.stdout)
+    return True
 
 
 def app_path(e):
@@ -124,8 +146,7 @@ def make(desktop):
     if e.get("Comment"):
         info["CFBundleGetInfoString"] = e["Comment"]
     icon = find_icon(e.get("Icon"))
-    if icon:
-        shutil.copy2(icon, os.path.join(res, "AppIcon.png"))
+    if icon and place_icon(icon, os.path.join(res, "AppIcon.png")):
         info["CFBundleIconFile"] = "AppIcon.png"
     with open(os.path.join(app, "Contents/Info.plist"), "wb") as f:
         plistlib.dump(info, f)

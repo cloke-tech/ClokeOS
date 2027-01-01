@@ -3,6 +3,7 @@
 #include "tux.h"
 #include <errno.h>
 #include <mach/mach.h>
+#include <mach/mach_vm.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -288,7 +289,62 @@ static int wake_locked(uint32_t *addr, int n, uint32_t mask)
 	return c;
 }
 
-static long futex_wait(uint32_t *addr, uint32_t val, const struct timespec *to, int abs, int clk, uint32_t mask)
+// Futex zwischen Prozessen: Die Warteliste oben kennt nur die eigenen Threads. Liegt das Wort in einer gemeinsamen Abbildung (Xwayland und seine
+// Programme gleichen so ihre Bilder ab, DRI3), wartet der Thread stattdessen im Kern, der den Speicher und nicht die Adresse vergleicht.
+// Privater Speicher bleibt bei der Liste: Nach einem fork kann sein Kernobjekt wechseln, ein Wecken ginge dann verloren.
+extern int __ulock_wait(uint32_t op, void *addr, uint64_t val, uint32_t us);
+extern int __ulock_wake(uint32_t op, void *addr, uint64_t val);
+#define UL_SHARED   3u            // UL_COMPARE_AND_WAIT_SHARED
+#define UL_WAKE_ALL 0x100u
+#define UL_NO_ERRNO 0x1000000u    // Fehler als negativer Rückgabewert
+
+static bool in_shared_map(void *addr)
+{
+	mach_vm_address_t a = (mach_vm_address_t)addr;
+	mach_vm_size_t len;
+	vm_region_basic_info_data_64_t bi;
+	mach_msg_type_number_t n = VM_REGION_BASIC_INFO_COUNT_64;
+	mach_port_t obj;
+	return !mach_vm_region(mach_task_self(), &a, &len, VM_REGION_BASIC_INFO_64, (vm_region_info_t)&bi, &n, &obj) &&
+	    a <= (mach_vm_address_t)addr && bi.inheritance == VM_INHERIT_SHARE;
+}
+
+static long shared_wait(uint32_t *addr, uint32_t val, const struct timespec *rel)
+{
+	struct timespec now;
+	uint64_t end = 0;
+	if (rel) {
+		clock_gettime(CLOCK_MONOTONIC, &now);
+		end = (uint64_t)(now.tv_sec + rel->tv_sec) * 1000000 + (uint64_t)(now.tv_nsec + rel->tv_nsec) / 1000;
+	}
+	if (__atomic_load_n(addr, __ATOMIC_SEQ_CST) != val) return -tux_errno(EAGAIN);
+	for (;;) {
+		uint32_t us = 0;
+		if (rel) {
+			clock_gettime(CLOCK_MONOTONIC, &now);
+			uint64_t t = (uint64_t)now.tv_sec * 1000000 + (uint64_t)now.tv_nsec / 1000;
+			if (t >= end) return -tux_errno(ETIMEDOUT);
+			us = end - t > 1000000000 ? 1000000000 : (uint32_t)(end - t);
+		}
+		int e = __ulock_wait(UL_SHARED | UL_NO_ERRNO, addr, val, us);
+		if (e >= 0) return 0;                       // geweckt, oder der Wert hat sich schon geändert
+		if (e == -EFAULT) {                         // Seite gerade nicht da: anfassen und noch einmal
+			if (__atomic_load_n(addr, __ATOMIC_SEQ_CST) != val) return 0;
+			continue;
+		}
+		if (e != -ETIMEDOUT && e != -EINTR) return -tux_errno(-e);
+	}
+}
+
+static int shared_wake(uint32_t *addr, int n, bool all)
+{
+	int c = 0;
+	if (all || n > 64) return __ulock_wake(UL_SHARED | UL_NO_ERRNO | UL_WAKE_ALL, addr, 0) >= 0;
+	while (c < n && __ulock_wake(UL_SHARED | UL_NO_ERRNO, addr, 0) >= 0) c++;
+	return c;
+}
+
+static long futex_wait(uint32_t *addr, uint32_t val, const struct timespec *to, int abs, int clk, uint32_t mask, bool shared)
 {
 	struct timespec rel;
 	if (to) {
@@ -302,6 +358,7 @@ static long futex_wait(uint32_t *addr, uint32_t val, const struct timespec *to, 
 			if (rel.tv_sec < 0) { rel.tv_sec = 0; rel.tv_nsec = 0; }
 		}
 	}
+	if (shared && in_shared_map(addr)) return shared_wait(addr, val, to ? &rel : NULL);
 	waiter w = {addr, mask, 0, PTHREAD_COND_INITIALIZER, NULL};
 	pthread_mutex_lock(&fm);
 	if (__atomic_load_n(addr, __ATOMIC_SEQ_CST) != val) {
@@ -324,13 +381,15 @@ static long futex_wait(uint32_t *addr, uint32_t val, const struct timespec *to, 
 long tux_futex(uint32_t *uaddr, int op, uint32_t val, const struct timespec *to, uint32_t *uaddr2, uint32_t val3)
 {
 	int cmd = op & 0x7f;
+	bool shared = !(op & 128);   // ohne FUTEX_PRIVATE_FLAG
 	switch (cmd) {
-	case 0: return futex_wait(uaddr, val, to, 0, CLOCK_MONOTONIC, ~0u);                          // WAIT
-	case 9: return futex_wait(uaddr, val, to, 1, (op & 256) ? CLOCK_REALTIME : CLOCK_MONOTONIC, val3);   // WAIT_BITSET
+	case 0: return futex_wait(uaddr, val, to, 0, CLOCK_MONOTONIC, ~0u, shared);                          // WAIT
+	case 9: return futex_wait(uaddr, val, to, 1, (op & 256) ? CLOCK_REALTIME : CLOCK_MONOTONIC, val3, shared);   // WAIT_BITSET
 	case 1: case 10: {                                                                           // WAKE, WAKE_BITSET
 		pthread_mutex_lock(&fm);
 		int c = wake_locked(uaddr, (int)val, cmd == 10 ? val3 : ~0u);
 		pthread_mutex_unlock(&fm);
+		if (shared && c < (int)val) c += shared_wake(uaddr, (int)val - c, cmd == 10 && val3 != ~0u);
 		return c;
 	}
 	case 3: case 4: {                                                                            // REQUEUE, CMP_REQUEUE
@@ -344,6 +403,7 @@ long tux_futex(uint32_t *uaddr, int op, uint32_t val, const struct timespec *to,
 		for (waiter *w = wq; w && max > 0; w = w->next)
 			if (w->addr == uaddr && !w->woken) { w->addr = uaddr2; max--; c++; }
 		pthread_mutex_unlock(&fm);
+		if (shared) c += shared_wake(uaddr, 0, true);   // umhängen kann der Kern nicht: alle wecken, sie prüfen selbst
 		return c;
 	}
 	case 5: {                                                                                    // WAKE_OP
@@ -376,6 +436,10 @@ long tux_futex(uint32_t *uaddr, int op, uint32_t val, const struct timespec *to,
 		}
 		if (hit) c += wake_locked(uaddr2, (int)(uintptr_t)to, ~0u);
 		pthread_mutex_unlock(&fm);
+		if (shared) {
+			c += shared_wake(uaddr, (int)val, false);
+			if (hit) c += shared_wake(uaddr2, (int)(uintptr_t)to, false);
+		}
 		return c;
 	}
 	// Prioritätsvererbende Mutexe (PulseAudio, SDL und andere): der Wert am Futex ist die Thread-ID des Besitzers,
@@ -391,7 +455,7 @@ long tux_futex(uint32_t *uaddr, int op, uint32_t val, const struct timespec *to,
 				if (!__atomic_compare_exchange_n(uaddr, &v, v | 0x80000000u, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) continue;
 				v |= 0x80000000u;
 			}
-			long r = futex_wait(uaddr, v, to, 1, CLOCK_REALTIME, ~0u);
+			long r = futex_wait(uaddr, v, to, 1, CLOCK_REALTIME, ~0u, !(op & 128));
 			if (r == -tux_errno(ETIMEDOUT)) return r;
 		}
 	}
@@ -399,8 +463,9 @@ long tux_futex(uint32_t *uaddr, int op, uint32_t val, const struct timespec *to,
 		if ((__atomic_load_n(uaddr, __ATOMIC_SEQ_CST) & 0x3fffffff) != (uint32_t)tux_cur()->tid) return -tux_errno(EPERM);
 		__atomic_store_n(uaddr, 0, __ATOMIC_SEQ_CST);
 		pthread_mutex_lock(&fm);
-		wake_locked(uaddr, 1, ~0u);
+		int c = wake_locked(uaddr, 1, ~0u);
 		pthread_mutex_unlock(&fm);
+		if (shared && !c) shared_wake(uaddr, 1, false);
 		return 0;
 	}
 	default: return -tux_errno(ENOSYS);

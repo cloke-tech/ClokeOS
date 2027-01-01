@@ -5,6 +5,7 @@
 #import <AppKit/AppKit.h>
 #import <QuartzCore/CALayer.h>
 #import <AppKit/NSStringDrawer.h>
+#import "clkanim.h"
 #import <objc/runtime.h>
 #import <objc/message.h>
 
@@ -332,8 +333,6 @@ ASSOC_NUM(CGFloat, minimumWidth, setMinimumWidth, 0, doubleValue)
 static CGRect span(CGPoint a, CGPoint b) { return CGRectMake(MIN(a.x, b.x), MIN(a.y, b.y), fabs(a.x - b.x), fabs(a.y - b.y)); }
 - (CGRect) convertRect: (CGRect) r toLayer: (CALayer *) l { return span([self convertPoint: r.origin toLayer: l], [self convertPoint: CGPointMake(NSMaxX(r), NSMaxY(r)) toLayer: l]); }
 - (CGRect) convertRect: (CGRect) r fromLayer: (CALayer *) l { return span([self convertPoint: r.origin fromLayer: l], [self convertPoint: CGPointMake(NSMaxX(r), NSMaxY(r)) fromLayer: l]); }
-- (CFTimeInterval) convertTime: (CFTimeInterval) t fromLayer: (CALayer *) l { return t; }
-- (CFTimeInterval) convertTime: (CFTimeInterval) t toLayer: (CALayer *) l { return t; }
 - (BOOL) containsPoint: (CGPoint) p { return CGRectContainsPoint([self bounds], p); }
 - (CALayer *) hitTest: (CGPoint) p {   /* p in den Koordinaten der übergeordneten Ebene */
     if ([self isHidden] || [self opacity] <= 0) return nil;
@@ -344,23 +343,15 @@ static CGRect span(CGPoint a, CGPoint b) { return CGRectMake(MIN(a.x, b.x), MIN(
     }
     return [self containsPoint: own] ? self : nil;
 }
-- (id) presentationLayer { return self; }
-- (id) modelLayer { return self; }
 - (CGSize) preferredFrameSize { return [self bounds].size; }
 - (CGRect) visibleRect { return [self bounds]; }
-- (BOOL) needsLayout { return [objc_getAssociatedObject(self, @selector(needsLayout)) boolValue]; }
-- (void) setNeedsLayout { objc_setAssociatedObject(self, @selector(needsLayout), @YES, OBJC_ASSOCIATION_RETAIN); }
+- (BOOL) needsLayout { return ClkLayoutNeeded(self); }
+- (void) setNeedsLayout { ClkMarkLayout(self); }
 - (void) layoutSublayers {
     id d = [self delegate];
     if ([d respondsToSelector: @selector(layoutSublayersOfLayer:)]) [d layoutSublayersOfLayer: self];
 }
-- (void) layoutIfNeeded {
-    if ([self needsLayout]) {
-        objc_setAssociatedObject(self, @selector(needsLayout), nil, OBJC_ASSOCIATION_RETAIN);
-        [self layoutSublayers];
-    }
-    for (CALayer *l in [self sublayers]) [l layoutIfNeeded];
-}
+- (void) layoutIfNeeded { ClkLayout(self); }
 + (BOOL) needsDisplayForKey: (NSString *) k { return NO; }
 + (id) defaultActionForKey: (NSString *) k { return nil; }
 ASSOC_NUM(float, speed, setSpeed, 1, floatValue)

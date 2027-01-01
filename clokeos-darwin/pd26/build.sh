@@ -367,6 +367,18 @@ rm -rf "$stage/thumbs"; mkdir -p "$stage/thumbs"
 for f in "$pics"/*.jpg; do sips -s format jpeg -s formatOptions 70 -Z 320 "$f" --out "$stage/thumbs/$(basename "$f")" >/dev/null; done
 cp "$stage/thumbs/ClokeOS Light.jpg" "$stage/thumbs/ClokeOS.jpg"
 for f in "$stage/thumbs"/*.jpg; do args+=("$f=/System/Library/Desktop Pictures/.thumbnails/$(basename "$f")"); done
+# Thailändisch und Devanagari fehlen dem Basis-Image (config.sh)
+( source "$top/config.sh" >/dev/null
+  rm -rf "$stage/notofonts"
+  for f in "${NOTO_FONTS[@]}"; do
+    n="${f%%:*}" d="${f%%-*}"
+    fetch_file "$NOTO_URL/$d/hinted/ttf/$n.ttf" "${f#*:}" "$WORK/download/fonts/$n.ttf"
+    mkdir -p "$stage/notofonts/$d"
+    cp "$WORK/download/fonts/$n.ttf" "$here/fonts/Noto-OFL.txt" "$stage/notofonts/$d/"
+  done )
+"$top/macapps/emoji/build.sh" "$stage/ClokeOSEmoji.ttf"
+args+=("$stage/ClokeOSEmoji.ttf=/Library/ClokeOS/Emoji/ClokeOSEmoji.ttf" "$here/fonts/Emoji-OFL.txt=/Library/ClokeOS/Emoji/OFL.txt")
+for f in "$stage"/notofonts/*/*; do args+=("$f=/System/Library/Fonts/${f#"$stage"/notofonts/}"); done
 args+=("$stage/bin/MenuBar=/System/Library/CoreServices/MenuBar.app/Contents/MacOS/MenuBar" "$stage/bin/wifiutil=/usr/sbin/wifiutil")
 for f in "$mb"/*.png; do args+=("$f=/System/Library/CoreServices/MenuBar.app/Contents/Resources/$(basename "$f")"); done
 if [ -d "$stage/mac/Library/ClokeOS/MacFrameworks/AppKit.framework" ]; then

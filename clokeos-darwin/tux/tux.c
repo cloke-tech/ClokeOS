@@ -233,9 +233,82 @@ __asm__(".text\n.globl _tux_resume_fork\n_tux_resume_fork:\n"
 	"	ldp q24, q25, [x1, #384]\n	ldp q26, q27, [x1, #416]\n	ldp q28, q29, [x1, #448]\n	ldp q30, q31, [x1, #480]\n"
 	"	ldr x2, [x0, #264]\n	msr nzcv, x2\n	b _tux_resume\n");
 
+#ifndef TUX_LOW
+// Den Thread-Zeiger liest Linux-Code ständig (jeder OpenGL-Aufruf in Mesa, jede Zahl in Python). Ein Haltepunkt mit Signal kostet dafür mehrere
+// Mikrosekunden; deshalb wird aus dem Befehl ein Sprung zu einem eigenen Stück Code in der Nähe (b reicht 128 MiB weit), das denselben TSD-Platz
+// liest wie tux_get_tp, nur das Zielregister anfasst und zurückspringt. Nicht in tux-low: ART legt seine Bereiche selbst an feste Adressen.
+#define TLS_STUB 4   // Befehle je Stück
+static void tls_stub(uint32_t *c, unsigned rt)
+{
+	c[0] = 0xd53bd060u | rt;                                             // mrs xN, tpidrro_el0
+	c[1] = 0x927df000u | rt << 5 | rt;                                   // and xN, xN, #~7 (unten steht die Nummer des Prozessors)
+	c[2] = 0xf9400000u | (uint32_t)tp_key << 10 | rt << 5 | rt;          // ldr xN, [xN, #tp_key * 8]
+}
+
+// Stimmt die Annahme über den Aufbau der TSD-Plätze? Einmal mit einem Probewert nachsehen
+static bool tls_fast(void)
+{
+	static int ok = -1;
+	if (ok >= 0) return ok;
+	ok = 0;
+	if (tp_key >= 4096 || getenv("TUX_NO_TLSFAST")) return false;
+	uint32_t *c = mmap(NULL, 16384, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+	if (c == MAP_FAILED) return false;
+	tls_stub(c, 0);
+	c[3] = 0xd65f03c0u;   // ret
+	__builtin___clear_cache((char *)c, (char *)(c + 4));
+	if (mprotect(c, 16384, PROT_READ | PROT_EXEC) == 0) {
+		uint64_t old = tux_get_tp();
+		tux_set_tp(0x1234567890abcdefull);
+		ok = ((uint64_t (*)(void))c)() == 0x1234567890abcdefull;
+		tux_set_tp(old);
+	}
+	munmap(c, 16384);
+	return ok;
+}
+
+// Platz für n Stücke, von [a, e) aus erreichbar; NULL, wenn es keinen gibt
+static uint32_t *tls_room(uintptr_t a, uintptr_t e, size_t bytes)
+{
+	const uintptr_t far = 120ul << 20;
+	uintptr_t hint[2] = { (e + 16383) & ~16383ul, a > (64ul << 20) ? (a - (64ul << 20)) & ~16383ul : 0 };
+	for (int i = 0; i < 2; i++) {
+		if (!hint[i]) continue;
+		void *m = mmap((void *)hint[i], bytes, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+		if (m == MAP_FAILED) continue;
+		uintptr_t u = (uintptr_t)m, lo = u < a ? u : a, hi = u + bytes > e ? u + bytes : e;
+		if (hi - lo < far) return m;
+		munmap(m, bytes);
+	}
+	return NULL;
+}
+
+static void patch_tls(uint32_t *p, uint32_t *e)
+{
+	size_t n = 0;
+	for (uint32_t *q = p; q + 1 <= e; q++) n += (*q & 0xffffffe0u) == 0xd53bd040u && (*q & 31) != 31;
+	if (!n || !tls_fast()) return;
+	size_t bytes = (n * TLS_STUB * 4 + 16383) & ~16383ul;
+	uint32_t *room = tls_room((uintptr_t)p, (uintptr_t)e, bytes), *c = room;
+	if (!room) return;
+	for (uint32_t *q = p; q + 1 <= e; q++) {
+		if ((*q & 0xffffffe0u) != 0xd53bd040u || (*q & 31) == 31) continue;
+		tls_stub(c, *q & 31);
+		c[3] = 0x14000000u | (uint32_t)((q + 1) - (c + 3)) & 0x3ffffff;
+		*q = 0x14000000u | (uint32_t)(c - q) & 0x3ffffff;
+		c += TLS_STUB;
+	}
+	__builtin___clear_cache((char *)room, (char *)c);
+	mprotect(room, bytes, PROT_READ | PROT_EXEC);
+}
+#endif
+
 void tux_patch_range(void *addr, size_t len)
 {
 	uint32_t *p = (uint32_t *)(((uintptr_t)addr + 3) & ~3UL), *e = (uint32_t *)((uintptr_t)addr + len);
+#ifndef TUX_LOW
+	patch_tls(p, e);
+#endif
 	for (; p + 1 <= e; p++) {
 		uint32_t w = *p;
 		if (w == 0xd4000001u) *p = BRK(IMM_SVC);
@@ -844,10 +917,16 @@ static void bundle_mode(int *argcp, char ***argvp)
 		setenv("XDG_SESSION_TYPE", "wayland", 0);
 		setenv("SDL_VIDEODRIVER", "wayland,x11", 0);
 		setenv("QT_QPA_PLATFORM", "wayland;xcb", 0);
+		// Menüs in die ClokeOS-Leiste (tux/menu). gtk-modules in settings.ini reicht nicht: sind GNOMEs Schemas installiert (libsoup3 bringt
+		// sie mit), überschreibt GTK den Wert daraus mit nichts
+		char mod[1100];
+		snprintf(mod, sizeof mod, "%s/usr/lib/gtk-3.0/modules/libappmenu-gtk-module.so", tux_root);
+		if (!access(mod, F_OK)) setenv("GTK_MODULES", "appmenu-gtk-module", 0);
 	}
-	// Grafik: es gibt kein /dev/dri, Mesa soll gleich die Software-Wege (llvmpipe, lavapipe) nehmen statt erst GBM/Zink zu probieren
-	// (das kostet Zeit und gibt Warnungen aus). Wer eine andere Wahl trifft, behält sie.
-	setenv("LIBGL_ALWAYS_SOFTWARE", "1", 0);
+	// Grafik: zeichnet der Compositor auf einer Karte, nimmt Mesa dieselbe (gpu.c). Sonst soll sie gleich die Software-Wege (llvmpipe,
+	// lavapipe) gehen statt erst GBM/Zink zu probieren (das kostet Zeit und gibt Warnungen aus). Wer eine andere Wahl trifft, behält sie.
+	const char *gr = getenv("XDG_RUNTIME_DIR");
+	if (!tux_gpu_usable(gr ? gr : "/var/run/user/0") && !tux_gpu_usable("/var/run/user/0")) setenv("LIBGL_ALWAYS_SOFTWARE", "1", 0);
 	setenv("__GLX_VENDOR_LIBRARY_NAME", "mesa", 0);
 	*argcp = n;
 	*argvp = nv;

@@ -28,7 +28,7 @@
  *   NSWorkspace: type:conformsToType: (gleich, oder über die UTTypeConformsTo-Listen, die Info.plist des Programms erklärt, transitiv; dazu
  *            public.item/public.data/public.content für alles), isFilePackageAtPath: (Ordner mit Endung),
  *            typeOfFile:error: (Typbezeichner über NSURLTypeIdentifierKey); auch in Cocotrons MacWorkspace, wo sie Platzhalter waren
- *   CAShapeLayer: path, fillColor, strokeColor, fillRule, lineCap, lineJoin, lineDashPattern (Objekte) und lineWidth, miterLimit, strokeStart,
+ *   (jetzt softlayers.m) CAShapeLayer: path, fillColor, strokeColor, fillRule, lineCap, lineJoin, lineDashPattern (Objekte) und lineWidth, miterLimit, strokeStart,
  *            strokeEnd, lineDashPhase (CGFloat) als gespeicherte Werte mit KVC-tauglichen Zugriffsmethoden (Cocotrons Klasse ist leer; Logic Pro
  *            setzt sie per setValue:forKey:, die Ausnahme brach das Öffnen eines Projekts ab: "error 256"). Gezeichnet wird in softlayers.m.
  *   NSImage: CGImageForProposedRect:context:hints: (zeichnet in ein Bitmap), bestRepresentationForRect:context:hints: (eigene Darstellung,
@@ -614,30 +614,6 @@ static id ws_type_of_file(id self, SEL s, NSString *path, NSError **error) {
     return uti;
 }
 
-/* gespeicherte Eigenschaften je Selektor: Schlüssel ist die Adresse des (internierten) Getter-Selektors */
-static id shape_get_obj(id self, SEL s) { return objc_getAssociatedObject(self, (const void *) s); }
-static CGFloat shape_get_float(id self, SEL s) {
-    NSNumber *n = objc_getAssociatedObject(self, (const void *) s);
-    if (n) return [n doubleValue];
-    return (s == sel_registerName("lineWidth") || s == sel_registerName("strokeEnd")) ? 1.0 : (s == sel_registerName("miterLimit") ? 10.0 : 0.0);
-}
-static SEL getter_for_setter(SEL s) {
-    const char *n = sel_getName(s);   /* setXyz: -> xyz */
-    char buf[128];
-    size_t len = strlen(n);
-    if (len < 5 || len - 4 >= sizeof buf) return s;
-    memcpy(buf, n + 3, len - 4);
-    buf[len - 4] = 0;
-    buf[0] = (char) tolower((unsigned char) buf[0]);
-    return sel_registerName(buf);
-}
-static void shape_set_obj(id self, SEL s, id v) {
-    objc_setAssociatedObject(self, (const void *) getter_for_setter(s), v, OBJC_ASSOCIATION_RETAIN);
-}
-static void shape_set_float(id self, SEL s, CGFloat v) {
-    objc_setAssociatedObject(self, (const void *) getter_for_setter(s), [NSNumber numberWithDouble: v], OBJC_ASSOCIATION_RETAIN);
-}
-
 @interface ClkDeviceType : NSObject
 @end
 @implementation ClkDeviceType
@@ -942,22 +918,6 @@ __attribute__((constructor)) static void clk_modern_appkit(void) {
         if (m) o_display_name = method_setImplementation(m, (IMP) doc_display_name);
     }
     class_addMethod(objc_getClass("NSWindow"), sel_registerName("backingScaleFactor"), (IMP)one_scale, "d@:");
-    {
-        Class shape = objc_getClass("CAShapeLayer");
-        const char *objs[] = { "path", "fillColor", "strokeColor", "fillRule", "lineCap", "lineJoin", "lineDashPattern" };
-        const char *floats[] = { "lineWidth", "miterLimit", "strokeStart", "strokeEnd", "lineDashPhase" };
-        char setter[64];
-        for (size_t i = 0; shape && i < sizeof objs / sizeof *objs; i++) {
-            class_addMethod(shape, sel_registerName(objs[i]), (IMP)shape_get_obj, "@@:");
-            snprintf(setter, sizeof setter, "set%c%s:", toupper((unsigned char) objs[i][0]), objs[i] + 1);
-            class_addMethod(shape, sel_registerName(setter), (IMP)shape_set_obj, "v@:@");
-        }
-        for (size_t i = 0; shape && i < sizeof floats / sizeof *floats; i++) {
-            class_addMethod(shape, sel_registerName(floats[i]), (IMP)shape_get_float, "d@:");
-            snprintf(setter, sizeof setter, "set%c%s:", toupper((unsigned char) floats[i][0]), floats[i] + 1);
-            class_addMethod(shape, sel_registerName(setter), (IMP)shape_set_float, "v@:d");
-        }
-    }
     class_addMethod(objc_getClass("NSScreen"), sel_registerName("backingScaleFactor"), (IMP)one_scale, "d@:");
     class_addMethod(objc_getClass("CALayer"), sel_registerName("contentsScale"), (IMP)one_scale, "d@:");
     class_addMethod(objc_getClass("CALayer"), sel_registerName("setContentsScale:"), (IMP)ignore_scale, "v@:d");

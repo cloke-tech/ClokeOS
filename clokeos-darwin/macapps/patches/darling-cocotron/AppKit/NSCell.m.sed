@@ -139,3 +139,9 @@ s/^    \[editor setAlignment: \[self alignment\]\];$/&\
     if (font != nil \&\& _image == nil \&\& _cellType != NSTextCellType \&\& ![self isKindOfClass: NSClassFromString(@"NSImageCell")])\
         _cellType = NSTextCellType;/
 /^- initTextCell: \(NSString \*\) string \{$/,/^\}$/s/userFontOfSize: 0\]/systemFontOfSize: 13]/
+
+# ClokeOS: setControlSize: lässt die Schrift am Mac in Ruhe (compat-Test csf); Cocotron setzte sie jedes Mal auf 13/11/9 zurück.
+/^- \(void\) setControlSize: \(NSControlSize\) size \{$/,/^\}$/{
+/^    \[_font release\];$/d
+/^    _font = \[\[NSFont userFontOfSize/d
+}

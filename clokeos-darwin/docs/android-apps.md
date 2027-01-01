@@ -44,15 +44,18 @@ Currency.app/Contents/MacOS/androidapp      a copy of tux-low, reads Resources/t
   `MADV_DONTNEED` that really returns zeroed memory. `tux-low` has these on both processors. `android/test_sigctx.py` checks
   the register state on x86_64.
 * **4 KiB pages (arm64).** ART and Android libraries assume 4 KiB pages, arm64 XNU maps 16 KiB. `tux/page4k.c` (only in
-  `tux-low`) emulates the difference. `android/test_page4k.py` checks it.
+  `tux-low`) emulates the difference. Kernels since 2026-12-26 give a program with a small `__PAGEZERO` real 4 KiB pages; the
+  file therefore works with the page size the process has. Images built before 2027 with such a kernel carry a `tux-low` that expects 16 KiB:
+  no Android app starts there ("Out of memory" for every library). `android/test_page4k.py` checks it.
 * **Interpreter only.** ART runs without its JIT and without a precompiled boot image. Both need work of their own;
   apps start in seconds, but heavy Java code is slow. Native code (games) runs at full speed.
 * **Window.** `android/atl-window.c` removes GTK's title bar and draws a strip in the app's colour with ClokeOS's traffic
-  lights, title and back arrow, with rounded corners. Esc and the arrow are Android's Back.
+  lights, title and back arrow, with rounded corners. Esc and the arrow are Android's Back. The traffic lights stay hidden until
+  the pointer is close to them or heads roughly towards them.
 * **Sound** goes through ALSA's PulseAudio plug-in to the PulseAudio server that `tux-session` starts (from `/TUX`, else from
   `/TUX-android`). Its output has the same limit as for all Linux programs: today it only reaches a Mac that hosts the VM. Short game sounds (SoundPool) are opened when they are
-  first played. On arm64 GStreamer's code generator (orc) runs under tux and gives
-  the same samples as its C functions; on x86_64 that is untested, so there it keeps to the C functions (`ORC_CODE=backup`).
+  first played. GStreamer's code generator (orc) runs under tux on both architectures and gives
+  the same samples as its C functions.
 
 Fixes in tux that came out of this and help all Linux programs: real file locks (SQLite's WAL mode), `sigaltstack`
 reporting the previous stack, CPU clocks of a single thread, and `/Applications` visible to Linux programs.
@@ -102,6 +105,10 @@ a whole game) were tested on the working image before it.
 | [Apple Flinger](https://f-droid.org/packages/com.gitlab.ardash.appleflinger.android/) 1.6.1 | OpenGL ES game | playable with the mouse, sound works. Some letters and particles show wrong pieces of the texture |
 | Compose sample, Gravity Defied, gles3jni, ATL's demo app | ATL's test set | work |
 
+On 2026-12-31, on a 4B3 image of that day with the corrected `tux-low` and a freshly loaded runtime: Editor and Apple Flinger start (Flinger
+seen up to its menu, sound not checked again), the traffic lights appear when the pointer heads for them or is near, vanish when it moves away, sideways or
+out of the window, and the red one closes the app. NewPipe, Currency and Transistor were not repeated there.
+
 With ClokeOS's additions (next section), on the arm64 VM as uid 501 on 2026-12-24:
 
 | App | Result |
@@ -142,8 +149,7 @@ notifications are untested, one window per app.
 says that ART runs; an installation cut off by a power loss was completed by running `cloke install` again; Currency shows live rates
 and takes mouse and keyboard; Apple Flinger with its x86_64 library reaches its menu, with the same wrong letters as on arm64; Editor with ClokeOS's additions starts and takes text over several lines. A runtime that had lost WebKit while loading was noticed by
 `cloke doctor` and completed by the next installation. Starting takes one to
-three minutes under emulation. Not tested on x86_64: Transistor and the additions made for it (their native part was only compiled), sound, NewPipe, clipboard, the App Store card, and an image built by `pd26/build.sh`
-(the parts were put into a finished image). `cloke` refuses apps that only have arm64 native code and says why; running them would need an arm64 translator.
+three minutes under emulation. On the 4.0 build 4B3 of 2026-12-31 Transistor starts and Apple Flinger plays its button sound. Not tested on x86_64: radio stations in Transistor, game music, NewPipe, clipboard, the App Store card, and a real PC. `cloke` refuses apps that only have arm64 native code and says why; running them would need an arm64 translator.
 
 `tux/gs.c` keeps the program's GS base across signals and `fork`. `android/test_gs.py` checks it with real `%gs` accesses, two threads and a
 fast timer: no error in the x86_64 VM with an AVX processor and with one without AVX, with `tux` and `tux-low` (2026-12-24). Before

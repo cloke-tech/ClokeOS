@@ -16,6 +16,8 @@ cp "$bin" "$top/tux/tux-run" "$top/tux/tux-open" "$top/tux/tux-app" "$top/tux/tu
 # Gamepads: Dienst für Linux-Programme und das HID-Plugin, das PureDarwins IOKit zum Öffnen der Geräte braucht (auch für Mac-Programme)
 "$top/tux/input/build.sh" "$st/bin" >/dev/null 2>&1
 "$here/iohidlib/build.sh" "$st" >/dev/null
+# Ton der Linux-Programme an coreaudiod
+"$top/tux/audio/build.sh" "$st/bin" >/dev/null
 chmod 755 "$st/bin/"*
 # Alpine-Wurzel; die Rechte von /tmp und /root setzt tar auf dem Mac nicht immer
 tar -xzf "$ALPINE_TGZ" -C "$st/root"
@@ -36,6 +38,9 @@ mkdir -p "$st/root/usr/share/themes" "$st/root/etc/gtk-3.0" "$st/root/etc/gtk-4.
 cp -R "$top/overlay-desktop/share/themes/ClokeOS" "$st/root/usr/share/themes/"
 printf '[Settings]\ngtk-theme-name=ClokeOS\ngtk-decoration-layout=close,minimize,maximize:\ngtk-modules=appmenu-gtk-module\n' > "$st/root/etc/gtk-3.0/settings.ini"
 printf '[Settings]\ngtk-decoration-layout=close,minimize,maximize:\n' > "$st/root/etc/gtk-4.0/settings.ini"
+# dieselben Vorgaben für GSettings: sind GNOMEs Schemas installiert, gilt unter Wayland nur noch das (apk übersetzt den Ordner danach neu)
+mkdir -p "$st/root/usr/share/glib-2.0/schemas"
+printf '[org.gnome.desktop.interface]\ngtk-theme="ClokeOS"\n\n[org.gnome.desktop.wm.preferences]\nbutton-layout="close,minimize,maximize:"\n' > "$st/root/usr/share/glib-2.0/schemas/90_clokeos.gschema.override"
 mkdir -p "$st/root/usr/lib/clokeos"
 "$top/tux/probe/build.sh" "$CLOKE_ARCH" "$st/root/usr/lib/clokeos/glibc-probe"
 # Menüs der GTK-3-Programme in der ClokeOS-Leiste (tux/menu)
@@ -49,6 +54,7 @@ $st/bin/tux-open=/usr/bin/tux-open
 $st/bin/tux-app=/usr/bin/tux-app
 $st/bin/tux-session=/usr/bin/tux-session
 $st/bin/tux-input=/usr/bin/tux-input
+$st/bin/tux-audio=/usr/bin/tux-audio
 $st/bin/tux-menubar=/usr/bin/tux-menubar
 @$st/IOHIDLib.plugin=/System/Library/Extensions/IOHIDFamily.kext/Contents/PlugIns/IOHIDLib.plugin
 $top/tux/tux.desktop=/share/applications/tux.desktop

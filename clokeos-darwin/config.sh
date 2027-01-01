@@ -223,6 +223,18 @@ CJK_FONT_SHA256="b76b0433203017ca80401b2ee0dd69350349871c4b19d504c34dbdd80541690
 CJK_FONT="$WORK/download/fonts/NotoSansCJK-Regular.ttc"
 CJK_LICENCE_URL="https://raw.githubusercontent.com/notofonts/noto-cjk/main/Sans/LICENSE"
 
+# Thailändisch und Devanagari (Hindi): Noto Sans (SIL Open Font License 1.1), fester Stand der Sammlung
+NOTO_COMMIT="38b15c279c512f05d3afd06a3ff01dc171ac0d6b"
+NOTO_URL="https://raw.githubusercontent.com/notofonts/notofonts.github.io/$NOTO_COMMIT/fonts"
+NOTO_FONTS=(NotoSansThai-Regular:61cf814eec46b294d6ea4401ac295d0cecd5207bd2331dcc5a15e7301d30ee44
+            NotoSansThai-Bold:2ac6c6e8a478e23b15f76e4894af1fa2210f8f350e4e6e54aad530bec03efbfb
+            NotoSansDevanagari-Regular:4e3c66638958c3e2ab5d37f47a8deb89fffeb7be9985c665a519bbc7ba762313
+            NotoSansDevanagari-Bold:6a09c8d797cfc803d32cdc731e809424d74cbaff59f503de34ade421a08e5bc2)
+
+# Vorlage der Glas-Emoji (macapps/emoji): Noto Color Emoji (SIL Open Font License 1.1)
+EMOJI_URL="https://raw.githubusercontent.com/googlefonts/noto-emoji/3f09871afd5de7289104b2feb6192f5c196af32a/2D/fonts/NotoColorEmoji.ttf"
+EMOJI_SHA256="15671215ab769fdc7162a045d56fd7d7e477c51b04e6b3c761d914d8fdd6cc44"
+
 # GNU bash für /bin/bash (tools/bash-build.sh)
 BASH_VERSION_CLOKE="5.3"
 BASH_URL="https://ftp.gnu.org/gnu/bash/bash-$BASH_VERSION_CLOKE.tar.gz"

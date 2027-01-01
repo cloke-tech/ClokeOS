@@ -1575,3 +1575,16 @@
 "‹  Back" = "‹  Geri";
 "▸ Show Details" = "▸ Ayrıntıları göster";
 "▾ Hide Details" = "▾ Ayrıntıları gizle";
+"iPhone & iPad" = "iPhone & iPad";
+"Sources" = "Kaynaklar";
+"Add Source…" = "Kaynak Ekle…";
+"Remove “%@”…" = "“%@” Kaynağını Kaldır…";
+"Add a source" = "Kaynak ekle";
+"Address of a list in the AltStore format. Only add sources you trust: ClokeOS does not check their apps." = "AltStore biçimindeki bir listenin adresi. Yalnızca güvendiğiniz kaynakları ekleyin: ClokeOS uygulamalarını denetlemez.";
+"Add" = "Ekle";
+"Its apps no longer appear here. Installed apps stay." = "Uygulamaları artık burada görünmez. Yüklü uygulamalar kalır.";
+"The source could not be changed" = "Kaynak değiştirilemedi";
+"For details run in Terminal:\ncloke source %@ %@" = "Ayrıntılar için Terminal’de çalıştırın:\ncloke source %@ %@";
+"No apps. Add a source or check the network connection." = "Uygulama yok. Bir kaynak ekleyin veya ağ bağlantısını denetleyin.";
+"%@ may not work" = "%@ çalışmayabilir";
+"The app is installed, but it uses parts of iOS that ClokeOS does not have yet: %@" = "Uygulama yüklü, ancak ClokeOS’ta henüz bulunmayan iOS bölümlerini kullanıyor: %@";

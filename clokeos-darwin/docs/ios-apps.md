@@ -1,6 +1,6 @@
 # iOS apps on ClokeOS
 
-Status 2026-12-24: 64-bit iOS apps run natively in their own window on arm64 (see "Status").
+Status 2026-12-31: 64-bit iOS apps run in their own window on arm64 (natively) and on x86_64 (simulator builds natively, arm64 apps through `a64run`), see "Status".
 
 Goal: an `.ipa` opens by double click or `cloke install x.ipa`, lands in `/Applications` with its icon and runs in its
 own window, as iPhone apps do on an Apple-silicon Mac.
@@ -40,7 +40,7 @@ No Apple binaries are shipped: neither the iOS SDK nor any framework from it is 
   untouched iOS bundle in a Mac-style bundle, so Dock, Launchpad and Fundus need no special case.
 * **Windows** have no separate title bar; the traffic lights sit in the status bar strip, which is part of the top safe
   area. Mouse button down, drag and up are one touch.
-* **x86_64:** later through `a64run`, which belongs to `xlat/`.
+* **x86_64:** an app with an x86_64 part (a simulator build) runs natively, an arm64 app through `a64run` (`xlat/`). See "x86_64".
 * **xtool** builds apps on ClokeOS. The user supplies `Xcode.xip` and signs in to Apple, if at all, in person.
 
 ## How an app gets in
@@ -58,6 +58,38 @@ call chain there.
 
 Windows open at 375x667 (iPhone) or 1024x768 (iPad only); `CLOKEOS_IOS_SIZE=1000x640` overrides that. Right click opens a context
 menu, Option-drag is a second, mirrored finger. `CLOKEOS_IOS_TRACE=1` logs touches.
+
+## Apps from sources
+
+The App Store page "iPhone & iPad" and `cloke` take apps from sources in the AltStore format, JSON lists in which developers publish their apps
+unencrypted (`ios/store/cloke_ios.py`, in the image `/usr/libexec/clokeos-ios`):
+
+```
+cloke catalog --os ios                      all apps of all sources
+cloke install com.rileytestut.Delta -y      or a name with --from altstore
+cloke source [list | add <https address> | remove <name>]
+```
+
+* Built in are only sources run by the developers of the apps: AltStore, UTM, DolphiniOS. Collections by third parties can hold copied or changed
+  apps; the user may add them, ClokeOS does not check them.
+* Addresses must be https. A checksum in the source is checked, and the `.ipa` must carry the bundle id the source announced. Apps only for paying
+  supporters and AltStore PAL's marketplace packages are left out. `cloke update` stays with the source an app came from.
+* A source lists what exists, not what runs here. After installing, the App Store names frameworks that ClokeOS lacks.
+* **No Apple ID.** Apps from Apple's App Store arrive encrypted with FairPlay, for the Mac too: Apple's store service decrypts Mac packages with keys
+  bound to the device. Signing in would only yield files that ClokeOS refuses, so there is no such sign-in and no hook for tools that remove the encryption.
+
+## x86_64
+
+UIKit and the other frameworks are built for both processors. The installer picks the part to run and notes it as `ClokeOSiOSCPU` in the
+wrapper's `Info.plist`:
+
+* **x86_64 part in the app** (what Xcode builds for the simulator on an Intel Mac): runs natively. Simulator programs call `stat`, `readdir` and
+  others under their plain names and mean the versions with 64-bit inode numbers; macOS and PureDarwin call those `...$INODE64`, so
+  `libSystem.I.dylib` (`ios/shim/system.c`) passes them on.
+* **arm64 only** (every published `.ipa`): runs through `a64run`. `pd26/a64-macfw.sh` puts the arm64 UIKit into the guest root
+  `/Library/ClokeOS/arm64`. The wrapper holds a copy of `a64run` named like the program, because the Dock recognises an app by the path of its
+  process; the copy is renewed at start when its size differs from the system's.
+* 32-bit apps go to touchHLE as on arm64.
 
 ## Swift apps
 
@@ -97,7 +129,9 @@ xtool and Swift for Linux need glibc, which Alpine does not have (`gcompat` is n
 therefore runs them under `tux` in a small Ubuntu 24.04 base of their own, `/Library/ClokeOS/xtool`. Nothing of it is in the image.
 
 **It needs `tux` from 2026-12-24 or later.** With an older one `clokeos-swift` still downloads 1.1 GB, and the SDK installation and the build then
-fail. The checks here ran with the first version of these `tux` fixes; the build was not repeated with the version on main (see "`tux`" below).
+fail. Repeated on 2026-12-31 with the version on main: SDK installed, `ios/xtool/demo` built in 180 s, the `.ipa` installed by double click and started
+(it needs the Swift Foundation overlay in the image, see "Swift apps"; without it the app crashes at start).
+If you pack the SDK yourself to move it into ClokeOS, use `tar --format gnutar`: ClokeOS's `tar` stops at pax headers ("bad header").
 
 1. `sudo xtool clokeos-setup` downloads the Ubuntu base and xtool 1.26.0 (about 85 MB, checksums are in the script).
 2. `sudo xtool clokeos-swift` (arm64 only so far) adds the Swift 6.4.4 toolchain from swift.org (1.1 GB), 69 Ubuntu packages (62 MB) and LLVM's
@@ -131,18 +165,23 @@ What stood in the way, and where the answer is:
 ## Building
 
 `ios/build.sh` compiles against UIKit's headers from the Command Line Tools (Mac Catalyst part, `ios/testsdk.py` builds the
-search path); no Xcode and no iOS SDK. `ios/gen.py` adds what the headers name and nobody wrote yet: constants, empty
-classes, a table of missing methods. `pd26/ios.sh` brings it into the image, called by `pd26/build.sh`. On x86_64 only the
-installer is included, and it says why an app cannot run.
+search path); no Xcode and no iOS SDK. It builds for arm64 and x86_64. `ios/gen.py` adds what the headers name and nobody wrote yet: constants, empty
+classes, a table of missing methods. `pd26/ios.sh` brings it into the image, called by `pd26/build.sh`.
+
+**AppKit in the same process (2026-12-31).** The Mac AppKit extends `CALayer` with categories and method hooks written for Darling's
+QuartzCore (`macapps/appkit/modernviews.m`, `softlayers.m`). They also land in the `CALayer` of `ios/QuartzCore`, and the two then call each
+other in a circle: every iOS app crashed at start. `ios/QuartzCore/CLKOwn.m` notes its own methods when it loads, `UKBind.m` restores them
+once AppKit is ready. Start an iOS app after changes to AppKit's layer code.
 
 ## Status
 
 | Step | State |
 |---|---|
 | Projects and design | done |
-| UIKit test app from an `.ipa` (`ios/demo`) | runs, checked in the arm64 VM (HVF) |
-| Real open-source app | runs: Puzzles for iOS |
-| touchHLE | runs its own test app from an `.ipa` on arm64; no real game tried yet |
+| UIKit test app from an `.ipa` (`ios/demo`) | runs, checked in the arm64 VM (HVF) and on x86_64 (native simulator build, and the arm64 build through `a64run`) |
+| Real open-source app | runs on arm64: Puzzles for iOS; on x86_64 the list appears, opening a game ends it (see "Known gaps") |
+| touchHLE | runs its own test app from an `.ipa` on arm64 and x86_64; no real game tried yet |
+| App Store page "iPhone & iPad" | list, icons, add and remove a source, install and remove an app checked on arm64; Clip (AltStore) installs, but needs SwiftUI and stops at start. None of the listed apps is known to run yet |
 | Swift apps with UIKit | run on arm64 if the image has the Swift Foundation overlay; UIKit's Swift value types are missing |
 | xtool | builds a UIKit project (`ios/xtool/demo`) into an `.ipa` on ClokeOS arm64, and that app runs (needs `tux` from 2026-12-24 or later) |
 
@@ -165,11 +204,11 @@ storyboards load and were used as a test.
 
 ## Known gaps
 
-* touchHLE: no commercial game tested (none is free), sound not tested, no graphics acceleration; the x86_64 build
-  compiles but was not started. Its window opens in the top left corner; there the compositor does not react to the traffic lights until the window is moved away from the screen edge.
+* touchHLE: no commercial game tested (none is free), sound not tested, no graphics acceleration. Its window opens in the top left corner; there the compositor does not react to the traffic lights until the window is moved away from the screen edge.
 * No WebKit, NSURLSession, CoreLocation, CoreData, AVFoundation, Metal, OpenGL ES, GameKit, StoreKit, SwiftUI.
 * UIKit: no on-screen keyboard (the Mac keyboard types), no printing, no drag and drop between apps, no `UIDynamicAnimator`,
   curl pages scroll instead. Classes that exist only as empty shells are logged when used.
 * Symbols (`systemImageNamed:`): own drawings for common names only; others show a circle and are logged.
-* x86_64: needs `a64run` (`xlat/`) to start a program whose frameworks come from `IOSFrameworks`/`IOSLibs` in its arm64
-  guest root (`/Library/ClokeOS/arm64`), including `DYLD_FRAMEWORK_PATH`, and to reach the Wayland socket. Not started.
+* x86_64, arm64 apps: `a64run` aborts inside libdispatch when `dispatch_sync` meets a busy queue on a workloop
+  (seen once in `_dispatch_event_loop_wait_for_ownership` and once in `_dispatch_lane_class_barrier_complete`). Puzzles hit it both times a game was
+  opened, through `-[NSUserDefaults setObject:forKey:]`. Suspected, not confirmed: `kevent_id` / `sync_wait_ev` in `xlat/a64run.c`. xtool was not tried on x86_64.

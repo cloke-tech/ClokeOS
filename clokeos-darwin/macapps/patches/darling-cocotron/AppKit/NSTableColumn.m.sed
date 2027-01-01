@@ -46,3 +46,9 @@ s/^        _isEditable = \[keyed decodeBoolForKey: @"NSIsEditable"\];$/&\
     _width = width;\
     if (old != width)\
         [(id) _tableView _clkColumn: self resizedFrom: old];/
+# ClokeOS: Darlings Header kennt isHidden nicht; ohne Deklaration gilt id, und auf x86_64 (BOOL = signed char) bricht der Bau ab
+s/^@implementation NSTableColumn$/@interface NSTableColumn (ClkHidden)\
+- (BOOL) isHidden;\
+@end\
+\
+&/

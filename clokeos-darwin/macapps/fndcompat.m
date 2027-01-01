@@ -74,6 +74,9 @@ static NSComparisonResult compareNumbers(NSNumber *a, NSNumber *b) {
     double x = [a doubleValue], y = [b doubleValue];
     return x < y ? NSOrderedAscending : x > y ? NSOrderedDescending : NSOrderedSame;
   }
+  BOOL ua = strchr("QL", [a objCType][0]) != NULL, ub = strchr("QL", [b objCType][0]) != NULL;   /* über LLONG_MAX */
+  if (ua && (long long)[a unsignedLongLongValue] < 0) return ub && [b unsignedLongLongValue] >= [a unsignedLongLongValue] ? ([a unsignedLongLongValue] == [b unsignedLongLongValue] ? NSOrderedSame : NSOrderedAscending) : NSOrderedDescending;
+  if (ub && (long long)[b unsignedLongLongValue] < 0) return NSOrderedAscending;
   long long x = [a longLongValue], y = [b longLongValue];
   return x < y ? NSOrderedAscending : x > y ? NSOrderedDescending : NSOrderedSame;
 }
@@ -258,3 +261,21 @@ __attribute__((constructor)) static void clk_sandbox_init(void) {
 }
 - (NSUInteger) hash { return [[self key] hash] * 2 + [self ascending]; }
 @end
+
+/* +bundleWithIdentifier: fand ein Framework erst, nachdem CoreFoundation das Bündel einmal angelegt hatte. Auf dem Mac findet es jedes geladene.
+ * Logics Plug-in-Fenster holten deshalb beim ersten Laden ihre Schriften und Farben aus dem falschen Bündel (compat-Test bid). */
+static IMP o_bundle_id;
+static id clk_bundle_id(id self, SEL c, NSString *ident) {
+    id b = ((id (*)(id, SEL, id)) o_bundle_id)(self, c, ident);
+    if (b != nil || ident == nil) return b;
+    CFBundleRef cf = CFBundleGetBundleWithIdentifier((CFStringRef) ident);
+    CFURLRef u = cf ? CFBundleCopyBundleURL(cf) : NULL;
+    if (u == NULL) return nil;
+    b = [NSBundle bundleWithURL: (NSURL *) u];
+    CFRelease(u);
+    return b;
+}
+__attribute__((constructor)) static void clk_bundle_init(void) {
+    Method m = class_getClassMethod([NSBundle class], @selector(bundleWithIdentifier:));
+    if (m) o_bundle_id = method_setImplementation(m, (IMP) clk_bundle_id);
+}

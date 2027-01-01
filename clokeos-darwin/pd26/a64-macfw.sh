@@ -69,12 +69,21 @@ fetch() { # Datei aus dem Image holen, symbolische Links als Links
     [ -s "$out$l" ] || { rm -f "$out$l"; case " $missing " in *" $l "*) ;; *) missing="$missing $l" ;; esac; }
   fi
 }
+# UIKit und QuartzCore für iOS-Programme (docs/ios-apps.md), gegen dieselben Frameworks gebaut; CLOKEOS_NO_IOS=1 lässt sie weg
+if [ -z "${CLOKEOS_NO_IOS:-}" ]; then
+  "$top/ios/build.sh" > "$(dirname "$out")/ios-arm64.log" 2>&1 || { tail -20 "$(dirname "$out")/ios-arm64.log" >&2; exit 1; }
+  cp -R "$work/out/ios-arm64/IOSFrameworks" "$out/Library/ClokeOS/"
+fi
 # WS.backend lädt libwayland mit dlopen
 for l in /usr/lib/libwayland-client.0.dylib /usr/lib/libwayland-cursor.0.dylib /usr/lib/libFoundation.dylib /usr/lib/libCoreFoundation.dylib; do fetch "$l"; done
 n=-1
 while c=$(find "$out/usr/lib" | wc -l); [ "$c" != "$n" ]; do
   n=$c; for l in $(needs "$out/Library" "$out/usr/lib"); do fetch "$l"; done
 done
+if [ -z "${CLOKEOS_NO_IOS:-}" ]; then   # erst jetzt: ihre eigenen Namen (/usr/lib/libobjc.I.dylib ...) gibt es im arm64-Image nicht
+  cp -R "$work/out/ios-arm64/IOSLibs" "$out/Library/ClokeOS/"
+  [ -n "${CLOKEOS_IOS_SYMBOLS:-}" ] || strip -x "$out"/Library/ClokeOS/IOSFrameworks/*.framework/{UIKit,QuartzCore,UIKitHost} "$out"/Library/ClokeOS/IOSLibs/*.dylib 2>/dev/null || true
+fi
 for f in "$out/usr/lib/swift"/*.dylib; do  # isa-Maske wie im arm64-Image (pd26/build.sh)
   if python3 -I "$here/arm64/isamask.py" "$f" | grep -q "^ *[1-9]"; then codesign -f -s - "$f" 2>/dev/null; fi
 done

@@ -239,11 +239,22 @@ id ClkControllerOfView(NSView *v) { return aget(v, &k_vc); }
         path = [s _clkNibPath: name];
         if (![[NSFileManager defaultManager] fileExistsAtPath: path]) path = nil;
     }
-    if (!name)
-        for (Class k = [self class]; k && k != [NSViewController class] && !path; k = [k superclass]) {
+    if (!name) {
+        /* Ohne Namen: eine Nib, die wie die Klasse heißt (Oberklassen zählen nicht), sonst eine leere Ansicht 500x500, die mitwächst (Test nvc).
+         * Logic Pros Ultrabeat baut seine Oberfläche in so eine leere Ansicht. */
+        Class k = [self class];
+        if (k != [NSViewController class]) {
             NSString *n = [[NSStringFromClass(k) componentsSeparatedByString: @"."] lastObject];
-            path = [([self nibBundle] ?: [NSBundle bundleForClass: k]) pathForResource: n ofType: @"nib"];
+            path = [[self nibBundle] pathForResource: n ofType: @"nib"] ?: [[NSBundle bundleForClass: k] pathForResource: n ofType: @"nib"];
         }
+        if (!path) {
+            NSView *v = [[NSView alloc] initWithFrame: NSMakeRect(0, 0, 500, 500)];
+            [v setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
+            [self setView: v];
+            [v release];
+            return YES;
+        }
+    }
     if (!path) return NO;
     NSMutableDictionary *names = [NSMutableDictionary dictionaryWithObject: self forKey: NSNibOwner];
     if (aget(self, &k_ext)) [names addEntriesFromDictionary: aget(self, &k_ext)];

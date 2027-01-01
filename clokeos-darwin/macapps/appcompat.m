@@ -94,14 +94,6 @@ __attribute__((constructor)) static void clk_init2(void) {
     }
 }
 
-/* CoreText-Platzhalter: Schriftregistrierung ist nicht vorhanden (Platzhalter liegt nicht ausführbar), also still bejahen */
-static bool clk_regfonts(CFArrayRef urls, int scope, bool enabled, void *handler) { return true; }
-static bool clk_regfonts2(CFArrayRef urls, int scope, CFArrayRef *errs) { if (errs) *errs = NULL; return true; }
-extern bool CTFontManagerRegisterFontURLs(CFArrayRef, int, bool, void *) __attribute__((weak_import));
-extern bool CTFontManagerRegisterFontsForURLs(CFArrayRef, int, CFArrayRef *) __attribute__((weak_import));
-__attribute__((used, section("__DATA,__interpose"))) static struct { void *n, *o; } clk_ip1 = { (void *)clk_regfonts, (void *)CTFontManagerRegisterFontURLs };
-__attribute__((used, section("__DATA,__interpose"))) static struct { void *n, *o; } clk_ip2 = { (void *)clk_regfonts2, (void *)CTFontManagerRegisterFontsForURLs };
-
 /* Logic Pro baut Begrüßung und Kaufhinweise im Fenster "Neues Projekt" mit SwiftUI (TowerAccessViewFactory); das gibt es auf ClokeOS nicht, der Aufruf
  * endet in einem Sprung auf 0. Die drei Erzeuger (Klassenmethoden) liefern hier leere Ansichten. */
 static id clk_emptyView(id self, SEL _cmd) {

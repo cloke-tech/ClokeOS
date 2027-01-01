@@ -46,6 +46,20 @@ statements. Apple's stores can be read (Logic's sound library). Stores written b
   as outdated in that override, and since drawing changes layers it never finished. Setting an equal value does nothing.
 * **Look** (`glass.m`, `popup.m`, `menus.m`, `toolbar.m`, `modernviews.m`): Liquid Glass controls with the accent colour, light and dark. Default buttons
   answer Return, key equivalents follow the key window, `flagsChanged` is sent.
+* **Rounded buttons** are drawn at every height with the Mac's measurements: the body is 24, 20 or 16 points high and centred in the frame. Programs
+  built with an older SDK get the older, narrower body.
+* **Other scripts** (`fontnames.m`, `NSBidiHelper.m.sed`, `ctline.m`): fontconfig picks a substitute font for characters the chosen font lacks, with the
+  same weight. Chinese characters and kana follow the preferred languages (simplified Chinese forms if none is Chinese, Japanese or Korean, as on
+  macOS), Hangul uses the Korean font. Hebrew and Arabic run from right to left, Arabic letters are joined, in text fields and in CoreText lines.
+  Brackets are paired. Glyph order matches Apple's CoreText for 16 sample lines, except that the ligature lam-alef keeps an empty second glyph.
+* **Hindi, Thai, emoji** (`clusterglyphs.c`, `clusters.m`): HarfBuzz from the base image shapes them. The text system expects one glyph per 16-bit
+  character, so each group of characters becomes one virtual glyph (numbers from 0xC000) that knows its parts, positions and width; the group's other
+  characters get an empty glyph. Emoji sequences (families, flags, skin tones, keycaps) are one character for the caret, selection and delete; compared
+  with macOS, two differences: a click inside an emoji puts the caret behind it (macOS: before it), and forward delete takes a Hindi conjunct with its
+  vowel at once (macOS: in two steps). Backspace is bound as 0x7F, the code macOS sends. Emoji are drawn in colour from `/Library/ClokeOS/Emoji/ClokeOSEmoji.ttf`, which `macapps/emoji/glass.py` makes from Noto Color Emoji
+  (glossy glass look, details unchanged); layout uses the one-colour Noto Emoji, which also shows when a picture is missing. Only Mac programs draw
+  them: the base image's FreeType cannot read PNG. Not done: line breaks inside Thai text, which has no spaces, and glyph outlines
+  (`CTFontCreatePathForGlyph`) of such groups. The fonts Noto Sans Thai and Noto Sans Devanagari are added by `pd26/build.sh`. The Unicode tables come from Darling's `UNIDATA` at build time (`macapps/bididata.py`).
 * **Sheets, alerts, popovers** (`sheets.m`, `alert.m`): the parent is dimmed. `documents.m` has the save question and hides known extensions.
 * **Clip views** drop their cached transform when the document view changes. Otherwise a second column in a browser was drawn upside down.
 * **Images** are looked up in the program's own bundle only.

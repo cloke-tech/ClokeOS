@@ -1,3 +1,6 @@
+# ClokeOS: zusammengesetzte Glyphen (appkit/clusterglyphs.c)
+1i\
+#include "clkcluster.h"
 # ClokeOS: Umrisse von Glyphen (FreeType-Metriken, 26.6-Festkomma, y nach oben wie bei CoreGraphics) für CTFontGetBoundingRectsForGlyphs;
 # boundingRect (Rechteck um alle Glyphen) war nur in der abstrakten Klasse da und warf eine Ausnahme (-[NSFont boundingRectForFont])
 /^- \(void\) getAdvancements: \(CGSize \*\) advancements$/i\
@@ -12,6 +15,11 @@
     FT_Face face = [o2Font face];\
     FT_Set_Char_Size(face, 0, _size * ClkFaceScale(face) * 64, 72, 72);\
     for (NSUInteger i = 0; i < count; i++) {\
+        if (ClkClusterGet(face, glyphs[i])) {\
+            CGFloat k = _size / face->units_per_EM;\
+            rects[i] = CGRectMake(0, face->descender * k, ClkFaceAdvance(face, glyphs[i], _size), (face->ascender - face->descender) * k);\
+            continue;\
+        }\
         if (FT_Load_Glyph(face, glyphs[i], FT_LOAD_DEFAULT | FT_LOAD_NO_BITMAP) != 0) {\
             rects[i] = CGRectZero;\
             continue;\

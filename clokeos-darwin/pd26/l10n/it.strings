@@ -1575,3 +1575,16 @@
 "‹  Back" = "‹  Indietro";
 "▸ Show Details" = "▸ Mostra dettagli";
 "▾ Hide Details" = "▾ Nascondi dettagli";
+"iPhone & iPad" = "iPhone & iPad";
+"Sources" = "Fonti";
+"Add Source…" = "Aggiungi fonte…";
+"Remove “%@”…" = "Rimuovi “%@”…";
+"Add a source" = "Aggiungi una fonte";
+"Address of a list in the AltStore format. Only add sources you trust: ClokeOS does not check their apps." = "Indirizzo di un elenco in formato AltStore. Aggiungi solo fonti affidabili: ClokeOS non controlla le loro app.";
+"Add" = "Aggiungi";
+"Its apps no longer appear here. Installed apps stay." = "Le sue app non appariranno più qui. Le app installate restano.";
+"The source could not be changed" = "Impossibile modificare la fonte";
+"For details run in Terminal:\ncloke source %@ %@" = "Per i dettagli esegui nel Terminale:\ncloke source %@ %@";
+"No apps. Add a source or check the network connection." = "Nessuna app. Aggiungi una fonte o controlla la connessione di rete.";
+"%@ may not work" = "%@ potrebbe non funzionare";
+"The app is installed, but it uses parts of iOS that ClokeOS does not have yet: %@" = "L’app è installata, ma usa parti di iOS che ClokeOS non ha ancora: %@";

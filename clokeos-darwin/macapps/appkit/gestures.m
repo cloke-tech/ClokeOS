@@ -1,5 +1,6 @@
 /* Gestenerkenner (Klick, Ziehen, langes Drücken) und NSSwitch; Darlings Fassungen sind Platzhalter. Die Ereignisse kommen aus -[NSWindow sendEvent:]
  * (sheets.m ruft ClkGestureEvent). Vergrößern und Drehen gibt es ohne Trackpad-Ereignisse nur als Klassen. Vorgabewerte am Mac gemessen. */
+#import "clkclassic.h"
 #import <AppKit/AppKit.h>
 #import <AppKit/NSGestureRecognizer.h>
 #import <AppKit/NSClickGestureRecognizer.h>
@@ -354,9 +355,12 @@ void ClkDrawSwitch(NSRect r, BOOL on, BOOL enabled, NSView *v);   /* glass.m */
 - (void) setAction: (SEL) a { _swAction = a; }
 - (BOOL) isEnabled { return !_swOff; }
 - (void) setEnabled: (BOOL) f { _swOff = !f; [self setNeedsDisplay: YES]; }
-- (NSSize) intrinsicContentSize { return NSMakeSize(54, 24); }
-- (NSSize) fittingSize { return NSMakeSize(54, 24); }
-- (void) sizeToFit { [self setFrameSize: NSMakeSize(54, 24)]; }
+- (NSEdgeInsets) alignmentRectInsets { return ClkClassic() ? NSEdgeInsetsMake(1, 2, 2, 2) : NSEdgeInsetsMake(0, 0, 0, 0); }
+- (NSSize) intrinsicContentSize { return ClkClassic() ? NSMakeSize(38, 22) : NSMakeSize(54, 24); }
+- (CGFloat) firstBaselineOffsetFromTop { return ClkClassic() ? 15.5 : 16.5; }
+- (CGFloat) lastBaselineOffsetFromBottom { return ClkClassic() ? 6.5 : 7.5; }
+- (NSSize) fittingSize { return ClkClassic() ? NSMakeSize(38, 22) : NSMakeSize(54, 24); }
+- (void) sizeToFit { [self setFrameSize: ClkClassic() ? NSMakeSize(42, 25) : NSMakeSize(54, 24)]; }
 - (BOOL) acceptsFirstMouse: (NSEvent *) e { return YES; }
 - (void) performClick: (id) sender {
     if (_swOff) return;

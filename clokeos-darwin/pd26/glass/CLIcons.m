@@ -77,6 +77,26 @@ static NSImage *imageOf(NSBitmapImageRep *rep)
     return img;
 }
 
+// Deckung außerhalb des gerundeten Rechtecks to wegnehmen (Bilder kümmern sich nicht um addClip); gleich in allen vier Ecken
+static void rounded(NSBitmapImageRep *rep, int n, NSRect to)
+{
+    unsigned char *px = [rep bitmapData];
+    const float rad = NSWidth(to) * .2275, hx = NSWidth(to) / 2, hy = NSHeight(to) / 2;
+
+    if (px == NULL)
+        return;
+    for (int y = 0; y < n; y++)
+        for (int x = 0; x < n; x++) {
+            float dx = fabsf(x + .5f - (float)NSMidX(to)) - (hx - rad), dy = fabsf(y + .5f - (float)NSMidY(to)) - (hy - rad);
+            float d = hypotf(fmaxf(dx, 0), fmaxf(dy, 0)) + fminf(fmaxf(dx, dy), 0) - rad;   // Abstand zum Rand, innen negativ
+            float a = fminf(fmaxf(.5f - d, 0), 1);
+            unsigned char *p = px + ((size_t)y * n + x) * 4;
+
+            for (int i = 0; a < 1 && i < 4; i++)   // Farben sind mit der Deckung malgenommen
+                p[i] = p[i] * a + .5f;
+        }
+}
+
 // Bild eingepasst in r eines leeren Quadrats der Seite n; clip rundet es wie die Grundform
 static NSBitmapImageRep *drawn(NSImage *img, int n, NSRect r, NSImage *under, BOOL clip)
 {
@@ -95,9 +115,11 @@ static NSBitmapImageRep *drawn(NSImage *img, int n, NSRect r, NSImage *under, BO
         CGFloat k = MIN(NSWidth(r) / s.width, NSHeight(r) / s.height);
         NSRect to = NSMakeRect(NSMidX(r) - s.width * k / 2, NSMidY(r) - s.height * k / 2, s.width * k, s.height * k);
 
-        if (clip)
-            [[NSBezierPath bezierPathWithRoundedRect:to xRadius:NSWidth(to) * .2275 yRadius:NSWidth(to) * .2275] addClip];
         [img drawInRect:to fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1];
+        if (clip) {
+            [[NSGraphicsContext currentContext] flushGraphics];
+            rounded(rep, n, to);
+        }
     }
     [[NSGraphicsContext currentContext] flushGraphics];
     [NSGraphicsContext restoreGraphicsState];

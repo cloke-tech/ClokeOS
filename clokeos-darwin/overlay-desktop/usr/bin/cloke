@@ -8,6 +8,7 @@
   cloke list                packages installed through cloke
   cloke update              upgrade everything cloke installed
   cloke backends            which backends and compatibility layers this system has
+  cloke source [list | add <address> | remove <name>]   where iPhone and iPad apps come from (AltStore format)
 
 Backends (used when present on this system): brew | dnf, apt, pacman, flatpak, AppImage |
 winget, choco. Software for another OS is offered too and installed through a compatibility
@@ -15,11 +16,14 @@ layer: Windows programs through Raven (the installer comes from the winget-pkgs 
 Linux programs through the layer named in CLOKE_LINUX_LAYER (a command that runs its arguments
 inside a Linux environment, for example "cloke-linux --"). Android apps come from F-Droid
 (--from fdroid) or from a file (cloke install some.apk) and run in the Android Translation Layer.
+iPhone and iPad apps come from sources in the AltStore format (--from altstore) or from a file;
+apps from Apple's App Store are encrypted and do not run here.
 
 Options: -y/--yes takes the recommended version without asking, --from <backend> picks a backend,
---os macos|linux|windows|android limits the list to one OS, --json (search) prints machine-readable output.
+--os macos|linux|windows|android|ios limits the list to one OS, --json (search) prints machine-readable output.
 """
 import argparse
+import glob
 import json
 import os
 import platform
@@ -71,7 +75,7 @@ ARCH = platform.machine().lower()
 OS_LABEL = {"macos": "macOS", "linux": "Linux", "windows": "Windows", "android": "Android", "ios": "iOS"}
 # Native first, then the order in which the OSes make sense as a fallback.
 OS_ORDER = {
-    "macos": ["macos", "linux", "windows", "android"],
+    "macos": ["macos", "ios", "linux", "windows", "android"],
     "linux": ["linux", "windows", "macos", "android"],
     "windows": ["windows", "linux", "macos", "android"],
 }[HOST]
@@ -90,6 +94,7 @@ BACKENDS = {
     "choco": ("windows", "choco", 1),
     "fdroid": ("android", None, 0),
     "android": ("android", None, 1),     # APK-Dateien, keine Suche
+    "altstore": ("ios", None, 0),        # Quellen im AltStore-Format (ios/store/cloke_ios.py)
 }
 
 # Popular programs with their ids per backend, so other OSes' versions can be listed even where
@@ -156,7 +161,7 @@ class Pkg:
 
     def layer(self):
         """Compatibility layer this package needs on this system, or '' when it runs natively."""
-        if self.os == HOST:
+        if self.os in (HOST, "ios"):
             return ""
         return {"windows": "raven", "linux": "linux", "android": "android"}.get(self.os, "macos")
 
@@ -241,6 +246,8 @@ def have(backend):
         return tux_root() is not None
     if backend in ("fdroid", "android"):
         return android() is not None
+    if backend == "altstore":
+        return ios() is not None
     cmd = BACKENDS[backend][1]
     return True if cmd is None else shutil.which(cmd) is not None
 
@@ -345,7 +352,8 @@ def search_appimage(q):
 
 
 SEARCHERS = {"apps": lambda q: search_apps(q), "apk": lambda q: search_apk(q), "brew": search_brew, "dnf": search_dnf, "apt": search_apt, "pacman": search_pacman, "flatpak": search_flatpak,
-             "appimage": search_appimage, "winget": search_winget, "choco": search_choco, "fdroid": lambda q: search_fdroid(q), "android": lambda q: []}
+             "appimage": search_appimage, "winget": search_winget, "choco": search_choco, "fdroid": lambda q: search_fdroid(q), "android": lambda q: [],
+             "altstore": lambda q: [Pkg("altstore", *x) for x in ios().search(q)]}
 
 
 def catalog_entry(q):
@@ -361,7 +369,7 @@ def find(q, only_os=None, only_backend=None):
     cat_name, cat = catalog_entry(q)
     wanted = [b for b in BACKENDS if (not only_backend or b == only_backend) and (not only_os or BACKENDS[b][0] == only_os)]
     if HOST != "macos":
-        wanted = [b for b in wanted if b not in ("apps", "apk", "fdroid", "android")]
+        wanted = [b for b in wanted if b not in ("apps", "apk", "fdroid", "android", "altstore")]
     elif not only_backend and only_os != "android" and "fdroid" in wanted and not (have("fdroid") and caps().get("android", {}).get("ok")):
         wanted = [b for b in wanted if BACKENDS[b][0] != "android"]   # nur anbieten, was hier auch läuft
     if HOST != "linux":
@@ -390,6 +398,8 @@ def find(q, only_os=None, only_backend=None):
         cands = [p for p in cands if p.score >= (3 if b == "appimage" else 2)]
         if cands:
             picks.append(cands[0])
+            if b == "altstore":     # "UTM" und "UTM SE" sind zwei Apps
+                picks.extend(cands[1:4])
             if b == "fdroid":       # viele kleine Apps heißen ähnlich ("Currency", "Currency Converter"): nicht nur eine zeigen
                 picks.extend(cands[1:8 if ANDROID_ASKED else 3])
             if b == "brew" and cands[0].kind != "cask":
@@ -421,7 +431,7 @@ def recommended(picks):
             cls = 0
         elif p.os == "linux":
             cls = 1
-        elif p.os == HOST:
+        elif p.os == HOST or p.os == "ios":
             cls = 2
         else:
             cls = 3
@@ -461,7 +471,7 @@ CAPS = {
     "linux-userns": "Linux sandboxes (Flatpak, Steam runtime: bubblewrap / user namespaces)",
     "linux-opengl": "Linux OpenGL / OpenGL ES (software, Mesa llvmpipe)",
     "linux-vulkan": "Linux Vulkan (software, Mesa lavapipe)",
-    "linux-audio": "Linux audio (PulseAudio under tux, streamed to the Mac by tux-session)",
+    "linux-audio": "Linux audio (PulseAudio under tux, played by the system's sound output)",
     "linux-dbus": "Linux D-Bus session bus (notifications, portals, GTK/Qt apps)",
     "linux-x11": "Linux X11 programs (Xwayland, windows via xwayland-satellite)",
     "linux-gamepad": "Gamepads in Linux programs (tux-input)",
@@ -489,9 +499,17 @@ def _probe(cmd, timeout=20):
         return False, str(e)
 
 
-def probe_caps():
+def probe_caps(group=None):
+    """Alle Fähigkeiten prüfen oder nur eine Gruppe: mac-gui, mac-metal, linux, windows, android."""
+    todo = CAP_GROUPS if group is None else (group,)
     res = {}
-    fw = "/System/Library/Frameworks"
+    for g in todo:
+        res.update(globals()["_probe_" + g.replace("-", "_")]())
+    return {k: {"ok": bool(v[0]), "why": v[1]} for k, v in res.items()}
+
+
+def _probe_mac_gui():
+    res = {}
     # Mac-Programme aus Apples SDK laufen mit Darlings AppKit (WS-Backend) aus /Library/ClokeOS/MacFrameworks, gestartet über
     # /usr/libexec/clokeos-macapp. PureDarwins eigenes AppKit unter /System zählt nicht: es führt Apple-SDK-Programme nicht aus.
     macapp, macfw = "/usr/libexec/clokeos-macapp", "/Library/ClokeOS/MacFrameworks"
@@ -505,6 +523,12 @@ def probe_caps():
         res["mac-gui"] = (ok, "Darling AppKit (Wayland backend), Hallo.app resolves" if ok else why)
     else:
         res["mac-gui"] = (True, "Darling AppKit (Wayland backend) present")
+    return res
+
+
+def _probe_mac_metal():
+    res = {}
+    fw = "/System/Library/Frameworks"
     # Metal: PureDarwins Metal.framework (airjitd) hat immer ein Gerät, rechnet ohne GPU-Treiber aber auf der CPU
     # ("AIRJITD: cpu backend"); für Spiele zählt nur ein GPU-Backend (Vulkan/OpenGL auf echter Hardware)
     if not os.path.isdir(fw + "/Metal.framework"):
@@ -525,6 +549,11 @@ def probe_caps():
                 res["mac-metal"] = (True, "Metal device" + (f" ({backend})" if backend else ""))
         except (OSError, subprocess.TimeoutExpired) as e:
             res["mac-metal"] = (False, f"Metal probe failed: {e}")
+    return res
+
+
+def _probe_linux():
+    res = {}
     lc = layer_command("linux")
     if not lc:
         why = "no Linux layer: neither tux with an Alpine root (/TUX) nor CLOKE_LINUX_LAYER"
@@ -561,7 +590,7 @@ def probe_caps():
                 try:
                     r = subprocess.run(lc + ["/usr/bin/eglinfo", "-p", "surfaceless", "-B"], capture_output=True, timeout=90)
                     m = [l for l in r.stdout.decode(errors="replace").splitlines() if "renderer" in l.lower()]
-                    res["linux-opengl"] = ("llvmpipe" in " ".join(m), (m[0].strip() if m else why)[:160])
+                    res["linux-opengl"] = (bool(m), (m[0].strip() if m else why)[:160])
                 except (OSError, subprocess.TimeoutExpired):
                     res["linux-opengl"] = (False, why)
             else:
@@ -583,7 +612,7 @@ def probe_caps():
                 except (OSError, subprocess.TimeoutExpired):
                     st = ""
                 res["linux-dbus"] = ("bus: up" in st, "session bus is up" if "bus: up" in st else "tux-session ensure starts it (apk add dbus)")
-                res["linux-audio"] = ("pulse/native: up" in st, "PulseAudio runs (PCM goes to the Mac: run.sh with CLOKEOS_VM_AUDIO=1)" if "pulse/native: up" in st else "tux-session ensure starts it (apk add pulseaudio)")
+                res["linux-audio"] = ("pulse/native: up" in st, "PulseAudio runs, tux-audio plays it through coreaudiod" if "pulse/native: up" in st else "tux-session ensure starts it (apk add pulseaudio pulseaudio-utils)")
                 g = re.search(r"input: up \((\d+)\)", st)
                 res["linux-gamepad"] = (bool(g), f"tux-input runs, {g.group(1)} connected" if g else "tux-session ensure starts it")
                 x = re.search(r"x11: up \((:\d+)\)", st)
@@ -597,26 +626,65 @@ def probe_caps():
                 for k in ("linux-dbus", "linux-audio", "linux-x11", "linux-gamepad"):
                     res[k] = (False, "tux-session is not installed")
             if os.path.exists(root + "/usr/bin/bwrap"):
-                res["linux-userns"] = _probe(lc + ["bwrap", "--ro-bind", "/", "/", "/bin/true"])
-                # tux-app ersetzt bwrap durch ein Skript ohne Isolation: gilt als "läuft", aber ehrlich so beschrieben
-                if res["linux-userns"][0] and b"clokeos-tux bwrap shim" in open(root + "/usr/bin/bwrap", "rb").read(512):
-                    res["linux-userns"] = (True, "bwrap runs programs WITHOUT isolation (tux has no namespaces; shim by tux-app)")
+                # tux-app ersetzt bwrap durch ein Skript ohne Isolation: gilt als "läuft", aber ehrlich so beschrieben. Das echte bwrap nicht
+                # ausprobieren: unter tux wartet es ohne Ende, kostet 20 Sekunden und lässt einen Prozess zurück
+                with open(root + "/usr/bin/bwrap", "rb") as f:
+                    shim = b"clokeos-tux bwrap shim" in f.read(512)
+                if not shim:
+                    res["linux-userns"] = (False, "bwrap needs namespaces, which tux does not have (tux-app replaces it with the next Linux app)")
+                else:
+                    res["linux-userns"] = _probe(lc + ["bwrap", "--ro-bind", "/", "/", "/bin/true"])
+                    if res["linux-userns"][0]:
+                        res["linux-userns"] = (True, "bwrap runs programs WITHOUT isolation (tux has no namespaces; shim by tux-app)")
             else:
                 res["linux-userns"] = (False, "no bubblewrap in the Linux root (apk add bubblewrap), user namespaces untested")
+    return res
+
+
+def _probe_windows():
     rc = layer_command("raven")
     # nicht nur die Datei: --selftest führt ein mitgeliefertes Windows-Konsolenprogramm aus (beim ersten Lauf richtet Raven den Prefix ein, unter TCG gut zwei Minuten)
-    res["windows"] = _probe(rc + ["--selftest"], 900) if rc else (False, "Raven is not installed")
+    return {"windows": _probe(rc + ["--selftest"], 900) if rc else (False, "Raven is not installed")}
+
+
+def _probe_android():
     try:
-        res["android"] = android().probe() if android() else (False, "the Android layer is not part of this system")
+        return {"android": android().probe() if android() else (False, "the Android layer is not part of this system")}
     except Exception as e:  # noqa: BLE001
-        res["android"] = (False, f"{e.__class__.__name__}: {e}")
-    return {k: {"ok": bool(v[0]), "why": v[1]} for k, v in res.items()}
+        return {"android": (False, f"{e.__class__.__name__}: {e}")}
+
+
+CAP_GROUPS = ("mac-gui", "mac-metal", "linux", "windows", "android")
+
+
+class Caps(dict):
+    """Ergebnisse der Proben. Was noch fehlt, wird erst beim Nachsehen geprüft: ein Linux-Paket soll nicht auf Ravens Selbsttest warten."""
+
+    def __init__(self, data, stamp):
+        super().__init__(data)
+        self.stamp = stamp
+
+    def __missing__(self, k):
+        if k not in CAPS:
+            raise KeyError(k)
+        self.update(probe_caps(next(g for g in CAP_GROUPS if k == g or k.startswith(g + "-"))))
+        self.save()
+        return dict.__getitem__(self, k)
+
+    def get(self, k, default=None):
+        try:
+            return self[k]
+        except KeyError:
+            return default
+
+    def save(self):
+        cache_write("caps", {"stamp": self.stamp, "caps": dict(self), "slow": any("timed out" in str(v["why"]) for v in self.values())})
 
 
 def _layer_stamp():
     parts = []
     for path in (shutil.which("raven"), shutil.which("tux"), shutil.which("tux-low"), ANDROID_DIR + "/cloke_android.py",
-                 os.environ.get("CLOKE_ANDROID_ROOT", "/TUX-android") + "/etc/clokeos-android.json", (tux_root() or "") + "/sbin/apk", os.environ.get("CLOKE_LINUX_LAYER", ""),
+                 os.environ.get("CLOKE_ANDROID_ROOT", "/TUX-android") + "/etc/clokeos-android.json", (tux_root() or "") + "/sbin/apk", (tux_root() or "") + "/usr/bin/bwrap", os.environ.get("CLOKE_LINUX_LAYER", ""),
                  "/System/Library/Frameworks/Metal.framework"):
         try:
             parts.append(f"{path}:{os.stat(path).st_mtime_ns}" if path else "-")
@@ -636,10 +704,11 @@ def caps(force=False):
     data, ts = cache_read("caps")
     # Fehlschläge nur kurz merken: auf einem ausgelasteten Rechner kann eine Probe auch nur zu lange gedauert haben
     if not force and data and data.get("stamp") == stamp and time.time() - ts < (300 if data.get("slow") else 86400):
-        _CAPS = data["caps"]
+        _CAPS = Caps(data["caps"], stamp)
         return _CAPS
-    _CAPS = probe_caps()
-    cache_write("caps", {"stamp": stamp, "caps": _CAPS, "slow": any("timed out" in str(v["why"]) for v in _CAPS.values())})
+    _CAPS = Caps(probe_caps() if force else {}, stamp)
+    if force:
+        _CAPS.save()
     return _CAPS
 
 
@@ -654,6 +723,8 @@ def needs(p):
         return ["linux"] + (["linux-userns"] if p.backend == "flatpak" else [])
     if p.os == "android":
         return ["android"]
+    if p.os == "ios":
+        return []
     return ["windows"]
 
 
@@ -999,7 +1070,7 @@ NET_BACKENDS = {"appimage", "winget", "choco", "flatpak"}
 def cached_search(b, q):
     """Suche eines Backends mit Offline-Cache. Lokale Datenbanken (brew, apk, dnf, apt) werden direkt
     gefragt; wenn der Befehl scheitert oder offline gearbeitet wird, gilt die letzte Antwort."""
-    if b in ("apps", "fdroid", "android"):    # haben ihren Katalog selbst im Cache
+    if b in ("apps", "fdroid", "android", "altstore"):    # haben ihren Katalog selbst im Cache
         return SEARCHERS[b](q)
     key = f"search-{b}-{norm(q)}"
     old, ts = cache_read(key)
@@ -1266,16 +1337,104 @@ def linux_x11_missing(root):
     return [p for p, f in X11_BRIDGE.items() if not os.path.exists(root + f)]
 
 
-def linux_x11_bridge():
-    """Zieht eine Installation libX11 herein, kommt Xwayland dazu: sonst startet ein reines X11-Programm aus Launchpad wortlos nicht."""
+LINUX_SOUND = {"pulseaudio": "/usr/bin/pulseaudio", "pulseaudio-utils": "/usr/bin/parec",
+               "alsa-plugins-pulse": "/usr/lib/alsa-lib/libasound_module_pcm_pulse.so"}
+
+
+def linux_desktop_missing(root):
+    """Pakete, die ein Fensterprogramm auf ClokeOS braucht, die Alpine aber nicht als Abhängigkeit nennt. dbus: ohne Sitzungsbus bleiben die
+    Menüs von GTK-Programmen im Fenster statt in der ClokeOS-Leiste (tux/menu)."""
+    x11 = os.path.exists(root + "/usr/lib/libX11.so.6")
+    out = list(X11_BRIDGE) if x11 and linux_x11_missing(root) else []
+    gui = x11 or any(os.path.exists(f"{root}/usr/lib/{f}") for f in ("libwayland-client.so.0", "libdbus-1.so.3"))
+    if gui and not os.path.exists(root + "/usr/bin/dbus-daemon"):
+        out.append("dbus")
+    # tux-app macht aus SVG-Symbolen das Bild für Launchpad und Dock
+    if (gui and glob.glob(root + "/usr/share/icons/hicolor/scalable/apps/*.svg")
+            and not os.path.exists(root + "/usr/bin/rsvg-convert")):
+        out.append("rsvg-convert")
+    # Ton: Programme laden libpulse oft erst zur Laufzeit (SDL) und schweigen ohne Server. pulseaudio-utils bringt parec mit, das den Ton an
+    # tux-audio gibt; Programme, die nur ALSA kennen, brauchen dessen Umleitung
+    lib = lambda *n: any(os.path.exists(f"{root}/usr/lib/{f}") for f in n)
+    alsa = lib("libasound.so.2")
+    if alsa or lib("libpulse.so.0", "libSDL2-2.0.so.0", "libSDL3.so.0", "libopenal.so.1"):
+        out += [p for p, f in LINUX_SOUND.items() if not os.path.exists(root + f) and (alsa or p != "alsa-plugins-pulse")]
+    return out
+
+
+# Vulkan-Treiber je Hersteller der Grafikkarte (PCI-Kennung); OpenGL steckt für alle in mesa-dri-gallium
+LINUX_VULKAN = {0x8086: "mesa-vulkan-intel", 0x1002: "mesa-vulkan-ati", 0x10de: "mesa-vulkan-nouveau"}
+VIRGL_TAG = "virgl"         # Alpine 3.24 baut Mesa ohne den Treiber für virtuelle Karten, 3.23 hat ihn noch
+
+
+def gpu_cards():
+    """(Hersteller, Gerät) der Karten mit DRM-Treiber, wie sie PureDarwins Kern nennt; auf anderen Systemen leer."""
+    out = []
+    for line in run(["/usr/sbin/sysctl", "-n", "kern.pd_dri.devices"]).splitlines() if HOST == "macos" else []:
+        w = line.split()
+        if len(w) >= 4 and w[1].startswith("pci:"):
+            out.append((int(w[2], 16), int(w[3], 16)))
+    return sorted(set(out))
+
+
+def linux_gpu_missing(root, cards):
+    """Mesa-Pakete, damit OpenGL- und Vulkan-Programme auf der Grafikkarte zeichnen (tux/gpu.c). Alpines Programme nennen nur die
+    Bibliotheken, nicht den Treiber."""
+    have = lambda pat: bool(glob.glob(f"{root}/usr/{pat}"))
+    gl = any(have("lib/" + f) for f in ("libEGL.so.1", "libGL.so.1", "libGLESv2.so.2", "libSDL2-2.0.so.0", "libSDL3.so.0"))
+    out = ["mesa-dri-gallium"] if gl and not have("lib/dri/*.so") else []
+    if have("lib/libvulkan.so.1"):
+        icd = lambda n: have(f"share/vulkan/icd.d/{n}*.json")
+        names = {"mesa-vulkan-intel": "intel_icd", "mesa-vulkan-ati": "radeon", "mesa-vulkan-nouveau": "nouveau"}
+        out += [LINUX_VULKAN[v] for v in dict.fromkeys(v for v, _ in cards) if v in LINUX_VULKAN and not icd(names[LINUX_VULKAN[v]])]
+        if not icd("lvp_icd"):
+            out.append("mesa-vulkan-swrast")
+    if (0x1af4, 0x1050) in cards and gl and not have("lib/libgallium-25.2.*.so"):
+        # virtuelle Maschine: alle Mesa-Pakete aus derselben Fassung, sonst passen die Teile nicht zusammen
+        want = {"mesa", "mesa-dri-gallium", "mesa-gbm", "mesa-egl", "mesa-gl", "mesa-gles", *(p for p in out if p.startswith("mesa"))}
+        if have("share/vulkan/icd.d/lvp_icd*.json"):
+            want.add("mesa-vulkan-swrast")
+        out = [f"{p}@{VIRGL_TAG}" for p in sorted(want)]
+    return out
+
+
+def linux_gpu_repo(root):
+    """Befehl, der Alpines vorige Fassung als Quelle nur für markierte Pakete einträgt; leer, wenn sie schon da ist."""
+    f = root + "/etc/apk/repositories"
+    try:
+        lines = open(f).read().splitlines()
+    except OSError:
+        return []
+    if any(l.startswith("@" + VIRGL_TAG) for l in lines):
+        return []
+    m = next((re.match(r"(https?://\S+)/v[\d.]+/main$", l) for l in lines if re.match(r"https?://\S+/v[\d.]+/main$", l)), None)
+    return ["/bin/sh", "-c", f"echo '@{VIRGL_TAG} {m.group(1)}/v3.23/main' >> /etc/apk/repositories"] if m else []
+
+
+def linux_desktop_parts():
+    """Zieht eine Installation Fenster- oder Tonbibliotheken herein, kommen Xwayland (nur für X11), Sitzungsbus und PulseAudio dazu."""
     root = tux_root()
-    if (root and os.path.exists(root + "/usr/lib/libX11.so.6") and os.path.exists("/usr/bin/tux-session")
-            and linux_x11_missing(root)):
+    parts = linux_desktop_missing(root) if root and os.path.exists("/usr/bin/tux-session") else []
+    linux_gpu_parts(root)
+    if parts:
         try:
-            if call(linux_cmd(["/sbin/apk", "add"] + list(X11_BRIDGE), True)) != 0:
-                err("Xwayland could not be installed, X11 programs will not open windows (cloke doctor shows linux-x11)")
+            if call(linux_cmd(["/sbin/apk", "add"] + parts, True)) != 0:
+                err(f"could not install {' '.join(parts)}: X11 windows, menus or sound of Linux programs may be missing (cloke doctor)")
         except NeedRoot as e:
             err(str(e))
+
+
+def linux_gpu_parts(root):
+    """Treiber für die Grafikkarte; klappt es nicht, zeichnet der Prozessor (llvmpipe), das Programm läuft trotzdem."""
+    parts = linux_gpu_missing(root, gpu_cards()) if root and os.path.exists("/usr/bin/tux-session") else []
+    if not parts:
+        return
+    try:
+        repo = linux_gpu_repo(root) if any("@" in p for p in parts) else []
+        if (repo and call(linux_cmd(repo, True)) != 0) or call(linux_cmd(["/sbin/apk", "add", "-U"] + parts, True)) != 0:
+            err(f"could not install {' '.join(parts)}: Linux programs draw without the graphics card (cloke doctor)")
+    except NeedRoot as e:
+        err(str(e))
 
 
 def linux_apps_sync():
@@ -1313,6 +1472,23 @@ def android():
             cloke_android.C = sys.modules[__name__]
             _ANDROID = cloke_android
     return _ANDROID or None
+
+
+IOS_DIR = os.environ.get("CLOKE_IOS_LIB", "/usr/libexec/clokeos-ios")
+_IOS = None
+
+
+def ios():
+    """Das Modul cloke_ios oder None, wenn dieses System keine iOS-Apps ausführt."""
+    global _IOS
+    if _IOS is None:
+        _IOS = False
+        if HOST == "macos" and os.path.exists(IOS_DIR + "/cloke_ios.py") and os.access(IPA_TOOL, os.X_OK):
+            sys.path.insert(0, IOS_DIR)
+            import cloke_ios
+            cloke_ios.C = sys.modules[__name__]
+            _IOS = cloke_ios
+    return _IOS or None
 
 
 def search_fdroid(q):
@@ -1450,6 +1626,11 @@ def do_install(p):
         if p.backend == "fdroid":
             v, path, p.name, _ = android().install_fdroid(p.id)
             return 0, v, path
+        if p.backend == "altstore":
+            res = ios().install(p.id)
+            forget({"backend": "apps", "id": p.id})
+            record(ios().record_of(res, p.id, SCOPE))
+            return 0, res[0], res[1]
         if layer:
             lc = layer_command(layer)
             if lc is None:
@@ -1468,7 +1649,7 @@ def do_install(p):
                     if call(linux_cmd(["/sbin/apk", "info", "-e", p.name], False)) == 0:
                         rc = 0
                 if rc == 0:
-                    linux_x11_bridge()
+                    linux_desktop_parts()
                     linux_apps_sync()
                 return rc, p.version, ""
             cmd = native_cmd(p, "install")
@@ -1596,16 +1777,26 @@ def install_ipa(path):
     if not os.access(IPA_TOOL, os.X_OK):
         err("this system cannot run iOS apps (" + IPA_TOOL + " is missing)")
         return 1
+    try:
+        app, d = run_ipa_tool(path)
+    except RuntimeError as e:
+        err(str(e))
+        return 1
+    forget({"backend": "altstore", "id": d["CFBundleIdentifier"]})
+    record({"name": d["CFBundleName"], "backend": "apps", "id": d["CFBundleIdentifier"], "os": "ios",
+            "version": str(d.get("CFBundleShortVersionString") or ""), "scope": SCOPE, "path": app, "time": int(time.time())})
+    return 0
+
+
+def run_ipa_tool(path):
+    """Installiert eine .ipa und liefert (Pfad der App, ihre Info.plist)."""
     r = subprocess.run([IPA_TOOL, "install", path], stdout=subprocess.PIPE, text=True)
     print(r.stdout.strip())
     app = next((l[10:] for l in r.stdout.splitlines() if l.startswith("Installed ")), "")
     if r.returncode or not app:
-        return r.returncode or 1
+        raise RuntimeError("the iOS app was not installed")
     with open(os.path.join(app, "Contents", "Info.plist"), "rb") as f:
-        d = plistlib.load(f)
-    record({"name": d["CFBundleName"], "backend": "apps", "id": d["CFBundleIdentifier"], "os": "ios",
-            "version": str(d.get("CFBundleShortVersionString") or ""), "scope": SCOPE, "path": app, "time": int(time.time())})
-    return 0
+        return app, plistlib.load(f)
 
 
 def stay_awake(why):
@@ -1649,7 +1840,7 @@ def cmd_install(a):
     rc, ver, path = do_install(p)
     if rc == 0 and p.backend == "fdroid":
         android_record((ver, path, p.name, p.id), "fdroid")
-    elif rc == 0:
+    elif rc == 0 and p.backend != "altstore":       # do_install hat sie schon mit ihrer Quelle eingetragen
         record({"name": a.name, "backend": p.backend, "id": p.id, "os": p.os, "version": ver or p.version, "scope": SCOPE,
                 "path": path, "time": int(time.time())})
     return rc
@@ -1673,7 +1864,7 @@ def cmd_remove(a):
     for r in hit:
         p = Pkg(r["backend"], r["id"], r["name"])
         try:
-            if p.backend == "apps":
+            if p.backend in ("apps", "altstore"):
                 rc1 = apps_remove(r)
                 if r["id"] == "webkit":
                     err("package 'webkit' stays in /opt/webkit; remove it with: rm -rf /opt/webkit")
@@ -1722,6 +1913,10 @@ def cmd_list(a):
 
 def cmd_catalog(a):
     """Alle Programme des ClokeOS-App-Index (für den App Store), --json maschinenlesbar."""
+    if a.os == "ios":
+        rows = ios().catalog() if ios() else []
+        print(json.dumps(rows, indent=1) if a.json else "\n".join(f"{r['name']:28s} {r['version']:10s} {r['description']}" for r in rows))
+        return 0
     idx = load_index() or {}
     rows = [{"backend": "apps", "id": x["id"], "name": x.get("name", x["id"]), "os": HOST, "version": x.get("version", ""),
              "description": x.get("category", ""), "kind": "app", "layer": "", "recommended": False,
@@ -1839,6 +2034,8 @@ def cmd_info(a):
                     print(f"   recommends: {', '.join(ent['recommends'])}")
         elif p.backend == "fdroid":
             print("   installs:  /Applications (the first Android app also loads the Android runtime)")
+        elif p.backend == "altstore":
+            print("   installs:  /Applications")
         elif p.backend in ("brew", "apk"):
             print("   installs:  " + ("for your user (Homebrew prefix)" if p.backend == "brew" else "into /TUX (needs root or sudo)"))
         inst = [r for r in all_state() if r["backend"] == p.backend and r["id"] == p.id]
@@ -1888,7 +2085,18 @@ def cmd_update(a):
         except (NeedRoot, RuntimeError, OSError) as e:
             err(str(e))
             rc = 1
-    for b in sorted({r["backend"] for r in rows} - {"apps", "fdroid", "android"}):
+    for r in [r for r in rows if r["backend"] == "altstore"] if ios() else []:
+        try:
+            v = ios().newer(r)
+            if v:
+                print(f"Updating {r['name']} {r.get('version') or '?'} -> {v['version']}")
+                record(ios().record_of(ios().install(r["id"], r.get("source")), r["id"], r.get("scope", "user")))
+            else:
+                print(f"{r['name']} {r.get('version') or ''} is up to date")
+        except (RuntimeError, OSError) as e:
+            err(str(e))
+            rc = 1
+    for b in sorted({r["backend"] for r in rows} - {"apps", "fdroid", "android", "altstore"}):
         if not have(b) and b != "appimage":
             err(f"{b}: backend not available on this system, skipped")
             continue
@@ -1950,10 +2158,35 @@ def cmd_cache(a):
     return 0
 
 
+def cmd_source(a):
+    """Quellen für iPhone- und iPad-Apps (AltStore-Format) zeigen, hinzufügen, entfernen."""
+    if not ios():
+        err("this system cannot run iOS apps")
+        return 2
+    if a.action != "list" and not a.name:
+        err(f"cloke source {a.action} needs " + ("an address" if a.action == "add" else "a name or an address"))
+        return 2
+    try:
+        if a.action == "add":
+            name, n = ios().add(a.name)
+            print(f"Added {name}: {n} app{'s' if n != 1 else ''}")
+        elif a.action == "remove":
+            print(f"Removed {ios().remove(a.name)}. Installed apps stay.")
+        elif a.json:
+            print(json.dumps(ios().sources()))
+        else:
+            for x in ios().sources():
+                print(f"{x['name']:24s} {x['url']}{'' if x['builtin'] else '  (added by you)'}")
+    except (RuntimeError, OSError) as e:
+        err(str(e))
+        return 1
+    return 0
+
+
 def cmd_backends(a):
     print(f"cloke {VERSION} on {OS_LABEL[HOST]} ({ARCH}), default scope: {SCOPE}\n")
     for b, (osn, _, _) in BACKENDS.items():
-        if HOST != "macos" and b in ("apps", "apk", "fdroid", "android"):
+        if HOST != "macos" and b in ("apps", "apk", "fdroid", "android", "altstore"):
             continue
         print(f"  {b:9s} {OS_LABEL[osn]:8s} {'yes' if have(b) else 'no'}")
     print("\nCompatibility layers:")
@@ -1982,7 +2215,7 @@ def main(argv=None):
         sp.add_argument("name", nargs="+" if name == "meta" else None)
         sp.add_argument("-y", "--yes", action="store_true")
         sp.add_argument("--from", dest="from_", choices=list(BACKENDS))
-        sp.add_argument("--os", choices=["macos", "linux", "windows", "android"])
+        sp.add_argument("--os", choices=["macos", "linux", "windows", "android", "ios"])
         sp.add_argument("--json", action="store_true")
     for name in ("bootstrap", "cache"):
         sp = sub.add_parser(name, parents=[common])
@@ -1991,6 +2224,12 @@ def main(argv=None):
         sp = sub.add_parser(name, parents=[common])
         if name in ("list", "catalog", "doctor"):
             sp.add_argument("--json", action="store_true")
+        if name == "catalog":
+            sp.add_argument("--os", choices=["macos", "ios"])
+    sp = sub.add_parser("source", parents=[common])
+    sp.add_argument("action", nargs="?", choices=["list", "add", "remove"], default="list")
+    sp.add_argument("name", nargs="?", default="")
+    sp.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
     for x in ("system", "user", "offline"):
         if not hasattr(a, x):
@@ -2002,7 +2241,7 @@ def main(argv=None):
     OFFLINE = OFFLINE or a.offline
     SCOPE = "system" if (a.system or (os.geteuid() == 0 and not a.user)) else "user"
     fn = {"install": cmd_install, "search": cmd_search, "remove": cmd_remove, "list": cmd_list, "info": cmd_info,
-          "update": cmd_update, "backends": cmd_backends, "catalog": cmd_catalog, "meta": cmd_meta, "doctor": cmd_doctor, "bootstrap": cmd_bootstrap, "cache": cmd_cache}.get(a.cmd)
+          "update": cmd_update, "backends": cmd_backends, "catalog": cmd_catalog, "meta": cmd_meta, "doctor": cmd_doctor, "source": cmd_source, "bootstrap": cmd_bootstrap, "cache": cmd_cache}.get(a.cmd)
     if not fn:
         print(__doc__)
         return 2

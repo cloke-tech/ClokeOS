@@ -28,3 +28,26 @@ static O2argb8u *clk_read_ARGB8888(O2Image *self, int x, int y, O2argb8u *span, 
     return NULL;\
 }\
 
+# ClokeOS: alle übrigen Pixelformate, Decode-Tabellen, Bildmasken und Maskierungsfarben: appkit/imageformats.m
+/^@implementation O2Image$/i\
+@interface O2Image (ClkFormats)\
+- (BOOL) _clkSetupDecode: (const O2Float *) decode known: (BOOL) ok;\
+@end\
+O2ImageRef ClkImageCopyRect(O2ImageRef image, O2Rect rect);\
+
+/^    if \(!initFunctionsForParameters\(self, bitsPerComponent, bitsPerPixel,$/,/colorSpace, bitmapInfo\)\) \{$/{
+s/^    if \(!initFunctionsForParameters\(self, bitsPerComponent, bitsPerPixel,$/    if (![self _clkSetupDecode: decode known: initFunctionsForParameters(self, bitsPerComponent, bitsPerPixel,/
+s/colorSpace, bitmapInfo\)\) \{$/colorSpace, bitmapInfo)]) {/
+}
+s/^    _isMask = YES;$/&\
+    [self _clkSetupDecode: NULL known: YES];/
+s/^        NSZoneFree\(NULL, _decode\);$/&\
+    if (_clkKey != NULL)\
+        NSZoneFree(NULL, _clkKey);/
+/^- \(O2Image \*\) copyWithColorSpace: /,/^\}$/d
+/^- copyWithMask: \(O2Image \*\) image \{$/,/^\}$/d
+/^- copyWithMaskingColors: /,/^\}$/d
+/^O2ImageRef O2ImageCreateWithImageInRect\(/,/^\}$/{
+/^    rect = O2RectIntegral\(rect\);$/,/^    return result;$/c\
+    return ClkImageCopyRect(self, rect);
+}
