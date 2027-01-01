@@ -52,11 +52,15 @@ patch("sx.h",
        "(lock)->sx_lock = (uintptr_t)curthread; } } while (0)\n"
        "#define sx_xunlock(lock) do { if ((lock)->sx_recurse > 0) (lock)->sx_recurse--; else { (lock)->sx_lock = 0; "
        "rw_lock_write_unlock(&(lock)->l); } } while (0)\n"),
-      ("#define sx_init_flags(lock, name, flags) sx_init(lock, name)\n",
-       "#define sx_init_flags(lock, name, flags) do { sx_init(lock, name); if ((flags) & SX_RECURSE) (lock)->sx_recurse = 0; } while (0)\n"),
       ("#define sx_try_xlock(lock) (rw_lock_try_write_lock(&(lock)->l) ?",
        "#define sx_try_xlock(lock) (pd_sx_again(lock) ? ((lock)->sx_recurse++, 1) : rw_lock_try_write_lock(&(lock)->l) ?"),
       folder=f"{top}/src/Kernel/fbsdkpi/haiku/freebsd_network/compat/sys")
+# sx_init_flags selbst bleibt, wie es ist: andere Aufrufer übergeben Schalter, die es bei PureDarwin gar nicht gibt. Es ist die einzige
+# Sperre mit SX_RECURSE
+patch("linux_80211.c",
+      ("\tsx_init_flags(&lhw->lvif_sx, \"lhw-lvif\", SX_RECURSE | SX_DUPOK);\n",
+       "\tsx_init_flags(&lhw->lvif_sx, \"lhw-lvif\", SX_RECURSE | SX_DUPOK);\n\tlhw->lvif_sx.sx_recurse = 0;\t/* ClokeOS: PD's macro drops SX_RECURSE */\n"),
+      folder=lkpi)
 
 # Antenne: allein für das WLAN, solange Bluetooth aus ist. pdbluetoothd setzt kern.pd_btcoex (kernel/wakeups.patch), wenn der
 # Bluetooth-Teil derselben Karte läuft; dann teilen sich beide die Zeit. Umgeschaltet wird im laufenden Betrieb, die Verbindung bleibt
