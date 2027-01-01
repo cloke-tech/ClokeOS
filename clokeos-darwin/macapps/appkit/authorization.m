@@ -36,7 +36,6 @@ static void *sec(const char *name)
 #ifdef CLOKE_SDK_APPKIT      /* im Thema (pd26/build.sh) mit Apples Kopfdateien, die kennen die Klasse schon */
 @interface NSWorkspaceAuthorization () {
 #else
-typedef NSUInteger NSFileManagerItemReplacementOptions;
 @interface NSWorkspaceAuthorization : NSObject {
 #endif
 @public
