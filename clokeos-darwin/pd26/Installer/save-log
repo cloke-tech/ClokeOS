@@ -26,6 +26,8 @@ t=/tmp/save-log.txt
 	sysctl machdep.power kern.pd_asleep kern.pd_btcoex; ioreg -r -c AppleSmartBattery -l -w0 | head -60; tail -n 60 /var/log/cloke-powerd.log
 	echo "==== Bluetooth"; btutil status; ioreg -p IOUSB -l -w0 | grep -i "+-o\|idVendor\|idProduct"; tail -n 60 /var/log/pdbluetoothd.log
 	echo "==== Ton"; ioreg -r -c IOAudioEngine -w0 | head -20; ls /Library/Logs/DiagnosticReports /var/log
+	echo "==== Discs"; tail -n +1 /Users/*/Library/Caches/org.clokeos.discs/list; ioreg -r -c ClokeOpticalDrive -l -w0 | cut -c1-300 | head -50; mount
+	echo "==== Abstürze"; for r in $(ls -t /Library/Logs/DiagnosticReports/* /Users/*/Library/Logs/DiagnosticReports/* 2>/dev/null | head -4); do echo "-- $r"; head -c 6000 "$r"; done
 	echo "==== Kernel"; dmesg
 	echo "==== ioreg rtw88"; ioreg -l | grep -i -B3 -A25 rtw88
 	echo "==== ioreg i2c/hid"; ioreg -l | grep -i -B2 -A12 "i2c\|hid"

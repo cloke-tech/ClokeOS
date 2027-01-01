@@ -47,7 +47,7 @@ cc -fobjc-arc -Wno-deprecated-declarations -Wno-unguarded-availability-new -I"$h
 cc -std=gnu11 -o "$st/clokeos-dmg" "$top/dmg/dmg.c"
 # Datenträger auswerfen und einhängen, setuid root: liegt in einem eigenen Baum, damit inject.sh das Recht mitnimmt
 mkdir -p "$st/su"
-cc -std=gnu11 -Wall -fno-stack-check -Wl,-sectcreate,__RESTRICT,__restrict,/dev/null -o "$st/su/clokeos-volume" "$here/macsys/volume.c" -framework DiskArbitration -framework CoreFoundation
+cc -std=gnu11 -Wall -fno-stack-check -Wl,-sectcreate,__RESTRICT,__restrict,/dev/null -o "$st/su/clokeos-volume" "$here/macsys/volume.c" -framework DiskArbitration -framework CoreFoundation -framework IOKit
 chmod 4755 "$st/su/clokeos-volume"
 # eingelegte Discs: Liste für Fundus und Player, Start des Players
 cc -std=gnu11 -Wall -fno-stack-check -o "$st/clokeos-discs" "$here/macsys/discs.c" -framework DiskArbitration -framework CoreFoundation
