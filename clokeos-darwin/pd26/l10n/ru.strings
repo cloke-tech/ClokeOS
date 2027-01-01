@@ -1327,6 +1327,7 @@
 "The loader is installed, so the firmware can start it" = "Загрузчик установлен, чтобы прошивка могла его запустить";
 "The login window uses %1$@ and the keyboard %2$@." = "Окно входа использует %1$@ и клавиатуру «%2$@».";
 "The measurements do not agree. Hold the phone still, avoid reflections and try again." = "Измерения не согласуются. Держите телефон неподвижно, избегайте отражений и повторите попытку.";
+"The menus of this disc need Java. The film plays without them." = "Для меню этого диска нужна Java. Фильм воспроизводится без них.";
 "The network couldn't be joined." = "Не удалось подключиться к сети.";
 "The network didn't accept the connection." = "Сеть не приняла подключение.";
 "The network wasn't found. Move closer and try again." = "Сеть не найдена. Подойдите ближе и повторите попытку.";

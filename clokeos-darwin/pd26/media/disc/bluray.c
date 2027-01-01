@@ -848,6 +848,8 @@ static int trouble(bluray *d)
 		return DISC_FAIL;
 	}
 	film(d);
+	if (d->info->bdj_detected && !d->info->bdj_handled)
+		d->h->log(d->h->m, "menu:java");
 	return DISC_MORE;
 }
 
@@ -1384,6 +1386,12 @@ static void *begin(const char *path, const struct disc_host *h, char *error, int
 	d->bd = bd_init();
 	if (d->bd && java(home, sizeof(home)))
 		bd_set_player_setting_str(d->bd, BLURAY_PLAYER_JAVA_HOME, home);
+	if (d->bd && getenv("HOME")) {          // was sich solche Discs merken, etwa die Stelle im Film
+		snprintf(home, sizeof(home), "%s/Library/Application Support/org.clokeos.Player/Discs", getenv("HOME"));
+		bd_set_player_setting_str(d->bd, BLURAY_PLAYER_PERSISTENT_ROOT, home);
+		snprintf(home, sizeof(home), "%s/Library/Caches/org.clokeos.Player/Discs", getenv("HOME"));
+		bd_set_player_setting_str(d->bd, BLURAY_PLAYER_CACHE_ROOT, home);
+	}
 	if (!d->bd || !bd_open_disc(d->bd, path, NULL) || !(d->info = bd_get_disc_info(d->bd)) || !d->info->bluray_detected) {
 		snprintf(error, size, "%s", d->info && d->info->aacs_detected ? "encrypted:libaacs" : "libbluray");
 		finish(d);
@@ -1412,6 +1420,8 @@ static void *begin(const char *path, const struct disc_host *h, char *error, int
 	restart(d);
 	if (d->info->no_menu_support || bd_play(d->bd) <= 0)
 		film(d);
+	if (d->info->bdj_detected && !d->info->bdj_handled && d->plain)
+		h->log(h->m, "menu:java");
 	return d;
 }
 

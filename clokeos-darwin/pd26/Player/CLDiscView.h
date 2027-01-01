@@ -7,6 +7,7 @@
     int _count, _row;               // _row: Zeile unter der Maus oder -1
     CGFloat _scroll;
     NSTimeInterval _poke, _began;   // bis dahin öfter nachsehen: der Nutzer hat etwas getan; seit wann gelesen wird
+    NSTimeInterval _lackAt;           // seit wann der Hinweis zu sehen ist, dass den Menüs etwas fehlt
     double _marks[200];             // Kapitelanfänge
     int _markCount;
     NSImage *_face;

@@ -14,7 +14,7 @@ list="libdvdread 7.1.1 a0d47876548bec806774bbf8dbf20bb19ba139464383156b32eb8e599
 libdvdnav 7.0.0 a2a18f5ad36d133c74bf9106b6445806fa253b09141a46392550394b647b221e $site/pub/videolan/libdvdnav/7.0.0
 libudfread 1.2.0 bb477cbd4cfbfc7787d9d05b71ee5e70430f5cfebf1297497f7e83547958050f $site/videolan/libudfread
 libbluray 1.5.0 f676408e91a5d321abf8b8d4dfdae36205c297dab5c54c3ec519639025f474a2 $site/videolan/libbluray/1.5.0"
-mark="$(cat "$0" "$here/disc/search.c" "$here/libbluray-menus.patch" | shasum -a 256 | cut -c1-16)"; [ "$(cat "$out/mark" 2>/dev/null)" != "$mark" ] || exit 0
+mark="$(cat "$0" "$here/disc/search.c" "$here"/libbluray-*.patch | shasum -a 256 | cut -c1-16)"; [ "$(cat "$out/mark" 2>/dev/null)" != "$mark" ] || exit 0
 while read -r n v sum url; do
   t="$dl/$n/$n-$v.tar.xz"; mkdir -p "$dl/$n"
   [ -f "$t" ] || curl -fsSL -o "$t" "$url/$n-$v.tar.xz"
@@ -92,8 +92,9 @@ version BLURAY_VERSION 1 5 0 "$s/src/libbluray/bluray-version.h.in" "$out/includ
 cp "$s"/src/libbluray/{bluray,keys,player_settings}.h "$s"/src/libbluray/decoders/overlay.h "$s"/src/file/filesystem.h "$s"/src/util/log_control.h "$out/include/libbluray/"
 l="$s/src/libbluray"
 patch -s -o "$b/bluray/bluray.c" "$l/bluray.c" "$here/libbluray-menus.patch"        # Menüs auch im zweiten Clip und in selbst gewählten Titeln
-many bluray -std=c99 -D_DARWIN_C_SOURCE -DBLURAY_API_EXPORT '-DFT_CONFIG_OPTIONS_H=<disc-ftoption.h>' -I"$b/bluray" -I"$b/freetype" -I"$out/include/libbluray" -I"$s/src" -I"$l" -I"$l/disc" -I"$s/jni" -I"$s/jni/darwin" -I"$out/include" -I"$ft/include" -- \
-  "$b/bluray/bluray.c" "$l"/{register,bdj/bdj,bdj/bdjo_parse}.c "$l"/bdj/native/*.c "$l"/bdnav/*.c "$l"/decoders/*.c "$l"/disc/*.c "$l"/hdmv/*.c "$s"/src/util/*.c \
+patch -s -o "$b/bluray/java_awt_BDFontMetrics.c" "$l/bdj/native/java_awt_BDFontMetrics.c" "$here/libbluray-fonts.patch"         # Schriften des Systems für Java-Menüs
+many bluray -std=c99 -D_DARWIN_C_SOURCE -DBLURAY_API_EXPORT -DCLOKEOS_FONTS '-DFT_CONFIG_OPTIONS_H=<disc-ftoption.h>' -I"$b/bluray" -I"$b/freetype" -I"$out/include/libbluray" -I"$s/src" -I"$l" -I"$l/disc" -I"$l/bdj/native" -I"$s/jni" -I"$s/jni/darwin" -I"$out/include" -I"$ft/include" -- \
+  "$b/bluray/bluray.c" "$l"/{register,bdj/bdj,bdj/bdjo_parse}.c "$b/bluray/java_awt_BDFontMetrics.c" "$l"/bdj/native/{bdjo,java_awt_BDGraphics,org_videolan_Libbluray,org_videolan_Logger,register_native,util}.c "$l"/bdnav/*.c "$l"/decoders/*.c "$l"/disc/*.c "$l"/hdmv/*.c "$s"/src/util/*.c \
   "$s"/src/file/{file,filesystem,dir_posix,dirs_darwin,dl_posix,file_posix,mount_darwin}.c "$here/disc/search.c"
 lib libbluray.4 4 "${objs[@]}" "${fto[@]}" "$out/lib/libudfread.3.dylib" -Wl,-unexported_symbol,_FT_* -framework CoreFoundation -framework DiskArbitration
 mkdir -p "$out/doc"; for n in dvdread:7.1.1 dvdnav:7.0.0 udfread:1.2.0 bluray:1.5.0; do cp "$dl/lib${n%:*}/lib${n/:/-}/COPYING" "$out/doc/COPYING.lib${n%:*}"; done
@@ -103,8 +104,9 @@ where you may replace them with your own builds: libdvdread 7.1.1 and libdvdnav 
 libudfread 1.2.0 and libbluray 1.5.0 (GNU Lesser General Public License 2.1 or later). See the COPYING files.
 None of them removes copy protection. If you have installed libdvdcss, libaacs or libbdplus yourself, they are found and used.
 Source: libdvdread-7.1.1.tar.xz, libdvdnav-7.0.0.tar.xz, libudfread-1.2.0.tar.xz and libbluray-1.5.0.tar.xz next to the ClokeOS
-download, or from the project. Build script: clokeos-darwin/pd26/media/discs.sh in the ClokeOS repository. The only change is
-libbluray-menus.patch in the same folder: menus that start in a later clip, and pop-up menus in titles chosen in the Player.
+download, or from the project. Build scripts: clokeos-darwin/pd26/media/discs.sh and java.sh in the ClokeOS repository. The changes are
+in the same folder: libbluray-menus.patch (menus that start in a later clip, and pop-up menus in titles chosen in the Player),
+libbluray-fonts.patch (system fonts for menus that are Java programs) and, in java.sh, no network access for such programs.
 DOC
 echo "$mark" > "$out/mark"
 echo "Discs $A: $(ls "$out/lib" | tr '\n' ' ')"

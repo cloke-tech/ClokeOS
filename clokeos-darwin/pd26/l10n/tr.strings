@@ -1327,6 +1327,7 @@
 "The loader is installed, so the firmware can start it" = "Firmware’in başlatabilmesi için yükleyici yüklendi";
 "The login window uses %1$@ and the keyboard %2$@." = "Giriş penceresinde dil %1$@, klavye %2$@.";
 "The measurements do not agree. Hold the phone still, avoid reflections and try again." = "Ölçümler birbirini tutmuyor. Telefonu sabit tutun, yansımalardan kaçının ve yeniden deneyin.";
+"The menus of this disc need Java. The film plays without them." = "Bu diskin menüleri Java gerektiriyor. Film onlar olmadan oynatılır.";
 "The network couldn't be joined." = "Ağa bağlanılamadı.";
 "The network didn't accept the connection." = "Ağ bağlantıyı kabul etmedi.";
 "The network wasn't found. Move closer and try again." = "Ağ bulunamadı. Yaklaşıp yeniden deneyin.";

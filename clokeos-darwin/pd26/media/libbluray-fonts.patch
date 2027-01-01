@@ -1,0 +1,28 @@
+--- a/src/libbluray/bdj/native/java_awt_BDFontMetrics.c
++++ b/src/libbluray/bdj/native/java_awt_BDFontMetrics.c
+@@ -31,6 +31,10 @@
+ #ifdef HAVE_FT2
+ #include <ft2build.h>
+ #include FT_FREETYPE_H
++#endif
++
++#ifdef CLOKEOS_FONTS
++#include "util/strutl.h"
+ #endif
+ 
+ #ifdef HAVE_FONTCONFIG
+@@ -281,6 +285,14 @@
+     }
+ #elif defined(NEED_WIN32_FONTS)
+     filename = _win32_resolve_font(font_family, font_style);
++#elif defined(CLOKEOS_FONTS)
++    /* ClokeOS: the fonts of the system. Mind the table in BDFontMetrics.java: it asks for Arial when a
++       disc wants a serif font and for Times New Roman when it wants one without */
++    {
++        static const char * const styles[] = { "Regular", "Bold", "Italic", "BoldItalic" };
++        const char *face = !strcmp(font_family, "Arial") ? "Serif" : !strcmp(font_family, "Courier New") ? "Mono" : "Sans";
++        filename = str_printf("/System/Library/Fonts/Liberation/Liberation%s-%s.ttf", face, styles[font_style & 3]);
++    }
+ #else
+     BD_DEBUG(DBG_BDJ | DBG_CRIT, "BD-J font config support not compiled in\n");
+ #endif

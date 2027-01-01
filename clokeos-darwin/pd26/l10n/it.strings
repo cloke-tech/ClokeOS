@@ -1327,6 +1327,7 @@
 "The loader is installed, so the firmware can start it" = "Il loader è installato, così il firmware può avviarlo";
 "The login window uses %1$@ and the keyboard %2$@." = "La finestra di login usa %1$@ e la tastiera %2$@.";
 "The measurements do not agree. Hold the phone still, avoid reflections and try again." = "Le misurazioni non concordano. Tieni fermo il telefono, evita i riflessi e riprova.";
+"The menus of this disc need Java. The film plays without them." = "I menu di questo disco richiedono Java. Il film viene riprodotto senza.";
 "The network couldn't be joined." = "Impossibile connettersi alla rete.";
 "The network didn't accept the connection." = "La rete non ha accettato la connessione.";
 "The network wasn't found. Move closer and try again." = "Rete non trovata. Avvicinati e riprova.";

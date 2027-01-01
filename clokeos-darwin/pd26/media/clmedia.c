@@ -1935,7 +1935,9 @@ bool cl_disc(cl_media *m, struct cl_disc *out)
 	out->kind = m->ready ? m->k->kind : CL_NO_DISC;
 	out->reading = m->threads && !m->error[0] && (!m->ready || (m->info.video && !m->now.data));
 	snprintf(out->name, sizeof(out->name), "%s", m->info.title);
-	if (m->eof)
+	if (!strncmp(m->error, "menu:", 5))
+		snprintf(out->lacks, sizeof(out->lacks), "%s", m->error + 5);
+	else if (m->eof)
 		snprintf(out->error, sizeof(out->error), "%s", m->error);
 	out->hot = m->hot && p.menu;
 	pthread_mutex_unlock(&m->lock);

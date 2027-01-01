@@ -96,6 +96,8 @@ static NSColor *light(CGFloat alpha) { return [NSColor colorWithCalibratedWhite:
         return;
     if (was.kind != _disc.kind)
         [self keepAwake];               // jetzt steht fest, ob es etwas zu sehen gibt
+    if (_disc.lacks[0] && !was.lacks[0])
+        _lackAt = [NSDate timeIntervalSinceReferenceDate];
     if (was.hot != _disc.hot)
         [_disc.hot ? [NSCursor pointingHandCursor] : [NSCursor arrowCursor] set];
     if (was.title != _disc.title)
@@ -487,6 +489,21 @@ static NSColor *light(CGFloat alpha) { return [NSColor colorWithCalibratedWhite:
             [NSBezierPath fillRect:NSMakeRect(round(NSMinX(r) + 6 + (NSWidth(r) - 12) * _marks[i] / total) - 1, NSMidY(r) - 2, 2, 4)];
 }
 
+// Die Menüs der Disc sind Java-Programme, und es ist kein Java da
+- (void)drawLack
+{
+    NSRect b = [self bounds];
+    NSString *s = L(@"The menus of this disc need Java. The film plays without them.");
+    double since = [NSDate timeIntervalSinceReferenceDate] - _lackAt, seen = MAX(0, MIN(1, MIN(since * 4, (9 - since) * 2)));
+    CGFloat w = MIN(NSWidth(b) - 40, ceil([s sizeWithAttributes:@{ NSFontAttributeName: CLFont(13, 500) }].width) + 40);
+    NSRect r = NSMakeRect(floor(NSMidX(b) - w / 2), NSMaxY(b) - 86, w, 34);
+
+    if (!_disc.lacks[0] || seen <= 0)
+        return;
+    CLPill(r, [NSColor colorWithCalibratedWhite:.08 alpha:.78 * seen]);
+    CLSay(s, NSInsetRect(r, 16, 8), 13, 500, light(.95 * seen), NSTextAlignmentCenter);
+}
+
 - (void)drawRect:(NSRect)dirty
 {
     if (_media != NULL && _disc.error[0])
@@ -496,7 +513,9 @@ static NSColor *light(CGFloat alpha) { return [NSColor colorWithCalibratedWhite:
         [self drawBar];
     } else if ([self pictureSize].width <= 0)
         [self drawNotice:_disc.kind ? [self title] : L(@"Reading the disc…") text:_disc.kind ? L(@"Reading the disc…") : nil spinning:YES];
-    else
+    else {
         [super drawRect:dirty];
+        [self drawLack];
+    }
 }
 @end

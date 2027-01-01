@@ -1327,6 +1327,7 @@
 "The loader is installed, so the firmware can start it" = "De lader is geïnstalleerd, zodat de firmware hem kan starten";
 "The login window uses %1$@ and the keyboard %2$@." = "Het inlogvenster gebruikt %1$@ en het toetsenbord %2$@.";
 "The measurements do not agree. Hold the phone still, avoid reflections and try again." = "De metingen komen niet overeen. Houd de telefoon stil, vermijd reflecties en probeer het opnieuw.";
+"The menus of this disc need Java. The film plays without them." = "De menu's van deze schijf hebben Java nodig. De film speelt ook zonder.";
 "The network couldn't be joined." = "Verbinding maken met het netwerk is mislukt.";
 "The network didn't accept the connection." = "Het netwerk heeft de verbinding niet geaccepteerd.";
 "The network wasn't found. Move closer and try again." = "Het netwerk is niet gevonden. Ga dichterbij en probeer het opnieuw.";

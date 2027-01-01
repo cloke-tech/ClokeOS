@@ -57,6 +57,7 @@ struct cl_disc {
 	bool reading;                       // das Laufwerk liest noch, es gibt noch nichts zu sehen
 	bool menu, still, popup, hot;       // ein Menü ist zu sehen, ein Standbild wartet, es gibt ein Menü über dem Film, die Maus ist auf einem Knopf
 	char name[256], error[160];         // error: warum es nicht weitergeht; "encrypted:<Bibliothek>", wenn sie der Nutzer nachinstallieren muss
+	char lacks[32];                     // was den Menüs der Disc fehlt, der Film läuft trotzdem: "java"
 };
 struct cl_title { int id, chapters; double duration; bool main; char name[128], artist[128]; };
 bool cl_disc(cl_media *m, struct cl_disc *out);                 // false: keine Disc
