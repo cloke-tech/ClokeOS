@@ -222,6 +222,7 @@
 "Clock in the Menu Bar" = "Zegar na pasku menu";
 "Cloke HD" = "Cloke HD";
 "ClokeOS %@" = "ClokeOS %@";
+"ClokeOS can only be installed with the password of an administrator." = "ClokeOS można zainstalować tylko z hasłem administratora.";
 "ClokeOS comes as is, without warranty of any kind. Back up anything you care about before installing." = "ClokeOS jest dostarczany w stanie takim, w jakim jest, bez żadnej gwarancji. Przed instalacją zrób kopię zapasową wszystkiego, co jest dla ciebie ważne.";
 "ClokeOS is free software. Read how you can use and share it." = "ClokeOS jest wolnym oprogramowaniem. Przeczytaj, jak możesz go używać i udostępniać.";
 "ClokeOS is installed" = "ClokeOS jest zainstalowany";
@@ -359,6 +360,7 @@
 "Enter a name with up to 32 characters." = "Podaj nazwę o długości do 32 znaków.";
 "Enter a name with up to 63 characters." = "Podaj nazwę o długości do 63 znaków.";
 "Enter an administrator's name and password to allow this." = "Podaj nazwę i hasło administratora, aby na to pozwolić.";
+"Enter an administrator's password to allow this." = "Podaj hasło administratora, aby na to zezwolić.";
 "Enter Full Screen" = "Włącz pełny ekran";
 "Enter Password" = "Podaj hasło";
 "Enter the date as 2026-12-31 and the time as 14:05." = "Podaj datę w postaci 2026-12-31 i czas w postaci 14:05.";
@@ -1107,6 +1109,7 @@
 "The loader goes next to the other systems' in the EFI partition" = "Program ładujący trafia obok programów innych systemów na partycję EFI";
 "The loader is installed, so the firmware can start it" = "Program ładujący jest zainstalowany, aby oprogramowanie sprzętowe mogło go uruchomić";
 "The login window uses %1$@ and the keyboard %2$@." = "Okno logowania: język %1$@, klawiatura %2$@.";
+"The name or password is wrong. Try again." = "Nazwa lub hasło są nieprawidłowe. Spróbuj ponownie.";
 "The network couldn't be joined." = "Nie udało się połączyć z siecią.";
 "The network didn't accept the connection." = "Sieć nie przyjęła połączenia.";
 "The network wasn't found. Move closer and try again." = "Nie znaleziono sieci. Podejdź bliżej i spróbuj ponownie.";
@@ -1294,6 +1297,7 @@
 "“%@” couldn’t be unmounted." = "Nie udało się odmontować „%@”.";
 "“%@” has not quit." = "Program „%@” nie został zakończony.";
 "“%@” is protected with a password." = "Archiwum „%@” jest chronione hasłem.";
+"“%@” wants to make changes." = "„%@” chce wprowadzić zmiany.";
 "“%@” was installed." = "Zainstalowano „%@”.";
 "“%s” would like to read the clipboard." = "„%s” chce odczytać schowek.";
 "“%s” would like to send you notifications." = "„%s” chce wysyłać powiadomienia.";

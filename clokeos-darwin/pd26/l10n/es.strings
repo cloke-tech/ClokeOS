@@ -222,6 +222,7 @@
 "Clock in the Menu Bar" = "Reloj en la barra de menús";
 "Cloke HD" = "Cloke HD";
 "ClokeOS %@" = "ClokeOS %@";
+"ClokeOS can only be installed with the password of an administrator." = "ClokeOS solo se puede instalar con la contraseña de un administrador.";
 "ClokeOS comes as is, without warranty of any kind. Back up anything you care about before installing." = "ClokeOS se ofrece tal cual, sin garantía de ningún tipo. Haz una copia de seguridad de todo lo que te importe antes de instalar.";
 "ClokeOS is free software. Read how you can use and share it." = "ClokeOS es software libre. Lee cómo puedes usarlo y compartirlo.";
 "ClokeOS is installed" = "ClokeOS está instalado";
@@ -359,6 +360,7 @@
 "Enter a name with up to 32 characters." = "Introduce un nombre de hasta 32 caracteres.";
 "Enter a name with up to 63 characters." = "Introduce un nombre de hasta 63 caracteres.";
 "Enter an administrator's name and password to allow this." = "Introduce el nombre y la contraseña de un administrador para permitirlo.";
+"Enter an administrator's password to allow this." = "Introduce la contraseña de un administrador para permitirlo.";
 "Enter Full Screen" = "Usar pantalla completa";
 "Enter Password" = "Introducir contraseña";
 "Enter the date as 2026-12-31 and the time as 14:05." = "Introduce la fecha como 2026-12-31 y la hora como 14:05.";
@@ -1107,6 +1109,7 @@
 "The loader goes next to the other systems' in the EFI partition" = "El cargador se coloca junto a los de los otros sistemas en la partición EFI";
 "The loader is installed, so the firmware can start it" = "El cargador está instalado para que el firmware pueda iniciarlo";
 "The login window uses %1$@ and the keyboard %2$@." = "La ventana de inicio de sesión usa %1$@ y el teclado %2$@.";
+"The name or password is wrong. Try again." = "El nombre o la contraseña no son correctos. Inténtalo de nuevo.";
 "The network couldn't be joined." = "No se ha podido conectar a la red.";
 "The network didn't accept the connection." = "La red no ha aceptado la conexión.";
 "The network wasn't found. Move closer and try again." = "No se ha encontrado la red. Acércate e inténtalo de nuevo.";
@@ -1294,6 +1297,7 @@
 "“%@” couldn’t be unmounted." = "No se ha podido desmontar “%@”.";
 "“%@” has not quit." = "“%@” no se ha cerrado.";
 "“%@” is protected with a password." = "“%@” está protegido con una contraseña.";
+"“%@” wants to make changes." = "“%@” quiere hacer cambios.";
 "“%@” was installed." = "“%@” se ha instalado.";
 "“%s” would like to read the clipboard." = "“%s” quiere leer el portapapeles.";
 "“%s” would like to send you notifications." = "“%s” quiere enviarte notificaciones.";

@@ -222,6 +222,7 @@
 "Clock in the Menu Bar" = "Часы в строке меню";
 "Cloke HD" = "Cloke HD";
 "ClokeOS %@" = "ClokeOS %@";
+"ClokeOS can only be installed with the password of an administrator." = "ClokeOS можно установить только с паролем администратора.";
 "ClokeOS comes as is, without warranty of any kind. Back up anything you care about before installing." = "ClokeOS предоставляется как есть, без каких-либо гарантий. Перед установкой сделайте резервную копию всего, что вам важно.";
 "ClokeOS is free software. Read how you can use and share it." = "ClokeOS — свободное ПО. Прочитайте, как его можно использовать и распространять.";
 "ClokeOS is installed" = "ClokeOS установлена";
@@ -359,6 +360,7 @@
 "Enter a name with up to 32 characters." = "Введите имя длиной до 32 символов.";
 "Enter a name with up to 63 characters." = "Введите имя длиной до 63 символов.";
 "Enter an administrator's name and password to allow this." = "Чтобы разрешить это, введите имя и пароль администратора.";
+"Enter an administrator's password to allow this." = "Введите пароль администратора, чтобы разрешить это.";
 "Enter Full Screen" = "Перейти в полноэкранный режим";
 "Enter Password" = "Введите пароль";
 "Enter the date as 2026-12-31 and the time as 14:05." = "Введите дату в виде 2026-12-31 и время в виде 14:05.";
@@ -1107,6 +1109,7 @@
 "The loader goes next to the other systems' in the EFI partition" = "Загрузчик помещается рядом с загрузчиками других систем в разделе EFI";
 "The loader is installed, so the firmware can start it" = "Загрузчик установлен, чтобы прошивка могла его запустить";
 "The login window uses %1$@ and the keyboard %2$@." = "Окно входа использует %1$@ и клавиатуру «%2$@».";
+"The name or password is wrong. Try again." = "Неверное имя или пароль. Попробуйте ещё раз.";
 "The network couldn't be joined." = "Не удалось подключиться к сети.";
 "The network didn't accept the connection." = "Сеть не приняла подключение.";
 "The network wasn't found. Move closer and try again." = "Сеть не найдена. Подойдите ближе и повторите попытку.";
@@ -1294,6 +1297,7 @@
 "“%@” couldn’t be unmounted." = "Не удалось отключить «%@».";
 "“%@” has not quit." = "Программа «%@» не завершилась.";
 "“%@” is protected with a password." = "Архив «%@» защищен паролем.";
+"“%@” wants to make changes." = "Программа «%@» хочет внести изменения.";
 "“%@” was installed." = "Установлено: «%@».";
 "“%s” would like to read the clipboard." = "«%s» хочет прочитать буфер обмена.";
 "“%s” would like to send you notifications." = "«%s» хочет отправлять уведомления.";

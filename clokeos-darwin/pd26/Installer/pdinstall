@@ -41,7 +41,10 @@ EOF
 
 # ClokeOS: ab PD 2026.12 hängt das System EFI-Partitionen selbst ein (/Volumes/EFI), ein zweites mount scheitert dann
 release() {
-	mount | awk -v d="$1" '$1 == d' | sed 's/^[^ ]* on \(.*\) (.*$/\1/' | while read -r m; do umount "$m"; done
+	mount | awk -v d="$1" '$1 == d' | sed 's/^[^ ]* on \(.*\) (.*$/\1/' | while read -r m; do
+		# ClokeOS: the reason goes into the log. "force" for a disk that is about to be erased: nothing on it is kept
+		umount "$m" >> "$LOG" 2>&1 || { [ -z "$2" ] || { echo "umount -f $m" >> "$LOG"; umount -f "$m" >> "$LOG" 2>&1; }; }
+	done
 }
 
 # ClokeOS: every BSD name below a disk: its partitions, the APFS containers in them and their volumes. A container is a
@@ -54,7 +57,7 @@ names_on() {
 }
 
 release_disk() {
-	for n in $(names_on "$1"); do [ -b "/dev/$n" ] && release "/dev/$n"; done
+	for n in $(names_on "$1"); do [ -b "/dev/$n" ] && release "/dev/$n" "$2"; done
 	for n in $(names_on "$1"); do
 		! mount | grep -q "^/dev/$n on " || fail "$1 is in use, $(mount | sed -n "s|^/dev/$n on \(.*\) (.*|\1|p" | head -1) cannot be unmounted"
 	done
@@ -279,12 +282,13 @@ cmd_erase() {
 	disk=$1
 	check_disk "$disk"
 	confirm "everything on $disk is deleted" "$2"
+	rm -f "$LOG"     # ClokeOS: root writes it in a place anyone can
 	: > "$LOG"
 
 	say "step Preparing the disk"
 	say "progress 2"
 	# ClokeOS: eingehängte Partitionen der Zielplatte zuerst lösen, sonst kommt gpt nicht an sie heran
-	release_disk "$disk"
+	release_disk "$disk" force
 	gpt destroy "$disk" >> "$LOG" 2>&1
 	run gpt create -f "$disk"
 	# ClokeOS: an 1 MiB ausgerichtet; sonst liegt jeder 4-KB-Block des Systems auf zwei Blöcken der SSD
@@ -312,6 +316,7 @@ cmd_free() {
 	[ "$size" -ge $((8 * 1024 * 1024 * 2)) ] || fail "the largest free gap on $disk is under 8 GB"
 	esp=$(parts_of_type "$disk" "EFI System" | head -1)
 	confirm "ClokeOS goes into $((size / 2048)) MB of free space on $disk, nothing else is touched" "$yes"
+	rm -f "$LOG"     # ClokeOS: root writes it in a place anyone can
 	: > "$LOG"
 
 	say "step Preparing the disk"

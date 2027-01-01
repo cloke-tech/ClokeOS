@@ -222,6 +222,7 @@
 "Clock in the Menu Bar" = "Menü çubuğundaki saat";
 "Cloke HD" = "Cloke HD";
 "ClokeOS %@" = "ClokeOS %@";
+"ClokeOS can only be installed with the password of an administrator." = "ClokeOS yalnızca bir yöneticinin parolasıyla yüklenebilir.";
 "ClokeOS comes as is, without warranty of any kind. Back up anything you care about before installing." = "ClokeOS hiçbir garanti olmadan olduğu gibi sunulur. Yüklemeden önce sizin için önemli olan her şeyi yedekleyin.";
 "ClokeOS is free software. Read how you can use and share it." = "ClokeOS özgür yazılımdır. Nasıl kullanabileceğinizi ve paylaşabileceğinizi okuyun.";
 "ClokeOS is installed" = "ClokeOS Yüklendi";
@@ -359,6 +360,7 @@
 "Enter a name with up to 32 characters." = "En fazla 32 karakterlik bir ad girin.";
 "Enter a name with up to 63 characters." = "En fazla 63 karakterlik bir ad girin.";
 "Enter an administrator's name and password to allow this." = "Buna izin vermek için bir yöneticinin adını ve parolasını girin.";
+"Enter an administrator's password to allow this." = "İzin vermek için bir yöneticinin parolasını girin.";
 "Enter Full Screen" = "Tam Ekrana Geç";
 "Enter Password" = "Parola Girin";
 "Enter the date as 2026-12-31 and the time as 14:05." = "Tarihi 2026-12-31, saati 14:05 biçiminde girin.";
@@ -1107,6 +1109,7 @@
 "The loader goes next to the other systems' in the EFI partition" = "Yükleyici, EFI bölüntüsünde diğer sistemlerin yükleyicilerinin yanına konur";
 "The loader is installed, so the firmware can start it" = "Firmware’in başlatabilmesi için yükleyici yüklendi";
 "The login window uses %1$@ and the keyboard %2$@." = "Giriş penceresinde dil %1$@, klavye %2$@.";
+"The name or password is wrong. Try again." = "Ad veya parola yanlış. Yeniden deneyin.";
 "The network couldn't be joined." = "Ağa bağlanılamadı.";
 "The network didn't accept the connection." = "Ağ bağlantıyı kabul etmedi.";
 "The network wasn't found. Move closer and try again." = "Ağ bulunamadı. Yaklaşıp yeniden deneyin.";
@@ -1294,6 +1297,7 @@
 "“%@” couldn’t be unmounted." = "“%@” ayrılamadı.";
 "“%@” has not quit." = "“%@” kapanmadı.";
 "“%@” is protected with a password." = "“%@” bir parolayla korunuyor.";
+"“%@” wants to make changes." = "“%@” değişiklik yapmak istiyor.";
 "“%@” was installed." = "“%@” yüklendi.";
 "“%s” would like to read the clipboard." = "“%s” panoyu okumak istiyor.";
 "“%s” would like to send you notifications." = "“%s” size bildirim göndermek istiyor.";

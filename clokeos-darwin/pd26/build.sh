@@ -57,9 +57,10 @@ th="$stage/Default.theme"; rm -rf "$th"; mkdir -p "$th/Glass.bundle/Contents/Mac
 rm -rf "$th/Languages"; python3 "$here/l10n/l10n.py" flach "$th/Languages" open
 cp "$here/theme/Info.plist" "$th/"; cp "$here/theme/Glass-Info.plist" "$th/Glass.bundle/Contents/Info.plist"
 # das Thema wird in jedes Programm geladen, auch in die mit eigenem Baukasten: seine Klassen heißen darum anders
-own=(-DCLBackdrop=CLThemeBackdrop -DCLSubmenu=CLThemeSubmenu -DCLLookObserver=CLThemeLookObserver)
+# authorization.m: PureDarwins AppKit kennt die Abfrage nach Administratorrechten nicht, so bekommt sie jedes Programm
+own=(-DCLBackdrop=CLThemeBackdrop -DCLSubmenu=CLThemeSubmenu -DCLLookObserver=CLThemeLookObserver -DCLOKE_SDK_APPKIT)
 xcrun clang -arch $A -mmacosx-version-min=$MINV -bundle -O2 -fno-objc-arc -Wno-deprecated-declarations -Wno-unguarded-availability-new "${own[@]}" \
-  -I"$here/include" -I"$here/glass" -include "$here/include/pdprivate.h" "$here/theme/CLTheme.m" "$here/theme/CLSubmenu.m" "$here/glass/CLGlass.m" "$stage/glass-CLSymbols.o" "$stage/glass-CLIcons.o" "$stage/chkstk.o" \
+  -I"$here/include" -I"$here/glass" -include "$here/include/pdprivate.h" "$here/theme/CLTheme.m" "$here/theme/CLSubmenu.m" "$top/macapps/appkit/authorization.m" "$here/glass/CLGlass.m" "$stage/glass-CLSymbols.o" "$stage/glass-CLIcons.o" "$stage/chkstk.o" \
   -framework AppKit -framework Foundation -o "$th/Glass.bundle/Contents/MacOS/Glass"
 
 echo "Dock"
@@ -103,6 +104,9 @@ xcrun clang -arch $A -mmacosx-version-min=$MINV -fno-objc-arc -fblocks -Wno-depr
   -Wno-objc-method-access -I"$here/include" -I"$here/glass" -I"$here/MenuBar" -I"$here/MenuBar/wifi" -include "$here/include/pdprivate.h" "$stage/lw-pdwifi.o" "$stage/lw-battery.o" "$here"/loginwindow/{main,setup,l10n}.m -Wl,-force_load,"$stage/CLGlass.a" "$stage/chkstk.o" "$stage/pdaccounts.o" "$stage/pdaccounts_client.o" "$stage/fp_client.o" \
   -framework AppKit -framework Foundation -framework SystemConfiguration -framework IOKit -o "$lw/MacOS/loginwindow"
 cp "$here/loginwindow/Info.plist" "$lw/"; python3 "$here/l10n/l10n.py" bau "$lw/Resources" loginwindow
+# Passwort-Abfrage, wenn ein Programm Administratorrechte braucht (pd26/admin)
+"$here/admin/build.sh" "$A" "$MINV" "$stage/CLGlass.a" "$stage/chkstk.o" "$stage/admin"
+xcrun clang -arch $A -mmacosx-version-min=$MINV -O2 -fblocks -Wall -c "$here/admin/CLAdmin.c" -o "$stage/CLAdmin.o"
 
 echo "Energie"
 # Deckel, Ein/Aus-Taste, Untätigkeit, Schlaf (pd26/power): ersetzt PDs pdpowerd
@@ -212,8 +216,8 @@ echo "Installer"
 # „ClokeOS installieren“ (pd26/Installer, PDs Installer umbenannt) über pdinstall; startet auf dem Installationsmedium
 ins="$stage/Install ClokeOS.app/Contents"; rm -rf "$stage/Install ClokeOS.app"; mkdir -p "$ins/MacOS" "$ins/Resources"
 xcrun clang -arch x86_64 -mmacosx-version-min=10.15 -fno-objc-arc -fblocks -Wno-deprecated-declarations -Wno-unguarded-availability-new \
-  -Wno-objc-method-access -I"$here/include" -I"$here/glass" -I"$here/MenuBar/wifi" -include "$here/include/pdprivate.h" "$here/Installer/main.m" -Wl,-force_load,"$stage/CLGlass.a" \
-  "$stage/PDWiFiUI.o" "$stage/pdwifi.o" -framework AppKit -framework Foundation -framework IOKit -o "$ins/MacOS/Installer"
+  -Wno-objc-method-access -I"$here/include" -I"$here/glass" -I"$here/MenuBar/wifi" -include "$here/include/pdprivate.h" -I"$here/admin" "$here/Installer/main.m" "$stage/CLAdmin.o" -Wl,-force_load,"$stage/CLGlass.a" \
+  "$stage/PDWiFiUI.o" "$stage/pdwifi.o" -framework AppKit -framework Foundation -framework IOKit -framework Security -o "$ins/MacOS/Installer"
 cp "$here/Installer/Info.plist" "$ins/"; python3 "$here/l10n/l10n.py" bau "$ins/Resources" Installer
 for n in beak-white beak-mark beak-grey; do cp "$stage/menubar/beak-large.png" "$ins/Resources/$n.png"; done
 fi
@@ -417,6 +421,7 @@ for t in mke2fs e2fsck tune2fs resize2fs; do args+=("$e2/$t=/sbin/$t"); done
 # Installationsmedium (pd26/release.sh): CLOKEOS_INSTALL_MEDIA=1 legt /.pd-install-media an, dann startet der Installer
 if [ -n "${CLOKEOS_INSTALL_MEDIA:-}" ]; then : > "$stage/install-media"; args+=("$stage/install-media=/.pd-install-media"); fi
 fi
+args+=("$stage/admin/SecurityAgent.app=/System/Library/CoreServices/SecurityAgent.app" "$stage/admin/pdauthd=/usr/libexec/pdauthd" "@$stage/admin/su=/usr/libexec")
 args+=("$stage/loginwindow.app=/System/Library/CoreServices/loginwindow.app" "$here/session/clokeos-update=/usr/bin/clokeos-update" "$here/session/sshd_config=/etc/ssh/sshd_config" "$here/session/org.clokeos.update-apply.plist=/System/Library/LaunchDaemons/org.clokeos.update-apply.plist"
        "$stage/cloke-powerd=/usr/libexec/cloke-powerd" "$stage/cloke-netwatch=/usr/libexec/cloke-netwatch"
        "$stage/caffeinate=/usr/bin/caffeinate"
