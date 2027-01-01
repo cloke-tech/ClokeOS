@@ -68,6 +68,10 @@ The last two lines are PureDarwin's own build cache. With it a kernel build comp
   method (16): brightest point, brightest frame and black, and from then on a pair of 10 bit buffers, ST 2084 and BT.2020. Mode changes, another monitor and the
   end of the connection go back to 8 bits by themselves. `PDDisplayHDR` in the I/O registry is there while display, connector and plane can do it. The hardware
   cursor is refused in HDR, its pixels would be read as far too bright. Compiled for all five drivers, not tried on hardware yet.
+* `optical/` and `usb-optical.patch`: CD, DVD, HD DVD and Blu-ray drives on USB. PureDarwin treats every USB storage device as a disk; the patch asks what it
+  is, and `ClokeOptical` takes the drives: tray, eject button, kind of disc, table of contents, sector sizes (2048, and 2352 for audio), the `DKIOCCD…`
+  calls of macOS. `optical/optical.py <checkout> [--test]` adds it to a checkout; `--test` also builds a drive that exists only in memory and takes
+  images (`optical/test`), for VMs only, never for a release. Not covered: drives on SATA. Tried with QEMU's drive, not with a real one yet.
 * `pdnvloader-rtx.patch`: NVIDIA's driver is an option (below), and Turing, Ampere and Ada cards run without GSP firmware.
 * `wifi-fixes.py`: Realtek `rtw88`. On the HP 15s (RTL8821CE) the radio received during a scan and went silent after the
   authentication frame. The script gives the antenna to Wi-Fi alone (nothing coordinates it with Bluetooth), wakes the chip after
