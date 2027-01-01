@@ -113,7 +113,6 @@ private:
     void serveLoop();
     void watchLoop();
     void look();
-    bool changedDisc();
     int  trayEvent(UInt8 *status);
     bool load(Disc *d);
     void arrive();
