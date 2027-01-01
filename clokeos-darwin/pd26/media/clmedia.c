@@ -1284,6 +1284,14 @@ static void carry(cl_media *m, const order *o)
 // In einem Menü weniger weit voraus: jede Runde baut es neu auf, und eine Taste gilt dem, das zu sehen ist
 static bool inMenu(cl_media *m) { return m->placeCount && m->places[m->placeCount - 1].menu && !m->places[m->placeCount - 1].popup; }
 
+// Genug voraus? Hat die Disc gerade keinen Ton, erst wenn die Stille feststeht (hostPacket): sonst wartet die Uhr auf Ton und der Leser auf die Uhr
+static bool ahead(cl_media *m)
+{
+	double t = timeNow(m);
+
+	return m->vq.bytes + m->aq.bytes > 2 * FULL || (m->readTo - t > (inMenu(m) ? MENU_AHEAD : AHEAD) && (!m->sound || m->heardTo - t > .2));
+}
+
 static void *readDisc(void *arg)
 {
 	cl_media *m = arg;
@@ -1314,7 +1322,7 @@ static void *readDisc(void *arg)
 				continue;
 			}
 			hold = 1;
-		} else if (m->readTo - timeNow(m) > (inMenu(m) ? MENU_AHEAD : AHEAD) || m->vq.bytes + m->aq.bytes > 2 * FULL) {
+		} else if (ahead(m)) {
 			if (again <= now()) {
 				pthread_mutex_unlock(&m->lock);
 				again = m->k->idle ? m->k->idle(m->d) : -1;

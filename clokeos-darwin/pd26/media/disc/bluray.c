@@ -11,12 +11,15 @@
 // Kopierschutz: Hier steht nichts, was ihn aufhebt. Hat der Nutzer libaacs, libbdplus oder MakeMKVs libmmbd installiert, benutzt
 // libbluray sie von selbst (disc/search.c).
 #include "disc.h"
+#include <dlfcn.h>
+#include <glob.h>
 #include <libavutil/intreadwrite.h>
 #include <libbluray/bluray.h>
 #include <libbluray/keys.h>
 #include <libbluray/log_control.h>
 #include <libbluray/overlay.h>
 #include <libbluray/player_settings.h>
+#include <mach-o/loader.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -1310,11 +1313,63 @@ static void finish(void *v)
 
 static void note(const char *text) { fputs(text, stderr); }
 
+static bool runs(const char *home)      // ein Java für diesen Prozessor
+{
+	char path[1024];
+	struct mach_header_64 head;
+	bool ok = false;
+	FILE *f;
+
+	snprintf(path, sizeof(path), "%s/lib/server/libjvm.dylib", home);
+	if (!(f = fopen(path, "rb")))
+		return false;
+	if (fread(&head, sizeof(head), 1, f) == 1)
+		ok = head.magic != MH_MAGIC_64 || head.cputype ==
+#ifdef __arm64__
+			CPU_TYPE_ARM64;
+#else
+			CPU_TYPE_X86_64;
+#endif
+	fclose(f);
+	return ok;
+}
+
+// Menüs in Java: die Laufzeit neben dieser Bibliothek, sonst eine, die der Nutzer installiert hat. Java 17 zuerst, damit sind die Menüs geprüft
+static bool java(char *home, int size)
+{
+	static const char *const places[] = {
+		"/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home", "/usr/local/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home",
+		"/Library/Java/JavaVirtualMachines/*17*/Contents/Home", "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home",
+		"/usr/local/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home", "/Library/Java/JavaVirtualMachines/*/Contents/Home",
+		"/opt/homebrew/opt/openjdk/libexec/openjdk.jdk/Contents/Home", "/usr/local/opt/openjdk/libexec/openjdk.jdk/Contents/Home",
+	};
+	const char *own = getenv("JAVA_HOME");
+	Dl_info here;
+	glob_t g = { 0 };
+	bool found = false;
+
+	if (own && runs(own))
+		return snprintf(home, size, "%s", own) > 0;
+	if (dladdr((void *)java, &here) && here.dli_fname && strrchr(here.dli_fname, '/')) {
+		snprintf(home, size, "%.*s/Java", (int)(strrchr(here.dli_fname, '/') - here.dli_fname), here.dli_fname);
+		if (runs(home))
+			return true;
+	}
+	for (int i = 0; i < (int)(sizeof(places) / sizeof(places[0])) && !found; i++) {
+		if (glob(places[i], 0, NULL, &g) == 0)
+			for (size_t k = 0; k < g.gl_pathc && !found; k++)
+				if ((found = runs(g.gl_pathv[k])))
+					snprintf(home, size, "%s", g.gl_pathv[k]);
+		globfree(&g);
+	}
+	return found;
+}
+
 static void *begin(const char *path, const struct disc_host *h, char *error, int size)
 {
 	bluray *d = calloc(1, sizeof(*d));
 	const char *log = getenv("CLDISC_LOG");
-	char lang[3], country[3];
+	char lang[3], country[3], home[1024];
 
 	d->h = h;
 	pthread_mutex_init(&d->lock, NULL);
@@ -1327,6 +1382,8 @@ static void *begin(const char *path, const struct disc_host *h, char *error, int
 	if (log)
 		bd_set_debug_handler(note);
 	d->bd = bd_init();
+	if (d->bd && java(home, sizeof(home)))
+		bd_set_player_setting_str(d->bd, BLURAY_PLAYER_JAVA_HOME, home);
 	if (!d->bd || !bd_open_disc(d->bd, path, NULL) || !(d->info = bd_get_disc_info(d->bd)) || !d->info->bluray_detected) {
 		snprintf(error, size, "%s", d->info && d->info->aacs_detected ? "encrypted:libaacs" : "libbluray");
 		finish(d);
